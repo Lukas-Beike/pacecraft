@@ -50,7 +50,6 @@ from backend.nutrition.energy_week import (
     week_schedule,
 )
 from backend.performance.activity_energy import TEF_ERROR_KCAL
-from backend.planning.plan_checks import key_units
 from backend.providers.source_labels import SourceView, provider_label
 from tests.test_energy_inputs import DAY1, DAY3, sources
 
@@ -1198,13 +1197,11 @@ class WeekScheduleTests(unittest.TestCase):
             (300, None, None), (notes_gap(60), notes_gap(None), notes_gap(0))
         )
 
+    # The key units come from the injected planned calendar, already chosen
+    # and the longest first (#4866: the choice moves with the calendar, B2).
     def test_a_key_session_protects_the_day_before_it(self) -> None:
-        units = [
-            planned("2026-11-11", "Intervalle", session_focus="vo2max"),
-            planned("2026-11-13", "Locker", session_focus="easy"),
-            {**planned("2026-11-12", "Beine"), "sport": "strength"},
-        ]
-        found = protected_days(WEEK, key_units(units), set())
+        keys = [planned("2026-11-11", "Intervalle", session_focus="vo2max")]
+        found = protected_days(WEEK, keys, set())
         self.assertEqual(
             {
                 WEEK[1]: {
@@ -1216,18 +1213,19 @@ class WeekScheduleTests(unittest.TestCase):
         )
 
     def test_consecutive_key_sessions_protect_each_day_once(self) -> None:
-        units = [
-            planned("2026-11-11", "Intervalle", session_focus="vo2max"),
-            planned("2026-11-12", "Schwelle", session_focus="threshold"),
-            # Two key sessions on Friday: Thursday is protected once, by the longer.
-            planned("2026-11-13", "Kurz", session_focus="vo2max"),
+        keys = [
+            # Two key sessions on Friday: Thursday is protected once, by the
+            # longer, which comes first.
             {
                 **planned("2026-11-13", "Rad", session_focus="vo2max"),
                 "sport": "ride",
                 "planned_duration_s": 5400,
             },
+            planned("2026-11-11", "Intervalle", session_focus="vo2max"),
+            planned("2026-11-12", "Schwelle", session_focus="threshold"),
+            planned("2026-11-13", "Kurz", session_focus="vo2max"),
         ]
-        found = protected_days(WEEK, key_units(units), set())
+        found = protected_days(WEEK, keys, set())
         self.assertEqual([WEEK[1], WEEK[2], WEEK[3]], sorted(found))
         self.assertEqual({"name": "Rad", "sport": "ride"}, found[WEEK[3]]["unit"])
         # Three protected days leave four: 3,500 / 4 = 875 stops at 750 a day.
@@ -1237,8 +1235,8 @@ class WeekScheduleTests(unittest.TestCase):
         )
 
     def test_the_sunday_follows_the_next_mondays_key_session(self) -> None:
-        units = [planned("2026-11-16", "Intervalle", session_focus="vo2max")]
-        found = protected_days(WEEK, key_units(units), set())
+        keys = [planned("2026-11-16", "Intervalle", session_focus="vo2max")]
+        found = protected_days(WEEK, keys, set())
         self.assertEqual([WEEK[6]], list(found))
         self.assertEqual("Intervalle", found[WEEK[6]]["unit"]["name"])
 
@@ -1275,43 +1273,12 @@ class WeekScheduleTests(unittest.TestCase):
             found,
         )
         # A key session the next day names the day first.
-        units = [planned("2026-11-13", "Intervalle", session_focus="vo2max")]
-        both = protected_days(WEEK, key_units(units), {date(2026, 11, 14)})
+        keys = [planned("2026-11-13", "Intervalle", session_focus="vo2max")]
+        both = protected_days(WEEK, keys, {date(2026, 11, 14)})
         self.assertEqual(
             ["key_session_tomorrow", "competition"],
-            [both[WEEK[3]]["kind"], both[WEEK[4]]["kind"]][:2],
+            [both[WEEK[3]]["kind"], both[WEEK[4]]["kind"]],
         )
-
-    def test_the_athletes_override_beats_the_apps_rule_either_way(self) -> None:
-        units = [
-            # Easy by the rule, a key session by the athlete.
-            planned("2026-11-11", "Locker", session_focus="easy", key_session=True),
-            # Hard by the rule, not a key session by the athlete.
-            planned(
-                "2026-11-13", "Intervalle", session_focus="vo2max", key_session=False
-            ),
-            # The week's longest run of 90 minutes is a key session by the rule ...
-            planned(
-                "2026-11-15", "Lang", session_focus="easy", planned_duration_s=6000
-            ),
-        ]
-        self.assertEqual(
-            [WEEK[1], WEEK[5]], sorted(protected_days(WEEK, key_units(units), set()))
-        )
-        # ... until the athlete says no; automatic (absent) leaves it to the rule.
-        units[2] = {**units[2], "key_session": False}
-        self.assertEqual(
-            [WEEK[1]], sorted(protected_days(WEEK, key_units(units), set()))
-        )
-        units[2] = {**units[2], "key_session": None}
-        self.assertEqual(
-            [WEEK[1], WEEK[5]], sorted(protected_days(WEEK, key_units(units), set()))
-        )
-
-    def test_a_deleted_or_archived_unit_protects_nothing(self) -> None:
-        for flag in ("local_deleted", "archived"):
-            units = [{**planned("2026-11-11", session_focus="vo2max"), flag: True}]
-            self.assertEqual({}, protected_days(WEEK, key_units(units), set()), flag)
 
     def test_the_view_prices_the_shown_day_with_its_own_deficit(self) -> None:
         # Monday is protected; the other six days carry 3,500 (583 each). With
@@ -2632,7 +2599,6 @@ def scenario_sources(
         daily_health=lambda _db, _s, _e: health,
         weights=lambda _db, s, e: {d: 75.0 for d in days[::2] if s <= d <= e},
         sessions=lambda _db, s, e: within(sessions, "started_at_local", s, e),
-        streams=lambda _db, _key: {},
         resting=lambda _db, _day: (1700.0, "katch_mcardle"),
         body_fat=lambda _db, _s, _e: {SCENARIO_END - timedelta(days=10): 15.0},
         profile=lambda: {"height_cm": "180"},

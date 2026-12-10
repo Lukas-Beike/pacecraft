@@ -2,30 +2,19 @@
 
 A Lesend credential writes nothing; a Schreibend ("full") one passes what the
 tables of the gate name. Nothing is confirmed by a model or an athlete's words,
-so every decision is checked per scope.
+so every decision is checked per scope. Since #4866 the gate knows only the
+profile, nutrition, body and undo writes; no tool writes remote.
 """
 
 import unittest
-from contextlib import contextmanager
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from backend.coach import write_gate as gate
 from backend.coach.authorization import dialogue_tools
-from backend.coach.proposal_models import (
-    LOCAL_COACH_WRITE_TOOLS,
-    REMOTE_COACH_WRITE_TOOLS,
-)
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_specs import DELETE_TOOLS, TOOL_SPECS
-from backend.coach.training_template_tools import TrainingTemplateToolService
-from backend.coach.turn_write_gate import CoachTurnWriteGate
-from backend.planning import plan_checks
 
-_DELETE_TOOLS = (
-    "delete_competition",
-    "delete_nutrition_entry",
-    "delete_nutrition_template",
-)
+_DELETE_TOOLS = ("delete_nutrition_entry", "delete_nutrition_template")
 LESEND = "mcp_scope_denied"
 
 
@@ -33,89 +22,18 @@ def _check(tool, *, full=True, **kwargs):
     return gate.check_write(tool, full=full, **kwargs)
 
 
-def _plan_request(*scope):
-    return {"_request": {"scope": list(scope or ["training_plan:p1"])}}
-
-
-# A full credential's bounded sync as the Coach's preparation leaves it (#4402).
-_FULL_SYNCS = {
-    "start_intervals_plan_sync": {
-        "_request": {"sync_scope": "selected", "remote_write": True}
-    },
-    "sync_competitions": {"_request": {"sync_scope": None, "remote_write": True}},
-    "push_strength_to_garmin": {
-        "entries": [{"local_id": "u1"}, {"local_id": "u2", "remove": True}],
-        "_request": {"sync_scope": "selected", "remote_write": True},
-    },
-}
-GARMIN_PUSH = {"entries": [{"local_id": "u1", "remove": False}]}
-GARMIN_REMOVE = {"entries": [{"local_id": "u1", "remove": True}]}
-_MANY = [{"action": "update"}] * 30
-
 # (tool, arguments, a Schreibend credential's decision reason). A Lesend
 # credential is denied every row with `mcp_scope_denied`.
 MATRIX = (
-    # Ordinary reversible local writes.
     ("update_profile", None, "ok"),
     ("save_nutrition_entry", None, "ok"),
-    ("save_checkin", None, "ok"),
-    ("save_competition", None, "ok"),
-    ("save_activity_feedback", None, "ok"),
-    ("apply_training_patch", {"changes": [{"action": "update"}]}, "ok"),
-    ("manage_training_templates", {"templates": [{"action": "create"}]}, "ok"),
-    ("save_body_entry", {"kind": "weight", "date": "2026-11-19", "value": 80}, "ok"),
-    ("save_skinfolds", {"date": "2026-11-19", "folds_mm": {"chest": 8}}, "ok"),
-    ("save_zones", {"action": "adopt_lt2", "sport": "run", "shown": 172}, "ok"),
-    ("save_equipment", {"payload": {"name": "Rad", "status": "active"}}, "ok"),
-    ("update_training_plan", {"payload": {"plan_id": "p", "status": "active"}}, "ok"),
-    ("preview_adaptive_replan", None, "ok"),
-    ("undo_training_change", None, "ok"),
-    ("classify_calendar_event", {"impact": "x"}, "ok"),
-    # Deletes and archives pass only as MCP_FULL_DELETES names the pair.
-    *((tool, {"id": "x"}, "ok") for tool in _DELETE_TOOLS),
-    ("apply_training_patch", {"changes": [{"action": "delete"}]}, "ok"),
-    ("apply_training_patch", {"changes": [{"action": " DELETE "}]}, "ok"),
-    (
-        "apply_training_patch",
-        {"changes": [{"action": "archive"}]},
-        "impact_not_confirmed",
-    ),
-    ("manage_training_templates", {"templates": [{"action": "archive"}]}, "ok"),
-    ("manage_training_templates", {"templates": [{"action": " Archive "}]}, "ok"),
-    (
-        "manage_training_templates",
-        {"templates": [{"action": "delete"}]},
-        "impact_not_confirmed",
-    ),
-    ("update_training_plan", {"payload": {"status": "archived"}}, "ok"),
-    ("update_training_plan", {"payload": {"status": " ARCHIVED "}}, "ok"),
-    (
-        "update_training_plan",
-        {"payload": {"status": "archiviert"}},
-        "impact_not_confirmed",
-    ),
-    ("update_training_plan", {"payload": {"action": "delete"}}, "impact_not_confirmed"),
-    (
-        "save_equipment",
-        {"payload": {"name": "Rad", "status": "archived"}},
-        "impact_not_confirmed",
-    ),
-    (
-        "save_equipment",
-        {"payload": {"name": "Rad", "action": "delete"}},
-        "impact_not_confirmed",
-    ),
-    (
-        "save_body_entry",
-        {"kind": "weight", "value": 80, "replace": True},
-        "impact_not_confirmed",
-    ),
-    (
-        "save_skinfolds",
-        {"folds_mm": {"chest": 8}, "replace": True},
-        "impact_not_confirmed",
-    ),
-    ("save_zones", {"action": "adopt_lt2", "replace": True}, "impact_not_confirmed"),
+    ("update_nutrition_entry", None, "ok"),
+    ("delete_nutrition_entry", None, "ok"),
+    ("delete_nutrition_template", None, "ok"),
+    ("save_nutrition_template", None, "ok"),
+    ("log_nutrition_template", None, "ok"),
+    ("save_nutrition_product", None, "ok"),
+    ("fill_nutrition_product_gaps", {"products": [{"id": "p1"}, {"id": "p2"}]}, "ok"),
     ("manage_nutrition_products", {"payload": {"action": "favorite"}}, "ok"),
     (
         "manage_nutrition_products",
@@ -124,94 +42,35 @@ MATRIX = (
     ),
     (
         "manage_nutrition_products",
-        {"payload": {"action": "forget"}},
-        "impact_not_confirmed",
-    ),
-    (
-        "manage_nutrition_products",
         {"payload": {"action": "cleanup"}},
         "impact_not_confirmed",
     ),
-    ("manage_nutrition_products", None, "impact_not_confirmed"),
-    ("classify_calendar_event", {"impact": None}, "impact_not_confirmed"),
+    ("save_body_entry", {"kind": "weight"}, "ok"),
+    ("save_body_entry", {"kind": "weight", "replace": True}, "impact_not_confirmed"),
+    ("save_skinfolds", None, "ok"),
+    ("save_skinfolds", {"replace": True}, "impact_not_confirmed"),
+    ("undo_training_change", {"change_id": "c1"}, "ok"),
     (
-        "classify_calendar_event",
-        {"impact": "x", "series": True},
-        "impact_not_confirmed",
-    ),
-    # No count makes a call bulk.
-    ("apply_training_patch", {"changes": _MANY}, "ok"),
-    ("apply_workout_library_plan", {"entries": [{}] * 8}, "ok"),
-    ("fill_nutrition_product_gaps", {"products": [{}] * 3}, "ok"),
-    ("manage_training_templates", {"templates": [{"action": "create"}] * 30}, "ok"),
-    ("stage_training_plan", None, "ok"),
-    ("commit_training_plan", _plan_request(), "ok"),
-    ("replace_training_plan", _plan_request(), "ok"),
-    ("replace_training_plan", _plan_request("local_plan"), "impact_not_confirmed"),
-    (
-        "replace_training_plan",
-        _plan_request("training_plan:a", "training_plan:b"),
-        "impact_not_confirmed",
-    ),
-    ("replace_training_plan", _plan_request("training_plan:"), "impact_not_confirmed"),
-    ("replace_training_plan", None, "impact_not_confirmed"),
-    # Approval and the bounded syncs.
-    ("apply_adaptive_replan", None, "ok"),
-    ("apply_adaptive_replan", {"sync_illness_to_intervals": True}, "ok"),
-    ("start_intervals_plan_sync", _FULL_SYNCS["start_intervals_plan_sync"], "ok"),
-    ("start_intervals_plan_sync", {"_request": {"sync_scope": "created"}}, "ok"),
-    (
-        "start_intervals_plan_sync",
-        {"_request": {"sync_scope": "all_pending"}},
-        "mcp_sync_scope",
-    ),
-    ("start_intervals_plan_sync", {"_request": {"sync_scope": None}}, "mcp_sync_scope"),
-    (
-        "start_intervals_plan_sync",
-        {"_request": {"sync_scope": "selected"}, "repair": True},
-        "mcp_sync_scope",
-    ),
-    ("start_intervals_plan_sync", None, "mcp_sync_scope"),
-    ("sync_competitions", _FULL_SYNCS["sync_competitions"], "ok"),
-    ("push_strength_to_garmin", GARMIN_PUSH, "ok"),
-    ("push_strength_to_garmin", GARMIN_REMOVE, "ok"),
-    ("push_strength_to_garmin", _FULL_SYNCS["push_strength_to_garmin"], "ok"),
-    ("push_strength_to_garmin", {"entries": []}, "remote_garmin_not_requested"),
-    ("push_strength_to_garmin", None, "remote_garmin_not_requested"),
-    ("start_provider_refresh", {"_request": {"target": "garmin"}}, "ok"),
-    ("start_provider_refresh", {"full_resync": False}, "ok"),
-    # A remote flag grants nothing to a tool MCP_FULL_ALLOWED names no sync.
-    ("save_checkin", {"_request": {"remote_write": True}}, "remote_not_requested"),
-    ("update_profile", {"sync_illness_to_intervals": True}, "remote_not_requested"),
-    (
-        "apply_training_patch",
+        "save_nutrition_entry",
         {"_request": {"remote_write": True}},
         "remote_not_requested",
     ),
-    # Denied for every credential, whatever its scope.
+    ("start_provider_refresh", {"_request": {"target": "garmin"}}, "ok"),
     (
         "start_provider_refresh",
         {"full_resync": True, "_request": {"target": "garmin"}},
         "full_resync_not_requested",
     ),
-    (
-        "start_provider_refresh",
-        {"full_resync": True, "_request": {"target": "wahoo"}},
-        "full_resync_not_requested",
-    ),
     ("brand_new_write_tool", None, "unknown_tool"),
+    ("save_checkin", None, "unknown_tool"),
+    ("apply_training_patch", None, "unknown_tool"),
 )
 
 
 class RegistryCoverageTests(unittest.TestCase):
     def test_every_non_read_registry_tool_is_gated_or_explicitly_ungated(self):
         _names, structured, read_only, dialogue, _caps = build_tool_contracts(
-            default_profile={},
-            checkin_text_limits={},
-            checkin_score_fields=(),
-            training_change_limit=366,
-            training_plan_statuses=(),
-            dialogue_tools=dialogue_tools,
+            default_profile={}, dialogue_tools=dialogue_tools
         )
         names = {tool["name"] for tool in structured + dialogue}
         non_read = names - read_only
@@ -222,27 +81,11 @@ class RegistryCoverageTests(unittest.TestCase):
         # No stale entries for tools that no longer exist.
         self.assertEqual((set(gate.TOOL_DOMAIN) | gate.UNGATED_TOOLS) - names, set())
 
-    def test_domains_are_known_and_proposal_tools_are_covered(self):
-        self.assertLessEqual(set(gate.TOOL_DOMAIN.values()), gate.DOMAINS)
-        proposal_tools = REMOTE_COACH_WRITE_TOOLS | LOCAL_COACH_WRITE_TOOLS
-        self.assertLessEqual(proposal_tools, set(gate.TOOL_DOMAIN))
-        # Remote tools need a tool MCP_FULL_ALLOWED names one; adaptive apply is
-        # local unless flagged.
-        for tool in REMOTE_COACH_WRITE_TOOLS - {
-            "apply_adaptive_replan",
-            "push_strength_to_garmin",
-        }:
-            self.assertEqual(gate.TOOL_DOMAIN[tool], "remote_intervals", tool)
-            self.assertIn(gate.REMOTE, gate.MCP_FULL_ALLOWED[tool])
-        self.assertEqual(gate.TOOL_DOMAIN["push_strength_to_garmin"], "remote_garmin")
-        self.assertEqual(gate.TOOL_DOMAIN["apply_adaptive_replan"], "planning")
+    def test_domains_are_the_local_ones(self):
+        self.assertEqual(set(gate.TOOL_DOMAIN.values()), gate.DOMAINS)
         self.assertEqual(gate.TOOL_DOMAIN["undo_training_change"], "undo")
         for tool in _DELETE_TOOLS:
             self.assertIn(tool, gate.TOOL_DOMAIN)
-
-    def test_nutrition_transfer_request_has_no_tool_to_call(self):
-        # Athlete decision (#4031): nutrition is never sent to Intervals.icu.
-        self.assertNotIn("sync_nutrition", REMOTE_COACH_WRITE_TOOLS)
 
 
 class ScopeMatrixTests(unittest.TestCase):
@@ -287,18 +130,16 @@ class ScopeMatrixTests(unittest.TestCase):
                 self.assertEqual({}, state.tool_records, reason)
 
     def test_a_tool_the_scope_does_not_offer_is_denied_after_every_other_check(self):
-        scopes = {name: scope for name, scope in gate.MCP_SCOPES.items()}
-        del scopes["save_checkin"], scopes["delete_competition"]
-        del scopes["manage_training_templates"]
+        scopes = dict(gate.MCP_SCOPES)
+        del scopes["save_nutrition_entry"], scopes["manage_nutrition_products"]
         state = gate.TurnGateState()
         with patch.object(gate, "MCP_SCOPES", scopes):
             for tool, arguments, reason in (
-                ("save_checkin", None, LESEND),
-                ("delete_competition", {"id": "x"}, LESEND),
+                ("save_nutrition_entry", None, LESEND),
                 # An earlier denial keeps its own reason.
                 (
-                    "manage_training_templates",
-                    {"templates": [{"action": "delete"}]},
+                    "manage_nutrition_products",
+                    {"payload": {"action": "cleanup"}},
                     "impact_not_confirmed",
                 ),
             ):
@@ -313,59 +154,32 @@ class ScopeMatrixTests(unittest.TestCase):
         for name in gate.TOOL_DOMAIN:
             self.assertEqual(gate.MCP_FULL, gate.MCP_SCOPES.get(name), name)
 
-    def test_a_full_resync_is_denied_for_every_credential(self):
-        resync = {"full_resync": True, "_request": {"target": "garmin"}}
-        self.assertEqual(
-            "full_resync_not_requested",
-            _check("start_provider_refresh", arguments=resync).reason,
-        )
-        self.assertEqual(
-            LESEND,
-            _check("start_provider_refresh", full=False, arguments=resync).reason,
-        )
-        # A normal refresh is the full credential's own.
-        refresh = _check(
-            "start_provider_refresh", arguments={"_request": {"target": "garmin"}}
-        )
-        self.assertTrue(refresh.allowed)
-        self.assertIsNone(refresh.domain)
-
     def test_the_deny_matrix_follows_the_tool_specs(self):
         denied = {}
         for spec in TOOL_SPECS:
             if spec.effect == "read":
                 continue
             state = gate.TurnGateState()
-            decision = _check(
-                spec.name,
-                state=state,
-                arguments=_FULL_SYNCS.get(spec.name, _plan_request()),
-            )
+            decision = _check(spec.name, state=state, arguments={})
             if not decision.allowed:
                 denied[spec.name] = decision.reason
                 self.assertEqual({}, state.tool_records, spec.name)
-        # Only a call that names no action or decision is denied: the tool's
-        # table names what passes.
-        self.assertEqual(
-            denied,
-            {
-                "manage_nutrition_products": "impact_not_confirmed",
-                "classify_calendar_event": "impact_not_confirmed",
-            },
-        )
+        # Only a call that names no action is denied: the tool's table names
+        # what passes.
+        self.assertEqual(denied, {"manage_nutrition_products": "impact_not_confirmed"})
         self.assertEqual(
             {name for name, kinds in gate.MCP_FULL_ALLOWED.items() if kinds - {"bulk"}},
-            {*_FULL_SYNCS, "start_provider_refresh", "apply_adaptive_replan"},
+            {"start_provider_refresh"},
         )
 
 
 class ImpactTests(unittest.TestCase):
     def test_delete_tools_are_deletes_that_only_the_named_pairs_pass(self):
+        self.assertEqual(set(_DELETE_TOOLS), set(DELETE_TOOLS))
         for tool in _DELETE_TOOLS:
             with self.subTest(tool=tool):
                 self.assertEqual(gate.call_impact(tool, {}), {"delete"})
                 self.assertIn(tool, gate.MCP_FULL_DELETES)
-                self.assertIn(tool, DELETE_TOOLS)
 
     def test_replacing_an_entered_value_is_a_delete(self):
         # #3640: a new day's weight is a local write; changing an existing one
@@ -381,94 +195,6 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(
             gate.call_impact("save_skinfolds", {**folds, "replace": True}), {"delete"}
         )
-        # #3956: replacing a measured or entered threshold is a delete.
-        adopt = {"action": "adopt_lt2", "sport": "run", "shown": 172}
-        self.assertEqual(gate.call_impact("save_zones", adopt), frozenset())
-        self.assertEqual(
-            gate.call_impact("save_zones", {**adopt, "replace": True}), {"delete"}
-        )
-
-    def test_archiving_equipment_is_a_delete(self):
-        # save_equipment wraps its fields in payload like the other record tools.
-        archive = {"payload": {"name": "Altes Rad", "status": "archived"}}
-        active = {"payload": {"name": "Neues Rad", "status": "active"}}
-        self.assertEqual(gate.call_impact("save_equipment", archive), {"delete"})
-        self.assertEqual(gate.call_impact("save_equipment", active), set())
-
-    def test_removing_values_are_read_as_the_handlers_read_them(self):
-        # Handlers strip and casefold action/status before dispatch (plan status
-        # also maps "archiviert" to "archived"), so the gate classifies the
-        # same spellings as deletes; each is then decided by its named pair.
-        cases = []
-        for value in (" DELETE ", "Delete", "delete\t"):
-            cases += [
-                ("apply_training_patch", {"changes": [{"action": value}]}, True),
-                (
-                    "manage_training_templates",
-                    {"templates": [{"action": value}]},
-                    False,
-                ),
-                ("update_training_plan", {"payload": {"action": value}}, False),
-                (
-                    "save_equipment",
-                    {"payload": {"name": "Rad", "action": value}},
-                    False,
-                ),
-            ]
-        for value in ("Archive", " archive "):
-            cases += [
-                ("apply_training_patch", {"changes": [{"action": value}]}, False),
-                ("manage_training_templates", {"templates": [{"action": value}]}, True),
-            ]
-        for value in (" Archived ", "ARCHIVED"):
-            cases += [
-                ("update_training_plan", {"payload": {"status": value}}, True),
-                (
-                    "save_equipment",
-                    {"payload": {"name": "Rad", "status": value}},
-                    False,
-                ),
-            ]
-        for value in ("archiviert", " Archiviert "):
-            cases += [
-                ("update_training_plan", {"payload": {"status": value}}, False),
-                (
-                    "save_equipment",
-                    {"payload": {"name": "Rad", "status": value}},
-                    False,
-                ),
-            ]
-        for tool, arguments, named in cases:
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assertIn("delete", gate.call_impact(tool, arguments))
-                self.assertEqual(named, _check(tool, arguments=arguments).allowed)
-                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
-
-    def test_plain_values_and_non_removing_actions_stay_local(self):
-        for tool, arguments in (
-            (
-                "update_training_plan",
-                {"payload": {"action": " UPDATE ", "status": "Active"}},
-            ),
-            ("update_training_plan", {"payload": {"action": "update", "status": ""}}),
-            ("manage_training_templates", {"templates": [{"action": " Restore "}]}),
-            (
-                "apply_training_patch",
-                {"changes": [{"action": "update"}, {"action": "restore"}]},
-            ),
-        ):
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assertEqual(gate.call_impact(tool, arguments), set())
-                self.assertTrue(_check(tool, arguments=arguments).allowed)
-
-    def test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind(self):
-        for tool in ("replace_training_plan", "commit_training_plan"):
-            with self.subTest(tool=tool):
-                self.assertEqual(gate.call_impact(tool, {}), {"bulk"})
-                self.assertIn(gate.BULK, gate.MCP_FULL_ALLOWED[tool])
-                arguments = _plan_request()
-                self.assertTrue(_check(tool, arguments=arguments).allowed)
-                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
 
     def test_product_removals_are_deletes_and_the_cleanup_also_bulk(self):
         # #3958: archive, forget and the clean-up remove products; the
@@ -477,6 +203,7 @@ class ImpactTests(unittest.TestCase):
             ("favorite", set()),
             ("cleanup_preview", set()),
             ("archive", {"delete"}),
+            (" ARCHIVE ", {"delete"}),
             ("forget", {"delete"}),
             ("cleanup", {"delete", "bulk"}),
         ):
@@ -492,14 +219,6 @@ class ImpactTests(unittest.TestCase):
         )
 
     def test_only_a_tools_own_threshold_makes_records_bulk(self):
-        # A week of units stays ordinary; eight or more keep an undo snapshot.
-        patch, library = "apply_training_patch", "apply_workout_library_plan"
-        for tool, key in ((patch, "changes"), (library, "entries")):
-            for count, impact in ((7, set()), (8, {"bulk"}), (30, {"bulk"})):
-                with self.subTest(tool=tool, records=count):
-                    self.assertEqual(
-                        gate.call_impact(tool, {key: [{}] * count}), impact
-                    )
         # A tool may count as bulk from a number of records: two products, not one.
         fill = "fill_nutrition_product_gaps"
         for count, impact in ((1, set()), (2, {"bulk"}), (25, {"bulk"})):
@@ -507,8 +226,7 @@ class ImpactTests(unittest.TestCase):
                 self.assertEqual(
                     gate.call_impact(fill, {"products": [{}] * count}), impact
                 )
-        # Only this tool's own earlier records count toward its threshold: a
-        # product saved earlier in the turn does not make one fill bulk.
+        # Only this tool's own earlier records count toward its threshold.
         self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 0), set())
         self.assertEqual(gate.call_impact(fill, {"products": [{}]}, 1), {"bulk"})
         # Products count by id: one product with values from two origins is
@@ -524,8 +242,7 @@ class ImpactTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments, seen=seen):
                 self.assertEqual(
-                    gate.call_impact(fill, arguments, len(seen), seen),
-                    impact,
+                    gate.call_impact(fill, arguments, len(seen), seen), impact
                 )
         self.assertEqual(gate.record_count(fill, one_twice), 1)
 
@@ -537,353 +254,20 @@ class ImpactTests(unittest.TestCase):
             self.assertTrue(_check(fill, state=state, arguments=one_twice).allowed)
         self.assertEqual(1, state.tool_records[fill])
 
-    def test_drafts_previews_and_adaptive_apply_count_no_records(self):
-        for tool in (
-            "stage_training_plan",
-            "preview_adaptive_replan",
-            "apply_adaptive_replan",
-        ):
-            with self.subTest(tool=tool):
-                self.assertEqual(gate.record_count(tool, {"workouts": [{}] * 50}), 0)
-                self.assertEqual(gate.call_impact(tool, {}, 100), set())
-
-    def test_the_only_blocking_plan_code_is_the_illness_the_server_derives(self):
-        self.assertEqual(plan_checks.BLOCKING_CODES, ("illness_hard",))
-        # A named override exists for the plan-checked tools and no other.
-        override = {
-            tool
-            for tool, actions in gate.MCP_FULL_ILLNESS_ACTIONS.items()
-            if "override" in actions
-        }
-        self.assertEqual(override, gate.PLAN_CHECKED_TOOLS - {"apply_adaptive_replan"})
-        self.assertEqual(
-            {"end_pause", "approve_return"},
-            gate.MCP_FULL_ILLNESS_ACTIONS["apply_adaptive_replan"],
-        )
-        self.assertEqual(
-            {"end", "shorten"}, gate.MCP_FULL_ILLNESS_ACTIONS["save_checkin"]
-        )
-
 
 class NoQuantityLimitTests(unittest.TestCase):
     def test_a_turn_takes_any_number_of_ordinary_writes(self):
         state = gate.TurnGateState()
-        for tool in ("stage_training_plan", "update_profile", "save_nutrition_entry"):
+        for tool in ("update_profile", "save_nutrition_entry", "save_body_entry"):
             for _ in range(30):
                 self.assertTrue(_check(tool, state=state).allowed, tool)
-        # Neither the number of calls nor of records makes a call bulk.
-        self.assertTrue(
-            _check(
-                "apply_training_patch",
-                state=state,
-                arguments={"changes": _MANY, **_plan_request()},
-            ).allowed
-        )
-
-    def test_denied_calls_do_not_count(self):
-        state = gate.TurnGateState()
-        _check("replace_training_plan", state=state)
-        _check("sync_competitions", full=False, state=state)
-        _check("manage_nutrition_products", state=state)
-        self.assertEqual({}, state.tool_records)
 
     def test_an_own_undo_counts_no_record(self):
-        # #4597: a full credential's undo is no bulk and no record.
         state = gate.TurnGateState()
-        self.assertTrue(_check("undo_training_change", state=state).allowed)
-        self.assertEqual({"undo_training_change": 0}, state.tool_records)
-        self.assertEqual(frozenset(), gate.call_impact("undo_training_change", {}))
-        # A read credential has no undo.
-        self.assertEqual(
-            LESEND, _check("undo_training_change", full=False, state=state).reason
+        self.assertTrue(
+            _check("undo_training_change", state=state, arguments={}).allowed
         )
-
-
-class McpFullTierTests(unittest.TestCase):
-    """The full MCP credential's explicit allowlist (#4402, CA21)."""
-
-    def test_a_tool_without_the_scope_is_denied_for_a_read_credential(self):
-        state = gate.TurnGateState()
-        for tool in (
-            "preview_adaptive_replan",
-            "start_provider_refresh",
-            # Unit refinement is Schreibend's (#4596).
-            "classify_calendar_event",
-            "split_activity_session",
-            "merge_activity_sessions",
-            "rename_activity_route",
-            # Profile, thresholds and zones are Schreibend's (#4525).
-            "update_profile",
-            "save_zones",
-            # Equipment is Schreibend's too (#4594).
-            "save_equipment",
-            "assign_activity_equipment",
-            "log_equipment_maintenance",
-            # Product upkeep is Schreibend's too (#4595).
-            "fill_nutrition_product_gaps",
-            "manage_nutrition_products",
-            # An own undo is Schreibend's too (#4597).
-            "undo_training_change",
-        ):
-            with self.subTest(tool=tool):
-                decision = _check(tool, full=False, state=state)
-                self.assertFalse(decision.allowed)
-                self.assertEqual(decision.reason, LESEND)
-        self.assertEqual({}, state.tool_records)
-
-    def test_a_threshold_change_is_one_ordinary_write_of_one_record(self):
-        # An LT1 clear included; only replace makes a zone call a delete.
-        clear = {"thresholds": {"run": {"lt1_hr": None, "lt2_hr": 174}}}
-        self.assertEqual(gate.call_impact("update_profile", clear), frozenset())
-        state = gate.TurnGateState()
-        self.assertTrue(_check("update_profile", state=state, arguments=clear).allowed)
-        self.assertEqual({"update_profile": 1}, state.tool_records)
-        self.assertFalse(_check("update_profile", full=False, arguments=clear).allowed)
-
-    def test_whole_plans_and_bulk_pass_only_for_the_full_credential(self):
-        changes = {
-            "changes": [{"local_id": f"u{index}"} for index in range(8)],
-            **_plan_request(),
-        }
-        for tool, arguments in (
-            ("commit_training_plan", _plan_request()),
-            ("replace_training_plan", _plan_request()),
-            ("apply_training_patch", changes),
-        ):
-            with self.subTest(tool=tool):
-                self.assertTrue(_check(tool, arguments=arguments).allowed)
-                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
-        # Many records of a tool not named in the allowlist are no bulk change.
-        meals = {"templates": [{"name": f"T{index}"} for index in range(30)]}
-        self.assertTrue(_check("manage_training_templates", arguments=meals).allowed)
-
-    def test_only_the_named_removing_pairs_pass_and_only_for_full(self):
-        # #4432: every named pair and every removing spelling of the gate
-        # (_REMOVING_ACTIONS, _ARCHIVED_STATUSES, the delete tools, replace,
-        # forget, cleanup) against read and full.
-        def changes(tool, action):
-            key = gate.RECORD_LISTS[tool][0]
-            return {key: [{"local_id": "u1", "id": "t1", "action": action}]}
-
-        cases = []
-        for action in (*sorted(gate._REMOVING_ACTIONS), " Delete ", "DELETE"):
-            cases.append(
-                (
-                    "apply_training_patch",
-                    changes("apply_training_patch", action),
-                    action.strip().lower() == "delete",
-                )
-            )
-        for action in (*sorted(gate._REMOVING_ACTIONS), "ARCHIVE"):
-            cases.append(
-                (
-                    "manage_training_templates",
-                    changes("manage_training_templates", action),
-                    action.lower() == "archive",
-                )
-            )
-        for payload, named in (
-            *(
-                ({"status": status}, status == "archived")
-                for status in sorted(gate._ARCHIVED_STATUSES)
-            ),
-            ({"status": "Archived"}, True),
-            ({"action": "delete"}, False),
-            ({"action": "delete", "status": "archived"}, False),
-        ):
-            cases.append(
-                (
-                    "update_training_plan",
-                    {"payload": {"plan_id": "p1", **payload}},
-                    named,
-                )
-            )
-        for tool in sorted(DELETE_TOOLS):
-            cases.append((tool, {"id": "x"}, tool in gate.MCP_FULL_DELETES))
-        for tool, arguments in (
-            ("save_body_entry", {"replace": True}),
-            ("save_zones", {"replace": True}),
-            ("save_skinfolds", {"replace": True}),
-            ("manage_nutrition_products", {"payload": {"action": "forget"}}),
-            ("manage_nutrition_products", {"payload": {"action": "cleanup"}}),
-            ("manage_nutrition_products", {"payload": {"action": "archive"}}),
-            ("save_equipment", {"payload": {"action": "delete"}}),
-        ):
-            cases.append((tool, arguments, False))
-        for tool, arguments, named in cases:
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assertIn(gate.DELETE, gate.call_impact(tool, arguments))
-                full = _check(tool, arguments=arguments)
-                self.assertEqual(full.allowed, named, full.reason)
-                limited = _check(tool, full=False, arguments=arguments)
-                self.assertFalse(limited.allowed)
-        self.assertEqual(
-            {tool for tool in DELETE_TOOLS if tool in gate.MCP_FULL_DELETES},
-            set(_DELETE_TOOLS),
-        )
-
-    def test_bounded_syncs_pass_only_for_the_full_credential(self):
-        for tool, arguments in _FULL_SYNCS.items():
-            with self.subTest(tool=tool):
-                state = gate.TurnGateState()
-                self.assertTrue(_check(tool, state=state, arguments=arguments).allowed)
-                self.assertFalse(_check(tool, full=False, arguments=arguments).allowed)
-
-    def test_a_full_plan_sync_names_its_units_and_never_repairs(self):
-        for sync_scope in ("created", "selected"):
-            arguments = {"_request": {"sync_scope": sync_scope}}
-            self.assertTrue(
-                _check("start_intervals_plan_sync", arguments=arguments).allowed
-            )
-        for arguments in (
-            {"_request": {"sync_scope": "all_pending"}},
-            {"_request": {"sync_scope": None}},
-            {},
-            None,
-            {"_request": {"sync_scope": "selected"}, "repair": True},
-            {"_request": {"sync_scope": "selected"}, "repair": "true"},
-        ):
-            with self.subTest(arguments=arguments):
-                decision = _check("start_intervals_plan_sync", arguments=arguments)
-                self.assertEqual(decision.reason, "mcp_sync_scope")
-
-    def test_a_garmin_push_needs_an_entry_and_names_no_other_provider(self):
-        for arguments in (GARMIN_PUSH, GARMIN_REMOVE):
-            self.assertTrue(
-                _check("push_strength_to_garmin", arguments=arguments).allowed
-            )
-        for arguments in ({"entries": []}, {"entries": ["x"]}, {}, None):
-            with self.subTest(arguments=arguments):
-                decision = _check("push_strength_to_garmin", arguments=arguments)
-                self.assertEqual(
-                    ("remote_garmin", "remote_garmin_not_requested"),
-                    (decision.domain, decision.reason),
-                )
-        # A Garmin push is no Intervals.icu write and the reverse.
-        self.assertEqual(
-            "remote_garmin_not_requested",
-            _check(
-                "push_strength_to_garmin", arguments={"sync_illness_to_intervals": True}
-            ).reason,
-        )
-        self.assertEqual(
-            "mcp_sync_scope",
-            _check("start_intervals_plan_sync", arguments=GARMIN_PUSH).reason,
-        )
-
-    def test_the_full_remote_authority_never_reaches_another_tool(self):
-        remote = {"_request": {"remote_write": True, "scope": ["local_checkin"]}}
-        decision = _check("save_checkin", arguments=remote)
-        self.assertEqual(decision.reason, "remote_not_requested")
-
-    def test_a_full_refresh_is_a_normal_one_never_a_full_resync(self):
-        refresh = {"_request": {"target": "garmin"}}
-        self.assertTrue(_check("start_provider_refresh", arguments=refresh).allowed)
-        decision = _check(
-            "start_provider_refresh", arguments={**refresh, "full_resync": True}
-        )
-        self.assertEqual(decision.reason, "full_resync_not_requested")
-
-    def test_an_illness_sync_only_for_full(self):
-        # The illness pause sync is a full credential's remote sync (#4432);
-        # Lesend is never offered the approval at all.
-        illness_sync = {"sync_illness_to_intervals": True}
-        self.assertTrue(_check("apply_adaptive_replan", arguments=illness_sync).allowed)
-        self.assertFalse(
-            _check("apply_adaptive_replan", full=False, arguments=illness_sync).allowed
-        )
-        self.assertTrue(_check("apply_adaptive_replan").allowed)
-        # No other tool is made a remote write by the flag.
-        self.assertEqual(
-            "remote_not_requested",
-            _check("apply_training_patch", arguments=illness_sync).reason,
-        )
-
-    def test_an_approval_needs_the_allowlist_naming_it(self):
-        self.assertIn(gate.APPROVAL, gate.MCP_FULL_ALLOWED["apply_adaptive_replan"])
-        with patch.dict(gate.MCP_FULL_ALLOWED, {"apply_adaptive_replan": frozenset()}):
-            decision = _check("apply_adaptive_replan")
-        self.assertEqual("approval_not_confirmed", decision.reason)
-
-    def test_a_replace_names_exactly_the_one_plan_it_may_archive(self):
-        for scope in (
-            (),
-            ("local_plan",),
-            ("training_plan:a", "training_plan:b"),
-            # An empty id names no plan (Gitar on #4419).
-            ("training_plan:",),
-            ("training_plan: ",),
-            ("training_plan:", "training_plan:a", "training_plan:b"),
-        ):
-            with self.subTest(scope=scope):
-                decision = _check(
-                    "replace_training_plan",
-                    arguments={"_request": {"scope": list(scope)}},
-                )
-                self.assertEqual(decision.reason, "impact_not_confirmed")
-
-
-class _TemplateManager:
-    @contextmanager
-    def unit_of_work(self):
-        yield None
-
-
-class _TemplateLibrary:
-    def __init__(self):
-        self.updated = []
-
-    def update(self, local_id, values):
-        self.updated.append((local_id, values.get("action")))
-        return {"local_id": local_id}
-
-    def create_template(self, values):
-        raise AssertionError("Unexpected create")
-
-
-class CoachToolPathDeleteTests(unittest.TestCase):
-    """Dispatch runs only after the gate allows the call, as in an MCP turn."""
-
-    def _gate(self, *, full):
-        return CoachTurnWriteGate(
-            command_receipts=[],
-            read_only_tools=frozenset(),
-            logger=Mock(),
-            full=full,
-        )
-
-    def _dispatch(self, turn, arguments, library):
-        denial = turn.denial("manage_training_templates", arguments)
-        if denial is not None:
-            return denial
-        TrainingTemplateToolService(
-            lambda: _TemplateManager(), lambda: library
-        ).execute(
-            arguments,
-            {
-                "operation": "manage_training_templates",
-                "authorization_scope": ["library_workout:x"],
-            },
-        )
-        return None
-
-    def test_padded_delete_is_not_dispatched_for_any_credential(self):
-        arguments = {"templates": [{"action": " DELETE ", "local_id": "x"}]}
-        for full, reason in ((True, "impact_not_confirmed"), (False, LESEND)):
-            with self.subTest(full=full):
-                library = _TemplateLibrary()
-                denial = self._dispatch(self._gate(full=full), arguments, library)
-                self.assertEqual(denial["status"], "not_performed")
-                self.assertEqual(denial["gate_reason"], reason)
-                self.assertEqual(library.updated, [])
-
-    def test_padded_archive_is_dispatched_only_for_a_full_credential(self):
-        arguments = {"templates": [{"action": " Archive ", "local_id": "x"}]}
-        library = _TemplateLibrary()
-        self.assertIsNotNone(self._dispatch(self._gate(full=False), arguments, library))
-        self.assertEqual(library.updated, [])
-        self.assertIsNone(self._dispatch(self._gate(full=True), arguments, library))
-        self.assertEqual(library.updated, [("x", " Archive ")])
+        self.assertEqual(0, state.tool_records.get("undo_training_change", 0))
 
 
 if __name__ == "__main__":

@@ -2,8 +2,6 @@ const { test, expect } = require("@playwright/test");
 const { AxeBuilder } = require("@axe-core/playwright");
 
 const navigation = [
-  ["Kalender", "workoutsPanel", "plan/overview"],
-  ["Analyse", "dataPanel", "analysis/running"],
   ["Ernährung", "nutritionPanel", "nutrition/diary"],
   ["Mehr", "profilePanel", "more"],
 ];
@@ -36,14 +34,6 @@ async function expectNoBrowserErrorsOrOverflow(page, browserErrors) {
 test.describe("critical browser states", { tag: "@responsive" }, () => {
   test("login, main views, dialog and profile form state", async ({ page }, testInfo) => {
     const browserErrors = installBrowserGuards(page);
-    // Without a connected source the calendar is one empty state (#3936 G-13); the week needs one.
-    await page.route(/\/api\/(bootstrap|performance)(\?|$)/, async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      if (body.garmin) body.garmin = { ...body.garmin, configured: true };
-      await route.fulfill({ response, json: body });
-    });
-
     const authenticatedState = await page.context().storageState();
     await page.context().clearCookies();
     await page.goto("/#more/profile");
@@ -68,25 +58,22 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
       await expect(page.getByRole("link", { name: label, exact: true })).toHaveAttribute("href", `#${route}`);
     }
 
-    await page.getByRole("link", { name: "Analyse", exact: true }).click();
-    await expect(page).toHaveURL(/#analysis\/running$/);
-    await expect(page.getByRole("link", { name: "Verlauf", exact: true })).toHaveCount(0);
-    await expect(page.locator("#activityFilters, #activityFromDate, #activityToDate")).toHaveCount(0);
-    await page.getByRole("link", { name: "Kalender", exact: true }).click();
-    await expect(page).toHaveURL(/#plan\/overview$/);
+    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
+    await expect(page).toHaveURL(/#nutrition\/diary$/);
+    await page.getByRole("link", { name: "Mehr", exact: true }).click();
+    await expect(page).toHaveURL(/#more$/);
     await page.goBack();
-    await expect(page.locator("#dataPanel")).toHaveClass(/active/);
-    await expect(page).toHaveURL(/#analysis\/running$/);
+    await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
+    await expect(page).toHaveURL(/#nutrition\/diary$/);
     await page.getByRole("link", { name: "Mehr", exact: true }).click();
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
     await expect(page).toHaveURL(/#more$/);
-    // An old Leistung link opens Laufen (#2265).
-    await page.goto("/#analysis/performance");
-    await expect(page.locator("#dataPanel")).toHaveClass(/active/);
-    await expect(page).toHaveURL(/#analysis\/running$/);
-    await page.goto("/#unknown-route");
-    await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
-    await expect(page).toHaveURL(/#plan\/overview$/);
+    // The removed training routes open the Tagebuch.
+    for (const removed of ["#analysis/performance", "#plan/overview", "#unknown-route"]) {
+      await page.goto(`/${removed}`);
+      await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
+      await expect(page).toHaveURL(/#nutrition\/diary$/);
+    }
 
     const settingsNav = page.locator(".more-area > .more-segment-nav");
     await page.getByRole("link", { name: "Mehr", exact: true }).click();
@@ -109,15 +96,14 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
     await expect(page.locator("#profileForm")).toBeVisible();
 
-    await page.getByRole("link", { name: "Kalender", exact: true }).click();
-    await expect(page).toHaveURL(/#plan\/overview$/);
-    await expect(page.getByRole("heading", { name: "Kalender", exact: true })).toBeVisible();
-    await page.locator(".plan-segment-nav").getByRole("link", { name: "Bibliothek", exact: true }).click();
-    await expect(page).toHaveURL(/#plan\/library$/);
-    await expect(page.getByRole("heading", { name: "Bibliothek", exact: true })).toBeVisible();
-    await page.goto("/#plan");
-    await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
-    await expect(page).toHaveURL(/#plan$/);
+    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
+    await expect(page).toHaveURL(/#nutrition\/diary$/);
+    await expect(page.getByRole("heading", { name: "Ernährung", exact: true })).toBeVisible();
+    await page.locator(".plan-segment-nav").getByRole("link", { name: "Produkte", exact: true }).click();
+    await expect(page).toHaveURL(/#nutrition\/products$/);
+    await page.goto("/#nutrition");
+    await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
+    await expect(page).toHaveURL(/#nutrition$/);
 
     await expect(page.getByRole("link", { name: "Heute", exact: true })).toHaveCount(0);
 
@@ -127,19 +113,17 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
       .map((node) => ({ tag: node.tagName, id: node.id, text: node.textContent.trim().slice(0, 40) })));
     expect(undersizedTargets, "visible touch targets below 44 CSS pixels").toEqual([]);
 
-    await page.screenshot({ path: testInfo.outputPath("calendar-core.png"), fullPage: true });
+    await page.screenshot({ path: testInfo.outputPath("nutrition-core.png"), fullPage: true });
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-    // The panel's own "Kalender" heading is screen-reader-only; the first visible control stays reachable.
-    const planSegment = page.locator("#workoutsPanel .plan-segment-nav").getByRole("link", { name: "Übersicht", exact: true });
-    await planSegment.scrollIntoViewIfNeeded();
-    await expect(planSegment).toBeInViewport();
+    // The first visible control of the area stays reachable at a large text size.
+    const segment = page.locator("#nutritionPanel .plan-segment-nav").getByRole("link", { name: "Tagebuch", exact: true });
+    await segment.scrollIntoViewIfNeeded();
+    await expect(segment).toBeInViewport();
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.getByRole("link", { name: "Kalender", exact: true }).focus();
+    await page.getByRole("link", { name: "Ernährung", exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
-    await page.locator(".planned-day.is-today").scrollIntoViewIfNeeded();
-    await expect(page.locator(".planned-day.is-today")).toBeInViewport();
+    await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
 
     await page.goto("/#more/profile");
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
@@ -190,7 +174,7 @@ test.describe("critical browser states", { tag: "@responsive" }, () => {
   test("inactive panels stay hidden and compact labels remain readable", async ({ page }) => {
     const browserErrors = installBrowserGuards(page);
     await openAuthenticatedApp(page);
-    await page.getByRole("link", { name: "Kalender", exact: true }).click();
+    await page.getByRole("link", { name: "Ernährung", exact: true }).click();
     const panelState = await page.locator("main .panel").evaluateAll((panels) => panels.map((panel) => ({
       id: panel.id,
       active: panel.classList.contains("active"),

@@ -2,33 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import date
 from typing import Any
 
 from backend.canonical.change_detail import detail_line
 from backend.coach.outcomes import coach_effect_label
 from backend.coach.tool_specs import DELETE_TOOLS, TOOL_DOMAIN
-from backend.planning.plan_checks import BLOCKING_CODES, FINDING_CODES
 
-# Write tools whose success leaves athlete records unchanged: previews and
-# drafts take effect only through a later, separately approved step.
-_NOT_A_CHANGE = frozenset({"preview_adaptive_replan", "stage_training_plan"})
 # "unchanged": a call that read or found nothing to write (#3956, #3957).
 _WAITING_STATUSES = frozenset({"approval_required", "cancelled", "unchanged"})
 # As in ``outcomes.coach_effect_label``: a card run reports "applied".
 _APPLIED_UNDO = frozenset({"applied", "undone"})
 # Tools whose every durable effect is a change-history record that undo restores.
-# Others may also write untracked state (plan constraints, tombstones, sync
-# flags), so their turns are listed without a turn undo.
+# Others may also write untracked state, so their turns are listed without a
+# turn undo.
 _FULLY_TRACKED_TOOLS = frozenset(
     {
         "update_profile",
-        "save_competition",
-        "manage_training_templates",
-        "save_activity_feedback",
-        "confirm_activity_session",
-        "split_activity_session",
-        "merge_activity_sessions",
         "save_nutrition_entry",
         "update_nutrition_entry",
         "delete_nutrition_entry",
@@ -37,56 +26,20 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "delete_nutrition_template",
         "save_nutrition_product",
         "fill_nutrition_product_gaps",
-        "save_checkin",
-        "save_equipment",
-        "assign_activity_equipment",
-        "log_equipment_maintenance",
         # Their Garmin and Wahoo writes follow the local value (#3640).
         "save_body_entry",
-        # Zone saves and the first threshold's profile save (#3956).
-        "save_zones",
     }
 )
 
 
 def _is_change(tool: Any, result: Any) -> bool:
-    if tool not in TOOL_DOMAIN or tool in _NOT_A_CHANGE or not isinstance(result, dict):
+    if tool not in TOOL_DOMAIN or not isinstance(result, dict):
         return False
     if tool == "undo_training_change":
         # Only an applied undo restores a record; otherwise it proposes one. The
         # tool passes on the undo service's "undone" (#2134, E-501).
         return result.get("status") in _APPLIED_UNDO
     return result.get("ok") is True and result.get("status") not in _WAITING_STATUSES
-
-
-def _note_dates(value: Any) -> list[str]:
-    dates = []
-    for day in value if isinstance(value, list) else []:
-        try:
-            dates.append(date.fromisoformat(day).isoformat())
-        except TypeError, ValueError:
-            continue
-    return dates
-
-
-def _plan_notes(result: dict[str, Any]) -> list[dict[str, Any]]:
-    notes: list[dict[str, Any]] = []
-    raw_notes = result.get("plan_check_notes")
-    for note in raw_notes if isinstance(raw_notes, list) else []:
-        if not isinstance(note, dict) or note.get("code") not in FINDING_CODES:
-            continue
-        evidence = note.get("evidence")
-        warning = note["code"] in BLOCKING_CODES or (
-            isinstance(evidence, dict) and evidence.get("severity") == "warning"
-        )
-        safe = {
-            "code": note["code"],
-            "dates": _note_dates(note.get("dates")),
-            "severity": "warning" if warning else "notice",
-        }
-        if safe not in notes:
-            notes.append(safe)
-    return notes
 
 
 _FIELD_NAMES = {
@@ -128,41 +81,6 @@ def _gap_fill_lines(tool: Any, entry: dict[str, Any]) -> list[str]:
     ]
 
 
-_SLOT_NAMES = {
-    "pre_session": "Vor der Einheit",
-    "during_session": "Während der Einheit",
-}
-_SPORT_NAMES = {"ride": "Rad", "run": "Lauf", "swim": "Schwimmen", "strength": "Kraft"}
-
-
-def _slot_detail(result: dict[str, Any]) -> str:
-    """ "Während der Einheit · Rad 09:15 · 1.500 ml", or the open question, for a slot entry."""
-    info = result.get("session")
-    if not isinstance(info, dict) or info.get("slot") not in _SLOT_NAMES:
-        return ""
-    parts = [_SLOT_NAMES[info["slot"]]]
-    session = info.get("session")
-    if isinstance(session, dict):
-        sport = str(session.get("sport") or "")
-        start = str(session.get("started_at_local") or "")[11:16]
-        parts.append(f"{_SPORT_NAMES.get(sport, sport.capitalize())} {start}".strip())
-    elif info.get("question"):
-        parts.append(
-            f"{info['question']} "
-            + " oder ".join(
-                f"{_SPORT_NAMES.get(str(c.get('sport')), c.get('sport'))} "
-                f"{str(c.get('started_at_local') or '')[11:16]}"
-                for c in info.get("candidates", [])
-            )
-        )
-    else:
-        parts.append("Einheit noch nicht zugeordnet")
-    volume = (result.get("entry") or {}).get("volume_ml")
-    if isinstance(volume, (int, float)):
-        parts.append(f"{volume:,.0f} ml".replace(",", "."))
-    return " · ".join(parts)
-
-
 def _append_new(target: list[Any], items: list[Any]) -> None:
     """Add each item once, keeping the order of first appearance."""
     for item in items:
@@ -193,8 +111,6 @@ def _undo_note(blockers: list[tuple[Any, str]]) -> str:
     """Why the turn has no undo: the writes whose effects change history misses."""
     if not blockers:
         return ""
-    if all(TOOL_DOMAIN.get(tool) == "planning" for tool, _ in blockers):
-        return "Rückgängig im Kalender"
     return f"Nicht rückgängig zu machen: {' · '.join(dict.fromkeys(label for _, label in blockers))}"
 
 
@@ -207,7 +123,6 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
     labels: list[str] = []
     details: list[str] = []
     blockers: list[tuple[Any, str]] = []
-    notes: list[dict[str, Any]] = []
     # A removal that waits for the athlete's confirmation (AGENTS.md): not done, not failed.
     refused = False
     for entry in command_receipts:
@@ -227,12 +142,7 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
         if not (tracked or isinstance(entry.get("snapshot"), dict)):
             blockers.append((tool, label))
         _append_new(details, _detail_lines(entry))
-        if detail := _slot_detail(entry["result"]):
-            label = f"{label} · {detail}"
         _append_new(labels, [label, *_gap_fill_lines(tool, entry)])
-        # A card-free sync names each deletion at the provider, alike or not (#2342).
-        labels.extend(entry["result"].get("remote_removals", []))
-        _append_new(notes, _plan_notes(entry["result"]))
     if not labels and not refused:
         return None
     note = _undo_note([item for item in blockers if item[0] != "undo_training_change"])
@@ -240,7 +150,6 @@ def change_summary(command_receipts: list[dict[str, Any]]) -> dict[str, Any] | N
         "not_done": [_REFUSED_DELETE] if refused else [],
         "details": details[:_MAX_DETAILS],
         "undo_note": note,
-        "plan_check_notes": notes,
     }
     return {
         "labels": labels,

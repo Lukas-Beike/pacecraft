@@ -76,9 +76,13 @@ class DiagnosticsGetRoutes:
 
         Response: 200 with the redacted report of `DiagnosticReportService.report`,
         read from one database snapshot. Top-level keys include `generated_at`,
-        `app`, `runtime`, `configuration`, `coach_commands`, `sync`,
-        `garmin`, `wahoo`, `provider_freshness`, `external_calendar`, `database`,
-        `recovery_copies`, `curve_build`, `plan_sync`, `garmin_strength_push`, the `canonical_*` sections, `logs` (recent warnings, errors
+        `app`, `runtime`, `recovery_copies`, `backup`, `configuration`,
+        `coach_commands`, `sync`, `garmin`, `wahoo`, `provider_freshness`,
+        `database`, `energy_balance`, `nutrition_expenditure_gaps`, the
+        `garmin_*` sections (`garmin_errors`, `garmin_day_steps`,
+        `garmin_daily_calories`, `garmin_summary_keys`, `garmin_body_push`,
+        `garmin_change_check`, `garmin_calls`), `wahoo_weight_push`,
+        `push_notifications`, `mcp`, `logs` (recent warnings, errors
         and INFO entries), `debug_capture` (status and captured request and
         response shapes) and `note`. A section that cannot be built is
         `{"status": "unavailable"}`.

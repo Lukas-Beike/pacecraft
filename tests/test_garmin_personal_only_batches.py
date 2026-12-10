@@ -1,10 +1,10 @@
-"""Backfill batches read through the Personal API alone, with one cached token."""
+"""Every Garmin read goes through the Personal API alone, with one cached token."""
 
 from __future__ import annotations
 
 import io
+import json
 import unittest
-from contextlib import nullcontext
 from datetime import date
 from types import SimpleNamespace
 from typing import Any, cast
@@ -15,7 +15,6 @@ from backend.providers.garmin_personal import TOKEN_PATH, GarminTransportClient
 from backend.sync.garmin_service import GarminRemoteReader
 
 KEY = "synthetic-personal-key"
-FIT = b"\x0e\x10\x00\x00\x00\x00\x00\x00.FIT" + b"\x00" * 8
 NOW = "2026-11-09T08:00:00+00:00"
 
 
@@ -24,7 +23,7 @@ class _Response(io.BytesIO):
 
 
 class FakeApi:
-    """The token and file endpoints; counts the key exchanges."""
+    """The token and daily summary endpoints; counts the key exchanges."""
 
     def __init__(self) -> None:
         self.token_exchanges = 0
@@ -33,7 +32,8 @@ class FakeApi:
         if urlparse(request.full_url).path == TOKEN_PATH:
             self.token_exchanges += 1
             return _Response(b'"header.token.signature"')
-        return _Response(FIT)
+        payload = {"data": [{"calendarDate": "2026-11-01", "bmrKilocalories": 1700}]}
+        return _Response(json.dumps(payload).encode())
 
 
 def make_reader(key: str = KEY) -> GarminRemoteReader:
@@ -81,20 +81,7 @@ class PersonalOnlyBatchTests(unittest.TestCase):
         self.assertIsInstance(client, GarminTransportClient)
         self.assertIsNone(client.sdk)
         self.assertIsNotNone(client.personal)
-        cast(Mock, reader._state_service).record_sdk_skipped.assert_not_called()
         cast(Mock, reader._garmin_tokens).write_back.assert_not_called()
-
-    def test_file_batches_make_no_sdk_login(self) -> None:
-        reader = make_reader()
-        with (
-            refuse_sdk_login(),
-            patch("backend.sync.garmin_service.collect_activity_fit_files") as collect,
-        ):
-            reader.fetch_activity_files(
-                ["11"], lambda _id, _data: None, lambda _id: None, nullcontext
-            )
-
-        self.assert_personal_only(reader, collect)
 
     def test_wellness_batches_make_no_sdk_login(self) -> None:
         reader = make_reader()
@@ -102,9 +89,7 @@ class PersonalOnlyBatchTests(unittest.TestCase):
             refuse_sdk_login(),
             patch("backend.sync.garmin_service.collect_wellness_history") as collect,
         ):
-            reader.fetch_wellness_history(
-                date(2026, 11, 1), date(2026, 11, 7), needs_night=lambda _day: True
-            )
+            reader.fetch_wellness_history(date(2026, 11, 1), date(2026, 11, 7))
 
         self.assert_personal_only(reader, collect)
 
@@ -124,32 +109,28 @@ class PersonalOnlyBatchTests(unittest.TestCase):
 
         self.assertIsNone(fetch.call_args.args[0].sdk)
 
-    def test_a_sync_with_stored_sdk_tokens_still_logs_the_sdk_in(self) -> None:
+    def test_a_sync_with_a_key_and_stored_sdk_tokens_makes_no_sdk_login(self) -> None:
         reader = make_reader()
-        with patch(
-            "backend.sync.garmin_service.garmin_adapter.authenticate_client",
-            return_value=(Mock(), None),
-        ) as login:
+        with refuse_sdk_login():
             client, _ = reader._authenticated_client(Mock())
 
-        login.assert_called_once()
-        self.assertIsNotNone(client.sdk)
+        self.assertIsNone(client.sdk)
+        self.assertIsNotNone(client.personal)
 
 
 class TokenReuseTests(unittest.TestCase):
-    def fetch_one_file(self, reader: GarminRemoteReader) -> None:
-        files: dict[str, bytes | None] = {}
-        reader.fetch_activity_files(
-            ["11"], files.__setitem__, lambda _id: None, nullcontext
+    def fetch_one_day(self, reader: GarminRemoteReader) -> None:
+        rows, _complete = reader.fetch_nutrition_data(
+            "daily_stats", date(2026, 11, 1), date(2026, 11, 1)
         )
-        self.assertEqual({"11": FIT}, files)
+        self.assertEqual("2026-11-01", rows[0]["calendarDate"])
 
     def test_two_personal_only_jobs_exchange_the_key_once(self) -> None:
         api = FakeApi()
         reader = make_reader()
         with refuse_sdk_login(), patch("backend.providers.http.urlopen", api):
-            self.fetch_one_file(reader)
-            self.fetch_one_file(reader)
+            self.fetch_one_day(reader)
+            self.fetch_one_day(reader)
 
         self.assertEqual(1, api.token_exchanges)
 
@@ -157,9 +138,9 @@ class TokenReuseTests(unittest.TestCase):
         api = FakeApi()
         reader = make_reader()
         with refuse_sdk_login(), patch("backend.providers.http.urlopen", api):
-            self.fetch_one_file(reader)
+            self.fetch_one_day(reader)
             cast(Any, reader._config).garmin_personal_api_key = "another-key"
-            self.fetch_one_file(reader)
+            self.fetch_one_day(reader)
 
         self.assertEqual(2, api.token_exchanges)
 
@@ -167,7 +148,7 @@ class TokenReuseTests(unittest.TestCase):
         api = FakeApi()
         reader = make_reader()
         with refuse_sdk_login(), patch("backend.providers.http.urlopen", api):
-            self.fetch_one_file(reader)
+            self.fetch_one_day(reader)
 
         state = cast(Mock, reader._state_service)
         state.record_personal_key_result.assert_called_once_with(True)

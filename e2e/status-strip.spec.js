@@ -1,10 +1,10 @@
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
-const { THRESHOLDS, openStart, showNotices } = require("./helpers/status-strip");
+const { KEY_EXPIRING, KEY_REJECTED, openStart, showKeyNotice, showNotices } = require("./helpers/status-strip");
 
-// The strip runs on the start view of the fixture, the Kalender.
+// The strip runs on the start view of the fixture, the Tagebuch.
 
-test("@responsive offline, a sync error and the missing Intervals.icu key show one strip", async ({ page, context }) => {
+test("@responsive offline and a sync error show one strip", async ({ page, context }) => {
   await openStart(page);
   await showNotices(page);
   await context.setOffline(true);
@@ -25,7 +25,8 @@ test("@responsive offline, a sync error and the missing Intervals.icu key show o
 
 test("@responsive +N Hinweise opens the other notices and closes again", async ({ page, context }) => {
   await openStart(page);
-  await showNotices(page, { thresholds: THRESHOLDS });
+  await showNotices(page);
+  await showKeyNotice(page, KEY_EXPIRING);
   await context.setOffline(true);
   const strip = page.locator("#statusStrip");
   const more = strip.locator(".status-strip-more");
@@ -37,8 +38,8 @@ test("@responsive +N Hinweise opens the other notices and closes again", async (
   const items = strip.locator("#statusStripList li:visible");
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toContainText("Synchronisierung benötigt Aufmerksamkeit");
-  await expect(items.nth(1)).toContainText("Schwellenwerte prüfen");
-  await expect(items.nth(1).getByRole("link", { name: "Prüfen" })).toHaveAttribute("href", "#more/profile");
+  await expect(items.nth(1)).toContainText("Garmin-Anbindung");
+  await expect(items.nth(1).getByRole("link", { name: "Anbindungen öffnen" })).toHaveAttribute("href", "#more/connections");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await more.click();
   await expect(strip.locator("#statusStripList")).toBeHidden();
@@ -53,17 +54,19 @@ test("@responsive offline names how old the shown data is", async ({ page, conte
   await context.setOffline(false);
 });
 
-test("@responsive a stale threshold and a rejected Garmin key are notices of the strip", async ({ page }) => {
+test("@responsive an expiring and a rejected Garmin key are notices of the strip", async ({ page }) => {
   await openStart(page);
-  await showNotices(page, { coachError: null, thresholds: THRESHOLDS });
+  await showNotices(page, { syncError: null });
+  await showKeyNotice(page, KEY_EXPIRING);
   const strip = page.locator("#statusStrip");
   await expect(strip).toHaveAttribute("data-level", "warning");
-  await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("FTP Rad 250 W · Lokal · 70 Tage alt");
+  await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("läuft in 3 Tagen ab");
   await expect(strip).toHaveAttribute("role", "status");
-  await page.evaluate(() => renderProviderAttention({ garmin: { personal_api: { configured: true, state: "rejected" } }, provider_freshness: [] }));
+  await showKeyNotice(page, KEY_REJECTED);
   await expect(strip).toHaveAttribute("data-level", "critical");
   await expect(strip).toHaveAttribute("role", "alert");
   await expect(strip.locator(".status-strip-main .status-strip-text")).toContainText("Personal-API-Schlüssel abgelehnt");
+  await showNotices(page);
   await expect(strip.locator(".status-strip-more")).toContainText("+1 Hinweis");
 });
 
@@ -111,7 +114,7 @@ test.describe("connection banner acknowledgement", () => {
 });
 
 test("@responsive a toast never covers the navigation", async ({ page }) => {
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => toast("Aktualisierung fehlgeschlagen", true));
@@ -131,7 +134,8 @@ test("@responsive a toast never covers the navigation", async ({ page }) => {
 test("@responsive a low screen keeps the strip to one line", async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   await openStart(page, 390);
-  await showNotices(page, { coachError: null, thresholds: THRESHOLDS });
+  await showNotices(page, { syncError: null });
+  await showKeyNotice(page, KEY_EXPIRING);
   const strip = page.locator("#statusStrip");
   const more = strip.locator(".status-strip-more");
   // Warnings only show as a count; the text is behind it.
@@ -143,59 +147,10 @@ test("@responsive a low screen keeps the strip to one line", async ({ page }) =>
   await expect(strip.locator("#statusStripList li .status-strip-text")).toBeVisible();
   await more.click();
   // A critical notice stays readable on one line.
-  await showNotices(page, { thresholds: THRESHOLDS });
+  await showNotices(page);
   const text = strip.locator(".status-strip-main .status-strip-text");
   await expect(text).toBeVisible();
   await expect(text).toContainText("Synchronisierung benötigt Aufmerksamkeit");
   expect((await strip.boundingBox()).height).toBeLessThanOrEqual(56);
 });
 
-test("@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung", async ({ page }) => {
-  // The athlete's items, as the Ausrüstung view reads them; the archived one stays quiet (#2809).
-  const equipment = {
-    items: [
-      { id: "shoe", name: "Pegasus 40", kind: "shoes", sport: "run", status: "active", lifetime_target_km: 800, usage: { distance_km: 912, maintenance_due: false } },
-      { id: "chain", name: "Kette", kind: "component", sport: "ride", status: "active", lifetime_target_km: 3000, usage: { distance_km: 400, maintenance_due: true } },
-      { id: "old", name: "Alter Schuh", kind: "shoes", sport: "run", status: "archived", lifetime_target_km: 500, usage: { distance_km: 900 } },
-    ],
-    garmin_items: [], assignments: [], sensors: [],
-  };
-  let reads = 0;
-  await page.route("**/api/analysis/training-records", (route) => { reads += 1; return route.fulfill({ json: { equipment } }); });
-  await openStart(page);
-  const strip = page.locator("#statusStrip");
-  await expect(strip).toHaveAttribute("data-level", "warning");
-  await expect(strip).toContainText("Pegasus 40: Ziel überschritten +1");
-  await expect(strip).not.toContainText("Alter Schuh");
-  // A narrow screen folds a warning into its "1 Hinweis" button.
-  const more = strip.locator(".status-strip-more");
-  if (await more.isVisible()) await more.click();
-  await strip.getByRole("link", { name: "Ansehen" }).filter({ visible: true }).first().click();
-  await expect(page).toHaveURL(/#more\/equipment$/);
-  await expect(page.locator("#equipmentItems")).toContainText("Pegasus 40");
-  // The notice and the Ausrüstung view share one read of the same state.
-  await page.evaluate(() => renderStatus(state.data));
-  expect(reads).toBe(1);
-});
-
-test("the equipment notice reads only after the Coach view's own reads finished (#2966)", async ({ page }) => {
-  const equipment = {
-    items: [{ id: "shoe", name: "Pegasus 40", kind: "shoes", sport: "run", status: "active", lifetime_target_km: 800, usage: { distance_km: 912 } }],
-    garmin_items: [], assignments: [], sensors: [],
-  };
-  let reads = 0;
-  await page.route("**/api/analysis/training-records", (route) => { reads += 1; return route.fulfill({ json: { equipment } }); });
-  // One of the start's own reads answers late, as a slow read on a long history would. Not the chat:
-  // a cold start gets its messages with the bootstrap (#4434).
-  let release;
-  const held = new Promise((resolve) => { release = resolve; });
-  await page.route("**/api/feedback", async (route) => { await held; await route.continue(); });
-  await page.goto("/#plan/overview");
-  await page.waitForFunction(() => state.data && !state.replaceDataOnLoad);
-  // Past the idle callback and its 2 s fallback, the read still waits for the view.
-  await page.waitForTimeout(2500);
-  expect(reads).toBe(0);
-  release();
-  await expect(page.locator("#statusStrip")).toContainText("Pegasus 40: Ziel überschritten");
-  expect(reads).toBe(1);
-});

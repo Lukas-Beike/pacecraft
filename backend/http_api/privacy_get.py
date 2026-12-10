@@ -26,7 +26,6 @@ class PrivacyGetRoutes:
             Route("GET", "/api/privacy/export", Access.SESSION, self._export),
             Route("GET", "/api/privacy/delete/preview", Access.SESSION, self._preview),
             Route("GET", "/api/privacy/backup", Access.SESSION, self._backup),
-            Route("GET", "/api/privacy/gps", Access.SESSION, self._gps),
         ]
 
     def _export(self, handler: Any, _request: RouteRequest) -> None:
@@ -61,20 +60,6 @@ class PrivacyGetRoutes:
         Errors: none beyond the common ones.
         """
         handler.send_json(200, self._privacy_delete_service().preview())
-
-    def _gps(self, handler: Any, _request: RouteRequest) -> None:
-        """GPS-track setting and stored-track count.
-
-        Request: no body.
-
-        Response: 200 with `enabled` (whether new GPS tracks are stored),
-        `stored_tracks` (number of activities holding a track) and
-        `confirmation_text` (`GPS-SPUREN LÖSCHEN`, required by
-        `POST /api/privacy/gps/delete`).
-
-        Errors: none beyond the common ones.
-        """
-        handler.send_json(200, self._privacy_delete_service().gps_state())
 
     def _backup(self, handler: Any, _request: RouteRequest) -> None:
         """Download the encrypted database backup.

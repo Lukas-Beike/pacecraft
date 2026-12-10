@@ -28,14 +28,6 @@ class HistoryUndoService:
         database_manager: Any,
         history_service: Any,
         profile_service: Any,
-        workout_library_service: Any,
-        competition_service: Any,
-        planned_unit_service: Any,
-        training_plan_service: Any,
-        planning_revision_service: Any,
-        zone_service: Any | None = None,
-        feedback_service: Any | None = None,
-        session_corrections: Any | None = None,
         *,
         profile_mutation_coordinator: Any,
         record_services: Mapping[str, Any] | None = None,
@@ -44,14 +36,6 @@ class HistoryUndoService:
         self._database_manager = database_manager
         self._history_service = history_service
         self._profile_service = profile_service
-        self._workout_library_service = workout_library_service
-        self._competition_service = competition_service
-        self._planned_unit_service = planned_unit_service
-        self._training_plan_service = training_plan_service
-        self._planning_revision_service = planning_revision_service
-        self._zone_service = zone_service
-        self._feedback_service = feedback_service
-        self._session_corrections = session_corrections
         # Entity type -> service with restore_in_transaction(db, id, current, target).
         self._record_services = dict(record_services or {})
 
@@ -134,31 +118,14 @@ class HistoryUndoService:
         """Undo changes newest first inside the caller's transaction.
 
         Each change must still be the record's latest state, so one record
-        edited since aborts the caller's whole transaction. The plans of the
-        units it restores follow their days once at the end, so a plan created
-        in the same write is not changed before its own entry is undone (#4144).
+        edited since aborts the caller's whole transaction.
         """
-        deferred_plans: set[str] = set()
-        undone = [
-            self._apply_one(
-                db,
-                change.get("id"),
-                str(change.get("after_hash") or ""),
-                deferred_plans,
-            )
+        return [
+            self._apply_one(db, change.get("id"), str(change.get("after_hash") or ""))
             for change in reversed(changes)
         ]
-        if deferred_plans:
-            self._training_plan_service.update_bounds(db, deferred_plans)
-        return undone
 
-    def _apply_one(
-        self,
-        db: Any,
-        change_id: Any,
-        expected_hash: str,
-        deferred_plans: set[str] | None = None,
-    ) -> dict[str, Any]:
+    def _apply_one(self, db: Any, change_id: Any, expected_hash: str) -> dict[str, Any]:
         _, history = self._load_history(db, change_id)
         entity_type = history["entity_type"]
         entity_id = history["entity_id"]
@@ -172,17 +139,7 @@ class HistoryUndoService:
             expected_hash,
         )
         target, _ = self._history_service.target(history)
-        after = self._restore(
-            db,
-            entity_type,
-            entity_id,
-            current,
-            target,
-            history["action"],
-            deferred_plans,
-        )
-        if entity_type in {"planned_unit", "training_plan"}:
-            self._planning_revision_service.bump(db)
+        after = self._restore(db, entity_type, entity_id, current, target)
         change_history.record_change(
             db,
             entity_type,
@@ -197,13 +154,7 @@ class HistoryUndoService:
             "change_id": history["id"],
             "entity_type": entity_type,
             "entity_id": entity_id,
-            # A restored zone threshold of a consented field goes to Intervals.icu:
-            # the zone owner requests the export (#4524).
-            "remote_untouched": not (
-                entity_type == "zone_configuration"
-                and self._zone_service is not None
-                and self._zone_service.exported(db, entity_id)
-            ),
+            "remote_untouched": True,
         }
 
     @staticmethod
@@ -252,39 +203,9 @@ class HistoryUndoService:
         entity_id: str,
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
-        action: str,
-        deferred_plans: set[str] | None = None,
     ) -> Any:
         if entity_type == "profile":
             return self._profile_service.restore_in_transaction(db, current, target)
-        if entity_type == "workout_library":
-            return self._workout_library_service.restore_in_transaction(
-                db, entity_id, current, target
-            )
-        if entity_type == "competition":
-            return self._competition_service.restore_in_transaction(
-                db, entity_id, current, target
-            )
-        if entity_type == "planned_unit":
-            return self._planned_unit_service.restore_in_transaction(
-                db, entity_id, current, target, action, deferred_plans=deferred_plans
-            )
-        if entity_type == "training_plan":
-            return self._training_plan_service.restore_in_transaction(
-                db, entity_id, current, target
-            )
-        if entity_type == "zone_configuration" and self._zone_service is not None:
-            return self._zone_service.restore_in_transaction(
-                db, entity_id, current, target
-            )
-        if entity_type == "activity_feedback" and self._feedback_service is not None:
-            return self._feedback_service.restore_in_transaction(
-                db, entity_id, current, target
-            )
-        if entity_type == "activity_session" and self._session_corrections is not None:
-            return self._session_corrections.restore_in_transaction(
-                db, entity_id, current, target
-            )
         record_service = self._record_services.get(entity_type)
         if record_service is not None:
             return record_service.restore_in_transaction(db, entity_id, current, target)

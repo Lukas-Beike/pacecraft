@@ -42,7 +42,7 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
     await api("/api/body/body-fat", { method: "PUT", body: JSON.stringify({ date: day, pct: 18.5 }) });
   });
   await shapeEnergy(page, (data) => ({ ...data, day_partial: true, outlined: "cunningham", best: null, goal: GOAL, wellness: { as_of: "12:18", behind: false },
-    strength: [{ rpe: 8, met: 5, kcal: 210 }], tef_estimated: true,
+    tef_estimated: true,
     // #3723: a provisional estimate, not yet qualified, as the row below counts it.
     learned_everyday: { katch_mcardle: null, cunningham: { kcal: 220, raw_kcal: 220, band_kcal: 180, windows: 2, independent: 1, qualified: false }, checked: null },
     rows: [...data.rows.filter((row) => row.source !== "cunningham"), formulaRow("cunningham", { resting_kcal: 1700, neat_kcal: 250, learned_kcal: 220, learned_band_kcal: 180, learned_provisional: true, sport_kcal: 350, tef_kcal: 200 })] }));
@@ -61,7 +61,7 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   await expect(card.locator(".energy-parts li")).toHaveText([
     // #3719: Schritte & Treppen and Verdauung show the number only; the "i" names the time and the estimate.
     // #3723: the provisional learned everyday is named so and in the total, 1.700 + 250 + 220 + 350 + 200.
-    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag+220", "Sport350 (Kraft RPE 8, MET 5)", "Verdauung200", /^Tag gesamt2\.720/,
+    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag+220", "Sport350", "Verdauung200", /^Tag gesamt2\.720/,
   ]);
   // #3478: the day total with its low–high span on one line below it, and no "±" left in the energy views.
   const shown = card.locator(".energy-total .energy-span [aria-hidden]");
@@ -85,7 +85,7 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   await expect(card.locator(".analysis-reference-note")).toHaveCount(0);
   const tooltip = card.locator(".analysis-info-tooltip");
   await expect(tooltip).toBeHidden();
-  // #3336: the same small info icon as Analyse › Laufen › Entwicklung, not a yellow badge.
+  // #3336: the same small info icon as the body charts, not a yellow badge.
   const info = card.getByRole("button", { name: "Energieverbrauch: Informationen" });
   await expect(info).toHaveClass("analysis-legend-info analysis-info-icon");
   // The card re-renders when its read arrives, so the style check retries on the current node.

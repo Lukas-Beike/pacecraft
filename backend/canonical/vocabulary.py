@@ -23,10 +23,6 @@ INTERVALS_ID: Final = ProviderId.INTERVALS.value
 GARMIN_ID: Final = ProviderId.GARMIN.value
 WAHOO_ID: Final = ProviderId.WAHOO.value
 
-# Which provider's record leads a session, its measured values, streams and
-# laps, best first. Intervals.icu is output only and ranks last.
-PROVIDER_PRECEDENCE: Final = (ProviderId.WAHOO, ProviderId.GARMIN, ProviderId.INTERVALS)
-
 
 class SourceKind(StrEnum):
     PROVIDER_REPORTED = "provider_reported"
@@ -247,29 +243,6 @@ class MetricKind(StrEnum):
     # setting's ``ftp``; a setting without ``ftp`` (absent or null) also stores its
     # ``indoor_ftp`` as FTP, as the current metrics read it.
     INDOOR_FTP = "indoor_ftp"
-    # Local TSS-scale load and intensity factor of one session (card M6).
-    SESSION_LOAD = "session_load"
-    INTENSITY_FACTOR = "intensity_factor"
-    # Local efficiency, variability, work and decoupling of one session (card M8).
-    EFFICIENCY_FACTOR = "efficiency_factor"
-    VARIABILITY_INDEX = "variability_index"
-    MECHANICAL_WORK = "mechanical_work"
-    AEROBIC_DECOUPLING = "aerobic_decoupling"
-    # Garmin Body Battery levels around one night, derived locally (#1686): the
-    # last level up to four hours before sleep and the first after waking.
-    BODY_BATTERY_BEFORE_SLEEP = "body_battery_before_sleep"
-    MORNING_BODY_BATTERY = "morning_body_battery"
-    # Weather during one outdoor ride or run, from Open-Meteo at the activity's
-    # start position or, without one, at the home location (#1868).
-    ACTIVITY_WEATHER_TEMPERATURE = "activity_weather_temperature"
-    ACTIVITY_WEATHER_APPARENT_TEMPERATURE = "activity_weather_apparent_temperature"
-    ACTIVITY_WEATHER_HUMIDITY = "activity_weather_humidity"
-    ACTIVITY_WEATHER_WIND_SPEED = "activity_weather_wind_speed"
-    ACTIVITY_WEATHER_PRECIPITATION = "activity_weather_precipitation"
-    # The direction the wind came from (meteorological, 10 m), and its mean
-    # component along the direction of travel: + into the wind (#3084).
-    ACTIVITY_WEATHER_WIND_DIRECTION = "activity_weather_wind_direction"
-    ACTIVITY_WEATHER_HEADWIND = "activity_weather_headwind"
     # One 3-site skinfold, entered by the athlete (#3099): men chest, abdomen and
     # thigh; women triceps, suprailiac and thigh (Jackson-Pollock).
     SKINFOLD_CHEST = "skinfold_chest"
@@ -277,9 +250,6 @@ class MetricKind(StrEnum):
     SKINFOLD_THIGH = "skinfold_thigh"
     SKINFOLD_TRICEPS = "skinfold_triceps"
     SKINFOLD_SUPRAILIAC = "skinfold_suprailiac"
-    # The athlete's first threshold heart rate of one sport, valid from its day
-    # (#4522); a clear stores 0 with the details state "none".
-    FIRST_THRESHOLD_HR = "first_threshold_hr"
 
     @property
     def unit(self) -> str:
@@ -371,28 +341,11 @@ _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
     MetricKind.HEIGHT: "cm",
     MetricKind.ZONE2_PACE: "m/s",
     MetricKind.INDOOR_FTP: "W",
-    MetricKind.SESSION_LOAD: "load",
-    MetricKind.INTENSITY_FACTOR: "%",
-    # Ride W/bpm, run (m/min)/bpm; the derivation names the unit of each value.
-    MetricKind.EFFICIENCY_FACTOR: "ratio",
-    MetricKind.VARIABILITY_INDEX: "ratio",
-    MetricKind.MECHANICAL_WORK: "kJ",
-    MetricKind.AEROBIC_DECOUPLING: "%",
-    MetricKind.BODY_BATTERY_BEFORE_SLEEP: "score",
-    MetricKind.MORNING_BODY_BATTERY: "score",
-    MetricKind.ACTIVITY_WEATHER_TEMPERATURE: "C",
-    MetricKind.ACTIVITY_WEATHER_APPARENT_TEMPERATURE: "C",
-    MetricKind.ACTIVITY_WEATHER_HUMIDITY: "%",
-    MetricKind.ACTIVITY_WEATHER_WIND_SPEED: "m/s",
-    MetricKind.ACTIVITY_WEATHER_PRECIPITATION: "mm",
-    MetricKind.ACTIVITY_WEATHER_WIND_DIRECTION: "deg",
-    MetricKind.ACTIVITY_WEATHER_HEADWIND: "m/s",
     MetricKind.SKINFOLD_CHEST: "mm",
     MetricKind.SKINFOLD_ABDOMEN: "mm",
     MetricKind.SKINFOLD_THIGH: "mm",
     MetricKind.SKINFOLD_TRICEPS: "mm",
     MetricKind.SKINFOLD_SUPRAILIAC: "mm",
-    MetricKind.FIRST_THRESHOLD_HR: "bpm",
 }
 
 
@@ -400,6 +353,10 @@ _METRIC_UNITS: Final[Mapping[MetricKind, str]] = {
 # so a member leaves the vocabulary only through a retirement mapping (see
 # tests/test_canonical_enum_retirement.py), never by deletion.
 UNPRODUCED_LOAD_MODELS: Final[Mapping[LoadModel, str]] = {
+    LoadModel.TSS: (
+        "no longer produced: the Wahoo activity mapper left with the training "
+        "(#4866); retained so a stored value stays readable"
+    ),
     LoadModel.TRIMP: "no provider reports TRIMP; retained so a stored value stays readable",
     LoadModel.INTERVALS_TRAINING_LOAD: (
         "no longer produced: Intervals.icu is output-only and its activity mapper "
@@ -407,6 +364,57 @@ UNPRODUCED_LOAD_MODELS: Final[Mapping[LoadModel, str]] = {
     ),
 }
 UNPRODUCED_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
+    **dict.fromkeys(
+        (
+            MetricKind.RESTING_HR,
+            MetricKind.HRV_RMSSD,
+            MetricKind.HRV_WEEKLY_AVERAGE,
+            MetricKind.SLEEP_DURATION,
+            MetricKind.READINESS,
+            MetricKind.RACE_PREDICTION_5K,
+            MetricKind.RACE_PREDICTION_10K,
+            MetricKind.RACE_PREDICTION_HALF,
+            MetricKind.RACE_PREDICTION_FULL,
+            MetricKind.PERSONAL_RECORD_1K,
+            MetricKind.PERSONAL_RECORD_5K,
+            MetricKind.PERSONAL_RECORD_10K,
+            MetricKind.PERSONAL_RECORD_HALF,
+            MetricKind.PERSONAL_RECORD_FULL,
+            MetricKind.ENDURANCE_SCORE,
+            MetricKind.ENDURANCE_SCORE_GROUP_AVERAGE,
+            MetricKind.ENDURANCE_SCORE_GROUP_MAX,
+            MetricKind.FTP,
+            MetricKind.THRESHOLD_HR,
+            MetricKind.THRESHOLD_PACE,
+            MetricKind.MAX_HR,
+            MetricKind.VO2MAX,
+            MetricKind.SLEEP_SCORE,
+            MetricKind.SPO2,
+            MetricKind.SPO2_LOWEST,
+            MetricKind.RESPIRATION_RATE,
+            MetricKind.SLEEPING_HR,
+            MetricKind.BODY_BATTERY,
+            MetricKind.BODY_BATTERY_CHARGED,
+            MetricKind.BODY_BATTERY_DRAINED,
+            MetricKind.MANUAL_STRESS,
+            MetricKind.ACUTE_LOAD,
+            MetricKind.CHRONIC_LOAD,
+            MetricKind.ACUTE_CHRONIC_RATIO,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MAX,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MAX,
+            MetricKind.LOAD_BALANCE_ANAEROBIC,
+            MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MAX,
+            MetricKind.RUNNING_TOLERANCE,
+        ),
+        "no longer produced: the Garmin collector reads only weigh-ins, daily "
+        "summaries and the activity list (#4866); retained so a stored value "
+        "stays readable",
+    ),
     **dict.fromkeys(
         (
             MetricKind.HRV_SDNN,
@@ -434,52 +442,6 @@ UNPRODUCED_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
         "no longer produced: running threshold power is FTP with sport RUN since "
         "Garmin health mapper 17; retained so rows stored earlier stay readable"
     ),
-    MetricKind.SESSION_LOAD: (
-        "derived locally per session by backend.sync.local_load (card M6), never "
-        "by a provider mapper"
-    ),
-    MetricKind.INTENSITY_FACTOR: (
-        "derived locally per session by backend.sync.local_load (card M6), never "
-        "by a provider mapper"
-    ),
-    **{
-        kind: (
-            "derived locally per session by backend.sync.session_metrics (card "
-            "M8), never by a provider mapper"
-        )
-        for kind in (
-            MetricKind.EFFICIENCY_FACTOR,
-            MetricKind.VARIABILITY_INDEX,
-            MetricKind.MECHANICAL_WORK,
-            MetricKind.AEROBIC_DECOUPLING,
-        )
-    },
-    **{
-        kind: (
-            "derived locally per night by backend.performance.morning_battery_service "
-            "from the Garmin NIGHT period and BODY_BATTERY levels, never by a "
-            "provider mapper"
-        )
-        for kind in (
-            MetricKind.BODY_BATTERY_BEFORE_SLEEP,
-            MetricKind.MORNING_BODY_BATTERY,
-        )
-    },
-    **{
-        kind: (
-            "derived locally per session by backend.sync.activity_weather from "
-            "the Open-Meteo historical forecast, never by a provider mapper"
-        )
-        for kind in (
-            MetricKind.ACTIVITY_WEATHER_TEMPERATURE,
-            MetricKind.ACTIVITY_WEATHER_APPARENT_TEMPERATURE,
-            MetricKind.ACTIVITY_WEATHER_HUMIDITY,
-            MetricKind.ACTIVITY_WEATHER_WIND_SPEED,
-            MetricKind.ACTIVITY_WEATHER_PRECIPITATION,
-            MetricKind.ACTIVITY_WEATHER_WIND_DIRECTION,
-            MetricKind.ACTIVITY_WEATHER_HEADWIND,
-        )
-    },
     **{
         kind: (
             "entered by the athlete through backend.athlete.skinfolds (#3099), "
@@ -493,10 +455,6 @@ UNPRODUCED_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
             MetricKind.SKINFOLD_SUPRAILIAC,
         )
     },
-    MetricKind.FIRST_THRESHOLD_HR: (
-        "entered by the athlete or adopted through "
-        "backend.athlete.first_threshold_store (#4522), never by a provider mapper"
-    ),
 }
 # Kinds stored for export, backup and history that no reader uses yet. A kind
 # leaves this list when a consumer reads it; the vocabulary accountability test
@@ -510,6 +468,10 @@ EXPORT_ONLY_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
     MetricKind.MANUAL_STRESS: (
         "the stress level the athlete logged by hand in Garmin Connect, stored "
         "for export and history; no reader shows it yet (#4801)"
+    ),
+    MetricKind.BODY_BATTERY: (
+        "Garmin Body Battery level samples, stored for export and history; the "
+        "morning-battery views left with the training (#4866)"
     ),
     MetricKind.BODY_BATTERY_CHARGED: (
         "Garmin daily charged total, stored for export and history; no reader "
@@ -536,6 +498,66 @@ EXPORT_ONLY_METRIC_KINDS: Final[Mapping[MetricKind, str]] = {
         ),
         "Intervals.icu is output-only: stored from its sync, no current value, "
         "load or rating reads it (athlete decision 2026-11-07)",
+    ),
+    **dict.fromkeys(
+        (
+            MetricKind.HRV_SDNN,
+            MetricKind.SPO2,
+            MetricKind.SPO2_LOWEST,
+            MetricKind.RESPIRATION_RATE,
+            MetricKind.SLEEPING_HR,
+        ),
+        "Garmin night values, stored for export and history; the recovery "
+        "views that read them left with the training (#4866)",
+    ),
+    **dict.fromkeys(
+        (
+            MetricKind.FTP,
+            MetricKind.THRESHOLD_HR,
+            MetricKind.THRESHOLD_PACE,
+            MetricKind.MAX_HR,
+            MetricKind.VO2MAX,
+            MetricKind.RESTING_HR,
+            MetricKind.HRV_RMSSD,
+            MetricKind.HRV_WEEKLY_AVERAGE,
+            MetricKind.SLEEP_DURATION,
+            MetricKind.SLEEP_SCORE,
+            MetricKind.READINESS,
+        ),
+        "no reader since the training left (#4866); v36 deleted the stored rows, "
+        "and a member leaves the vocabulary only through a retirement mapping",
+    ),
+    **dict.fromkeys(
+        (
+            MetricKind.RUN_THRESHOLD_POWER,
+            MetricKind.RACE_PREDICTION_5K,
+            MetricKind.RACE_PREDICTION_10K,
+            MetricKind.RACE_PREDICTION_HALF,
+            MetricKind.RACE_PREDICTION_FULL,
+            MetricKind.PERSONAL_RECORD_1K,
+            MetricKind.PERSONAL_RECORD_5K,
+            MetricKind.PERSONAL_RECORD_10K,
+            MetricKind.PERSONAL_RECORD_HALF,
+            MetricKind.PERSONAL_RECORD_FULL,
+            MetricKind.ENDURANCE_SCORE,
+            MetricKind.ENDURANCE_SCORE_GROUP_AVERAGE,
+            MetricKind.ENDURANCE_SCORE_GROUP_MAX,
+            MetricKind.ACUTE_LOAD,
+            MetricKind.CHRONIC_LOAD,
+            MetricKind.ACUTE_CHRONIC_RATIO,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MAX,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MAX,
+            MetricKind.LOAD_BALANCE_ANAEROBIC,
+            MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MIN,
+            MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MAX,
+            MetricKind.RUNNING_TOLERANCE,
+        ),
+        "Garmin training metric: its views left with the training (#4866); the "
+        "mapper skips its retired sections and v36 deleted the stored rows",
     ),
 }
 
@@ -715,39 +737,6 @@ class StreamChannel(StrEnum):
     PERFORMANCE_CONDITION = "performance_condition"
     STAMINA_137_PCT = "stamina_137_pct"
     STAMINA_138_PCT = "stamina_138_pct"
-
-
-# Raw GPS positions stay in storage, backup and export only. They are never
-# merged into read models, so no Coach, API, diagnostics or log path can carry
-# them; weather and route features derive coarse values from the stored set.
-POSITION_CHANNELS: Final = frozenset(
-    {StreamChannel.LATITUDE_DEG, StreamChannel.LONGITUDE_DEG}
-)
-
-
-# Provider values without a documented field (#3374): served and labelled as the
-# provider's unofficial values, never used in a calculation.
-UNOFFICIAL_CHANNELS: Final = frozenset(
-    {
-        StreamChannel.PERFORMANCE_CONDITION,
-        StreamChannel.STAMINA_137_PCT,
-        StreamChannel.STAMINA_138_PCT,
-    }
-)
-
-
-# Running dynamics are read by the form drift analysis and stay out of the served
-# detail document, so the Coach receives the drift result and the summary values,
-# never the series.
-RUNNING_DYNAMICS_CHANNELS: Final = frozenset(
-    {
-        StreamChannel.GROUND_CONTACT_TIME_MS,
-        StreamChannel.GROUND_CONTACT_BALANCE_PCT,
-        StreamChannel.VERTICAL_OSCILLATION_CM,
-        StreamChannel.VERTICAL_RATIO_PCT,
-        StreamChannel.STEP_LENGTH_M,
-    }
-)
 
 
 class StreamResolution(StrEnum):

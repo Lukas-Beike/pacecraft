@@ -12,23 +12,8 @@ test("h() applies a style object to the element's own style instead of replacing
   assert.equal(h("span", { style: "color: red" }).style, "color: red");
 });
 
-test("the unit menu popover stays inside the viewport and arrow keys wrap", () => {
-  const { popoverPosition, quickMenuTarget } = extractFunctions("plan-views.js", ["popoverPosition", "quickMenuTarget"]);
-  const viewport = { width: 360, height: 640 };
-  const popover = { width: 340, height: 200 };
-  const below = popoverPosition({ left: 300, top: 80, bottom: 100 }, popover, viewport);
-  assert.deepEqual([below.left, below.top], [12, 108]);
-  assert.equal(popoverPosition({ left: 20, top: 600, bottom: 620 }, popover, viewport).top, 392, "flips above near the bottom");
-  const short = popoverPosition({ left: 20, top: 100, bottom: 120 }, { width: 200, height: 280 }, { width: 360, height: 300 });
-  assert.ok(short.top >= 12 && short.top + 280 <= 300);
-  assert.equal(popoverPosition({ left: 350, top: 80, bottom: 100 }, { width: 200, height: 100 }, viewport).left, 148);
-  const items = [1, 2, 3];
-  assert.deepEqual(["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "Home", "End"].map((key) => quickMenuTarget(items, 2, key)), [0, 0, 1, 1, 0, 2]);
-  assert.equal(quickMenuTarget(items, 0, "ArrowUp"), 2, "ArrowUp on the first entry wraps to the last");
-});
-
 test("an explanation opens in place under its button and closes again (A-08)", () => {
-  const { bindAnalysisPopover } = extractFunctions("analysis.js", ["bindAnalysisPopover"]);
+  const { bindAnalysisPopover } = extractFunctions(["body-charts.js", "energy.js"], ["bindAnalysisPopover"]);
   const listeners = { button: {}, info: {} };
   const attrs = {};
   const button = { removeAttribute() {}, setAttribute: (name, value) => { attrs[name] = value; }, addEventListener: (type, handler) => { listeners.button[type] = handler; }, focus() {} };
@@ -41,7 +26,7 @@ test("an explanation opens in place under its button and closes again (A-08)", (
   assert.deepEqual([info.hidden, attrs["aria-expanded"]], [true, "false"]);
 });
 test("ratio units such as W/bpm keep significant digits and small efficiencies are not rounded to zero", () => {
-  const { analysisValue } = extractFunctions("analysis.js", ["analysisRatioUnit", "analysisCountUnit", "analysisNumber", "analysisValue"], { AppFormat: require("../public/format.js") });
+  const { analysisValue } = extractFunctions(["body-charts.js", "energy.js"], ["analysisRatioUnit", "analysisCountUnit", "analysisNumber", "analysisValue"], { AppFormat: require("../public/format.js") });
   assert.equal(analysisValue(0.0234, "(m/s)/bpm"), "0,0234 (m/s)/bpm");
   assert.equal(analysisValue(1.4237, "W/bpm"), "1,42 W/bpm");
   assert.equal(analysisValue(1.5, "W/bpm"), "1,5 W/bpm");
@@ -56,73 +41,8 @@ test("ratio units such as W/bpm keep significant digits and small efficiencies a
   assert.equal(analysisValue(null, "W/bpm"), "unbekannt");
 });
 
-test("general maximum heart rate preserves the server provider selection", () => {
-  const { currentPerformanceValues } = extractFunctions("performance-view.js", ["currentPerformanceValues"]);
-  const selected = { value: 187, source_provider: "garmin" };
-  const values = currentPerformanceValues({
-    running_max_hr_bpm: selected,
-    cycling_max_hr_bpm: { value: 200, source_provider: "intervals" },
-    max_hr_bpm: selected,
-  });
-  assert.equal(values.max_hr_bpm, selected);
-});
-
-test("race prediction rows exclude body weight and empty states give a reason", () => {
-  const { racePredictionRows, racePredictionEmptyReason } = extractFunctions("performance-view.js", ["racePredictionRows", "racePredictionEmptyReason"]);
-  const rows = racePredictionRows({
-    run_5k_seconds: { value: 1200, source: "Garmin Connect" },
-    run_marathon_seconds: { value: null },
-    weight_kg: { value: 72.4, source: "Garmin Connect" },
-  });
-  assert.deepEqual(Array.from(rows, (row) => row.label), ["5 km"]);
-  assert.equal(racePredictionRows(undefined).length, 0);
-  // 5 and 10 km show seconds, the half and full marathon hours and minutes (#2263).
-  const { predictionTime } = extractFunctions("performance-view.js", ["predictionTime"], { AppFormat: require("../public/format.js") });
-  const shown = Object.fromEntries(racePredictionRows({
-    run_5k_seconds: { value: 1307 }, run_10k_seconds: { value: 2741.4 }, run_half_marathon_seconds: { value: 5960 }, run_marathon_seconds: { value: 12_310 },
-  }).map(({ label, metric, withSeconds }) => [label, predictionTime(metric.value, withSeconds)]));
-  assert.deepEqual(shown, { "5 km": "21:47", "10 km": "45:41", Halbmarathon: "1:39:00", Marathon: "3:25:00" });
-  assert.equal(predictionTime(3735, true), "1:02:15", "a forecast is a clock time without a unit");
-
-  assert.equal(
-    racePredictionEmptyReason({ weight_kg: { value: 72.4 } }),
-    "Noch keine Prognosen – dafür fehlen aktuelle Leistungswerte aus Garmin oder Wahoo.",
-  );
-  assert.match(racePredictionEmptyReason({ run_threshold_pace_seconds_per_km: { value: 290 } }), /^Noch keine Prognosen – Laufwerte sind vorhanden/);
-});
-
-test("current W/kg uses the preferred provider's newest point and falls back to the newest of all", () => {
-  const { isPreferredSource } = extractFunctions("shared.js", ["isPreferredSource"]);
-  const { analysisValidPoint } = extractFunctions("analysis.js", ["analysisValidPoint"]);
-  const { currentPerformanceValues } = extractFunctions("performance-view.js", ["currentPerformanceValues"], { isPreferredSource, analysisValidPoint });
-  const garmin = (points) => ({ source: "Garmin Connect", source_provider: "garmin", points });
-  const intervals = (points) => ({ source: "Intervals.icu eFTP", source_provider: "intervals", points });
-  const history = (series, preferred) => ({ body: { preferred_providers: preferred, windows: { "91d": { metrics: { cycling_w_per_kg: series } } } } });
-  const wPerKg = (series, preferred) => currentPerformanceValues({}, history(series, preferred)).cycling_w_per_kg;
-
-  const older = wPerKg([garmin([{ date: "2026-10-10", value: 3.1 }]), intervals([{ date: "2026-10-14", value: 3.3 }, { date: "2026-10-15", value: 3.4 }])], { cycling_w_per_kg: "garmin" });
-  assert.equal(older.value, 3.1, "an older preferred Garmin point wins over newer Intervals points");
-  assert.equal(older.source, "Garmin Connect", "the value keeps the Garmin source label");
-  assert.equal(older.unit, "W/kg");
-
-  const invalid = wPerKg([garmin([{ date: "2026-10-12", value: null }]), intervals([{ date: "2026-10-14", value: 3.3 }, { date: "2026-10-15", value: 3.4 }])], { cycling_w_per_kg: "garmin" });
-  assert.equal(invalid.value, 3.4, "without a valid Garmin point the newest Intervals point is used");
-  assert.equal(invalid.source, "Intervals.icu eFTP");
-  assert.equal(wPerKg([garmin([]), intervals([{ date: "2026-10-14", value: 3.3 }])], { cycling_w_per_kg: "garmin" }).value, 3.3, "a Garmin series without points falls back too");
-
-  const tie = wPerKg([intervals([{ date: "2026-10-15", value: 3.4 }]), garmin([{ date: "2026-10-15", value: 3.2 }])], { cycling_w_per_kg: "garmin" });
-  assert.equal(tie.value, 3.2, "the preferred Garmin point wins a same-date tie");
-  const unlabelled = (series) => series.map(({ source_provider, ...item }) => item);
-  const byLabel = wPerKg(unlabelled([garmin([{ date: "2026-10-10", value: 3.1 }]), intervals([{ date: "2026-10-15", value: 3.4 }])]), { cycling_w_per_kg: "garmin" });
-  assert.equal(byLabel.value, 3.4, "display labels are never compared, so a series without a provider id is not preferred");
-
-  const none = wPerKg([garmin([{ date: "2026-10-10", value: 3.1 }]), intervals([{ date: "2026-10-15", value: 3.4 }])], {});
-  assert.equal(none.value, 3.4, "a metric without a preference keeps the newest point");
-  assert.equal(wPerKg([], { cycling_w_per_kg: "garmin" }), undefined, "no points at all stay empty");
-});
-
 test("analysisHasData is true only when a series holds a valid finite point", () => {
-  const { analysisValidPoint, analysisHasData } = extractFunctions("analysis.js", ["analysisValidPoint", "analysisHasData"]);
+  const { analysisValidPoint, analysisHasData } = extractFunctions(["body-charts.js", "energy.js"], ["analysisValidPoint", "analysisHasData"]);
   const has = (...seriesPoints) => analysisHasData(seriesPoints.map((points) => ({ points })));
   assert.equal(has(), false, "no series at all");
   assert.equal(has([]), false, "a series without points");
@@ -132,89 +52,10 @@ test("analysisHasData is true only when a series holds a valid finite point", ()
   assert.equal(analysisValidPoint({ value: Infinity }), false);
 });
 
-test("an analysis chart without data is omitted and its title is collected once as missing", () => {
-  const { analysisChart, collectAnalysisChart } = extractFunctions(
-    "analysis.js",
-    ["analysisValidPoint", "analysisHasData", "analysisAxisCaption", "analysisChart", "collectAnalysisChart"],
-    {
-      h: (tag, className, text) => ({ tag, text, className }),
-    },
-  );
-  const empty = [{ label: "Garmin", points: [{ date: "2026-10-10", value: null }] }];
-  assert.equal(analysisChart("Ruhepuls", empty, "bpm", "2026-10-01", "2026-10-17", ""), null);
-
-  const missing = [];
-  assert.equal(collectAnalysisChart(missing, "Ruhepuls", empty, "bpm", "2026-10-01", "2026-10-17", ""), null);
-  assert.equal(collectAnalysisChart(missing, "HRV", [], "ms", "2026-10-01", "2026-10-17", ""), null);
-  assert.deepEqual(Array.from(missing), ["Ruhepuls", "HRV"]);
-});
-
-test("an analysis segment is empty only when every content container reports no data", () => {
-  const markers = {};
-  const { analysisSegmentEmpty } = extractFunctions("analysis.js", ["analysisSegmentEmpty"], {
-    ANALYSIS_SEGMENT_CONTENT: { load: [["focus"], ["charts"]], recovery: [["recovery"]], running: [["shared", "analysisEmptyRunning"]], cycling: [["shared", "analysisEmptyCycling"]] },
-    document: { getElementById: (id) => (id in markers ? { dataset: typeof markers[id] === "object" ? markers[id] : { analysisEmpty: markers[id] } } : { dataset: {} }) },
-  });
-  assert.equal(analysisSegmentEmpty("load"), false, "unrendered containers are not empty");
-  Object.assign(markers, { focus: "true", charts: "loading" });
-  assert.equal(analysisSegmentEmpty("load"), false, "a loading container keeps the segment");
-  markers.charts = "failed";
-  assert.equal(analysisSegmentEmpty("load"), false, "a failed container shows its retry");
-  markers.charts = "true";
-  assert.equal(analysisSegmentEmpty("load"), true);
-  markers.recovery = "false";
-  assert.equal(analysisSegmentEmpty("recovery"), false);
-  // Laufen and Radfahren share a container and read their own sport's marker (#2265).
-  markers.shared = { analysisEmpty: "false", analysisEmptyRunning: "true", analysisEmptyCycling: "false" };
-  assert.deepEqual([analysisSegmentEmpty("running"), analysisSegmentEmpty("cycling")], [true, false]);
-});
-
-test("the analysis empty card offers one action that depends on the connected sources", () => {
-  const state = { data: {} };
-  const { analysisEmptyCard, analysisDataSourceConnected } = extractFunctions("analysis.js", ["analysisDataSourceConnected", "analysisSegmentPeriod", "analysisEmptyCard"], {
-    state, document: fakeDocument(), analysisRefresh() {}, analysisHistoryPeriod: "91d", recoveryHistoryPeriod: "28d",
-    ANALYSIS_EMPTY_TITLES: { load: "Noch keine Belastungsdaten", recovery: "Noch keine Erholungsdaten" },
-    createEmptyState: (title, cause, action) => ({ title, cause, action }),
-  });
-  const offline = analysisEmptyCard("load");
-  assert.deepEqual([offline.title, offline.cause, offline.action.tag, textOf(offline.action), offline.action.href], ["Noch keine Belastungsdaten", "Garmin oder Wahoo ist nicht verbunden.", "a", "Anbindung einrichten", "#more/connections"]);
-  state.data = { garmin: { configured: false }, wahoo: { connected: true } };
-  assert.equal(analysisDataSourceConnected(state.data), true);
-  const connected = analysisEmptyCard("load");
-  assert.deepEqual([connected.cause, connected.action.tag, textOf(connected.action), Object.values(connected.action._listenerCounts).reduce((sum, count) => sum + count, 0)], ["Noch keine Daten abgeglichen.", "button", "Jetzt abgleichen", 1]);
-  // An empty 4-week window may hide older data, so it offers the 3-month view instead of a sync.
-  const shortWindow = analysisEmptyCard("recovery");
-  assert.deepEqual([shortWindow.title, shortWindow.cause, textOf(shortWindow.action)], ["Noch keine Erholungsdaten", "Keine Daten in den letzten 4 Wochen.", "3 Monate anzeigen"]);
-  state.data = {};
-  assert.equal(textOf(analysisEmptyCard("recovery").action), "Anbindung einrichten", "without a source the period does not matter");
-  assert.equal(analysisDataSourceConnected({ garmin: { configured: true } }), true);
-  assert.equal(analysisDataSourceConnected({ garmin: { configured: false }, wahoo: { connected: false } }), false);
-});
-
-test("the power profile counts only measured durations as values", () => {
-  const { cyclingPowerProfileHasValues } = extractFunctions("analysis.js", ["cyclingPowerProfilePoint", "cyclingPowerProfileHasValues"], {
-    CYCLING_POWER_PROFILE_DURATIONS: [[5, "5 Sekunden"], [60, "1 Minute"]],
-  });
-  assert.equal(cyclingPowerProfileHasValues({}), false);
-  assert.equal(cyclingPowerProfileHasValues({ all_time: { power: [{ duration_seconds: 5, status: "missing", watts: null }] } }), false);
-  assert.equal(cyclingPowerProfileHasValues({ all_time: { power: [{ duration_seconds: 60, status: "ok", watts: 300 }] } }), true);
-});
-
-test("a filled analysis chart is kept and is not listed as missing", () => {
-  const chart = { title: "Gewicht" };
-  const { collectAnalysisChart } = extractFunctions("analysis.js", ["collectAnalysisChart"], {
-    analysisChart: (title) => (title === "Gewicht" ? chart : null),
-  });
-  const missing = [];
-  assert.equal(collectAnalysisChart(missing, "Gewicht", [{ points: [{ value: 72 }] }]), chart);
-  assert.equal(collectAnalysisChart(missing, "Körperfett", []), null);
-  assert.deepEqual(Array.from(missing), ["Körperfett"], "only the empty chart is listed");
-});
-
 const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
 
 function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
-  return extractFunctions("analysis.js", BODY_OVERVIEW_FUNCTIONS, {
+  return extractFunctions(["body-charts.js", "energy.js"], BODY_OVERVIEW_FUNCTIONS, {
     state: { data: { profile } }, document: { ...fakeDocument(), getElementById: () => root },
     ENERGY_GOAL_NAMES: { lose: "Abnehmen", hold: "Halten", build: "Aufbauen" }, openEnergyGoalDialog: () => {},
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
@@ -322,7 +163,7 @@ test("body overview: the newest own body fat with its source, weight with its so
 });
 
 test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3402)", () => {
-  const { skinfoldBodyFat } = extractFunctions("analysis.js", ["SKINFOLD_DENSITY", "skinfoldBodyFat"]);
+  const { skinfoldBodyFat } = extractFunctions(["body-charts.js", "energy.js"], ["SKINFOLD_DENSITY", "skinfoldBodyFat"]);
   // The server's worked value (e2e/skinfolds.spec.js): men, 16/20/17 mm at 40 years give 17.1 %.
   assert.equal(skinfoldBodyFat("male", [16, 20, 17], 40), 17.1);
   assert.equal(skinfoldBodyFat("male", [16, 20, 0], 40), null, "an empty fold gives no value");
@@ -330,7 +171,7 @@ test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3
 });
 
 test("an entered weight shows beside the preferred source and wins its own day", () => {
-  const { bodyOverviewReading } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
+  const { bodyOverviewReading } = extractFunctions(["body-charts.js", "energy.js"], ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
     analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, skinfoldRead: null, bodyEntryPreview: {},
   });
@@ -350,7 +191,7 @@ test("an entered weight shows beside the preferred source and wins its own day",
 test("a saved or removed entry shows at once and a removal falls back to the next reading (#4378)", () => {
   const context = { isPreferredSource: (item, preferred) => item.source_provider === preferred, analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v, skinfoldRead: null, bodyEntryPreview: {} };
   const resets = [];
-  const { bodyOverviewReading, previewBodyEntry } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading", "BODY_PREVIEW_METRICS", "previewBodyEntry"], {
+  const { bodyOverviewReading, previewBodyEntry } = extractFunctions(["body-charts.js", "energy.js"], ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading", "BODY_PREVIEW_METRICS", "previewBodyEntry"], {
     ...context, state: { data: {} }, renderBodyAnalysis: () => {}, resetSkinfolds: () => resets.push(true),
     get bodyEntryPreview() { return context.bodyEntryPreview; }, set bodyEntryPreview(value) { context.bodyEntryPreview = value; },
   });
@@ -371,26 +212,26 @@ test("a saved or removed entry shows at once and a removal falls back to the nex
 
 test("of two overlapping body re-reads only the newest answer is applied (#4378)", async () => {
   const answers = [];
-  const state = { data: { performance: { history: { body: "old" } } } };
+  const state = { data: { body_history: "old" } };
   const toasts = [];
-  const { bodyEntryChanged } = extractFunctions("analysis.js", ["bodyReadGeneration", "bodyEntryChanged"], {
+  const { bodyEntryChanged } = extractFunctions(["body-charts.js", "energy.js"], ["bodyReadGeneration", "bodyEntryChanged"], {
     state, bodyEntryPreview: { weight_kg: { date: "d", value: 1 } }, resetEnergy() {}, renderDiaryEnergy() {}, renderBodyAnalysis() {},
     api: () => new Promise((resolve) => answers.push(resolve)), toast: (message) => toasts.push(message),
   });
   const first = bodyEntryChanged();
   const second = bodyEntryChanged();
-  answers[1]({ performance: { history: { body: "second" } } });
+  answers[1]("second");
   await second;
-  answers[0]({ performance: { history: { body: "first" } } });
+  answers[0]("first");
   await first;
-  assert.equal(state.data.performance.history.body, "second");
+  assert.equal(state.data.body_history, "second");
   assert.deepEqual(toasts, []);
 });
 
 test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#3547, #3703)", async () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const opened = [];
-  const { energyGoalStrip, energyGoalText } = extractFunctions("analysis.js", ["ENERGY_GOAL_NAMES", "energyGoalText", "energyProtectionText", "energyReasonText", "energyGoalStrip"], {
+  const { energyGoalStrip, energyGoalText } = extractFunctions(["body-charts.js", "energy.js"], ["ENERGY_GOAL_NAMES", "energyGoalText", "energyProtectionText", "energyReasonText", "energyGoalStrip"], {
     h, formatWhole: (v) => String(v), openEnergyGoalDialog: () => opened.push("dialog"),
     AppRouter: { navigate: async (route) => { opened.push(route); } },
   });
@@ -444,7 +285,7 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
 test("the week strip shows a bar per day with the cap mark, protected days in words and the capped sum (#4580)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const AppFormat = require("../public/format.js");
-  const { energyWeekCard, energyWeekSummary } = extractFunctions("analysis.js", ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "deficitDay", "energyProtectionText", "ENERGY_WEEKDAYS", "energyWeekSummary", "energyWeekRow", "energyWeekCard"], {
+  const { energyWeekCard, energyWeekSummary } = extractFunctions(["body-charts.js", "energy.js"], ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "deficitDay", "energyProtectionText", "ENERGY_WEEKDAYS", "energyWeekSummary", "energyWeekRow", "energyWeekCard"], {
     h, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
   });
   const days = [
@@ -485,7 +326,7 @@ const DEFICIT_CARD_FUNCTIONS = ["energyFatSharePrior", "energyFatShareRule", "DE
 test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured and the prior alone (#3548, #3555)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const AppFormat = require("../public/format.js");
-  const { energyDeficitCard: drawDeficit } = extractFunctions("analysis.js", ["energyKcalRange", "energyKcalSpan", "energyInfoId", "energyInfoButton", ...DEFICIT_CARD_FUNCTIONS], {
+  const { energyDeficitCard: drawDeficit } = extractFunctions(["body-charts.js", "energy.js"], ["energyKcalRange", "energyKcalSpan", "energyInfoId", "energyInfoButton", ...DEFICIT_CARD_FUNCTIONS], {
     h, AppFormat, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
     bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   });
@@ -592,7 +433,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyStrengthNote", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -600,8 +441,7 @@ const ENERGY_CARD_GLOBALS = (h) => ({
 
 test("the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { plannedFuellingRows, racePlanDuring } = extractFunctions("plan-views.js", ["FUELLING_LITRES", "RACE_PLAN_KM", "plannedFuellingRows", "racePlanDuring"]);
-  const { energyUsage, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], { ...ENERGY_CARD_GLOBALS(h), plannedFuellingRows, racePlanDuring });
+  const { energyUsage, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
   const split = { resting_kcal: 1839, neat_kcal: 250, sport_kcal: 350, tef_kcal: 250 };
   const read = {
     end: "2026-11-14", windows: ["2026-11-07", "2026-11-14"], best: "katch_mcardle", outlined: "katch_mcardle", day_partial: true,
@@ -642,18 +482,18 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   for (const unknown of [{ expected_total_kcal: null }, {}, { expected_total_kcal: 3050, day_partial: false }]) {
     assert.equal(energyUsage({ ...read, ...unknown }).children[2].children.length, parts.children.length, JSON.stringify(unknown));
   }
-  // #4591: tomorrow is one collapsed line after it, with its expected total; opened, the day's carbohydrate range
-  // and the advice for its first long ride, in the unit card's own wording; only for today and a known total.
+  // #4591: tomorrow is one collapsed line after it, with its expected total; opened, the day's carbohydrate range;
+  // only for today and a known total.
   const ahead = energyTomorrowLine;
-  const plan = { expected_total_kcal: 3120, carbs_g: [420, 700], fuelling: { sport: "ride", drinking: { l_per_h: 0.19, total_l: 0.52 }, carbohydrates: { step: "high", low_g: 60, high_g: 90 } } };
+  const plan = { expected_total_kcal: 3120, carbs_g: [420, 700] };
   const [line] = ahead(plan);
   assert.equal(line.className, "energy-expected energy-tomorrow");
   const [folded, ...opened] = line.children[0].children;
   assert.equal(line.children[0].tag, "details");
   assert.ok(!line.children[0].open, "collapsed");
   assert.equal(textOf(folded), "Morgen inkl. Plan≈ 3120");
-  assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g", "TrinkenPro Stunde 0,19 l · Gesamt 0,52 l", "Kohlenhydrate unterwegs60–90 g/h"]);
-  assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null, fuelling: null })[0].children[0].children.length, 1, "no range and no long unit: the line only");
+  assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g"]);
+  assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null })[0].children[0].children.length, 1, "no range: the line only");
   assert.deepEqual([ahead(null).length, ahead({ ...plan, expected_total_kcal: null }).length], [0, 0]);
   // It comes with today's read and shows in its first paint, with no read of its own.
   const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: plan }).children[2].children;
@@ -713,7 +553,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
 
 test("the usage card names each part, its note and what has no data yet, with the learned term only while it applies (#3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyUsage, energyStrengthNote } = extractFunctions("analysis.js", [...ENERGY_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
+  const { energyUsage } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
   const split = (resting, neat, sport, tef, extra = {}) => ({ resting_kcal: resting, neat_kcal: neat, sport_kcal: sport, tef_kcal: tef, ...extra });
   const usage = (row, read = {}) => energyUsage({ day_partial: true, outlined: row.source, rows: [{ total_kcal: 3000, ...row }], basis: { complete_days: 1, days: 1 }, ...read });
   const lines = (card) => card.children[2].children.map(textOf);
@@ -760,12 +600,6 @@ test("the usage card names each part, its note and what has no data yet, with th
   assert.deepEqual([...synced.children[1].children].map((part) => part.dataset.part), ["resting", "neat", "sport"]);
   assert.equal(lines(usage(device, { wellness: null }))[1], "Schritte & Treppen610");
   assert.doesNotMatch(info(usage(device, { wellness: null })), /Garmin-Abruf/);
-  // #3530: a strength session's RPE and the MET it set follow the Sport part, on the formula rows only.
-  const note = energyStrengthNote([{ rpe: 8, met: 5, kcal: 210 }, { rpe: null, met: 3.5, kcal: 131 }]);
-  assert.equal(note, "Kraft RPE 8, MET 5; Kraft ohne RPE, MET 3,5");
-  assert.equal(lines(usage(cunningham, { strength: [{ rpe: 8, met: 5, kcal: 210 }] }))[2], "Sport350 (Kraft RPE 8, MET 5)");
-  assert.equal(lines(usage(device, { strength: [{ rpe: 8, met: 5, kcal: 210 }] }))[2], "Sport765");
-  assert.equal(energyStrengthNote(undefined), "");
   // #3617 item 3, #3719: digestion of kcal without macros is estimated; the "i" says so, the row shows the number.
   const estimated = usage(cunningham, { tef_estimated: true });
   assert.equal(lines(estimated)[3], "Verdauung250");
@@ -786,7 +620,7 @@ test("the usage card names each part, its note and what has no data yet, with th
 
 test("the learned everyday line offers the check, then names its date (#3577)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyLearnedLine } = extractFunctions("analysis.js", ["ENERGY_LEARNED_FORMULAS", "energyLearnedDeferred", "energyKcalRange", "energyFitSigned", "energyLearnedLine"], {
+  const { energyLearnedLine } = extractFunctions(["body-charts.js", "energy.js"], ["ENERGY_LEARNED_FORMULAS", "energyLearnedDeferred", "energyKcalRange", "energyFitSigned", "energyLearnedLine"], {
     h, formatWhole: (v) => String(v), dateLabel: (v) => `am-${v}`, todayIso: () => "2026-11-19", saveLearnedCheck: () => {}, renderDiaryEnergy: () => {},
   });
   const fit = (kcal, band, qualified = true) => ({ kcal, raw_kcal: kcal, band_kcal: band, windows: 4, qualified });
@@ -812,7 +646,7 @@ test("a reset drops the energy read in flight, so a pre-save answer is never sho
   // Gitar #3180: a reused in-flight read used to write the view from before the skinfold save.
   const answers = [];
   let renders = 0;
-  const fns = extractFunctions("analysis.js", ["energyRead", "energyRequest", "energyGeneration", "energyReadDay", "energyDay", "resetEnergy", "loadEnergy"], {
+  const fns = extractFunctions(["body-charts.js", "energy.js"], ["energyRead", "energyRequest", "energyGeneration", "energyReadDay", "energyDay", "resetEnergy", "loadEnergy"], {
     api: () => new Promise((resolve) => answers.push(resolve)),
     renderBodyAnalysis: () => { renders += 1; }, renderDiaryEnergy: () => { renders += 1; }, renderNutritionFit: () => {},
     state: { data: {} },
@@ -835,7 +669,7 @@ test("a failed skinfold read re-renders the card instead of loading forever", as
   // Gitar #3120: only a successful read used to re-render the body view.
   let renders = 0;
   let reads = 0;
-  const fns = extractFunctions("analysis.js", ["skinfoldRead", "skinfoldRequest", "forgetFailedSkinfolds", "loadSkinfolds"], {
+  const fns = extractFunctions(["body-charts.js", "energy.js"], ["skinfoldRead", "skinfoldRequest", "forgetFailedSkinfolds", "loadSkinfolds"], {
     api: () => { reads += 1; return Promise.reject(new Error("offline")); },
     renderBodyAnalysis: () => { renders += 1; },
     state: { data: {} },
@@ -859,78 +693,8 @@ test("a failed skinfold read re-renders the card instead of loading forever", as
 });
 
 
-test("performance status shows only the server's status text", () => {
-  const { performanceDataStatus } = extractFunctions("performance-view.js", ["performanceDataStatus"]);
-  assert.deepEqual(Array.from(performanceDataStatus({ available: false, reason: "canonical_pending", status: "Daten werden vorbereitet" })), ["Daten werden vorbereitet"]);
-  assert.deepEqual(Array.from(performanceDataStatus({ available: true, status: "Daten werden aktualisiert" })), ["Daten werden aktualisiert"]);
-  assert.deepEqual(Array.from(performanceDataStatus({ available: false, reason: "canonical_pending" })), []);
-  assert.deepEqual(Array.from(performanceDataStatus({ available: true })), []);
-  assert.deepEqual(Array.from(performanceDataStatus({ status: "" })), []);
-  assert.deepEqual(Array.from(performanceDataStatus(undefined)), []);
-});
-
-test("session-RPE charts name the provider that rated, never a fixed provider", () => {
-  const { sessionRpeSourceLabel } = extractFunctions("analysis.js", ["sessionRpeSourceLabel"]);
-  const day = (athlete, provider, labels) => ({ rpe_sources: { athlete_feedback: athlete, provider }, rpe_provider_labels: labels });
-  for (const [days, rated, expected] of [
-    [[day(0, 2, ["Garmin Connect"])], 2, "Garmin Connect"],
-    [[day(1, 0, []), day(0, 1, ["Garmin Connect"])], 2, "Athletenfeedback + Garmin Connect"],
-    [[{ rpe_sources: { athlete_feedback: 2, provider: 0 } }], 2, "Athletenfeedback"],
-    [[day(0, 0, [])], 0, "Athletenfeedback"],
-  ]) assert.equal(sessionRpeSourceLabel(days, rated), expected);
-});
-
-test("current performance shows the status lines below its heading", () => {
-  const root = new FakeElement("section");
-  const { renderCurrentPerformance } = extractFunctions("performance-view.js", ["currentPerformanceValues", "currentPerformanceRows", "withFirstThresholds", "withLt2Estimates", "renderCurrentPerformance"], {
-    document: { ...fakeDocument(), getElementById: () => root },
-    rememberAnalysisSectionState() {},
-    makeAnalysisSectionCollapsible() {},
-    analysisValidPoint: () => true,
-    isPreferredSource: () => false,
-    analysisValue: (value, unit) => `${value} ${unit}`,
-  });
-  renderCurrentPerformance({}, undefined, ["Daten werden vorbereitet"]);
-  assert.deepEqual(root.children.slice(0, 2).map((node) => [node.tag, textOf(node)]), [["h3", "Aktuelle Werte"], ["p", "Daten werden vorbereitet"]]);
-  assert.equal(root.dataset.analysisEmpty, "false", "a status line keeps the section visible");
-  assert.deepEqual([root.dataset.analysisEmptyRunning, root.dataset.analysisEmptyCycling], ["false", "false"]);
-  renderCurrentPerformance({}, undefined);
-  assert.equal(root.children.filter((node) => textOf(node) === "Daten werden vorbereitet").length, 0);
-  assert.equal(root.dataset.analysisEmpty, "true");
-  // A sport with values keeps its own segment while the other one is empty (#2265).
-  renderCurrentPerformance({ cycling_ftp_watts: { value: 260, unit: "W" } }, undefined);
-  assert.deepEqual([root.dataset.analysisEmptyRunning, root.dataset.analysisEmptyCycling, root.dataset.analysisEmpty], ["true", "false", "false"]);
-  // LT1 rows come from the thresholds without any zones; no row carries an estimate chip any more (#3297).
-  const thresholds = { first_thresholds: { run: { hr_bpm: 128, hr_origin: "zone_2", pace_seconds_per_km: 307, pace_origin: "fixed_share" }, ride: { hr_bpm: 138, hr_origin: "measured", watts: 187, power_origin: "own_sessions" } } };
-  renderCurrentPerformance({}, undefined, [], thresholds);
-  const rows = [];
-  const walk = (node) => { if (node?.dataset?.metric) rows.push(node); (node?.children || []).forEach(walk); };
-  root.children.forEach(walk);
-  const label = (key) => textOf(rows.find((row) => row.dataset.metric === key).children[0]);
-  assert.deepEqual([label("run_lt1_pace_seconds_per_km"), label("run_lt1_hr_bpm"), label("cycling_lt1_hr_bpm"), label("cycling_lt1_watts")], ["Aerobe Schwelle (LT1) · Pace", "Aerobe Schwelle (LT1) · Herzfrequenz", "Aerobe Schwelle (LT1) · Herzfrequenz", "Aerobe Schwelle (LT1) · Leistung"]);
-  assert.equal(root.dataset.analysisEmptyRunning, "false");
-  // A threshold is named once by a group heading; its rows are short and keep the full name for assistive technology.
-  const headings = [];
-  const collect = (node) => { if (node?.className === "current-performance-group") headings.push(textOf(node)); (node?.children || []).forEach(collect); };
-  root.children.forEach(collect);
-  assert.deepEqual(headings, ["Aerobe Schwelle (LT1)", "Aerobe Schwelle (LT1)"]);
-});
-
-test("weekly daily-activity mean averages known days and keeps empty weeks as gaps", () => {
-  const { analysisValidPoint, analysisWeeklyMeanPoints } = extractFunctions("analysis.js", ["analysisValidPoint", "analysisWeeklyPoints", "analysisWeeklyMeanPoints"], {
-    addDateKey: (date, days) => new Date(Date.parse(`${date}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10),
-  });
-  const points = [
-    { date: "2026-10-05", value: 1000 }, { date: "2026-10-06", value: 0 }, { date: "2026-10-07", value: null },
-    { date: "2026-10-12", value: null },
-  ];
-  const weeks = analysisWeeklyMeanPoints(points, "2026-10-05", "2026-10-18");
-  assert.equal(analysisValidPoint(weeks[0]) && weeks[0].value, 500, "unknown days are not zero, a real zero counts");
-  assert.equal(weeks[1].value, null);
-});
-
 test("12-week body charts show the latest reading of each week and draw a single week as a point", () => {
-  const { bodyWeeklyPoints, analysisPlottable } = extractFunctions("analysis.js", ["analysisValidPoint", "analysisPlottable", "analysisWeeklyPoints", "bodyWeeklyPoints"], {
+  const { bodyWeeklyPoints, analysisPlottable } = extractFunctions(["body-charts.js", "energy.js"], ["analysisValidPoint", "analysisPlottable", "analysisWeeklyPoints", "bodyWeeklyPoints"], {
     addDateKey: (key, days) => new Date(Date.parse(key) + days * 86400000).toISOString().slice(0, 10),
   });
   const points = [
@@ -947,71 +711,8 @@ test("12-week body charts show the latest reading of each week and draw a single
   assert.equal(analysisPlottable({ points: weeks }), false, "other charts still need two values");
 });
 
-test("the seven-day ln(RMSSD) note shows the back-transformed mean, range and spread", () => {
-  const { recoveryRollingNote } = extractFunctions("analysis.js", ["analysisRatioUnit", "analysisCountUnit", "analysisNumber", "analysisValue", "recoveryRollingNote"], { AppFormat: require("../public/format.js") });
-  assert.equal(
-    recoveryRollingNote({ status: "ok", mean_ms: 51.9, lower_ms: 53, upper_ms: 62.2, position: "below", cv_pct: 3, window_nights: 5 }),
-    "7-Tage-Mittel 51,9 ms (5 Nächte) · unter dem Bereich deiner früheren Werte (53 ms–62,2 ms) · Schwankung 3,0 %",
-  );
-  assert.equal(
-    recoveryRollingNote({ status: "provisional", mean_ms: 57, lower_ms: 53, upper_ms: 62.2, position: "within", cv_pct: null, window_nights: 3 }),
-    "7-Tage-Mittel 57 ms (3 Nächte) · im Bereich deiner früheren Werte (53 ms–62,2 ms) · vorläufig",
-  );
-  assert.equal(
-    recoveryRollingNote({ status: "insufficient_data", reason: "Mindestens 3 Nächte in den letzten 7 Tagen erforderlich." }),
-    "7-Tage-Mittel: Mindestens 3 Nächte in den letzten 7 Tagen erforderlich",
-  );
-});
-
-test("steps and floors carry their own per-day unit, a named basis and whole numbers", () => {
-  const fns = extractFunctions("analysis.js", ["dailyActivityMetrics", "analysisBasisCaption", "analysisRatioUnit", "analysisCountUnit", "analysisNumber", "analysisValue", "analysisValidPoint", "dailyActivityTitle"], { AppFormat: require("../public/format.js") });
-  const metrics = fns.dailyActivityMetrics();
-  assert.deepEqual(Array.from(metrics, ({ key, unit }) => [key, unit]), [["steps", "Schritte/Tag"], ["floors", "Stockwerke/Tag"]]);
-  assert.equal(fns.analysisBasisCaption("Schritte/Tag", true, "mean"), "Schritte/Tag · Wochenmittel");
-  assert.equal(fns.analysisBasisCaption("Stockwerke/Tag", false, "mean"), "Stockwerke/Tag");
-  assert.equal(fns.analysisBasisCaption("Belastungspunkte", true, "state"), "Belastungspunkte · Wochenstand");
-  assert.equal(fns.analysisBasisCaption("h", false, "sum"), "h · Tagessumme");
-  for (const { unit } of metrics) assert.doesNotMatch(fns.analysisBasisCaption(unit, true, "mean"), /Belastungspunkte/);
-  assert.equal(fns.analysisValue(8171.4, "Schritte/Tag"), "8.171 Schritte/Tag");
-  assert.equal(fns.analysisValue(7.5, "Stockwerke/Tag"), "8 Stockwerke/Tag");
-  const days = [{ date: "2026-10-01", value: 6500 }, { date: "2026-10-02", value: 9843 }, { date: "2026-10-03", value: null }];
-  assert.equal(fns.dailyActivityTitle("Schritte", "Schritte/Tag", days), "Schritte · Ø 8.172 pro Tag", "the header averages the same days the chart plots");
-});
-
-test("zone distributions list the highest zone first and draw pace zones after power", () => {
-  const { trainingFocusZoneSeconds, appendTrainingFocusZones } = extractFunctions("analysis.js", ["trainingFocusZoneSeconds", "appendTrainingFocusZones"], {
-    trainingFocusDistribution: (title, readings) => [title, Array.from(readings, (item) => `${item.label}:${item.value}`).join(" ")],
-    trainingFocusZoneInfo: () => "",
-  });
-  const readings = trainingFocusZoneSeconds([{ seconds: { Z1: 60, Z3: 30 } }, { seconds: { Z2: 10, Z5: 5, Z1: 15 } }]);
-  assert.deepEqual(Array.from(readings, (item) => [item.label, item.value]), [["Z5", 5], ["Z3", 30], ["Z2", 10], ["Z1", 75]]);
-  // The stored run pace-zone seconds are drawn as their own card after power (#2808).
-  const zone = (sensor, seconds, zone_model = "local") => ({ sensor, zone_model, seconds, measured_seconds: Object.values(seconds).reduce((a, b) => a + b, 0) });
-  const cards = [];
-  appendTrainingFocusZones({ zones: [zone("pace", { Z1: 300, Z4: 900 }), zone("power", { Z2: 600 }), zone("heart_rate", { Z2: 1200 }), zone("pace", { Z0: 0 }, "provider")] }, { append: (card) => cards.push(card) });
-  assert.deepEqual(cards.map((card) => Array.from(card)), [["Herzfrequenzzonen", "Z2:1200"], ["Leistungszonen", "Z2:600"], ["Pace-Zonen", "Z4:900 Z1:300"]]);
-});
-
-test("provider metrics carry German labels and the unit points where they are scores", () => {
-  const { providerMetricLabel, providerMetricUnit } = extractFunctions("analysis.js", ["providerMetricLabel", "providerMetricUnit"]);
-  assert.equal(providerMetricLabel("running_tolerance"), "Lauf-Belastbarkeit");
-  assert.equal(providerMetricLabel("endurance_score"), "Ausdauer-Score");
-  assert.equal(providerMetricLabel("unknown_metric"), "unknown_metric");
-  assert.equal(providerMetricUnit("training_readiness_history"), "Punkte");
-  assert.equal(providerMetricUnit("endurance_score"), "Punkte");
-  assert.equal(providerMetricUnit("running_tolerance"), "");
-});
-
-test("an equipment sport shows its German label, an indoor ride is named, an unknown sport stays as stored", () => {
-  const { equipmentSportLabel } = extractFunctions("analysis.js", ["SPORT_LABELS", "equipmentSportLabel"]);
-  assert.equal(equipmentSportLabel({ sport: "run" }), "Laufen");
-  assert.equal(equipmentSportLabel({ sport: "ride", environment: "outdoor" }), "Rad");
-  assert.equal(equipmentSportLabel({ sport: "ride", environment: "virtual" }), "Indoor-Rad");
-  assert.equal(equipmentSportLabel({ sport: "kitesurf" }), "kitesurf");
-});
-
 test("the coverage line counts the days or weeks that have a value", () => {
-  const { analysisCoverageText } = extractFunctions("analysis.js", ["analysisCoverageText"]);
+  const { analysisCoverageText } = extractFunctions(["body-charts.js", "energy.js"], ["analysisCoverageText"]);
   assert.equal(analysisCoverageText(5, 7, "Tagen"), "Daten für 5 von 7 Tagen vorhanden.");
   assert.equal(analysisCoverageText(3, 12, "Wochen"), "Daten für 3 von 12 Wochen vorhanden.");
 });
@@ -1019,7 +720,7 @@ test("the coverage line counts the days or weeks that have a value", () => {
 test("the table behind a chart scrolls in a named region that the keyboard can reach", () => {
   const { makeScrollRegionFocusable } = extractFunctions("shared.js", ["makeScrollRegionFocusable"]);
   const document = fakeDocument();
-  const { appendAnalysisTable } = extractFunctions("analysis.js", ["appendAnalysisTable", "analysisTableValue", "ANALYSIS_TABLE_ROWS", "analysisValidPoint", "analysisAxisCaption"], {
+  const { appendAnalysisTable } = extractFunctions(["body-charts.js", "energy.js"], ["appendAnalysisTable", "analysisTableValue", "ANALYSIS_TABLE_ROWS", "analysisValidPoint", "analysisAxisCaption"], {
     document,
     makeScrollRegionFocusable,
     dateLabel: (date) => date,
@@ -1035,7 +736,7 @@ test("the table behind a chart scrolls in a named region that the keyboard can r
 // A-03 (#3928): real columns, the newest week first, the last six rows and the rest on request.
 test("a weekly table has the columns Woche ab, Wert, Messungen and Quelle, newest first, and opens its older rows on request", () => {
   const { makeScrollRegionFocusable } = extractFunctions("shared.js", ["makeScrollRegionFocusable"]);
-  const { appendAnalysisTable } = extractFunctions("analysis.js", ["appendAnalysisTable", "analysisTableValue", "ANALYSIS_TABLE_ROWS", "analysisValidPoint", "analysisAxisCaption"], {
+  const { appendAnalysisTable } = extractFunctions(["body-charts.js", "energy.js"], ["appendAnalysisTable", "analysisTableValue", "ANALYSIS_TABLE_ROWS", "analysisValidPoint", "analysisAxisCaption"], {
     document: fakeDocument(),
     makeScrollRegionFocusable,
     dateLabel: (date) => date,
@@ -1077,8 +778,8 @@ test("the element helpers keep values as text and map class, properties, attribu
 });
 
 // Runs the real weekly aggregations; results are copied out of the sandbox for literal comparison.
-const WEEKLY = ["analysisValidPoint", "analysisWeeklyPoints", "analysisWeeklyPerformancePoints", "analysisWeeklySumPoints", "analysisWeeklyMeanPoints", "analysisWeeklyLastPoints", "bodyWeeklyPoints"];
-const weekly = () => extractFunctions("analysis.js", WEEKLY, {
+const WEEKLY = ["analysisValidPoint", "analysisWeeklyPoints", "bodyWeeklyPoints"];
+const weekly = () => extractFunctions("body-charts.js", WEEKLY, {
   addDateKey: (key, days) => new Date(Date.parse(`${key}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10),
 });
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -1089,48 +790,6 @@ const WEEKLY_POINTS = [
   { date: "2026-10-14", value: "n/a" },
   { date: "2026-10-19", value: 7 }, { date: "2026-10-21", value: 3 },
 ];
-
-test("weekly sums add the known days per week, keep empty weeks as gaps and cut the last week at the end", () => {
-  assert.deepEqual(plain(weekly().analysisWeeklySumPoints(WEEKLY_POINTS, "2026-10-05", "2026-10-21")), [
-    { date: "2026-10-05", value: 4.3, observedDate: "2026-10-11" },
-    { date: "2026-10-12", value: null },
-    { date: "2026-10-19", value: 10, observedDate: "2026-10-21" },
-  ]);
-});
-
-test("weekly means round to one decimal over the known days of each week", () => {
-  assert.deepEqual(plain(weekly().analysisWeeklyMeanPoints(WEEKLY_POINTS, "2026-10-05", "2026-10-21")), [
-    { date: "2026-10-05", value: 1.4, observedDate: "2026-10-11", count: 3 },
-    { date: "2026-10-12", value: null },
-    { date: "2026-10-19", value: 5, observedDate: "2026-10-21", count: 2 },
-  ]);
-});
-
-test("the weekly state keeps the last known point of each week with its fields", () => {
-  const points = WEEKLY_POINTS.map((point) => ({ ...point, source: "garmin" }));
-  assert.deepEqual(plain(weekly().analysisWeeklyLastPoints(points, "2026-10-05", "2026-10-21")), [
-    { date: "2026-10-05", value: 0.3, source: "garmin", observedDate: "2026-10-11" },
-    { date: "2026-10-12", value: null },
-    { date: "2026-10-19", value: 3, source: "garmin", observedDate: "2026-10-21" },
-  ]);
-});
-
-test("weekly performance takes the latest reading by date, or the median with its count", () => {
-  const points = [
-    { date: "2026-10-09", value: 40 }, { date: "2026-10-05", value: 50 }, { date: "2026-10-07", value: 60 }, { date: "2026-10-06", value: null },
-    { date: "2026-10-20", value: 30 }, { date: "2026-10-19", value: 10 },
-  ];
-  assert.deepEqual(plain(weekly().analysisWeeklyPerformancePoints(points, "2026-10-05", "2026-10-21")), [
-    { date: "2026-10-05", value: 40, observedDate: "2026-10-09" },
-    { date: "2026-10-12", value: null },
-    { date: "2026-10-19", value: 30, observedDate: "2026-10-20" },
-  ]);
-  assert.deepEqual(plain(weekly().analysisWeeklyPerformancePoints(points, "2026-10-05", "2026-10-21", true)), [
-    { date: "2026-10-05", value: 50, observedDate: "2026-10-09", count: 3 },
-    { date: "2026-10-12", value: null },
-    { date: "2026-10-19", value: 20, observedDate: "2026-10-20", count: 2 },
-  ]);
-});
 
 test("weekly body points keep the last reading with its fields, the reading count and gap weeks", () => {
   const points = [
@@ -1144,38 +803,9 @@ test("weekly body points keep the last reading with its fields, the reading coun
   ]);
 });
 
-test("the equipment notice names exceeded targets first and never archived items or items without a target", () => {
-  const { equipmentStatusItem } = extractFunctions("analysis.js", ["analysisNumber", "analysisPercent", "analysisRatioUnit", "analysisCountUnit", "analysisValue", "equipmentLifetime", "equipmentState", "equipmentStatusItem"], { AppFormat: require("../public/format.js") });
-  const local = (name, distance, target, extra = {}) => ({ name, usage: { distance_km: distance, maintenance_due: false }, lifetime_target_km: target, ...extra });
-  const quiet = {
-    items: [local("Alt", 900, 800, { status: "archived" }), local("Ohne Ziel", 900, null), local("Neu", 100, 800)],
-    garmin_items: [{ name: "Garmin ohne Ziel", distance_km: 5000 }, { name: "Garmin alt", distance_km: 900, goal_km: 800, status: "archived" }],
-  };
-  assert.equal(equipmentStatusItem(quiet), null);
-  assert.equal(equipmentStatusItem({}), null);
-  const due = {
-    items: [local("Kette", 100, 800, { usage: { distance_km: 100, maintenance_due: true } }), ...quiet.items],
-    garmin_items: [{ name: "Pegasus 40", distance_km: 900, goal_km: 800 }],
-  };
-  // Exceeded targets lead; maintenance of a local item follows as "+1" (#2809).
-  assert.deepEqual(JSON.parse(JSON.stringify(equipmentStatusItem(due))), { level: "warning", title: "Pegasus 40: Ziel überschritten", detail: "+1", action: { href: "#more/equipment", label: "Ansehen" } });
-  assert.equal(equipmentStatusItem({ items: due.items }).title, "Kette: Wartung fällig");
-});
-
-test("the watch-upload sentence appears from 24 hours on and never without a known time", () => {
-  const { deviceSyncSentence } = extractFunctions("performance-view.js", ["deviceSyncSentence"]);
-  const now = Date.parse("2026-11-14T08:00:00Z");
-  // #2807: the athlete chose 24 hours; a fresh upload needs no sentence.
-  assert.equal(deviceSyncSentence("2026-11-13T08:00:01Z", now), "");
-  assert.equal(deviceSyncSentence("2026-11-13T08:00:00Z", now), "Die Uhr hat seit einem Tag nichts übertragen.");
-  assert.equal(deviceSyncSentence("2026-11-12T07:00:00Z", now), "Die Uhr hat seit 2 Tagen nichts übertragen.");
-  assert.equal(deviceSyncSentence(null, now), "");
-  assert.equal(deviceSyncSentence("kein Datum", now), "");
-});
-
 test("a body fat fallback names its source in the info (#3362)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyInfoItems } = extractFunctions("analysis.js", ENERGY_CARD_FUNCTIONS, ENERGY_CARD_GLOBALS(h));
+  const { energyInfoItems } = extractFunctions(["body-charts.js", "energy.js"], ENERGY_CARD_FUNCTIONS, ENERGY_CARD_GLOBALS(h));
   const energyBasisText = (value) => energyInfoItems(value).map(([, text]) => text).join(" · ");
   const read = {
     rows: [{ source: "katch_mcardle" }], basis: { complete_days: 30, days: 30 }, flagged: null, skinfold_missing: null,
@@ -1188,7 +818,7 @@ test("a diary render with the shown energy read keeps the card and its open popo
   const totals = new FakeElement("div");
   let slot = null;
   let built = 0;
-  const context = extractFunctions("analysis.js", ["renderDiaryEnergy"], {
+  const context = extractFunctions(["body-charts.js", "energy.js"], ["renderDiaryEnergy"], {
     document: { querySelector: (selector) => (selector === "#nutritionTotals" ? totals : slot) },
     h: (tag, attributes) => Object.assign(new FakeElement(tag), { id: attributes?.id }),
     energyDiaryCards: () => { built += 1; return [new FakeElement("section")]; },
@@ -1207,7 +837,7 @@ test("a diary render with the shown energy read keeps the card and its open popo
 
 test("a body receipt puts the day back on undo and names each push's state (#3403, #4267)", () => {
   let weightRead = { entries: [{ date: "2026-11-15", kg: 80 }] };
-  const { weightReceipt, bodyPushTargets, bodyPushText } = extractFunctions("analysis.js", ["bodyReceipt", "weightReceipt", "bodyPushName", "GARMIN_PUSH_STATES", "bodyPushTargets", "bodyPushText"], {
+  const { weightReceipt, bodyPushTargets, bodyPushText } = extractFunctions(["body-charts.js", "energy.js"], ["bodyReceipt", "weightReceipt", "bodyPushName", "GARMIN_PUSH_STATES", "bodyPushTargets", "bodyPushText"], {
     get weightRead() { return weightRead; },
   });
   // Undo restores the day's earlier entry, or removes a day that had none.
@@ -1235,7 +865,7 @@ test("a followed body push ends with its outcome, never on an older status, and 
   const toasts = [];
   const toastNode = { classList: { contains: () => true, add(name) { toastNode.added = name; } } };
   const clock = { now: 1000 };
-  const fns = extractFunctions("analysis.js", ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "followedGarmin", "keptDaysNote", "settleBodyPush", "followBodyPush"], {
+  const fns = extractFunctions(["body-charts.js", "energy.js"], ["bodyPushName", "GARMIN_PUSH_STATES", "WAHOO_PUSH_STATES", "bodyPushFollows", "bodyPushText", "bodyPushFailed", "renderBodyPushLine", "settleBodyPush", "followBodyPush"], {
     document: { querySelector: () => toastNode },
     toast: (text, error) => toasts.push([text, error]),
     h: () => ({}),
@@ -1283,44 +913,13 @@ test("a followed body push ends with its outcome, never on an older status, and 
   set(current);
   assert.equal(fns.followBodyPush({ garmin: { running: [], outcomes: { [day]: "pending" }, pending: [day] } }, 1000), false);
   assert.deepEqual(toasts.at(-1), ["Garmin-Sync fehlgeschlagen – wird erneut versucht.", true]);
-  // A diary meal's line follows its entry in the meals' state, in the nutrition status, not the toast (#4802).
-  toastNode.added = undefined;
-  const meal = { ...follow({ garmin: "running" }), day: "entry-1", meal: true, inline: true };
-  set(meal);
-  assert.equal(fns.followBodyPush({ garmin: { running: [], outcomes: { [day]: "sent" }, pending: [] }, garmin_meals: { running: ["entry-1"], outcomes: {}, pending: [] } }, 1000), true);
-  assert.equal(fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-1": "pending" }, pending: ["entry-1"] } }, 1000), false);
-  assert.equal(meal.line.text, "Garmin-Sync fehlgeschlagen – wird erneut versucht.");
-  assert.equal(toastNode.added, undefined);
-  const sent = { ...follow({ garmin: "running" }), day: "entry-2", meal: true, inline: true };
-  set(sent);
-  fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-2": "sent" }, pending: [] } }, 1000);
-  assert.equal(sent.line.text, "✓ In Garmin gespeichert");
-  // A meal's line a later receipt replaced ends without a toast.
-  const replaced = { ...follow({ garmin: "running" }), day: "entry-3", meal: true, inline: true };
-  replaced.line.isConnected = false;
-  set(replaced);
-  const before = toasts.length;
-  assert.equal(fns.followBodyPush({ garmin_meals: { running: [], outcomes: { "entry-3": "sent" }, pending: [] } }, 1000), false);
-  assert.equal(toasts.length, before);
-  // The sleep times follow `profile` and name the days Garmin kept (#4802).
-  const sleep = { ...follow({ garmin: "running" }), day: "profile", source: "garmin_sleep" };
-  set(sleep);
-  fns.followBodyPush({ garmin_sleep: { running: [], outcomes: { profile: "sent" }, pending: [], kept_days: 2 } }, 1000);
-  assert.equal(sleep.line.text, "✓ In Garmin gespeichert · 2 Tage behalten eigene Zeiten");
-  // Garmin without sleep times: said so, never blank, never failed.
-  const none = { ...follow({ garmin: "running" }), day: "profile", source: "garmin_sleep" };
-  set(none);
-  toastNode.added = undefined;
-  fns.followBodyPush({ garmin_sleep: { running: [], outcomes: { profile: "unsupported" }, pending: [], kept_days: 0 } }, 1000);
-  assert.equal(none.line.text, "Garmin bietet keine Schlafzeiten an – nichts gesendet.");
-  assert.equal(toastNode.added, undefined);
 });
 
 const FIT_FUNCTIONS = ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "FIT_SOURCE_NAMES", "FIT_COLORS", "deficitDay", "energyKcalRange", "energyKcalSpan", "energyFitSources", "energyFitSigned", "energyFitSpan", "energyFitVerdict", "energyFitDomain", "energyFitMark", "energyFitLane", "energyFitAxis", "energyFitOwnRow", "energyFitLabel", "energyFitSourceRow", "energyFitLegend", "energyFitNoteText", "energyFitScale"];
 
 test("the fit scale names the own value, sorts the sources nearest first and signs their distance (#3397)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyFitScale } = extractFunctions("analysis.js", [...FIT_FUNCTIONS], {
+  const { energyFitScale } = extractFunctions(["body-charts.js", "energy.js"], [...FIT_FUNCTIONS], {
     h, formatWhole: (v) => String(v), nutritionHistoryPeriod: "28d",
   });
   const scale = {
@@ -1390,7 +989,7 @@ test("the fit scale names the own value, sorts the sources nearest first and sig
 
 test("the Verlauf sentence names the server's outlined source, in every period (#3613)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyFitScale } = extractFunctions("analysis.js", [...FIT_FUNCTIONS], {
+  const { energyFitScale } = extractFunctions(["body-charts.js", "energy.js"], [...FIT_FUNCTIONS], {
     h, formatWhole: (v) => String(v), nutritionHistoryPeriod: "28d",
   });
   // The rows' mean errors would rank Garmin first; the server's one rule names Cunningham.
@@ -1407,7 +1006,7 @@ test("the Verlauf sentence names the server's outlined source, in every period (
 });
 
 test("one merged body series names each day's source in the overview and the table (#3464)", () => {
-  const { bodyOverviewReading } = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
+  const { bodyOverviewReading } = extractFunctions(["body-charts.js", "energy.js"], ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
     isPreferredSource: (item, preferred) => item.source_provider === preferred,
     analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v,
     skinfoldRead: { measurements: [] }, bodyEntryPreview: {},
@@ -1431,7 +1030,7 @@ test("one merged body series names each day's source in the overview and the tab
   assert.equal(JSON.stringify(bodyOverviewReading("body_fat_pct", fold, preferred)), JSON.stringify({ value: 13.5, date: "2026-11-17", note: "Eingetragen (Hautfalten) · 2026-11-17" }));
   // #4455: the KFA is the series' newest skinfold day, which now carries the measurements,
   // not an older profile value.
-  const failed = extractFunctions("analysis.js", ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
+  const failed = extractFunctions(["body-charts.js", "energy.js"], ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyOverviewReading"], {
     isPreferredSource: (item, wanted) => item.source_provider === wanted,
     analysisValidPoint: (p) => p.value != null, dateLabel: (v) => v,
     skinfoldRead: { measurements: [] }, bodyEntryPreview: {},
@@ -1440,174 +1039,10 @@ test("one merged body series names each day's source in the overview and the tab
   assert.equal(JSON.stringify(failed.bodyOverviewReading("body_fat_pct", measured, preferred)), JSON.stringify({ value: 12, date: "2026-11-16", note: "Eingetragen (Hautfalten) · 2026-11-16" }));
 });
 
-test("one period table serves every Analyse and Ernährung selector (#3839)", () => {
-  const { ANALYSIS_PERIODS, analysisPeriod, analysisPeriodWeekly, trainingFocusPeriodLabel } = extractFunctions("analysis.js", ["ANALYSIS_PERIODS", "analysisPeriod", "analysisPeriodWeekly", "trainingFocusPeriodLabel"], {});
+test("one period table serves every Körper and Ernährung selector (#3839)", () => {
+  const { ANALYSIS_PERIODS, analysisPeriod, analysisPeriodWeekly } = extractFunctions(["body-charts.js", "energy.js"], ["ANALYSIS_PERIODS", "analysisPeriod", "analysisPeriodWeekly"], {});
   assert.equal(JSON.stringify(ANALYSIS_PERIODS.map((item) => [item.key, item.days, item.label])), JSON.stringify([["28d", 28, "4 Wochen"], ["91d", 91, "3 Monate"], ["182d", 182, "6 Monate"], ["365d", 365, "12 Monate"]]));
   // 4 Wochen draw days, every longer period calendar weeks of 4, 13, 26 and 52.
   assert.equal(JSON.stringify(ANALYSIS_PERIODS.map((item) => [analysisPeriodWeekly(item.key), item.weeks])), JSON.stringify([[false, 4], [true, 13], [true, 26], [true, 52]]));
   assert.equal(analysisPeriod("unknown").key, "28d");
-  const focus = (days) => trainingFocusPeriodLabel({ start: "2026-01-01", end: new Date(Date.parse("2026-01-01") + (days - 1) * 86400000).toISOString().slice(0, 10) });
-  assert.equal(JSON.stringify([28, 91, 182, 365, 30].map(focus)), JSON.stringify(["Letzte 4 Wochen", "Letzte 3 Monate", "Letzte 6 Monate", "Letzte 12 Monate", "Letzte 30 Tage"]));
-});
-
-// #4212: the refresh sends days 28 (4 Wochen) or 91 (3, 6 and 12 Monate) for Belastung and Erholung, the two windows
-// the server's refresh accepts (backend/sync/analysis_refresh.py), and no days for the other tabs.
-test("the Analyse refresh sends only a window the server accepts, at every period", () => {
-  const globals = { analysisHistoryPeriod: "28d", recoveryHistoryPeriod: "28d" };
-  const { analysisRefreshDays, ANALYSIS_PERIODS } = extractFunctions("analysis.js", ["analysisRefreshDays", "analysisPeriod", "analysisPeriodWeekly", "ANALYSIS_PERIODS"], globals);
-  assert.equal(ANALYSIS_PERIODS.length, 4);
-  for (const { key } of ANALYSIS_PERIODS) {
-    globals.analysisHistoryPeriod = key;
-    globals.recoveryHistoryPeriod = key;
-    const sent = ["performance", "sessions", "load", "recovery"].map((area) => [area, analysisRefreshDays(area)]);
-    assert.deepEqual(sent.filter(([area]) => area === "performance" || area === "sessions").map(([, days]) => days), [null, null], key);
-    // A longer period refreshes the 3 Monate window.
-    const expected = key === "28d" ? 28 : 91;
-    assert.deepEqual(sent.filter(([area]) => area === "load" || area === "recovery"), [["load", expected], ["recovery", expected]], key);
-  }
-});
-
-// #4588: under the fitness curve, the strength sessions without a load with their reason, and the warning only above the threshold.
-test("the fitness curve names the strength sessions without a load and warns above the threshold (#4588)", () => {
-  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { loadCoverageNodes } = extractFunctions("analysis.js", ["LOAD_GAP_REASONS", "LOAD_GAP_DAY", "loadGapReason", "loadCoverageNodes"], { h, AppFormat: require("../public/format.js"), analysisSectionState: new Map() });
-  const missing = [
-    { date: "2026-12-03", reason: "no_rating" },
-    { date: "2026-11-29", reason: "not_calibrated", pairs: 12, required_pairs: 20 },
-    { date: "2026-11-26", reason: "no_comparable_rpe_band", pairs: 25, required_pairs: 20 },
-    { date: "2026-11-24", reason: "no_stored_load" },
-    { date: "2026-11-22", reason: "invalid_value" },
-  ];
-  const coverage = { strength_load_coverage: { sessions: 7, with_load: 2, missing }, unloaded_duration_share: { last_7d: 0.314, window: 0.1, above_threshold: true } };
-  const [warning, details] = loadCoverageNodes(coverage);
-  assert.equal(textOf(warning), "31 % der Wochendauer ohne Belastung – Kurve unterschätzt die Woche");
-  assert.equal(warning.role, "status");
-  assert.equal(details.open, false, "the list starts closed");
-  assert.equal(textOf(details.children[0]), "2 von 7 Krafteinheiten mit Belastung");
-  const rows = details.children[1].children.map((row) => row.children.map(textOf));
-  assert.deepEqual(rows, [
-    ["Do 03.12.", "keine RPE"],
-    ["So 29.11.", "Kalibrierung fehlt (12 von 20 Vergleichseinheiten)"],
-    ["Do 26.11.", "kein vergleichbarer RPE-Bereich"],
-    ["Di 24.11.", "noch nicht berechnet"],
-    ["So 22.11.", "ungültiger Wert"],
-  ]);
-  // Over the whole window only the period is named; below the threshold there is no warning.
-  const longer = loadCoverageNodes({ unloaded_duration_share: { last_7d: 0.05, window: 0.25, above_threshold: true } });
-  assert.equal(JSON.stringify(longer.map(textOf)), JSON.stringify(["25 % der Dauer im Zeitraum ohne Belastung – Kurve unterschätzt den Zeitraum"]));
-  assert.equal(loadCoverageNodes({ ...coverage, unloaded_duration_share: { last_7d: 0.1, window: 0.1, above_threshold: false } }).length, 1);
-  // No strength session, none without a load, or no data: no line.
-  assert.equal(loadCoverageNodes(undefined).length, 0);
-  assert.equal(loadCoverageNodes({ strength_load_coverage: { sessions: 3, with_load: 3, missing: [] } }).length, 0);
-});
-
-// #4590: the control runs are points per route, faster up, with the air temperature under each dot; no line.
-const CONTROL_RUN_NAMES = ["CONTROL_RUN_PLOT", "controlRunDay", "controlRunTemperature", "controlRunRow", "controlRunChart", "controlRunGroup", "renderControlRuns"];
-const controlRuns = () => extractFunctions("analysis.js", CONTROL_RUN_NAMES, { document: fakeDocument() });
-const controlPoint = (date, band, temperature) => ({ date, band_pace_s_per_km: band, avg_pace_s_per_km: band + 4, avg_hr_bpm: 146.2, temperature_c: temperature });
-const byClass = (node, name) => node.descendants().filter((child) => String(child.className || child.attributes.class).split(" ").includes(name));
-
-test("a route's control runs are dots with faster paces higher, and the list names every run newest first", () => {
-  const { renderControlRuns } = controlRuns();
-  const root = new FakeElement("section");
-  const points = [["2026-10-12", 331, 14], ["2026-10-26", 326, 11], ["2026-11-16", 320, 6], ["2026-11-23", 316, 4], ["2026-12-03", 312, 1]].map((point) => controlPoint(...point));
-  renderControlRuns(root, { routes: [{ route_id: "r1", label: "Mainufer-Runde", heart_rate_band_bpm: [140, 149], points }] });
-  assert.equal(root.dataset.analysisEmpty, "false");
-  const [chart] = byClass(root, "control-run-chart");
-  assert.equal(chart.attributes["aria-label"], "Pace der Kontrollläufe Mainufer-Runde bei 140 bis 149 Schlägen pro Minute, von 5:31 auf 5:12 pro Kilometer");
-  const dots = byClass(chart, "control-run-dot");
-  // The slowest run (5:31) is the lowest dot at the left edge, the fastest (5:12) the highest at the right edge.
-  const heights = dots.map((dot) => Number(dot.attributes.cy));
-  assert.deepEqual([heights[0], heights.at(-1)], [92, 14]);
-  assert.ok(heights.every((height, index) => index === 0 || height < heights[index - 1]), "each later, faster run sits higher");
-  assert.deepEqual([dots[0].attributes.cx, dots.at(-1).attributes.cx], ["36", "316"]);
-  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["14 °C", "11 °C", "6 °C", "4 °C", "1 °C"]);
-  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "26.10.", "16.11.", "23.11.", "03.12."]);
-  assert.deepEqual(chart.descendants().filter((node) => node.tag === "text" && /^\d:\d\d$/.test(textOf(node))).map(textOf), ["5:20", "5:30"]);
-  assert.equal(chart.descendants().filter((node) => ["path", "polyline"].includes(node.tag)).length, 0, "points only, no line");
-  const [list] = byClass(root, "control-run-list");
-  assert.equal(textOf(list.children[0]), "03.12.5:12 /km bei 140–149 bpm1 °C");
-  assert.equal(textOf(list.children.at(-1)), "12.10.5:31 /km bei 140–149 bpm14 °C");
-});
-
-test("runs without a known route are listed only, and a run keeps its own pace when no band is shared", () => {
-  const { renderControlRuns } = controlRuns();
-  const root = new FakeElement("section");
-  const point = { ...controlPoint("2026-11-29", null, 3), avg_pace_s_per_km: 340 };
-  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: null, points: [point, { ...point, date: "2026-11-30", temperature_c: null, avg_hr_bpm: null }] }] });
-  const [group] = byClass(root, "control-run-group");
-  assert.equal(textOf(group.children[0]), "Ohne Strecke2 Läufe");
-  assert.equal(byClass(group, "control-run-chart").length, 0);
-  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["30.11.5:40 /km", "29.11.5:40 /km Ø 146 bpm3 °C"]);
-});
-
-test("a group without a route is never charted, whatever band values it carries", () => {
-  const { renderControlRuns } = controlRuns();
-  const root = new FakeElement("section");
-  const points = [controlPoint("2026-11-02", 330, 5), controlPoint("2026-11-09", 325, 4)];
-  renderControlRuns(root, { routes: [{ route_id: null, label: null, heart_rate_band_bpm: [140, 149], points }] });
-  const [group] = byClass(root, "control-run-group");
-  assert.equal(byClass(group, "control-run-chart").length, 0);
-  assert.deepEqual(byClass(group, "control-run-list")[0].children.map(textOf), ["09.11.5:29 /km Ø 146 bpm4 °C", "02.11.5:34 /km Ø 146 bpm5 °C"]);
-});
-
-test("dates and temperatures that would overlap a neighbour stay in the list only, and a single run sits in the middle", () => {
-  const { renderControlRuns } = controlRuns();
-  const root = new FakeElement("section");
-  const group = (points) => ({ routes: [{ route_id: "r1", label: "A", heart_rate_band_bpm: [140, 149], points }] });
-  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10), controlPoint("2026-10-13", 325, 11), controlPoint("2026-12-03", 320, 12)]));
-  const [chart] = byClass(root, "control-run-chart");
-  assert.equal(byClass(chart, "control-run-dot").length, 3);
-  assert.deepEqual(byClass(chart, "control-run-temp").map(textOf), ["10 °C", "12 °C"]);
-  assert.deepEqual(byClass(chart, "control-run-x").map(textOf), ["12.10.", "03.12."]);
-  assert.equal(byClass(root, "control-run-list")[0].children.length, 3);
-
-  renderControlRuns(root, group([controlPoint("2026-10-12", 330, 10)]));
-  const [dot] = byClass(root, "control-run-dot");
-  assert.deepEqual([dot.attributes.cx, dot.attributes.cy], ["176", "53"]);
-  assert.match(byClass(root, "control-run-chart")[0].attributes["aria-label"], /, 5:30 pro Kilometer$/);
-});
-
-test("route text is shown as text, and no run leaves the card empty", () => {
-  const { renderControlRuns } = controlRuns();
-  const root = new FakeElement("section");
-  const label = "<img src=x onerror=alert(1)>";
-  renderControlRuns(root, { routes: [{ route_id: "r1", label, heart_rate_band_bpm: [140, 149], points: [controlPoint("2026-12-03", 312, 1)] }] });
-  assert.equal(root.descendants().some((node) => node.tag === "img"), false);
-  assert.ok(textOf(root).includes(label));
-  for (const answer of [{ routes: [], reason: "Keine Einheit ist als Kontrolllauf markiert." }, { routes: [{ route_id: null, points: [] }] }, null, undefined]) {
-    renderControlRuns(root, answer);
-    assert.deepEqual([root.dataset.analysisEmpty, root.children.length], ["true", 0]);
-  }
-});
-
-test("the Rückblick tiles read the block review and show a dash for what it does not know (#4608)", () => {
-  const { blockReviewTiles } = extractFunctions("analysis.js", ["BLOCK_REVIEW_CHANGES", "blockReviewThreshold", "blockReviewBests", "blockReviewTiles"], { AppFormat: require("../public/format.js") });
-  const power = { ride: { outdoor: { durations: [{ change_watts: 10 }, { change_watts: -5 }, { change_watts: null }] } }, run: { indoor: { durations: [{ change_speed_mps: 0.1 }] } } };
-  // #4674 (approved G6 card): the run's LT2 HR rose 168 → 171 bpm from 2026-10-12.
-  // The pace's own later day is not the shown change's (Gitar on #4709).
-  const thresholds = { run: { lt2_pace: { start: 260, end: 256, changed_on: "2026-10-26" }, lt2_hr: { start: 168, end: 171, changed_on: "2026-10-12" } }, ride: { ftp: { start: 250, end: 250, changed_on: null } } };
-  const known = blockReviewTiles({
-    plan_available: true, last_test: "2026-10-12", compliance: { planned: 12, completed: 9 }, thresholds,
-    volume: { run: { completed_sessions: 2, completed_duration_s: 7200 }, ride: { completed_sessions: 1, completed_duration_s: 1800 }, other: { completed_sessions: 0, completed_duration_s: null } },
-    load: { value: 1240, measured_sessions: 2, total_sessions: 3 }, performance: { mean_max_power: power },
-  });
-  assert.equal(JSON.stringify(known), JSON.stringify([
-    ["Umfang", "2 h 30 min", "3 Einheiten"],
-    ["Last", "1.240", "2 von 3 Einheiten mit Last"],
-    ["Plan", "9 von 12", "75 %"],
-    ["Bestwerte", "2 von 3 besser", "zweite gegen erste Hälfte"],
-    ["Schwellen", "LT2 +3 bpm", "seit 12.10.2026"],
-  ]));
-  const tile = (value) => [...blockReviewTiles({ thresholds: value, compliance: {}, volume: {}, load: {} }).at(-1)];
-  // An unchanged heart rate gives way to the run's pace (faster: fewer s/km), then the ride's FTP.
-  assert.deepEqual(tile({ run: { lt2_hr: { start: 170, end: 170 }, lt2_pace: { start: 260, end: 256, changed_on: "2026-11-02" } } }), ["Schwellen", "LT2 −4 s/km", "seit 02.11.2026"]);
-  assert.deepEqual(tile({ ride: { lt2_hr: { start: 165, end: 165 }, ftp: { start: 250, end: 255 } } }), ["Schwellen", "FTP +5 W", null]);
-  // A ride with only an unchanged FTP names the FTP, not an LT2 (Gitar on #4709).
-  assert.deepEqual(tile({ ride: { ftp: { start: 250, end: 250 } } }), ["Schwellen", "FTP unverändert", null]);
-  // Known but unchanged; unknown is a dash.
-  assert.deepEqual(tile({ run: { lt2_hr: { start: 170, end: 170 } } }), ["Schwellen", "LT2 unverändert", null]);
-  assert.deepEqual(tile({ run: { lt2_hr: { start: null, end: 170 } } }), ["Schwellen", null, null]);
-  const unknown = blockReviewTiles({ plan_available: false, last_test: null, thresholds: null, compliance: { planned: 0 }, volume: {}, load: { value: null }, performance: { not_covered: ["pace_at_heart_rate"] } });
-  assert.equal(JSON.stringify(unknown.map(([label, value]) => [label, value])), JSON.stringify([["Umfang", null], ["Last", null], ["Plan", null], ["Bestwerte", null], ["Schwellen", null]]));
 });

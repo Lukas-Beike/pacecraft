@@ -1,26 +1,22 @@
-"""Concrete freshness sources and running probes for the built-in providers.
+"""Concrete freshness sources for the built-in providers.
 
 The sources reproduce the fallbacks the freshness projection used before it was
-registry-driven: stored last-sync settings, the cached weather timestamp and
-provider signals that are not key-value settings. ``backend.sync.freshness``
-consumes them by provider id and freshness area. Provider ids are the descriptor
-constants, so this module names no provider as a string literal.
+registry-driven: stored last-sync settings and provider signals that are not
+key-value settings. ``backend.sync.freshness`` consumes them by provider id and
+freshness area. Provider ids are the descriptor constants, so this module names
+no provider as a string literal. Garmin is the one provider Pacecraft reads
+(#4866).
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
-from backend.provider_credentials import WAHOO_TOKENS_KEY
-from backend.sync.provider_table import CALENDAR_ID, WEATHER_ID
-from backend.sync.state import last_error_key, last_sync_key
-from backend.sync.wahoo_connection import connection_status
-from backend.weather import cache as weather_cache
+from backend.canonical.vocabulary import GARMIN_ID
+from backend.sync.state import last_sync_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,26 +42,8 @@ class FreshnessSource:
     configured: Callable[[FreshnessInputs], bool]
 
 
-WEATHER_CACHE_KEY = weather_cache.CACHE_KEY
-WEATHER_FAILURE_KEY = weather_cache.FAILURE_KEY
 GARMIN_CORE_ERROR_SIGNAL = "garmin_has_core_error"
 GARMIN_TOKENSTORE_SIGNAL = "garmin_tokenstore_exists"
-
-
-def _stored_source(
-    provider: str,
-    configured: Callable[[FreshnessInputs], bool],
-) -> FreshnessSource:
-    """Fall back to stored last-sync timestamp and error key-value settings."""
-    return FreshnessSource(
-        fallback_at=lambda inputs: inputs.get_value(last_sync_key(provider)),
-        fallback_error=lambda inputs: inputs.get_value(last_error_key(provider)),
-        configured=configured,
-    )
-
-
-def _intervals_configured(inputs: FreshnessInputs) -> bool:
-    return bool(inputs.config.intervals_api_key)
 
 
 def _garmin_configured(inputs: FreshnessInputs) -> bool:
@@ -78,36 +56,6 @@ def _garmin_configured(inputs: FreshnessInputs) -> bool:
     )
 
 
-def _wahoo_configured(inputs: FreshnessInputs) -> bool:
-    """Wahoo counts as configured once the athlete connected it (tokens stored)."""
-    status = connection_status(inputs.config, inputs.get_value(WAHOO_TOKENS_KEY))
-    return bool(status["configured"] and status["connected"])
-
-
-def _calendar_configured(inputs: FreshnessInputs) -> bool:
-    return bool(inputs.config.calendar_ical_url)
-
-
-def _weather_configured(inputs: FreshnessInputs) -> bool:
-    return bool(inputs.profile.get("weather_location"))
-
-
-def _weather_cached_at(inputs: FreshnessInputs) -> Any:
-    """Return the cached forecast timestamp; unreadable caches yield None."""
-    try:
-        cached = json.loads(inputs.get_value(WEATHER_CACHE_KEY) or "{}")
-    except TypeError, ValueError:
-        return None
-    if isinstance(cached, dict):
-        return cached.get("fetched_at")
-    return None
-
-
-_INTERVALS_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
-    {
-        "competitions": _stored_source(INTERVALS_ID, _intervals_configured),
-    }
-)
 _GARMIN_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
     {
         "data": FreshnessSource(
@@ -119,34 +67,7 @@ _GARMIN_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
         ),
     }
 )
-_WAHOO_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
-    {
-        "activities": _stored_source(WAHOO_ID, _wahoo_configured),
-    }
-)
-_WEATHER_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
-    {
-        "forecast": FreshnessSource(
-            fallback_at=_weather_cached_at,
-            fallback_error=lambda inputs: inputs.get_value(WEATHER_FAILURE_KEY),
-            configured=_weather_configured,
-        ),
-    }
-)
-_CALENDAR_SOURCES: Mapping[str, FreshnessSource] = MappingProxyType(
-    {
-        "events": _stored_source(CALENDAR_ID, _calendar_configured),
-    }
-)
 
 DEFAULT_FRESHNESS_SOURCES: Mapping[str, Mapping[str, FreshnessSource]] = (
-    MappingProxyType(
-        {
-            INTERVALS_ID: _INTERVALS_SOURCES,
-            GARMIN_ID: _GARMIN_SOURCES,
-            WAHOO_ID: _WAHOO_SOURCES,
-            WEATHER_ID: _WEATHER_SOURCES,
-            CALENDAR_ID: _CALENDAR_SOURCES,
-        }
-    )
+    MappingProxyType({GARMIN_ID: _GARMIN_SOURCES})
 )

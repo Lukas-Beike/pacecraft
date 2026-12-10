@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from support import temp_database
 
-from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.db import row_factory
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
@@ -91,22 +91,15 @@ class FullProviderResyncServiceTests(unittest.TestCase):
         self.garmin_service = SimpleNamespace(
             configured=lambda: True, sync=self._garmin_sync
         )
-        self.competition_service = SimpleNamespace(sync=self._competition_sync)
         self.observer = RecordingObserver()
         self.logger = RecordingLogger()
         self.garmin_calls = []
-        self.competition_calls = []
-        self.competition_result = {"status": "ok", "imported": 2}
         self.garmin_result = {"status": "ok", "records": 20}
         self.service = self._service()
 
     def _garmin_sync(self, **kwargs):
         self.garmin_calls.append(kwargs)
         return self.garmin_result
-
-    def _competition_sync(self, **kwargs):
-        self.competition_calls.append(kwargs)
-        return self.competition_result
 
     def _service(
         self,
@@ -126,9 +119,7 @@ class FullProviderResyncServiceTests(unittest.TestCase):
         )
         gates = {GARMIN_ID: self.garmin_gate}
         handlers = full_resync_handlers(
-            garmin_service=self.garmin_service,
-            wahoo_service=Mock(),
-            all_sync_days=-1,
+            garmin_service=self.garmin_service, all_sync_days=-1
         )
         return FullProviderResyncService(
             handlers,
@@ -426,8 +417,8 @@ class FullProviderResyncServiceTests(unittest.TestCase):
         self.assertFalse(self.garmin_gate.is_resetting())
 
 
-class FakeWahooResyncHandler:
-    """Records the Wahoo full resync the service asks of its handler."""
+class FakeResyncHandler:
+    """Records the full resync the service asks of its handler."""
 
     def __init__(self, *, configured=True, read_status=None):
         self._configured = configured
@@ -439,7 +430,7 @@ class FakeWahooResyncHandler:
         return self._configured
 
     def not_configured_error(self):
-        return AppError(503, "Wahoo ist nicht verbunden.", reason="not_configured")
+        return AppError(503, "Garmin ist nicht verbunden.", reason="not_configured")
 
     def run(self, operation_id, observer):
         self.calls.append((operation_id, observer))
@@ -448,11 +439,11 @@ class FakeWahooResyncHandler:
         return {"activities": 3}
 
 
-class WahooFullResyncServiceTests(unittest.TestCase):
+class ResyncHandlerContractTests(unittest.TestCase):
     def setUp(self):
         database_path = (
             Path(self.enterContext(tempfile.TemporaryDirectory()))
-            / "wahoo-resync.sqlite3"
+            / "handler-resync.sqlite3"
         )
         with closing(sqlite3.connect(database_path)) as db:
             db.execute(
@@ -465,9 +456,9 @@ class WahooFullResyncServiceTests(unittest.TestCase):
         self.key_values = KeyValueRepository(lambda: NOW)
         self.observer = RecordingObserver()
         self.logger = RecordingLogger()
-        self.gate = RecordingResyncGate(WAHOO_ID)
-        self.handler = FakeWahooResyncHandler(
-            read_status=lambda: self._stored("wahoo_full_resync_status")
+        self.gate = RecordingResyncGate(GARMIN_ID)
+        self.handler = FakeResyncHandler(
+            read_status=lambda: self._stored("garmin_full_resync_status")
         )
 
     def _stored(self, key):
@@ -476,7 +467,7 @@ class WahooFullResyncServiceTests(unittest.TestCase):
 
     def _service(self, *, with_handler=True):
         return FullProviderResyncService(
-            {WAHOO_ID: self.handler} if with_handler else {},
+            {GARMIN_ID: self.handler} if with_handler else {},
             FullResyncStateStore(
                 self.database,
                 self.key_values,
@@ -489,33 +480,33 @@ class WahooFullResyncServiceTests(unittest.TestCase):
                 lambda: 10.0,
                 lambda: "generated-operation",
             ),
-            gates={WAHOO_ID: self.gate},
+            gates={GARMIN_ID: self.gate},
         )
 
-    def test_wahoo_runs_full_resync_through_its_handler(self):
+    def test_a_handler_runs_the_full_resync(self):
         service = self._service()
 
-        result = service.resync(WAHOO_ID, "wahoo-operation")
+        result = service.resync(GARMIN_ID, "handler-operation")
 
         self.assertEqual(
             result,
             {
                 "status": "ok",
-                "source": WAHOO_ID,
+                "source": GARMIN_ID,
                 "resynced_at": NOW,
                 "activities": 3,
             },
         )
-        self.assertEqual(self.handler.calls, [("wahoo-operation", self.observer)])
+        self.assertEqual(self.handler.calls, [("handler-operation", self.observer)])
         self.assertEqual(
             self.handler.status_during_run,
-            "Wahoo: vollständiger Resync läuft…",
+            "Garmin: vollständiger Resync läuft…",
         )
-        self.assertEqual(self._stored("wahoo_full_resync_running"), "0")
-        self.assertEqual(self._stored("wahoo_full_resync_status"), "")
-        self.assertEqual(self._stored("wahoo_full_resync_at"), NOW)
-        self.assertEqual(self._stored("wahoo_full_resync_error"), "")
-        state = service.state(WAHOO_ID)
+        self.assertEqual(self._stored("garmin_full_resync_running"), "0")
+        self.assertEqual(self._stored("garmin_full_resync_status"), "")
+        self.assertEqual(self._stored("garmin_full_resync_at"), NOW)
+        self.assertEqual(self._stored("garmin_full_resync_error"), "")
+        state = service.state(GARMIN_ID)
         self.assertEqual(
             list(state), ["running", "status", "last_resync_at", "last_error"]
         )
@@ -523,29 +514,29 @@ class WahooFullResyncServiceTests(unittest.TestCase):
         self.assertFalse(self.gate.is_resetting())
         self.assertEqual(self.logger.events[-1][2]["event"], "operation_completed")
 
-    def test_wahoo_without_handler_is_rejected_like_unknown_provider(self):
+    def test_a_provider_without_handler_is_rejected_like_unknown_provider(self):
         service = self._service(with_handler=False)
 
         with self.assertRaises(AppError) as caught:
-            service.resync(WAHOO_ID)
+            service.resync(GARMIN_ID)
         self.assertEqual(
             (caught.exception.status, caught.exception.message),
             (400, "Unbekannte Anbindung."),
         )
         with self.assertRaises(AppError) as caught:
-            service.state(WAHOO_ID)
+            service.state(GARMIN_ID)
         self.assertEqual(caught.exception.status, 400)
         self.assertEqual(self.handler.calls, [])
         self.assertFalse(self.gate.is_resetting())
-        self.assertIsNone(self._stored("wahoo_full_resync_running"))
+        self.assertIsNone(self._stored("garmin_full_resync_running"))
 
     def test_unconfigured_handler_error_is_raised_before_gate_reset(self):
-        self.handler = FakeWahooResyncHandler(configured=False)
+        self.handler = FakeResyncHandler(configured=False)
         service = self._service()
 
         with self.assertRaises(AppError) as caught:
-            service.resync(WAHOO_ID)
-        self.assertEqual(caught.exception.message, "Wahoo ist nicht verbunden.")
+            service.resync(GARMIN_ID)
+        self.assertEqual(caught.exception.message, "Garmin ist nicht verbunden.")
         self.assertEqual(caught.exception.reason, "not_configured")
         self.assertEqual(self.handler.calls, [])
         self.assertFalse(self.gate.is_resetting())

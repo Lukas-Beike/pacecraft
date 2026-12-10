@@ -14,53 +14,34 @@ import builtins
 import hashlib
 import json
 import logging
-import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend.athlete.local_date import iso_date_prefix
-from backend.canonical.vocabulary import ProviderId
-from backend.runtime.clock import utc_now as system_utc_now
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 
-PROVIDERS = frozenset(DEFAULT_PROVIDER_REGISTRY.ids())
-JOB_TYPES = frozenset(
-    {
-        "refresh",
-        "activity_details",
-        "plan_push",
-        "competition_push",
-        "historical_backfill",
-        "wellness_backfill",
-        "stream_backfill",
-    }
-)
+JOB_TYPES = frozenset({"refresh", "historical_backfill", "wellness_backfill"})
 # Backfill chains and the sync-state cursor stream each one walks back.
 WELLNESS_BACKFILL = "wellness_backfill"
 WELLNESS_HISTORY_CURSOR = "wellness_history"
-STREAM_BACKFILL = "stream_backfill"
-STREAM_HISTORY_CURSOR = "stream_history"
 BACKFILL_CURSOR_STREAMS: dict[str, str] = {
     "historical_backfill": "historical",
     WELLNESS_BACKFILL: WELLNESS_HISTORY_CURSOR,
-    STREAM_BACKFILL: STREAM_HISTORY_CURSOR,
 }
 BACKFILL_JOB_TYPES = frozenset(BACKFILL_CURSOR_STREAMS)
 # Jobs that only read providers and store the result locally: running one again
-# is safe. Every other type (plan_push, competition_push) may
-# have written to a remote service, so a lost outcome is never replayed for it.
-REPLAYABLE_JOB_TYPES = frozenset({"refresh", "activity_details", *BACKFILL_JOB_TYPES})
+# is safe. A retired write job (plan_push, competition_push) of an earlier
+# release may have written to a remote service, so it is never replayed.
+REPLAYABLE_JOB_TYPES = frozenset({"refresh", *BACKFILL_JOB_TYPES})
 _BACKFILL_PROVIDER_MESSAGES = {
     "historical_backfill": ("Historischer Backfill ist nur für Garmin zulässig."),
     WELLNESS_BACKFILL: "Der Wellness-Backfill ist nur für Garmin zulässig.",
-    STREAM_BACKFILL: "Der Stream-Backfill ist nur für Garmin und Wahoo zulässig.",
 }
 # Built from the fixed type names above, never from request data.
 _BACKFILL_TYPES_SQL = "({})".format(
     ", ".join(f"'{job_type}'" for job_type in sorted(BACKFILL_JOB_TYPES))
 )
-JOB_STATUSES = frozenset({"queued", "running", "completed", "partial", "failed"})
 ALLOWED_JOB_TRANSITIONS: dict[str, frozenset[str]] = {
     # A queued job is failed only when it is cancelled before it starts (#4402).
     "queued": frozenset({"running", "failed"}),
@@ -101,7 +82,6 @@ BACKFILL_CONTINUATION_SQL = (
 )
 MAX_JOB_REFRESH_DAYS = 3660
 MAX_EMPTY_BACKFILL_CHUNKS = 100
-SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 UNSUPPORTED_JOB_FIELDS_ERROR = "Der Job enth\u00e4lt nicht unterst\u00fctzte Felder."
 
 
@@ -225,67 +205,6 @@ def list_jobs(
     return [job_dto(job, read_job(db, job["id"])[1]) for job in jobs]
 
 
-def status_counts(
-    db: Any, job_type: str, since: str
-) -> dict[str, dict[str, dict[str, int]]]:
-    """Per provider: job and item statuses and error classes of jobs since ``since``.
-
-    Counts only, settled items included; ``since`` is a ``utc_timestamp``. A
-    job still queued or running counts whatever its age, so a stuck one stays
-    visible.
-    """
-    result: dict[str, dict[str, dict[str, int]]] = {}
-    queries = (
-        (
-            "job",
-            (
-                "SELECT provider, status, error_class, count(*) AS n FROM sync_jobs "
-                "WHERE type=? AND (created_at >= ? OR status IN ('queued', 'running')) "
-                "GROUP BY provider, status, error_class"
-            ),
-        ),
-        (
-            "item",
-            (
-                "SELECT j.provider, i.status, i.error_class, count(*) AS n "
-                "FROM sync_job_items i JOIN sync_jobs j ON j.id = i.job_id "
-                "WHERE j.type=? AND (j.created_at >= ? OR j.status IN ('queued', 'running')) "
-                "GROUP BY j.provider, i.status, i.error_class"
-            ),
-        ),
-    )
-    for level, query in queries:
-        for row in db.execute(query, (job_type, since)).fetchall():
-            provider = result.setdefault(
-                str(row["provider"]),
-                {"jobs": {}, "items": {}, "job_errors": {}, "item_errors": {}},
-            )
-            counts = provider[f"{level}s"]
-            counts[row["status"]] = counts.get(row["status"], 0) + row["n"]
-            if row["error_class"]:
-                errors = provider[f"{level}_errors"]
-                kind = row["error_class"]
-                errors[kind] = errors.get(kind, 0) + row["n"]
-    return result
-
-
-def stuck_counts(db: Any, job_type: str, before: str) -> dict[str, int]:
-    """Per provider: open jobs that should have finished by ``before`` (#2953).
-
-    A queued job counts once its planned start (``available_at``, else
-    ``created_at``) is before ``before``, so a retry backoff or a requeue is not
-    stuck; a running job counts once it started before ``before``.
-    """
-    rows = db.execute(
-        "SELECT provider, count(*) AS n FROM sync_jobs WHERE type=? AND ("
-        "(status='queued' AND COALESCE(available_at, created_at) < ?) OR "
-        "(status='running' AND COALESCE(started_at, created_at) < ?)) "
-        "GROUP BY provider",
-        (job_type, before, before),
-    ).fetchall()
-    return {str(row["provider"]): row["n"] for row in rows}
-
-
 def has_active_job(db: Any, provider: str, job_type: str) -> bool:
     row = db.execute(
         "SELECT 1 FROM sync_jobs WHERE provider=? AND type=? "
@@ -293,12 +212,6 @@ def has_active_job(db: Any, provider: str, job_type: str) -> bool:
         (provider, job_type),
     ).fetchone()
     return row is not None
-
-
-def job_provider_payload(db: Any, job_id: str) -> Any:
-    return db.execute(
-        "SELECT provider, payload FROM sync_jobs WHERE id=?", (job_id,)
-    ).fetchone()
 
 
 def last_completed_jobs(db: Any) -> builtins.list[Any]:
@@ -318,14 +231,6 @@ def queued_refresh_times(db: Any, provider: str) -> builtins.list[Any]:
         "AND status='queued' AND available_at IS NOT NULL ORDER BY available_at",
         (provider,),
     ).fetchall()
-
-
-def utc_timestamp(now: datetime | None = None) -> str:
-    """Return a stable UTC timestamp for durable job records."""
-    value = now or datetime.fromisoformat(system_utc_now())
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).isoformat()
 
 
 def validate_job_request(
@@ -378,121 +283,18 @@ def normalize_sync_job_request(
         provider_value, type_value
     ):
         raise JobValidationError(_BACKFILL_PROVIDER_MESSAGES[type_value])
-    if type_value == "activity_details":
-        normalized_payload = _normalize_activity_details_job(provider_value, values)
-    elif type_value == "competition_push":
-        normalized_payload = _normalize_competition_push_job(provider_value, values)
-    elif type_value == "plan_push":
-        normalized_payload = _normalize_plan_push_job(provider_value, values)
-    else:
-        normalized_payload = _normalize_refresh_job(
-            provider_value,
-            values,
-            all_sync_days,
-            enforce_period_limit,
-            historical=type_value in BACKFILL_JOB_TYPES,
-        )
+    normalized_payload = _normalize_refresh_job(
+        provider_value,
+        values,
+        all_sync_days,
+        enforce_period_limit,
+        historical=type_value in BACKFILL_JOB_TYPES,
+    )
     return {
         "provider": provider_value,
         "type": type_value,
         "payload": normalized_payload,
     }
-
-
-def _normalize_activity_details_job(
-    provider: str, values: dict[str, Any]
-) -> dict[str, Any]:
-    supported = DEFAULT_PROVIDER_REGISTRY.supports_job(provider, "activity_details")
-    if not supported or set(values) != {"activity_id"}:
-        raise JobValidationError("Ungültiger Aktivitätsdetailauftrag.")
-    value = values.get("activity_id")
-    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", value):
-        raise JobValidationError("Die Aktivitäts-ID ist ungültig.")
-    return {"activity_id": value}
-
-
-def _normalize_competition_push_job(
-    provider: str, values: dict[str, Any]
-) -> dict[str, Any]:
-    if not DEFAULT_PROVIDER_REGISTRY.supports_job(provider, "competition_push"):
-        raise JobValidationError("Dieser Job ist nur für Intervals.icu zulässig.")
-    if set(values) - {"reason", "approval_manifest"}:
-        raise JobValidationError(UNSUPPORTED_JOB_FIELDS_ERROR)
-    if "approval_manifest" not in values:
-        raise JobValidationError(
-            "Der Wettkampf-Sync benötigt eine bestätigte Vorschau."
-        )
-    normalized: dict[str, Any] = {
-        "reason": str(values.get("reason") or "job").strip()[:80] or "job"
-    }
-    manifest = values["approval_manifest"]
-    if not isinstance(manifest, list) or len(manifest) > 1000:
-        raise JobValidationError("Die Wettkampf-Freigabevorschau ist ungültig.")
-    entries = []
-    for entry in manifest:
-        if (
-            not isinstance(entry, dict)
-            or set(entry) != {"type", "id", "sha256"}
-            or entry.get("type") not in {"competition", "tombstone"}
-            or not isinstance(entry.get("id"), str)
-            or not entry["id"].strip()
-            or len(entry["id"]) > 160
-            or not isinstance(entry.get("sha256"), str)
-            or not SHA256_PATTERN.fullmatch(entry["sha256"])
-        ):
-            raise JobValidationError("Die Wettkampf-Freigabevorschau ist ungültig.")
-        entries.append(dict(entry))
-    normalized["approval_manifest"] = entries
-    return normalized
-
-
-def _normalize_plan_push_entry(entry: Any, *, removable: bool) -> dict[str, Any]:
-    workout_id = (
-        str(entry.get("library_workout_id") or "") if isinstance(entry, dict) else ""
-    )
-    if not isinstance(entry, dict) or not re.fullmatch(r"[0-9a-f-]{36}", workout_id):
-        raise JobValidationError("Jede Plan-Push-Einheit benötigt eine lokale UUID.")
-    if "remove" in entry:
-        # Only Garmin and Wahoo remove what they hold; elsewhere the flag would be
-        # dropped and the entry silently pushed instead.
-        if not removable or entry["remove"] is not True:
-            raise JobValidationError(
-                "remove ist nur für Garmin und Wahoo mit true zulässig."
-            )
-        return {"library_workout_id": workout_id, "remove": True}
-    payload_hash = str(entry.get("expected_payload_hash") or "").strip().lower()
-    if not SHA256_PATTERN.fullmatch(payload_hash):
-        raise JobValidationError(
-            "Jede Plan-Push-Einheit benötigt einen aktuellen Payload-Hash."
-        )
-    return {"library_workout_id": workout_id, "expected_payload_hash": payload_hash}
-
-
-def _normalize_plan_push_job(provider: str, values: dict[str, Any]) -> dict[str, Any]:
-    if not DEFAULT_PROVIDER_REGISTRY.supports_job(provider, "plan_push"):
-        raise JobValidationError(
-            "Plan-Push-Jobs sind nur für Intervals.icu, Wahoo und Garmin zulässig."
-        )
-    if set(values) - {"entries", "reason", "repair"}:
-        raise JobValidationError("Ein Plan-Push-Job enthält nicht unterstützte Felder.")
-    entries = values.get("entries")
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 28:
-        raise JobValidationError(
-            "Ein Plan-Push-Job benötigt 1 bis 28 ausgewählte Einheiten."
-        )
-    removable = provider in {ProviderId.GARMIN.value, ProviderId.WAHOO.value}
-    normalized_entries = [
-        _normalize_plan_push_entry(entry, removable=removable) for entry in entries
-    ]
-    if "repair" in values and type(values["repair"]) is not bool:
-        raise JobValidationError("repair muss ein Boolean sein.")
-    normalized: dict[str, Any] = {
-        "entries": normalized_entries,
-        "reason": str(values.get("reason") or "job").strip()[:80] or "job",
-    }
-    if values.get("repair"):
-        normalized["repair"] = True
-    return normalized
 
 
 def _normalize_refresh_job(
@@ -524,8 +326,6 @@ def _normalize_refresh_job(
         normalized_payload["days"] = _normalize_refresh_days(
             values["days"], all_sync_days, max_days
         )
-    if "force" in values:
-        normalized_payload["force"] = _normalize_refresh_flag(values["force"], "force")
     if "end_date" in values:
         normalized_payload["end_date"] = _normalize_refresh_end_date(values["end_date"])
     if values.get("reason") is not None:
@@ -551,12 +351,6 @@ def _normalize_empty_chunks(value: Any) -> int:
     if count < 0 or count > MAX_EMPTY_BACKFILL_CHUNKS:
         raise JobValidationError("Der Backfill-Leerzähler ist ungültig.")
     return count
-
-
-def _normalize_refresh_flag(value: Any, field: str) -> bool:
-    if type(value) is not bool:
-        raise JobValidationError(f"{field} muss ein Boolean sein.")
-    return value
 
 
 def _normalize_refresh_end_date(value: Any) -> str:

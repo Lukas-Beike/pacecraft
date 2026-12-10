@@ -2,7 +2,7 @@
 
 const { expect } = require("@playwright/test");
 
-const CONNECTIONS = Object.freeze(["garmin", "wahoo", "intervals", "yazio", "calendar", "weather"]);
+const CONNECTIONS = Object.freeze(["garmin", "wahoo", "intervals", "yazio"]);
 
 // Opens the named provider cards in Mehr › Anbindungen (all of them by default).
 async function expandConnections(page, providers = CONNECTIONS) {

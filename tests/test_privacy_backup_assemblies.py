@@ -34,9 +34,6 @@ class PrivacyBuilderTests(unittest.TestCase):
         arguments: dict[str, Any] = {
             "database_manager": Mock(return_value=active["manager"]),
             "profile_service": Mock(return_value=active["profile"]),
-            "competition_service": Mock(return_value=active["competition"]),
-            "adaptive_preview_service": Mock(return_value=active["preview"]),
-            "planning_revision_service": Mock(name="planning_revision"),
             "local_now": Mock(name="local_now"),
             "diagnostics_suspended": MagicMock(name="diagnostics_suspended"),
             "refresh_credentials": Mock(name="refresh_credentials"),
@@ -51,8 +48,7 @@ class PrivacyBuilderTests(unittest.TestCase):
 
     def _active(self) -> dict[str, Mock]:
         active = {
-            name: Mock(name=name)
-            for name in ("manager", "lock", "gate", "profile", "competition", "preview")
+            name: Mock(name=name) for name in ("manager", "lock", "gate", "profile")
         }
         # The database path and its directory come from the live manager.
         active["manager"].path = Path("temporary-data/db.sqlite")
@@ -67,8 +63,6 @@ class PrivacyBuilderTests(unittest.TestCase):
         for name in (
             "database_manager",
             "profile_service",
-            "competition_service",
-            "adaptive_preview_service",
             "local_now",
             "diagnostics_suspended",
             "refresh_credentials",
@@ -83,8 +77,6 @@ class PrivacyBuilderTests(unittest.TestCase):
         self.assertIsNot(first, second)
         self.assertIs(first._database_manager, active["manager"])
         self.assertIs(first._profile, active["profile"])
-        self.assertIs(first._competitions, active["competition"])
-        self.assertIs(first._adaptive_preview, active["preview"])
         replacement_gate = Mock(name="replacement_gate")
         with patch.object(runtime_maintenance, "MAINTENANCE_GATE", replacement_gate):
             deletion = services.delete_service()
@@ -121,10 +113,6 @@ class PrivacyBuilderTests(unittest.TestCase):
         self.assertIs(
             dependencies.profile_mutation_coordinator,
             active["profile"].mutation_coordinator,
-        )
-        self.assertIs(
-            dependencies.planning_revision_service,
-            arguments["planning_revision_service"],
         )
         self.assertIs(dependencies.logger, logging.getLogger("intervals_coach"))
         self.assertIs(
@@ -209,11 +197,8 @@ class BackupBuilderTests(unittest.TestCase):
         dependencies = build_backup(ctx).restore_service()._dependencies
 
         ctx.diagnostic_capture.suspended.assert_not_called()
-        ctx.canonical_backfill.worker.start.assert_not_called()
         dependencies.diagnostics_suspended()
-        dependencies.canonical_backfill_start()
         ctx.diagnostic_capture.suspended.assert_called_once_with()
-        ctx.canonical_backfill.worker.start.assert_called_once_with()
         self.assertIs(dependencies.refresh_credentials, ctx.refresh_config)
         self.assertIs(dependencies.redact, ctx.redactor.redact_text)
 

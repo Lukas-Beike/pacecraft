@@ -10,21 +10,21 @@ Owns export/restore/erasure workflows, not a fresh-database upgrade policy. Prod
 
 ### Requirement: Privacy and backup routes
 
-The privacy export, database backup, deletion preview and GPS state SHALL be authenticated GET routes; the local deletion, GPS setting, GPS track deletion and restore SHALL be authenticated, CSRF-protected POST routes. Their request, response and error contracts are in `docs/api-routes.md`.
+The privacy export, database backup and deletion preview SHALL be authenticated GET routes; the local deletion and restore SHALL be authenticated, CSRF-protected POST routes. Their request, response and error contracts are in `docs/api-routes.md`.
 
 #### Scenario: Download files
 - **WHEN** the export or backup is requested
 - **THEN** the answer is an attachment with `Content-Length` and `Cache-Control: no-store`: `application/zip` named `pacecraft-export.zip`, or `application/octet-stream` named `pacecraft-database.backup`; the browser saves them as `pacecraft-export-<YYYY-MM-DD>.zip` and `pacecraft-database-<YYYY-MM-DD>.backup`
 
-#### Scenario: Typed confirmations and the GPS setting
-- **WHEN** the deletion or GPS track deletion lacks its exact phrase (`LOKALE DATEN LÖSCHEN`, `GPS-SPUREN LÖSCHEN`), or the GPS setting body is not a boolean `enabled`
-- **THEN** the answer is 400 "Zum Löschen muss <phrase> bestätigt werden." or "enabled muss true oder false sein."
+#### Scenario: Typed confirmation
+- **WHEN** the deletion lacks its exact phrase (`LOKALE DATEN LÖSCHEN`)
+- **THEN** the answer is 400 "Zum Löschen muss <phrase> bestätigt werden."
 
 #### Scenario: Unknown privacy path
 - **WHEN** another path under `/api/privacy/` is requested
 - **THEN** the privacy route modules decline it without resolving a session or a privacy service
 
-Evidence: `backend/http_api/privacy_get.py::PrivacyGetRoutes`; `backend/http_api/privacy_delete_post.py::PrivacyDeletePostRoutes`; `backend/http_api/privacy_restore_post.py::PrivacyRestorePostRoutes`; `backend/http_api/export_streams.py::ExportStreamTransport`; `backend/privacy.py::PrivacyDeleteService.set_gps_tracks`; `public/settings.js` (`downloadDatabaseBackup`, export download). Tests: `tests/test_http_privacy_get_routes.py::test_export_and_backup_use_existing_stream_transport`; `tests/test_http_privacy_get_routes.py::test_unknown_path_does_not_resolve_privacy_services`; `tests/test_http_privacy_delete_post_routes.py::test_valid_request_reads_body_once_and_sends_service_result`; `tests/test_gps_position_privacy.py::test_delete_needs_the_exact_confirmation`; `e2e/downloads.spec.js`.
+Evidence: `backend/http_api/privacy_get.py::PrivacyGetRoutes`; `backend/http_api/privacy_delete_post.py::PrivacyDeletePostRoutes`; `backend/http_api/privacy_restore_post.py::PrivacyRestorePostRoutes`; `backend/http_api/export_streams.py::ExportStreamTransport`; `backend/privacy.py::PrivacyDeleteService.set_gps_tracks`; `public/settings.js` (`downloadDatabaseBackup`, export download). Tests: `tests/test_http_privacy_get_routes.py::test_export_and_backup_use_existing_stream_transport`; `tests/test_http_privacy_get_routes.py::test_unknown_path_does_not_resolve_privacy_services`; `tests/test_http_privacy_delete_post_routes.py::test_valid_request_reads_body_once_and_sends_service_result`; `e2e/downloads.spec.js`.
 
 ### Requirement: Consistent encrypted database backup
 
@@ -84,7 +84,7 @@ Evidence: `backend/backup/database.py::DatabaseBackupService._snapshot`; `backen
 
 ### Requirement: Complete secret-filtered privacy exports
 
-The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines members that holds every durable table except login sessions and the planning-state revision counter; approval proposals are exported without their session and action-token hashes, and every key/value row except the credential, token and OAuth-state keys and the transient running/status flags.
+The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines members that holds every durable table except login sessions, and every key/value row except the credential, token and OAuth-state keys and the transient running/status flags (format version 26).
 
 #### Scenario: Privacy archive requested
 - **WHEN** the authenticated athlete requests the archive export
@@ -92,7 +92,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 
 #### Scenario: Data kinds added since release 1.13.40
 - **WHEN** the archive is exported
-- **THEN** it holds the derived session-load and session-metric observations, the Garmin RPE, feel and minimum-heart-rate ratings, the Garmin and FIT detail sets with the executed strength sets and their source, the heart-rate histogram and zone times of each session analysis, the remote links of every provider and entity kind, the field names of nutrition-entry changes, the backfill cursors, the athlete's session purpose marking, the profile sex and the consent, purge and stage state
+- **THEN** it holds the `garmin_activities` rows of the energy model's thin activity feed (`garmin_activities.jsonl`), the remote links of the body values, the field names of nutrition-entry changes, the backfill cursors, the profile sex and the consent and stage state; schema v36 removed every training file (`planning.json`, `weather_cache.json` and the files of the dropped tables)
 
 #### Scenario: Credential-bearing runtime state
 - **WHEN** stored application state contains sessions, provider credentials, the Personal API key or Garmin or Wahoo tokens
@@ -104,7 +104,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 
 #### Scenario: Members and manifest
 - **WHEN** the archive is exported
-- **THEN** it is a deflate-compressed ZIP of compact UTF-8 JSON documents (`profile.json`, `application_state.json`, `provider_settings.json`, `planning.json` for the athlete's local date, `garmin_snapshot.json`, `weather_cache.json`) and one JSON Lines file per table of `PRIVACY_EXPORT_JSONL_SOURCES`, all read from one transaction without blocking the writer; an empty table gives an empty file and a JSON column whose stored text is not valid JSON is exported as `{}`
+- **THEN** it is a deflate-compressed ZIP of compact UTF-8 JSON documents (`profile.json`, `application_state.json`, `provider_settings.json`, `garmin_snapshot.json`) and one JSON Lines file per table of `PRIVACY_EXPORT_JSONL_SOURCES`, all read from one transaction without blocking the writer; an empty table gives an empty file and a JSON column whose stored text is not valid JSON is exported as `{}`
 
 #### Scenario: Manifest content
 - **WHEN** the archive is complete
@@ -112,7 +112,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 
 #### Scenario: Key/value state in the archive
 - **WHEN** `application_state.json` is built
-- **THEN** it holds every `kv` row except `profile`, the Garmin state and snapshot keys and the weather cache (exported as their own members), `CREDENTIAL_KV_KEYS` and every key ending in `_running` or `_status`; a value that is valid JSON is exported decoded and any other value as its text (key-by-key table: `docs/kv-catalogue.md`)
+- **THEN** it holds every `kv` row except `profile`, the Garmin state and snapshot keys (exported as their own members), `CREDENTIAL_KV_KEYS` and every key ending in `_running` or `_status`; a value that is valid JSON is exported decoded and any other value as its text (key-by-key table: `docs/kv-catalogue.md`)
 
 #### Scenario: Capture and conversation id in the archive
 - **WHEN** the archive is exported
@@ -122,7 +122,7 @@ The authenticated privacy export SHALL be a bounded ZIP of JSON and JSON Lines m
 - **WHEN** a privacy download is requested without a valid session
 - **THEN** authentication fails before export streaming starts
 
-Evidence: `backend/backup/export.py::PrivacyArchiveExportService`; `backend/backup/export.py::PRIVACY_EXPORT_JSONL_SOURCES`; `backend/backup/export.py::application_state`; `backend/backup/export.py::manifest`; `docs/kv-catalogue.md`; `backend/backup/export.py::PRIVACY_EXPORT_JSONL_FILES`; `backend/http_api/privacy_get.py`. Only the archive is served. `backend/provider_credentials.py::stored_visible_settings` selects the exported provider fields. Tests: `tests/test_data_safety_coverage.py::DataKindExportTests`; `tests/test_privacy_provider_data.py::test_stored_non_secret_provider_fields_are_exported_without_secrets`; `tests/test_server_database.py::test_privacy_export_zip_streams_collections_and_contains_complete_manifest`; `tests/test_privacy_provider_data.py::test_provider_settings_are_empty_without_stored_credentials`; `tests/test_privacy_provider_data.py::test_empty_provider_tables_export_empty_files`; `tests/test_data_safety_coverage.py::test_every_export_member_is_decided_and_present_in_a_real_archive`; `tests/test_data_safety_coverage.py::test_the_listed_kv_families_are_exported_or_excluded_with_a_reason`; `tests/test_data_safety_coverage.py::test_export_format_version_follows_the_schema_version`; `tests/test_server_database.py::test_privacy_export_compression_does_not_block_a_consistent_snapshot_writer`; `tests/test_server_database.py::test_privacy_download_routes_stream_through_the_transport`. No test pins the capture and conversation id in the archive or the `{}` of an invalid stored payload.
+Evidence: `backend/backup/export.py::PrivacyArchiveExportService`; `backend/backup/export.py::PRIVACY_EXPORT_JSONL_SOURCES`; `backend/backup/export.py::application_state`; `backend/backup/export.py::manifest`; `docs/kv-catalogue.md`; `backend/backup/export.py::PRIVACY_EXPORT_JSONL_FILES`; `backend/http_api/privacy_get.py`. Only the archive is served. `backend/provider_credentials.py::stored_visible_settings` selects the exported provider fields. Tests: `tests/test_privacy_provider_data.py::test_stored_non_secret_provider_fields_are_exported_without_secrets`; `tests/test_server_database.py::test_privacy_export_zip_streams_collections_and_contains_complete_manifest`; `tests/test_privacy_provider_data.py::test_provider_settings_are_empty_without_stored_credentials`; `tests/test_privacy_provider_data.py::test_empty_provider_tables_export_empty_files`; `tests/test_data_safety_coverage.py::test_every_export_member_is_decided_and_present_in_a_real_archive`; `tests/test_data_safety_coverage.py::test_the_listed_kv_families_are_exported_or_excluded_with_a_reason`; `tests/test_data_safety_coverage.py::test_export_format_version_follows_the_schema_version`; `tests/test_server_database.py::test_privacy_export_compression_does_not_block_a_consistent_snapshot_writer`; `tests/test_server_database.py::test_privacy_download_routes_stream_through_the_transport`. No test pins the capture and conversation id in the archive or the `{}` of an invalid stored payload.
 
 ### Requirement: Provider payloads are sanitized on export
 
@@ -138,9 +138,9 @@ Stored provider payloads and detail documents SHALL be exported decoded and sani
 
 #### Scenario: Columns the rule covers
 - **WHEN** the archive is exported
-- **THEN** the rule applies to `provider_records.payload` and to the `details` column of the activity record, observation, sleep period, categorical observation, gear item, power curve point, power curve fetch and zone configuration files
+- **THEN** the rule applies to `provider_records.payload` and to the `details` column of the observation files
 
-Evidence: `backend/observability.py::sanitized_provider_payload`; `backend/backup/export.py::sanitized_provider_row`, `backend/backup/export.py::PRIVACY_EXPORT_JSONL_SOURCES`; the canonical Garmin ingest applies the same function (`backend/db/garmin_store.py`). Tests: `tests/test_privacy_provider_data.py::test_credential_like_keys_are_removed_at_every_depth`; `tests/test_privacy_provider_data.py::test_signed_download_urls_are_redacted`; `tests/test_privacy_provider_data.py::test_plain_text_and_unsigned_urls_pass_through`; `tests/test_privacy_provider_data.py::test_provider_rows_are_exported_with_sanitized_payloads`; `tests/test_privacy_provider_data.py::test_domain_rows_are_exported_with_decoded_details_and_limits`.
+Evidence: `backend/observability.py::sanitized_provider_payload`; `backend/backup/export.py::sanitized_provider_row`, `backend/backup/export.py::PRIVACY_EXPORT_JSONL_SOURCES`; the canonical Garmin ingest applies the same function (`backend/db/garmin_store.py`). Tests: `tests/test_privacy_provider_data.py::test_credential_like_keys_are_removed_at_every_depth`; `tests/test_privacy_provider_data.py::test_signed_download_urls_are_redacted`; `tests/test_privacy_provider_data.py::test_plain_text_and_unsigned_urls_pass_through`; `tests/test_privacy_provider_data.py::test_provider_rows_are_exported_with_sanitized_payloads`.
 
 ### Requirement: Coverage guards for stored data kinds
 
@@ -155,32 +155,6 @@ Every table in the current schema SHALL have a recorded export decision and a pl
 - **THEN** the coverage tests fail until the column is exported or listed as excluded
 
 Evidence: `backend/backup/export.py::PRIVACY_EXPORT_FORMAT_VERSION`; `backend/privacy.py::PRIVACY_DELETE_SCOPE`. Tests: `tests/test_data_safety_coverage.py::CoverageGuardTests`; `tests/test_server_database.py::test_privacy_delete_preview_covers_every_durable_table_and_reports_counts`.
-
-### Requirement: GPS positions stay in storage
-
-Stored GPS position channels SHALL be part of the database backup, the privacy export and the local data purge, and SHALL NOT enter any read model, Coach context, diagnostics report, log line or structured log field. The athlete SHALL be able to turn off the storage of new tracks (default on); turning it off SHALL NOT delete stored tracks, which only a confirmed request with the exact phrase `GPS-SPUREN LÖSCHEN` removes.
-
-#### Scenario: Positions in a stored stream set
-- **WHEN** a stream set with latitude and longitude channels is merged, served as activity detail or summarized as coverage
-- **THEN** no position channel and no coordinate value appears in the result
-
-#### Scenario: Storage turned off
-- **WHEN** the athlete turned "GPS-Spuren speichern" off and a file with positions is fetched
-- **THEN** the stream set is stored without position channels and its content hash equals that of the stripped set
-
-#### Scenario: Confirmed track deletion
-- **WHEN** the athlete confirms `GPS-SPUREN LÖSCHEN`
-- **THEN** every position channel is deleted, the other channels stay, the route index and its names are deleted and any other phrase is rejected
-
-#### Scenario: Storage turned off with routes
-- **WHEN** the athlete turns "GPS-Spuren speichern" off
-- **THEN** stored tracks, the route index and the route names stay until the confirmed deletion
-
-#### Scenario: Route read models
-- **WHEN** a route is read for the activity view, the Coach, diagnostics or logs
-- **THEN** only a label, a repeat count and an opaque route id appear
-
-Evidence: `backend/canonical/vocabulary.py::POSITION_CHANNELS`; `backend/db/activity_detail_store.py::replace_detail_set`; `backend/privacy.py::PrivacyDeleteService`, `backend/activities/route_store.py::clear_routes`. Tests: `tests/test_gps_position_privacy.py`, `tests/test_activity_routes.py::PrivacyDeleteTests`, `tests/test_activity_routes.py::PrivacySweepTests`.
 
 ### Requirement: Secrets stay out of exports, reports and logs
 
@@ -224,7 +198,7 @@ Restore SHALL stage bounded input to a unique temporary file, migrate supported 
 - **WHEN** a valid backup is restored
 - **THEN** before it becomes the live database it holds the planning state row, a profile and reset provider resync flags (the startup state of `docs/schema-reference.md`)
 
-Evidence: `backend/backup/restore_validation.py::DatabaseRestoreValidationService.stage`; `backend/backup/restore_validation.py::DatabaseRestoreValidationService.validate`; `backend/backup/restore.py::DatabaseRestoreService.restore`. Tests: `tests/test_data_safety_coverage.py::BackupRestoreRoundTripTests`; `tests/test_database_restore_validation.py::test_stage_streams_chunks_and_enforces_the_limit_while_writing`; `tests/test_database_restore_validation.py::test_validate_accepts_a_populated_baseline_backup`; `tests/test_database_restore_validation.py::test_validate_rejects_foreign_key_violations`; `tests/test_database_restore_service.py::test_invalid_backup_never_changes_live_database_and_cleans_stage`; `tests/test_database_restore_service.py::test_full_disk_during_staging_reports_507_not_an_invalid_backup`; `tests/test_database_restore_service.py::test_unexpected_validation_error_is_redacted_without_mutation`; `tests/test_database_restore_validation.py::test_validate_applies_startup_invariants_to_the_restored_database`; `tests/test_database_restore_validation.py::test_validate_requires_sqlcipher_for_encrypted_restore`; `tests/test_database_restore_validation.py::test_validate_rejects_failed_integrity_check_before_scrubbing`.
+Evidence: `backend/backup/restore_validation.py::DatabaseRestoreValidationService.stage`; `backend/backup/restore_validation.py::DatabaseRestoreValidationService.validate`; `backend/backup/restore.py::DatabaseRestoreService.restore`. Tests: `tests/test_data_safety_coverage.py::BackupRestoreRoundTripTests`; `tests/test_database_restore_validation.py::test_stage_streams_chunks_and_enforces_the_limit_while_writing`; `tests/test_database_restore_validation.py::test_validate_accepts_a_populated_baseline_backup`; `tests/test_database_restore_validation.py::test_validate_rejects_foreign_key_violations`; `tests/test_database_restore_service.py::test_invalid_backup_never_changes_live_database_and_cleans_stage`; `tests/test_database_restore_service.py::test_full_disk_during_staging_reports_507_not_an_invalid_backup`; `tests/test_database_restore_service.py::test_unexpected_validation_error_is_redacted_without_mutation`; `tests/test_database_restore_validation.py::test_validate_requires_sqlcipher_for_encrypted_restore`; `tests/test_database_restore_validation.py::test_validate_rejects_failed_integrity_check_before_scrubbing`.
 
 ### Requirement: Authenticated session-scrubbing restore
 
@@ -316,7 +290,7 @@ After replacing the database, restore SHALL refresh credential-derived configura
 - **WHEN** worker recovery raises after the active database has been replaced
 - **THEN** the API reports restored_resume_failed and advises restart while worker wake signals still run
 
-Evidence: `backend/backup/restore.py::DatabaseRestoreService._resume`; `backend/backup/restore.py::DatabaseRestoreService.restore`. Tests: `tests/test_database_restore_service.py::test_restore_restarts_the_canonical_backfill_worker_once_after_the_swap`; `tests/test_database_restore_service.py::test_resume_failure_after_replace_reports_restored_and_still_wakes_workers`.
+Evidence: `backend/backup/restore.py::DatabaseRestoreService._resume`; `backend/backup/restore.py::DatabaseRestoreService.restore`. Tests: `tests/test_database_restore_service.py::test_resume_failure_after_replace_reports_restored_and_still_wakes_workers`.
 
 ### Requirement: Explicit scoped local erasure
 
@@ -328,11 +302,11 @@ Local privacy deletion SHALL require the exact backend confirmation text before 
 
 #### Scenario: Confirmed erasure
 - **WHEN** the exact confirmation is supplied
-- **THEN** the declared durable tables and KV state, including the Personal API key, its expiry date, the consent and purge state and the profile sex, are cleared transactionally and the default profile/reset state is restored; a switched-off "GPS-Spuren speichern" setting stays off
+- **THEN** the declared durable tables and KV state, including the Personal API key, its expiry date, the consent and purge state and the profile sex, are cleared transactionally and the default profile/reset state is restored
 
 #### Scenario: Remote links in the preview
 - **WHEN** the preview counts the deletion scope
-- **THEN** remote links are counted under the group owning their entity kind (library, competitions, or provider data for metric-export observations), so the counts add up to every row the deletion removes
+- **THEN** remote links are counted under the provider data group, so the counts add up to every row the deletion removes
 
 #### Scenario: Files beside the database
 - **WHEN** local erasure completes
@@ -352,11 +326,11 @@ Local privacy deletion SHALL require the exact backend confirmation text before 
 
 #### Scenario: Preview payload
 - **WHEN** the preview is requested
-- **THEN** it holds `status` "preview", `confirmation_text`, `categories` (`id`, `label`, `records`: the categories of `PRIVACY_DELETE_SCOPE` in order, then `recovery_copies`, `automatic_backups` and `server_logs`), and `remote_untouched` (German sentences on Intervals.icu, Garmin, Wahoo, the external calendar and a conversation stored at OpenAI, which stays there)
+- **THEN** it holds `status` "preview", `confirmation_text`, `categories` (`id`, `label`, `records`: the categories of `PRIVACY_DELETE_SCOPE` in order, then `recovery_copies`, `automatic_backups` and `server_logs`), and `remote_untouched` (German sentences on Intervals.icu, Garmin and Wahoo)
 
 #### Scenario: Order of the steps
 - **WHEN** the exact confirmation is supplied and the maintenance gate is taken
-- **THEN** the steps run in this order: cancel a pending Garmin login, disconnect Wahoo and revoke its grant, one transaction with secure deletion that deletes every row of every table of the scope and the whole key/value store and then writes `garmin_tokenstore_state`, the default profile, the GPS setting `0` only when it was already switched off (absent otherwise, which means on) and the planning reset mark, then after the commit the space reclaim, the recovery copies and markers, the automatic backup copies, the credential refresh and last the log files
+- **THEN** the steps run in this order: cancel a pending Garmin login, disconnect Wahoo and revoke its grant, one transaction with secure deletion that deletes every row of every table of the scope and the whole key/value store and then writes `garmin_tokenstore_state` and the default profile, then after the commit the space reclaim, the recovery copies and markers, the automatic backup copies, the credential refresh and last the log files
 
 #### Scenario: Local transaction fails after the remote steps
 - **WHEN** the local transaction fails after the Wahoo revoke ran
@@ -370,7 +344,7 @@ Local privacy deletion SHALL require the exact backend confirmation text before 
 - **WHEN** the erasure commits
 - **THEN** the stored login sessions are deleted with the `sessions` category
 
-Evidence: `backend/privacy.py::PrivacyDeleteService.preview`; `backend/privacy.py::PrivacyDeleteService.delete`; `backend/privacy.py::PRIVACY_DELETE_SCOPE`; `backend/backup/recovery_copies.py::RecoveryCopies`; `backend/diagnostics/logs.py::RecentLogEntriesService.clear`. Tests: `tests/test_data_safety_coverage.py::DataKindDeleteTests`; `tests/test_privacy_provider_data.py::test_preview_counts_remote_links_by_owning_group`; `tests/test_privacy_provider_data.py::test_the_preview_counts_recovery_copies_and_the_delete_erases_them`; `tests/test_privacy_provider_data.py::test_delete_clears_every_garmin_capability_pause`; `tests/test_privacy_delete_confirmation.py::test_missing_or_wrong_confirmation_fails_before_any_dependency_access`; `tests/test_server_database.py::test_privacy_delete_preview_covers_every_durable_table_and_reports_counts`; `tests/test_server_database.py::test_privacy_delete_rolls_back_earlier_table_deletes_on_sql_failure`.
+Evidence: `backend/privacy.py::PrivacyDeleteService.preview`; `backend/privacy.py::PrivacyDeleteService.delete`; `backend/privacy.py::PRIVACY_DELETE_SCOPE`; `backend/backup/recovery_copies.py::RecoveryCopies`; `backend/diagnostics/logs.py::RecentLogEntriesService.clear`. Tests: `tests/test_data_safety_coverage.py::DataKindDeleteTests`; `tests/test_privacy_provider_data.py::test_the_preview_counts_recovery_copies_and_the_delete_erases_them`; `tests/test_privacy_provider_data.py::test_delete_clears_every_garmin_capability_pause`; `tests/test_privacy_delete_confirmation.py::test_missing_or_wrong_confirmation_fails_before_any_dependency_access`; `tests/test_server_database.py::test_privacy_delete_preview_covers_every_durable_table_and_reports_counts`; `tests/test_server_database.py::test_privacy_delete_rolls_back_earlier_table_deletes_on_sql_failure`.
 
 ### Requirement: Remote-erasure and credential outcomes remain separate
 

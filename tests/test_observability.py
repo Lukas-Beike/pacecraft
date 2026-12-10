@@ -50,7 +50,6 @@ def _config(**updates: str) -> Config:
         "garmin_password": "synthetic-garmin-password",
         "garmin_tokenstore": "synthetic-tokenstore",
         "garmin_fixture_path": "synthetic-fixture.json",
-        "calendar_ical_url": "https://calendar-user:calendar-password@calendar.example.invalid/feed?token=synthetic-calendar-token",
         "app_password": "synthetic-app-password",
     }
     values.update(updates)
@@ -299,30 +298,19 @@ class ObservabilityTests(unittest.TestCase):
         self.assertIn("token=%5BREDACTED%5D", redacted)
         self.assertIn("visible=ok", redacted)
 
-    def test_redacts_calendar_url_and_dynamic_configuration(self):
+    def test_redacts_dynamic_configuration(self):
         configs = [
-            _config(
-                calendar_ical_url="https://first.example.invalid/calendar?secret=one"
-            ),
-            _config(
-                calendar_ical_url="https://second.example.invalid/calendar?secret=two"
-            ),
+            _config(intervals_api_key="synthetic-first-key"),
+            _config(intervals_api_key="synthetic-second-key"),
         ]
         redactor = Redactor(lambda: configs[0])
 
-        first = redactor.redact_text(
-            "configured https://first.example.invalid/calendar?secret=one"
-        )
-        self.assertEqual(
-            redactor.safe_calendar_url(), "https://first.example.invalid/redacted"
-        )
-        self.assertNotIn("secret=one", first)
+        first = redactor.redact_text("configured synthetic-first-key")
+        self.assertNotIn("synthetic-first-key", first)
 
         configs[0] = configs[1]
-        second = redactor.redact_text(
-            "configured https://second.example.invalid/calendar?secret=two"
-        )
-        self.assertIn("https://second.example.invalid/redacted", second)
+        second = redactor.redact_text("configured synthetic-second-key")
+        self.assertNotIn("synthetic-second-key", second)
         self.assertNotIn("secret=two", second)
 
     def test_redacts_provider_key_patterns_and_authorization(self):
@@ -939,12 +927,8 @@ class RouteTimingTests(unittest.TestCase):
             ("GET /api/activities/{id}", 1, 1),
         )
         self.assertGreaterEqual(row["p95_ms"], 250)
-        # The read that builds the session report is timed apart from the plain one (#4623).
-        handler.path = "/api/activities/act_private_marker?include=session_report&x=1"
-        self.assertEqual(
-            handler._route_key(), "GET /api/activities/{id}?include=session_report"
-        )
-        handler.path = "/api/activities/act_private_marker?include=other"
+        # The query never reaches the route key.
+        handler.path = "/api/activities/act_private_marker?include=other&x=1"
         self.assertEqual(handler._route_key(), "GET /api/activities/{id}")
         # Diagnostics name the route pattern only: no id, no query.
         self.assertNotIn("act_private_marker", json.dumps(timings.summary()))

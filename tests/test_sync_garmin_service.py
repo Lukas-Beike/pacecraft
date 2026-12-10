@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tempfile
 import threading
 import unittest
 from collections.abc import Callable
@@ -16,17 +15,15 @@ from support import garmin_services, make_config
 
 from backend.config import Config
 from backend.errors import AppError
-from backend.providers.garmin import AFTER_NIGHT, HISTORY_READ_DAYS, WEIGHT_READ_DAYS
-from backend.sync import garmin
+from backend.sync import garmin, garmin_wiring
 from backend.sync.executor import GarminSyncJobOwner
-from backend.sync.garmin import TRAINING_REFETCH_DAYS, WEIGHT_REFETCH_DAYS
 from backend.sync.garmin_service import (
-    GarminMorningRemoteReader,
     GarminRemoteReader,
     GarminSyncCoordination,
     GarminSyncLifecycleState,
     GarminSyncService,
     GarminSyncSource,
+    GarminTargetedRefreshService,
 )
 
 
@@ -87,20 +84,10 @@ class _PayloadService:
         payload: dict | None = None,
         *,
         daily_metrics_due: bool = True,
-        daily_metrics_retry_due: bool = False,
-        sdk_read_due: bool = False,
         known_activity_ids: frozenset[str] = frozenset(),
-        body_battery_due: bool = False,
-        weight_refetch_due: bool = False,
-        training_refetch_due: bool = False,
     ) -> None:
         self.payload = payload or {}
-        self._sdk_read_due = sdk_read_due
-        self._body_battery_due = body_battery_due
-        self._weight_refetch_due = weight_refetch_due
-        self._training_refetch_due = training_refetch_due
         self._daily_metrics_due = daily_metrics_due
-        self._daily_metrics_retry_due = daily_metrics_retry_due
         self._known_activity_ids = known_activity_ids
 
     def snapshot(self) -> dict:
@@ -109,32 +96,8 @@ class _PayloadService:
     def daily_metrics_due(self) -> bool:
         return self._daily_metrics_due
 
-    def daily_metrics_retry_due(self) -> bool:
-        return self._daily_metrics_retry_due
-
-    def sdk_read_due(self) -> bool:
-        return self._sdk_read_due
-
-    def body_battery_reconciliation_due(self) -> bool:
-        return self._body_battery_due
-
-    def weight_refetch_due(self) -> bool:
-        return self._weight_refetch_due
-
-    def training_refetch_due(self) -> bool:
-        return self._training_refetch_due
-
-    def daily_training_batch(self) -> tuple[str, ...]:
-        return ("2026-09-19", "2026-09-18")
-
     def known_activity_ids(self, days: int) -> frozenset[str]:
         return self._known_activity_ids
-
-    def rated_activity_ids(self, days: int) -> frozenset[str]:
-        return frozenset()
-
-    def daily_families(self) -> dict:
-        return {"food_logs": {"empty": 7, "on": "2026-09-19"}}
 
     def prepare_fixture(self, payload: dict) -> dict:
         self.prepared = ("fixture", payload)
@@ -189,21 +152,9 @@ class _RemoteReader:
         cancel_event=None,
         include_recovery=None,
         include_daily_metrics=True,
-        known_activity_ids=None,
-        rated_activity_ids=frozenset(),
-        body_battery_reconcile_days=0,
-        weight_days=WEIGHT_READ_DAYS,
-        history_days=HISTORY_READ_DAYS,
-        daily_training_days=(),
-        daily_families=None,
     ):
-        self.daily_families = daily_families
         self.arguments = (days, end_date, cancel_event, include_recovery)
-        self.weight_days = weight_days
-        self.history_days = history_days
-        self.daily_training_days = daily_training_days
-        self.daily_metrics = (include_daily_metrics, known_activity_ids)
-        self.body_battery_days = body_battery_reconcile_days
+        self.daily_metrics = include_daily_metrics
         status("Garmin: Zeitraum 1/1 wird synchronisiert…")
         return (
             {"synced_at": "2026-09-20T10:00:00+00:00", "activities": []},
@@ -234,8 +185,6 @@ class GarminSyncServiceTests(unittest.TestCase):
         lock: threading.Lock | None = None,
         wait_seconds: float = 0.1,
         local_today: Callable[[], date] | None = None,
-        metric_export=None,
-        activity_detail_backfill=None,
         last_success=None,
         now=None,
     ):
@@ -272,8 +221,6 @@ class GarminSyncServiceTests(unittest.TestCase):
                 wait_seconds=wait_seconds,
             ),
             self.lifecycle_state,
-            metric_export=metric_export,
-            activity_detail_backfill=activity_detail_backfill,
             last_success=last_success,
             now=now,
         )
@@ -297,43 +244,6 @@ class GarminSyncServiceTests(unittest.TestCase):
         state.held = now + timedelta(minutes=30)
         self.assertFalse(due(now - timedelta(hours=3), change=True))
         self.assertFalse(due(None))
-
-    def test_successful_current_sync_exports_and_reports_metrics(self):
-        export = Mock(return_value={"exported": 2, "failed": 0, "conflicts": 1})
-        result = self.make_service(metric_export=export).sync()
-        export.assert_called_once_with()
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["metric_export"]["exported"], 2)
-        self.assertIn("2 Werte gesendet", self.writer.calls[-1][4])
-        self.assertIn("1 Konflikte", self.writer.calls[-1][4])
-        self.assertFalse(self.lock.locked())
-
-    def test_export_failure_preserves_import_and_does_not_expose_error(self):
-        export = Mock(side_effect=RuntimeError("PRIVATE-PROVIDER-PAYLOAD"))
-        with self.assertLogs("intervals_coach", "WARNING") as logs:
-            result = self.make_service(metric_export=export).sync()
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["metric_export"]["failed"], 1)
-        self.assertNotIn(
-            "PRIVATE-PROVIDER-PAYLOAD", str(logs.output) + str(self.writer.calls)
-        )
-        self.assertFalse(self.lock.locked())
-
-    def test_fixture_historical_and_partial_syncs_do_not_export(self):
-        export = Mock()
-        service = self.make_service(metric_export=export)
-        service.sync(end_date=date(2026, 9, 20))
-        export.assert_not_called()
-        service = self.make_service(
-            metric_export=export,
-            fixture=_FixtureLoader(Path("fixture.json"), {"synced_at": "test"}),
-        )
-        service.sync()
-        export.assert_not_called()
-        state = _StateService()
-        state.persist_payload = Mock(return_value={"status": "partial"})
-        self.make_service(metric_export=export, state=state).sync()
-        export.assert_not_called()
 
     def test_fixture_flow_owns_status_persistence_and_cleanup(self):
         fixture_payload = {
@@ -370,10 +280,6 @@ class GarminSyncServiceTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(self.remote.arguments, (20, end_date, None, None))
-        # The stored skip state of the raw daily families reaches the read (#4800).
-        self.assertEqual(
-            self.remote.daily_families, {"food_logs": {"empty": 7, "on": "2026-09-19"}}
-        )
         self.assertEqual(self.payload.prepared[0], "remote")
         self.assertEqual(
             self.state.persisted[1:],
@@ -385,43 +291,23 @@ class GarminSyncServiceTests(unittest.TestCase):
         )
         self.assertEqual(self.key_values.values["garmin_sync_status"], "")
 
-    def test_current_refresh_reads_daily_metrics_only_when_due(self):
-        known = frozenset({"101"})
-        self.make_service(
-            payload=_PayloadService(daily_metrics_due=False, known_activity_ids=known)
-        ).sync(days=2)
-        self.assertEqual(self.remote.daily_metrics, (False, known))
+    def test_current_refresh_reconciles_the_recent_window_once_a_day(self):
+        self.make_service(payload=_PayloadService(daily_metrics_due=False)).sync(days=2)
+        self.assertEqual(self.remote.arguments[:2], (2, None))
+        self.assertTrue(self.remote.daily_metrics)
 
-        self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(days=2)
-        self.assertEqual(self.remote.daily_metrics, (True, None))
         # Any caller's first refresh of the day reads the reconciliation window.
+        self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(days=2)
         self.assertEqual(self.remote.arguments[:2], (7, None))
 
-        self.make_service(
-            payload=_PayloadService(
-                daily_metrics_due=False, daily_metrics_retry_due=True
-            )
-        ).sync(days=2)
-        self.assertEqual(self.remote.daily_metrics, (True, None))
-        self.assertEqual(self.remote.arguments[:2], (2, None))
-
-        self.make_service(payload=_PayloadService(daily_metrics_due=False)).sync(
+        # A historical window never widens.
+        self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(
             days=20, end_date=date(2026, 9, 1)
         )
-        self.assertEqual(self.remote.daily_metrics, (True, None))
+        self.assertEqual(self.remote.arguments[:2], (20, date(2026, 9, 1)))
 
-        # The athlete's own refresh (manual, Coach) reads the SDK-only parts too (#4765).
-        for trigger, daily in (("manual", True), ("chat", True), ("background", False)):
-            with patch(
-                "backend.sync.garmin_service.operation_context",
-                return_value={"trigger": trigger},
-            ):
-                self.make_service(
-                    payload=_PayloadService(daily_metrics_due=False)
-                ).sync(days=2)
-            self.assertEqual(self.remote.daily_metrics[0], daily, trigger)
-
-        # An app start never starts the SDK read, not even as the day's first run.
+        # An app start is not the day's read and widens no window: the day's own
+        # run does that once.
         with patch(
             "backend.sync.garmin_service.operation_context",
             return_value={"trigger": "startup"},
@@ -429,234 +315,8 @@ class GarminSyncServiceTests(unittest.TestCase):
             self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(
                 days=2
             )
-        self.assertFalse(self.remote.daily_metrics[0])
-        # ... and widens no window: the day's own run does that once.
+        self.assertFalse(self.remote.daily_metrics)
         self.assertEqual(self.remote.arguments[:2], (2, None))
-
-    def test_the_days_sdk_read_waits_for_the_night_until_eleven(self):
-        # #4765: readiness and training status exist only once the watch synced the
-        # night; before 11:00 the read waits for this run's sleep read, then it goes.
-        def mode(hour, **due):
-            self.make_service(
-                payload=_PayloadService(**due),
-                now=lambda: datetime(2026, 9, 20, hour, 0, tzinfo=UTC),
-            ).sync(days=2)
-            return self.remote.daily_metrics[0]
-
-        self.assertEqual(mode(7, daily_metrics_due=True), AFTER_NIGHT)
-        self.assertIs(mode(11, daily_metrics_due=True), True)
-        # The window was reconciled by an earlier run; the SDK reads are still due.
-        self.assertEqual(
-            mode(8, daily_metrics_due=False, sdk_read_due=True), AFTER_NIGHT
-        )
-        self.assertFalse(mode(8, daily_metrics_due=False, sdk_read_due=False))
-        # A retry and the athlete's own refresh do not wait.
-        self.assertIs(
-            mode(7, daily_metrics_due=False, daily_metrics_retry_due=True), True
-        )
-
-        # A read before tonight's night does not satisfy the day; from 11:00 it does.
-        night = [
-            {"dailySleepDTO": {"calendarDate": "2026-09-20", "sleepTimeSeconds": 9}}
-        ]
-        for hour, sleep, kept in ((7, [], False), (7, night, True), (11, [], True)):
-            service = self.make_service(
-                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC)
-            )
-            payload = {"provider_sync": {"sdk_read_on": "2026-09-20"}, "sleep": sleep}
-            service._confirm_sdk_read(payload)
-            self.assertEqual("sdk_read_on" in payload["provider_sync"], kept)
-        # The schedule queues the still-due read from 11:00.
-        for hour, overdue in ((10, False), (11, True)):
-            service = self.make_service(
-                payload=_PayloadService(sdk_read_due=True),
-                now=lambda hour=hour: datetime(2026, 9, 20, hour, 0, tzinfo=UTC),
-            )
-            self.assertEqual(service.sdk_read_overdue(), overdue)
-
-    def test_body_battery_reconciles_the_recent_week_once_per_local_day(self):
-        self.make_service(payload=_PayloadService(body_battery_due=True)).sync(days=2)
-        self.assertEqual(self.remote.body_battery_days, 7)
-
-        # Already reconciled on this local day.
-        self.make_service(payload=_PayloadService(body_battery_due=False)).sync(days=2)
-        self.assertEqual(self.remote.body_battery_days, 0)
-
-        # A historical window is no current day to reconcile.
-        self.make_service(payload=_PayloadService(body_battery_due=True)).sync(
-            days=20, end_date=date(2026, 9, 1)
-        )
-        self.assertEqual(self.remote.body_battery_days, 0)
-
-    def test_the_6_month_weigh_in_reread_runs_only_in_a_due_current_run(self):
-        # #3718: the first current run reads 6 months of weigh-ins once.
-        self.make_service(payload=_PayloadService(weight_refetch_due=True)).sync(days=2)
-        self.assertEqual(self.remote.weight_days, WEIGHT_REFETCH_DAYS)
-
-        self.make_service(payload=_PayloadService(weight_refetch_due=False)).sync(
-            days=2
-        )
-        self.assertEqual(self.remote.weight_days, WEIGHT_READ_DAYS)
-
-        # A historical window never re-reads the weigh-ins.
-        self.make_service(payload=_PayloadService(weight_refetch_due=True)).sync(
-            days=20, end_date=date(2026, 9, 1)
-        )
-        self.assertEqual(self.remote.weight_days, WEIGHT_READ_DAYS)
-
-    def test_the_daily_training_batch_is_read_only_in_the_days_first_current_run(
-        self,
-    ):
-        # #3729: the day-by-day re-read runs with the daily reconciliation.
-        self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(days=2)
-        self.assertEqual(self.remote.daily_training_days, ("2026-09-19", "2026-09-18"))
-
-        self.make_service(payload=_PayloadService(daily_metrics_due=False)).sync(days=2)
-        self.assertEqual(self.remote.daily_training_days, ())
-
-        self.make_service(payload=_PayloadService(daily_metrics_due=True)).sync(
-            days=20, end_date=date(2026, 9, 1)
-        )
-        self.assertEqual(self.remote.daily_training_days, ())
-
-    def test_the_6_month_training_reread_runs_only_in_a_due_current_run(self):
-        # #3729: the first current run reads 6 months of training history once.
-        self.make_service(payload=_PayloadService(training_refetch_due=True)).sync(
-            days=2
-        )
-        self.assertEqual(self.remote.history_days, TRAINING_REFETCH_DAYS)
-
-        self.make_service(payload=_PayloadService(training_refetch_due=False)).sync(
-            days=2
-        )
-        self.assertEqual(self.remote.history_days, HISTORY_READ_DAYS)
-
-        self.make_service(payload=_PayloadService(training_refetch_due=True)).sync(
-            days=20, end_date=date(2026, 9, 1)
-        )
-        self.assertEqual(self.remote.history_days, HISTORY_READ_DAYS)
-
-    def test_backfill_runs_after_a_successful_remote_sync_and_reports_counts(self):
-        counts = {"status": "completed", "fetched": 2, "empty": 0, "remaining": 0}
-        backfill = Mock(return_value=counts)
-
-        result = self.make_service(activity_detail_backfill=backfill).sync()
-
-        backfill.assert_called_once()
-        self.assertIsNone(backfill.call_args.args[0])
-        self.assertEqual(result["status"], "ok")
-        self.assertEqual(result["activity_details"], counts)
-        self.assertIn("activity-details", [call[2] for call in self.writer.calls])
-        self.assertEqual(self.writer.calls[-1][1:4], ("completed", "complete", 100))
-        self.assertFalse(self.lock.locked())
-
-    def test_a_partial_sync_loads_the_details_of_the_activities_it_stored(self):
-        # #4755: new activities come with their details in the same run, whatever else
-        # of the sync stayed partial; a failed sync stores nothing and loads nothing.
-        counts = {"status": "completed", "fetched": 1}
-        backfill = Mock(return_value=counts)
-        partial = _StateService()
-        partial.persist_payload = Mock(return_value={"status": "partial"})
-
-        result = self.make_service(
-            activity_detail_backfill=backfill, state=partial
-        ).sync()
-
-        backfill.assert_called_once()
-        self.assertEqual(result["activity_details"], counts)
-        failed = Mock(return_value={"status": "completed"})
-        error = _StateService()
-        error.persist_payload = Mock(return_value={"status": "error"})
-        self.make_service(activity_detail_backfill=failed, state=error).sync()
-        failed.assert_not_called()
-
-    def test_details_retry_due_asks_the_detail_service(self):
-        service = self.make_service()
-        self.assertFalse(service.details_retry_due())
-        service = self.make_service()
-        service._activity_detail_retry_due = lambda: True
-        self.assertTrue(service.details_retry_due())
-
-    def test_backfill_is_skipped_for_fixture_historical_and_cancelled_syncs(
-        self,
-    ):
-        backfill = Mock(return_value={"status": "completed"})
-        self.make_service(
-            activity_detail_backfill=backfill,
-            fixture=_FixtureLoader(Path("fixture.json"), {"synced_at": "test"}),
-        ).sync()
-        self.make_service(activity_detail_backfill=backfill).sync(
-            end_date=date(2026, 9, 20)
-        )
-        backfill.assert_not_called()
-
-        event = threading.Event()
-
-        class _CancellingRemote(_RemoteReader):
-            def fetch(
-                self,
-                days,
-                end_date,
-                *,
-                status,
-                cancel_event=None,
-                include_recovery=None,
-                **daily_metrics,
-            ):
-                event.set()
-                return super().fetch(
-                    days,
-                    end_date,
-                    status=status,
-                    cancel_event=cancel_event,
-                    include_recovery=include_recovery,
-                    **daily_metrics,
-                )
-
-        with self.assertRaises(AppError) as ctx:
-            self.make_service(
-                activity_detail_backfill=backfill, remote=_CancellingRemote()
-            ).sync(cancel_event=event)
-        self.assertEqual(ctx.exception.status, 499)
-        backfill.assert_not_called()
-
-    def test_cancel_during_the_backfill_ends_the_sync_as_cancelled(self):
-        def cancelled_backfill(event):
-            event.set()
-            return {"status": "cancelled", "fetched": 0, "empty": 0, "remaining": 1}
-
-        def raising_backfill(event):
-            event.set()
-            raise AppError(499, "synthetic", reason="chat_cancelled")
-
-        for backfill in (cancelled_backfill, raising_backfill):
-            with self.subTest(backfill=backfill.__name__):
-                service = self.make_service(activity_detail_backfill=backfill)
-                with self.assertRaises(AppError) as ctx:
-                    service.sync(cancel_event=threading.Event())
-
-                self.assertEqual(ctx.exception.status, 499)
-                self.assertEqual(
-                    self.writer.calls[-1][1:4], ("cancelled", "cancelled", 100)
-                )
-                self.assertNotIn("completed", [call[1] for call in self.writer.calls])
-                self.assertFalse(self.lock.locked())
-
-    def test_backfill_failure_keeps_the_sync_successful_and_hides_the_error(self):
-        backfill = Mock(side_effect=RuntimeError("PRIVATE-PROVIDER-PAYLOAD"))
-
-        with self.assertLogs("intervals_coach", "WARNING") as logs:
-            result = self.make_service(activity_detail_backfill=backfill).sync()
-
-        self.assertEqual(result["status"], "ok")
-        self.assertNotIn("activity_details", result)
-        self.assertIn("RuntimeError", logs.output[0])
-        self.assertNotIn(
-            "PRIVATE-PROVIDER-PAYLOAD",
-            str(logs.output) + str(self.writer.calls) + str(result),
-        )
-        self.assertEqual(self.writer.calls[-1][1:4], ("completed", "complete", 100))
-        self.assertFalse(self.lock.locked())
 
     def test_fixture_fallback_end_uses_local_today_after_payload_preparation(self):
         for fixture_payload in (
@@ -981,12 +641,10 @@ class GarminSyncJobOwnerTests(unittest.TestCase):
         historical_sync.window.return_value = (90, date(2026, 6, 30))
         historical_sync.below_floor.return_value = None
         garmin_service = Mock(sync=Mock(return_value={"status": "partial"}))
-        morning_service = Mock()
         fixture_loader = Mock(path=Mock(return_value=None))
         owner = GarminSyncJobOwner(
             historical_sync=historical_sync,
             garmin_sync_service=garmin_service,
-            morning_body_battery_service=morning_service,
             garmin_fixture_loader=fixture_loader,
             all_sync_days=3650,
         )
@@ -1000,139 +658,6 @@ class GarminSyncJobOwnerTests(unittest.TestCase):
         self.assertFalse(garmin_service.sync.call_args.kwargs["include_recovery"])
 
 
-class GarminMorningRemoteReaderTests(unittest.TestCase):
-    def make_reader(self, config=None, factory=None, garmin_tokens=None):
-        self.config = config or _config()
-        self.factory = factory or Mock()
-        self.client = Mock()
-        self.factory.create.return_value = self.client
-        self.profile = Mock()
-        self.profile.get.return_value = {"timezone": "Europe/Berlin"}
-        self.clock = Mock()
-        self.clock.now.return_value = datetime(2026, 9, 4, 6, 0, tzinfo=UTC)
-        self.diagnostic_capture = object()
-        self.logger = Mock()
-        return GarminMorningRemoteReader(
-            self.config,
-            self.factory,
-            self.profile,
-            self.clock,
-            self.diagnostic_capture,
-            self.logger,
-            garmin_tokens=garmin_tokens,
-        )
-
-    def test_fetch_persists_tokens_even_when_the_read_fails(self):
-        tokens = Mock()
-        tokens.login_argument.return_value = '{"di_token": "synthetic"}'
-        reader = self.make_reader(garmin_tokens=tokens)
-        with (
-            patch(
-                "backend.sync.garmin_service.garmin_morning.fetch_morning_body_battery",
-                side_effect=RuntimeError("read failed"),
-            ) as fetch,
-            self.assertRaises(RuntimeError),
-        ):
-            reader.fetch(date(2026, 9, 4))
-        self.assertEqual(
-            fetch.call_args.kwargs["tokenstore"], '{"di_token": "synthetic"}'
-        )
-        tokens.write_back.assert_called_once_with(
-            self.client, '{"di_token": "synthetic"}'
-        )
-
-    def test_configuration_requires_available_client_and_email_or_tokenstore(self):
-        factory = Mock()
-        factory.available.return_value = True
-        reader = self.make_reader(factory=factory)
-        self.assertTrue(reader.configured())
-
-        # An explicit disconnect stops credential logins until a new PWA login.
-        tokens = Mock()
-        tokens.connected.return_value = False
-        tokens.disconnected.return_value = True
-        self.assertFalse(
-            self.make_reader(factory=factory, garmin_tokens=tokens).configured()
-        )
-        tokens.disconnected.return_value = False
-        self.assertTrue(
-            self.make_reader(factory=factory, garmin_tokens=tokens).configured()
-        )
-
-        with tempfile.TemporaryDirectory() as directory:
-            missing_tokenstore = Path(directory) / "missing"
-            factory.available.return_value = False
-            reader = self.make_reader(
-                config=_config(
-                    garmin_email="", garmin_tokenstore=str(missing_tokenstore)
-                ),
-                factory=factory,
-            )
-            self.assertFalse(reader.configured())
-
-            tokenstore = Path(directory) / "tokens"
-            tokenstore.touch()
-            factory.available.return_value = True
-            reader = self.make_reader(
-                config=_config(garmin_email="", garmin_tokenstore=str(tokenstore)),
-                factory=factory,
-            )
-            self.assertTrue(reader.configured())
-
-    def test_fetch_uses_current_profile_zone_and_redacted_operation_transport(self):
-        reader = self.make_reader()
-        expected = ({"sleep": True}, [{"value": 70}])
-        with (
-            patch(
-                "backend.sync.garmin_service.garmin_morning.fetch_morning_body_battery",
-                return_value=expected,
-            ) as fetch,
-            patch(
-                "backend.sync.garmin_service.provider_http.external_call",
-                return_value="safe-result",
-            ) as external_call,
-            patch(
-                "backend.sync.garmin_service.operation_context",
-                return_value={"operation_id": "op-1", "trigger": "manual"},
-            ),
-        ):
-            result = reader.fetch(date(2026, 9, 4))
-            self.assertEqual(result, expected)
-            self.assertEqual(
-                fetch.call_args.args[:2],
-                (self.client, date(2026, 9, 4)),
-            )
-            self.assertEqual(
-                fetch.call_args.kwargs["profile_timezone"], "Europe/Berlin"
-            )
-            self.assertEqual(fetch.call_args.kwargs["fallback_zone"], UTC)
-            self.assertIs(fetch.call_args.kwargs["external_call"].__self__, reader)
-            self.assertEqual(
-                fetch.call_args.kwargs["sleep_bounds"].__module__,
-                "backend.performance.morning_battery",
-            )
-            self.assertEqual(
-                fetch.call_args.kwargs["external_call"](
-                    "garmin", "morning_sleep", lambda: None, {"date": "2026-09-04"}
-                ),
-                "safe-result",
-            )
-
-        self.factory.create.assert_called_once_with(
-            "athlete@example.invalid", "secret", return_on_mfa=True
-        )
-        self.profile.get.assert_called_once_with()
-        external_call.assert_called_once()
-        self.assertIs(
-            external_call.call_args.kwargs["diagnostic_capture"],
-            self.diagnostic_capture,
-        )
-        self.assertEqual(
-            external_call.call_args.kwargs["operation_context"],
-            {"operation_id": "op-1", "trigger": "manual"},
-        )
-
-
 class GarminCheckFixtureTests(unittest.TestCase):
     def test_fixture_mode_never_reaches_the_sdk(self):
         loader = Mock()
@@ -1143,6 +668,30 @@ class GarminCheckFixtureTests(unittest.TestCase):
         ):
             garmin_services().check_stored_login()
         self.assertEqual(context.exception.reason, "check_unsupported")
+
+    def test_assembly_factory_wires_targeted_service_and_disables_fixtures(
+        self,
+    ) -> None:
+        fixture_loader = Mock()
+        fixture_loader.path.return_value = "fixture.json"
+        reader = Mock()
+        reader.configured.return_value = True
+        payloads = Mock()
+        database = Mock()
+        context = Mock()
+        context.database.return_value = database
+        with (
+            patch.object(garmin, "GarminFixtureLoader", return_value=fixture_loader),
+            patch.object(garmin_wiring, "GarminRemoteReader", return_value=reader),
+            patch.object(garmin, "GarminPayloadService", return_value=payloads),
+        ):
+            service = garmin_services(context).targeted_refresh_service()
+
+        self.assertIsInstance(service, GarminTargetedRefreshService)
+        self.assertIs(service._database_manager, database)
+        self.assertIs(service._reader, reader)
+        self.assertIs(service._payload_service, payloads)
+        self.assertFalse(service._configured())
 
 
 if __name__ == "__main__":

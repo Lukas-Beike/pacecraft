@@ -1,5 +1,5 @@
-// Offline outbox for the athlete's own entries (#3761): a meal, a weight, a body fat
-// or a session feedback that never reached the server waits on the device and is sent
+// Offline outbox for the athlete's own entries (#3761): a meal, a weight or a body fat
+// that never reached the server waits on the device and is sent
 // once the app is reachable again. Every request carries an Idempotency-Key, so the
 // server answers a repeat from its stored result and writes nothing twice.
 // The outbox holds no credentials; logout and the local data purge clear it.
@@ -214,18 +214,11 @@ async function outboxReplace({ key, epoch }, { payload, label }) {
   return next;
 }
 
-// A rejected queued feedback opens in its feedback sheet, filled with its fields.
-function editQueuedFeedback(edit) {
-  const id = decodeURIComponent(/^\/api\/activities\/([^/]+)\/feedback$/.exec(edit.path)?.[1] ?? "");
-  if (!id) return;
-  return globalThis.ActivityFeedback.open({ id, name: edit.payload.activity_name }, { api, showDialog: showAccessibleDialog, edit });
-}
-
 function outboxEdit(key) {
   const edit = outboxEditToken(key);
   if (!edit) return;
   document.querySelector("#outboxDialog")?.close();
-  const open = { weight: openWeightDialog, "body-fat": openBodyFatDialog, meal: editQueuedMeal, feedback: editQueuedFeedback }[edit.kind];
+  const open = { weight: openWeightDialog, "body-fat": openBodyFatDialog, meal: editQueuedMeal }[edit.kind];
   void open?.(edit);
 }
 

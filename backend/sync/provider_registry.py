@@ -114,18 +114,6 @@ class ProviderRegistry:
         """Return the providers the Coach can refresh, in Coach rank order."""
         return self._ranked_ids(lambda descriptor: descriptor.coach_rank)
 
-    def coach_write_targets(self) -> tuple[str, ...]:
-        """Return the output-only providers a Coach request may name for a write.
-
-        They accept competition and workout writes but are never refreshed.
-        """
-        return tuple(
-            descriptor.provider_id
-            for descriptor in self._descriptors
-            if Capability.COMPETITIONS in descriptor.capabilities
-            and descriptor.coach_rank is None
-        )
-
     def manual_routes(self) -> tuple[tuple[str, str], ...]:
         """Return (path, provider_id) for each manual sync route."""
         routes: list[tuple[str, str]] = []

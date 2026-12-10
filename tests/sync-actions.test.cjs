@@ -55,12 +55,10 @@ test("a busy local database never asks for manual attention", () => {
   }
 });
 
-// #3838: a stale competition approval needs the athlete's new send, and the banner names it.
-test("a stale competition approval asks for a new send", () => {
-  assert.equal(requiresManualAttention({ configured: true, state: "stale", error_code: "approval_stale", next_retry_at: null }), true);
+test("the banner names the provider that needs attention, or how many do", () => {
   const { providerAttentionDetail } = extractFunctions("sync-status.js", ["providerAttentionDetail"]);
-  assert.match(providerAttentionDetail([{ error_code: "approval_stale" }], ["Intervals.icu"]), /„Wettkämpfe senden“/);
   assert.equal(providerAttentionDetail([{ error_code: "network_error" }], ["Garmin"]), "Garmin benötigt manuelles Eingreifen.");
+  assert.equal(providerAttentionDetail([{}, {}], ["Garmin", "Wahoo"]), "2 Anbindungen benötigen manuelles Eingreifen.");
 });
 
 test("a provider failure without a scheduled retry still asks for manual attention", () => {
@@ -73,7 +71,7 @@ function syncHarness(jobs) {
   const posts = [];
   const toasts = [];
   const makeButton = () => ({ disabled: false, textContent: "", classList: { add() {}, remove() {} } });
-  const context = extractFunctions("sync-status.js", [...PROVIDER_ERRORS, "providerSyncKey", "providerSyncRunning", "retryProvider"], {
+  const context = extractFunctions("sync-status.js", [...PROVIDER_ERRORS, "providerSyncRunning", "retryProvider"], {
     state: { localSync: {}, data: {}, route: "settings" },
     $: (selector) => (selector.startsWith("#") ? makeButton() : null),
     api: async (url, options) => {
@@ -90,12 +88,12 @@ function syncHarness(jobs) {
   return { context, posts, toasts };
 }
 
-test("a failed weather sync toast carries the job's redacted cause", async () => {
+test("a failed sync toast carries the job's redacted cause", async () => {
   const { context, toasts } = syncHarness([{
-    id: "job-1", status: "failed", error_detail: "Open-Meteo antwortet nicht (HTTP 503).", items: [],
+    id: "job-1", status: "failed", error_detail: "Garmin antwortet nicht (HTTP 503).", items: [],
   }]);
-  await vm.runInContext("syncWeather()", context);
-  assert.deepEqual(toasts, [{ message: "Open-Meteo antwortet nicht (HTTP 503).", isError: true }]);
+  await vm.runInContext("syncGarmin()", context);
+  assert.deepEqual(toasts, [{ message: "Garmin antwortet nicht (HTTP 503).", isError: true }]);
 });
 
 test("a failed sync without a cause keeps the generic message", async () => {
@@ -106,28 +104,18 @@ test("a failed sync without a cause keeps the generic message", async () => {
 
 test("a second tap during a running sync starts no second job, also before the bootstrap loaded", async () => {
   for (const bootstrapped of [true, false]) {
-    for (const [action, flag] of [["syncGarmin", "garmin"], ["syncWahoo", "wahoo"], ["syncWeather", "weather"], ["syncExternalCalendar", "externalCalendar"]]) {
-      const { context, posts } = syncHarness([{ id: "job-1", status: "completed", items: [] }]);
-      if (!bootstrapped) context.providerIds = () => ({});
-      context.state.localSync[flag] = true;
-      await vm.runInContext(`${action}()`, context);
-      assert.equal(posts.length, 0, `${action} bootstrapped=${bootstrapped}`);
-    }
-  }
-});
-
-test("retrying a stale Wahoo entry starts the Wahoo sync", async () => {
-  const { context, posts } = syncHarness([{ id: "job-1", status: "completed", items: [] }]);
-  await vm.runInContext("retryProvider('wahoo', null)", context);
-  assert.deepEqual(posts, ["/api/wahoo/sync"]);
-});
-
-test("retrying a stale weather or calendar entry starts that sync", async () => {
-  for (const [provider, url] of [["weather", "/api/weather/sync"], ["calendar", "/api/external-calendar/sync"]]) {
     const { context, posts } = syncHarness([{ id: "job-1", status: "completed", items: [] }]);
-    await vm.runInContext(`retryProvider('${provider}', null)`, context);
-    assert.deepEqual(posts, [url], provider);
+    if (!bootstrapped) context.providerIds = () => ({});
+    context.state.localSync.garmin = true;
+    await vm.runInContext("syncGarmin()", context);
+    assert.equal(posts.length, 0, `bootstrapped=${bootstrapped}`);
   }
+});
+
+test("retrying a stale Garmin entry starts the Garmin sync", async () => {
+  const { context, posts } = syncHarness([{ id: "job-1", status: "completed", items: [] }]);
+  await vm.runInContext("retryProvider('garmin', null)", context);
+  assert.deepEqual(posts, ["/api/garmin/sync"]);
 });
 
 test("the retry is skipped while that provider's sync is running", async () => {
@@ -170,7 +158,7 @@ test("a queued job waits without a percentage and a running job shows its comple
   const root = connectionProgress({ sync: { jobs: [
     { status: "queued", provider: "garmin" },
     { status: "running", provider: "wahoo", progress: { completed: 1, total: 4 } },
-    { status: "completed", provider: "weather" },
+    { status: "completed", provider: "intervals" },
   ] } });
   assert.equal(root.hidden, false);
   assert.deepEqual(root.children.map(itemText), ["Garmin | Wartet auf den Start der Synchronisierung…", "Wahoo | 1/4 Arbeitsschritte abgeschlossen"]);
@@ -181,8 +169,8 @@ test("a queued job waits without a percentage and a running job shows its comple
 });
 
 test("a local sync is listed once even when its job is also running", () => {
-  const root = connectionProgress({ sync: { jobs: [{ status: "running", provider: "weather" }] } }, { weather: true });
-  assert.deepEqual(root.children.map(itemText), ["Open-Meteo | Wetter wird aktualisiert…"]);
+  const root = connectionProgress({ sync: { jobs: [{ status: "running", provider: "garmin" }] } }, { garmin: true });
+  assert.deepEqual(root.children.map(itemText), ["Garmin | Garmin-Synchronisierung wird gestartet…"]);
 });
 
 // Runs one manual sync with stable page elements and records what the athlete can observe:
@@ -198,7 +186,7 @@ function observedSync(action, { job, daysValue = "", syncDays, postResult = { id
   };
   const dirty = { removed: false };
   const log = { posts: [], toasts: [], loads: 0, renders: 0, whileRunning: null };
-  const context = extractFunctions("sync-status.js", [...PROVIDER_ERRORS, "providerSyncKey", "providerSyncRunning", "retryProvider"], {
+  const context = extractFunctions("sync-status.js", [...PROVIDER_ERRORS, "providerSyncRunning", "retryProvider"], {
     state: { localSync: {}, data: { sync_settings: { garmin_days: syncDays } }, route: "settings" },
     $: (selector) => {
       if (selector === "#garminSyncDays") return { value: daysValue, removeAttribute: () => { dirty.removed = true; } };
@@ -245,62 +233,20 @@ test("a Garmin sync falls back to the saved window and then to 84 days, and a pa
   assert.equal(none.log.posts[0].body, "{\"days\":84}");
 });
 
-test("a calendar sync shows progress, restores its label and reloads once", async () => {
-  const run = observedSync("syncExternalCalendar", { job: { status: "partial" } });
-  await run.run();
-  assert.deepEqual(run.log.posts, [{ url: "/api/external-calendar/sync", body: "{}" }]);
-  assert.deepEqual(run.log.whileRunning["#externalCalendarSyncButton"], { disabled: true, text: "Synchronisierung läuft…", busy: false });
-  assert.deepEqual(run.log.toasts, [{ message: "Kalender teilweise synchronisiert", isError: false }]);
-  assert.deepEqual([run.log.loads, run.context.state.localSync.externalCalendar], [1, false]);
-  const button = run.buttons.get("#externalCalendarSyncButton");
-  assert.deepEqual([button.disabled, button.textContent], [false, "Synchronisieren"]);
-});
-
-test("a weather sync pulses while it runs and redraws the settings afterwards", async () => {
-  const run = observedSync("syncWeather", { job: { status: "completed" } });
-  await run.run();
-  assert.deepEqual(run.log.posts, [{ url: "/api/weather/sync", body: "{}" }]);
-  assert.deepEqual(run.log.whileRunning["#weatherSyncButton"], { disabled: true, text: "Wetter wird aktualisiert…", busy: true });
-  assert.deepEqual(run.log.toasts, [{ message: "Open-Meteo-Wetter aktualisiert", isError: false }]);
-  assert.deepEqual([run.log.loads, run.log.renders, run.context.state.localSync.weather, run.buttons.get("#weatherSyncButton").busy], [1, 1, false, false]);
-  const partial = observedSync("syncWeather", { job: { status: "partial" } });
-  await partial.run();
-  assert.equal(partial.log.toasts[0].message, "Open-Meteo teilweise aktualisiert");
-});
-
-test("a Wahoo sync shows progress, names its result and redraws the settings", async () => {
-  const run = observedSync("syncWahoo", { job: { status: "completed" } });
-  await run.run();
-  assert.deepEqual(run.log.posts, [{ url: "/api/wahoo/sync", body: "{}" }]);
-  assert.deepEqual(run.log.whileRunning["#wahooSyncButton"], { disabled: true, text: "Synchronisierung läuft…", busy: false });
-  assert.deepEqual(run.log.toasts, [{ message: "Wahoo synchronisiert", isError: false }]);
-  assert.deepEqual([run.log.loads, run.log.renders, run.context.state.localSync.wahoo], [1, 1, false]);
-});
-
-test("a Wahoo sync without a job id reports it and reloads", async () => {
-  const run = observedSync("syncWahoo", { job: { status: "completed" }, postResult: {} });
-  await run.run();
-  assert.deepEqual(run.log.toasts, [{ message: "Die Jobbestätigung fehlt.", isError: true }]);
-  assert.deepEqual([run.log.loads, run.log.renders, run.context.state.localSync.wahoo], [1, 1, false]);
-});
-
 test("a failed start request shows its error, reloads and frees the button", async () => {
-  for (const [action, selector, label] of [["syncGarmin", "#garminSyncButton", "Garmin synchronisieren"], ["syncExternalCalendar", "#externalCalendarSyncButton", "Synchronisieren"], ["syncWeather", "#weatherSyncButton", null], ["syncWahoo", "#wahooSyncButton", null]]) {
-    const run = observedSync(action, { job: { status: "completed" }, failPost: "Netzwerk weg" });
-    await run.run();
-    assert.deepEqual(run.log.toasts, [{ message: "Netzwerk weg", isError: true }], action);
-    assert.deepEqual([run.log.loads], [1], action);
-    assert.deepEqual(Object.values(run.context.state.localSync), [false], action);
-    const button = run.buttons.get(selector);
-    if (label) assert.deepEqual([button.disabled, button.textContent], [false, label], action);
-    else assert.equal(run.log.renders, 1, action);
-  }
+  const run = observedSync("syncGarmin", { job: { status: "completed" }, failPost: "Netzwerk weg" });
+  await run.run();
+  assert.deepEqual(run.log.toasts, [{ message: "Netzwerk weg", isError: true }]);
+  assert.deepEqual([run.log.loads], [1]);
+  assert.deepEqual(Object.values(run.context.state.localSync), [false]);
+  const button = run.buttons.get("#garminSyncButton");
+  assert.deepEqual([button.disabled, button.textContent], [false, "Garmin synchronisieren"]);
 });
 
 test("a failed job toasts once and reloads once", async () => {
-  const run = observedSync("syncExternalCalendar", { job: { status: "failed", reason: "x" } });
+  const run = observedSync("syncGarmin", { job: { status: "failed", reason: "x" } });
   await run.run();
-  assert.deepEqual(run.log.toasts, [{ message: "Kalender-Synchronisierung fehlgeschlagen.", isError: true }]);
+  assert.deepEqual(run.log.toasts, [{ message: "Garmin-Synchronisierung fehlgeschlagen.", isError: true }]);
   assert.deepEqual([run.log.loads], [1]);
 });
 

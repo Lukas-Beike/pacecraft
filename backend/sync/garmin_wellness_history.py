@@ -1,17 +1,10 @@
-"""Backfill Garmin wellness history once, one bounded window per job.
+"""Backfill Garmin history once, one bounded window per job.
 
 The ``wellness_backfill`` chain walks back from the automatic refresh window to
-the history floor, like the activity backfill, but reads only sleep, HRV, daily
-summaries (with their resting heart rate), Body Battery reports and weigh-ins.
-It adds what is not stored and never deletes:
+the history floor, like the activity backfill, but reads only daily summaries and
+weigh-ins. It adds what is not stored and never deletes:
 
-* an element whose day is already stored stays as it is, except a stored sleep
-  night without night values, which the full night element of the same night
-  replaces (athlete decision 2026-11-06), so it gains SpO2, respiration and
-  sleeping heart rate;
-* a Body Battery report of a past day replaces a stored one that differs: the
-  morning read stores the partial report of the check-in day, and the backfill
-  window holds only completed days, so an identical rerun writes nothing;
+* an element whose day is already stored stays as it is;
 * the weigh-ins merge into the stored weight envelope, the stored readings win;
 * nothing is pruned in a window, so no element or observation is retired.
 
@@ -38,15 +31,12 @@ from backend.providers.garmin_fields import (
     first_present,
     flatten_daily_summary,
 )
-from backend.providers.garmin_wellness_history import (
-    WellnessSourcePaused,
-    has_night_values,
-)
+from backend.providers.garmin_wellness_history import WellnessSourcePaused
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
 from backend.sync.jobs import WELLNESS_HISTORY_CURSOR
 from backend.sync.provider_table import GARMIN_NOT_CONFIGURED_MESSAGE
 
-ITEM_SOURCES: Final = ("sleep", "hrv", "daily_stats", "resting_hr", "body_battery")
+ITEM_SOURCES: Final = ("daily_stats",)
 # Ended days whose stored daily calories the diagnostics count (#3157).
 CALORIE_DAYS: Final = 90
 WELLNESS_SOURCES: Final = frozenset((*ITEM_SOURCES, "weight"))
@@ -55,9 +45,7 @@ LOCK_WAIT_SECONDS: Final = 120.0
 
 
 class WellnessHistoryReader(Protocol):
-    def fetch_wellness_history(
-        self, start: date, end: date, *, needs_night: Callable[[str], bool]
-    ) -> dict[str, Any]: ...
+    def fetch_wellness_history(self, start: date, end: date) -> dict[str, Any]: ...
 
 
 class SyncCoordination(Protocol):
@@ -133,9 +121,7 @@ class GarminWellnessHistoryService:
         start = end - timedelta(days=max(1, days) - 1)
         try:
             with coordinated_guard(self._coordination):
-                payload = self._reader.fetch_wellness_history(
-                    start, end, needs_night=self._needs_night
-                )
+                payload = self._reader.fetch_wellness_history(start, end)
                 fetched_at = self._utc_now()
                 written = self._write(payload, fetched_at)
         except WellnessSourcePaused as paused:
@@ -159,11 +145,6 @@ class GarminWellnessHistoryService:
             ),
             "written": written,
         }
-
-    def _needs_night(self, day: str) -> bool:
-        """A night needs its full element unless the stored one has night values."""
-        with self._database_manager.reader() as db:
-            return not has_night_values(garmin_store.read_item(db, "sleep", day))
 
     def _write(self, payload: Mapping[str, Any], fetched_at: str) -> dict[str, int]:
         """Write the new elements in one transaction; return their count per source."""
@@ -266,15 +247,5 @@ def _merged_weight(db: Any, weigh_ins: Any) -> list[Any] | None:
 
 
 def _insertable(db: Any, source: str, item: SectionItem) -> bool:
-    """Return whether an element is new, a full night for a stored bare night, or a
-    completed Body Battery report for a stored partial one."""
-    stored = garmin_store.read_item(db, source, item.key)
-    if stored is None:
-        return True
-    if source == "body_battery":
-        return stored != item.value
-    return (
-        source == "sleep"
-        and has_night_values(item.value)
-        and not has_night_values(stored)
-    )
+    """Return whether an element is new: a stored one stays as it is."""
+    return garmin_store.read_item(db, source, item.key) is None

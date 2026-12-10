@@ -3,26 +3,28 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import partial
 from typing import Any, Protocol
 
-from backend.activities.activity_reference import ActivityReferences
 from backend.app.context import AppContext
 from backend.athlete.body_records import (
     RESTING_LOOKBACK_DAYS,
     current_weight,
     device_body_fats,
     latest_value,
+    read_current_body,
     skinfold_body_fats,
     weighin_counts,
     weighin_sources,
     weighins,
 )
 from backend.athlete.profile import profile_body_fat_history, profile_weight_history
-from backend.canonical.vocabulary import MetricKind
+from backend.canonical.vocabulary import GARMIN_ID, MetricKind
+from backend.db import garmin_activity_store
+from backend.db.key_value import KeyValueService
 from backend.db.manager import kept_until_change
 from backend.db.repositories import (
     NutritionProductRepository,
@@ -30,25 +32,21 @@ from backend.db.repositories import (
     NutritionTemplateRepository,
 )
 from backend.errors import AppError
+from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.energy_balance import EnergyInputs, history_start
-from backend.nutrition.energy_expected import planned_inputs
 from backend.nutrition.energy_inputs import (
     EnergySources,
     energy_basis,
     garmin_day_steps,
     own_resting,
     recent_fat_pct,
-    session_stream_key,
-    session_streams,
 )
 from backend.nutrition.energy_view import (
-    DAYS_BEFORE_SESSION,
     FIT_PERIODS,
     LONG_PERIODS,
     OwnHistory,
-    days_before,
     own_history,
     read_energy_goal_check,
     read_energy_view,
@@ -56,20 +54,18 @@ from backend.nutrition.energy_view import (
     selected_day,
 )
 from backend.nutrition.energy_view import own_day_totals as own_totals
-from backend.nutrition.energy_week import competition_days, next_a_competition
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
-from backend.nutrition.macro_context import body_weight, macro_context
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
-from backend.nutrition.session_fuelling import first_long_query, read_session_fuelling
+from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.open_food_facts import OpenFoodFactsClient
 from backend.providers.yazio import YazioClient
 from backend.runtime import clock as runtime_clock
-from backend.weather.activity_weather_store import session_temperatures
+from backend.sync.state import last_sync_key
 
 
 class EnergyView(Protocol):
@@ -78,6 +74,92 @@ class EnergyView(Protocol):
     def __call__(
         self, day_text: str | None = None, period: str | None = None
     ) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class ActivityFeed:
+    """The completed sessions the energy model prices (M11), per local day range:
+    the Garmin activity list's thin feed (``garmin_activities``, #4866)."""
+
+    sessions: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
+        default=garmin_activity_store.read_sessions
+    )
+
+
+@dataclass(frozen=True)
+class PlannedCalendar:
+    """The planned sessions and races the energy model and macro ranges read.
+
+    Built over the read-only Intervals.icu calendar (``training_calendar``);
+    empty by default. The shapes are EnergySources': ``planned`` a day's
+    ``{"sport", "duration_s"}``, ``key_units`` the key sessions of a range,
+    ``competition_days`` the race days, ``next_race`` the next A race's day and
+    name; ``training_day`` is a day's ``{"date", "duration_s", "hard"}`` entries
+    for the macro ranges (``macro_ranges``).
+    """
+
+    planned: Callable[[Any, date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _db, _day: ()
+    )
+    key_units: Callable[[Any, date, date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _db, _start, _end: ()
+    )
+    competition_days: Callable[[Any, date, date], Collection[date]] = field(
+        default=lambda _db, _start, _end: ()
+    )
+    next_race: Callable[[Any, date], tuple[date, str] | None] = field(
+        default=lambda _db, _day: None
+    )
+    training_day: Callable[[date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _day: ()
+    )
+
+
+def intervals_calendar(ctx: AppContext) -> IntervalsCalendar:
+    """The cached read-only Intervals.icu calendar of the configured athlete."""
+
+    def configured() -> bool:
+        config = ctx.config()
+        return bool(config.intervals_api_key and config.intervals_athlete_id)
+
+    def fetch(oldest: str, newest: str) -> object:
+        client = ctx.provider_transport.intervals_client()
+        return client.list_events_window(
+            oldest=oldest, newest=newest, category=None, collection="events"
+        )
+
+    return IntervalsCalendar(
+        configured=configured,
+        fetch=fetch,
+        key_values=KeyValueService(ctx.database, ctx.key_values),
+        today=lambda: ctx.clock.now().date(),
+        maintenance=lambda: ctx.maintenance,
+        garmin_synced_at=lambda: KeyValueService(ctx.database, ctx.key_values).get(
+            last_sync_key(GARMIN_ID)
+        ),
+    )
+
+
+def intervals_planned_calendar(
+    ctx: AppContext, intervals: IntervalsCalendar, feed: ActivityFeed
+) -> PlannedCalendar:
+    """The energy model's plan inputs over the kept Intervals.icu window; a
+    day's training for the macro ranges also reads its completed activities."""
+
+    def training_day(day: date) -> list[dict[str, Any]]:
+        with ctx.database().reader() as db:
+            sessions = feed.sessions(db, day, day)
+        return calendar_rules.training_day(intervals.window(), sessions, day)
+
+    return PlannedCalendar(
+        planned=lambda _db, day: calendar_rules.planned(intervals.window(), day),
+        key_units=lambda _db, s, e: calendar_rules.key_units(intervals.window(), s, e),
+        competition_days=lambda _db, s, e: calendar_rules.competition_days(
+            intervals.window(), s, e
+        ),
+        next_race=lambda _db, day: calendar_rules.next_race(intervals.window(), day),
+        training_day=training_day,
+    )
 
 
 @dataclass(frozen=True)
@@ -95,34 +177,45 @@ class NutritionServices:
     garmin_day_steps: Callable[[Any], dict[str, Any]]
     # Resting and daily expenditure per source and their fit (#3099).
     energy_view: EnergyView
-    # Drinking and carbohydrates for a long planned run or ride (#2804).
-    session_fuelling: Callable[[dict[str, list[str]]], dict[str, Any]]
-    # The balance of the days before a session's day, for its analysis (#4136).
-    energy_before: Callable[[date], dict[str, Any]]
+    # The weight (kg) and the training calendar of an ISO day, for the macro ranges.
+    macro_context: Callable[[str], tuple[Any, Any]]
     # One run re-checking every product (#3299); stopped at shutdown.
     product_refresh: ProductRefreshRunner
 
 
-def _session_fuelling(ctx: AppContext, query: dict[str, list[str]]) -> dict[str, Any]:
-    def temperatures(session_ids: list[str]) -> dict[str, float]:
-        with ctx.database().reader() as db:
-            return session_temperatures(db, session_ids)
+def _current_weight_kg(ctx: AppContext) -> float | None:
+    """Körper's current weight (#3640): the weigh-in line's, the profile is no fallback."""
+    skinfolds = ctx.athlete.skinfolds()
+    with ctx.database().read_snapshot() as db:
+        body = read_current_body(
+            ctx.canonical_read, db, ctx.clock.now().date(), skinfolds.measurements_on
+        )
+    return None if body.weight_kg is None else round(body.weight_kg, 1)
 
-    return read_session_fuelling(
-        lambda start, end: ctx.activity_reads.activity_read().summaries_between(
-            start, end
-        ),
-        temperatures,
-        lambda: ctx.weather.service().state(refresh=False).get("days") or [],
-        partial(body_weight, ctx.public_state.performance_state_service),
-        lambda: ctx.clock.now().date(),
-        query,
-    )
+
+def _macro_context(
+    ctx: AppContext, planned_calendar: PlannedCalendar, day: str
+) -> tuple[Any, Any]:
+    """Weight and the training calendar of ``day`` (an ISO date)."""
+    try:
+        weight = _current_weight_kg(ctx)
+    except AppError, OSError, RuntimeError, ValueError:
+        logging.getLogger("intervals_coach").warning("Nutrition body data unavailable")
+        weight = None
+    try:
+        calendar = list(planned_calendar.training_day(date.fromisoformat(day)))
+    except AppError, OSError, RuntimeError, ValueError:
+        logging.getLogger("intervals_coach").warning(
+            "Nutrition training data unavailable"
+        )
+        calendar = None
+    return weight, calendar
 
 
 def _read_energy_day(
     ctx: AppContext,
     sources: EnergySources,
+    planned_calendar: PlannedCalendar,
     end: date,
     day: date | None,
     today: date,
@@ -130,9 +223,8 @@ def _read_energy_day(
     fit_days: int | None = None,
 ) -> dict[str, Any]:
     """The energy view of the diary ``day``. Today's carries ``tomorrow`` (#4591):
-    the next day's expected total, its carbohydrate range and the advice for its
-    first long run or ride. Asked for that day itself, only that part answers,
-    from today's read."""
+    the next day's expected total and its carbohydrate range. Asked for that day
+    itself, only that part answers, from today's read."""
     with ctx.database().reader() as db:
         shown = None if day is None else min(day, today)
         view = read_energy_view(db, sources, end, shown, periods, fit_days, today)
@@ -141,40 +233,34 @@ def _read_energy_day(
         return view
     ahead = today + timedelta(days=1)
     iso = ahead.isoformat()
-    try:
-        weight, calendar = macro_context(
-            ctx.public_state.performance_state_service,
-            ctx.public_state.plan_state_service,
-            iso,
-        )
-    except AppError, OSError, RuntimeError, ValueError:
-        # As the day summary's ranges: no reference, no range.
-        logging.getLogger("intervals_coach").warning(
-            "Nutrition reference data unavailable"
-        )
-        weight, calendar = None, None
+    weight, calendar = _macro_context(ctx, planned_calendar, iso)
     carbs = macro_ranges(weight, calendar, iso, None).get("carbs_g")
-    fuelling = None
-    query = first_long_query(
-        ctx.planning.planned_unit().list_between(ahead, ahead), iso
-    )
-    if query:
-        advice = _session_fuelling(ctx, query)
-        if advice["status"] == "ready":
-            fuelling = {**advice, "sport": query["sport"][0]}
     tomorrow = {
         "day": iso,
         "expected_total_kcal": expected,
         "carbs_g": None if carbs is None else [round(grams) for grams in carbs],
-        "fuelling": fuelling,
     }
     if day == ahead:
         return {"day_partial": True, **tomorrow}
     return {**view, "tomorrow": tomorrow}
 
 
-def build_nutrition(ctx: AppContext) -> NutritionServices:
-    """One food database and mirror for the process; the rest fresh per call."""
+def build_nutrition(
+    ctx: AppContext,
+    *,
+    activity_feed: ActivityFeed | None = None,
+    planned_calendar: PlannedCalendar | None = None,
+) -> NutritionServices:
+    """One food database and mirror for the process; the rest fresh per call.
+
+    ``activity_feed`` and ``planned_calendar`` are the energy model's session
+    and plan inputs (#4866): by default the Garmin activity list's thin feed
+    and the read-only Intervals.icu calendar.
+    """
+    feed = activity_feed or ActivityFeed()
+    calendar = planned_calendar or intervals_planned_calendar(
+        ctx, intervals_calendar(ctx), feed
+    )
     utc_now = runtime_clock.utc_now
     mirror = FoodDatabaseMirror(ctx.database, utc_now)
     off = OpenFoodFactsClient(opener=ctx.observed_opener("open_food_facts"))
@@ -202,6 +288,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
         )
 
     def diary_service() -> NutritionDiaryService:
+        # Meals carry no session link any more (#4866): no activity summaries.
         return NutritionDiaryService(
             database_manager=ctx.database(),
             nutrition_repository=NutritionRepository(utc_now),
@@ -209,15 +296,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             local_now=ctx.clock.now,
             meal_library=meal_library_service(),
             observation_reader=lambda: ctx.canonical_read,
-            activity_summaries=lambda db, start, end: (
-                ctx.canonical_read.activity_summaries(db, start=start, end=end)
-            ),
-            references=ActivityReferences(ctx.database()),
             own_day_totals=own_day_totals,
-            # The Garmin food log follows each committed entry change (#4802).
-            on_change=lambda db, entry_id, push: (
-                ctx.garmin.nutrition_push_service().changed(db, entry_id, push)
-            ),
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -225,8 +304,8 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
         with ctx.database().reader() as db:
             return end, own_history(db, energy_sources(), end)
 
-    # The 12-week history prices every session from its streams: kept until a
-    # commit changes rows, so Verlauf's next read costs nothing (#3630).
+    # The 12-week history: kept until a commit changes rows, so Verlauf's next
+    # read costs nothing (#3630).
     kept_history = kept_until_change(ctx.database, yesterdays_history)
 
     def own_day_totals(days: list[date]) -> dict[date, float | None]:
@@ -248,15 +327,12 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
 
         The resting reference is Katch-McArdle from the skinfold lean mass
         (#3099), else from the latest measured body fat; only without either
-        does the reader fall back to Garmin's resting value, labelled.
+        does the reader fall back to Garmin's resting value, labelled. Sessions
+        are the Garmin activity list's summaries (#4866).
         """
         read = ctx.canonical_read
         diary = NutritionRepository(utc_now)
         skinfolds = ctx.athlete.skinfolds()
-
-        def sessions(db: Any, start: date, end: date) -> list[Any]:
-            # Bounded by the athlete-local start date in the reader itself.
-            return list(read.activity_summaries(db, start=start, end=end))
 
         def saved(
             history: Callable[[Any, date], dict[date, float]],
@@ -304,9 +380,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
                 read.observations(db, MetricKind.WEIGHT, start=s, end=e),
                 saved(profile_weight_history, db, s, e),
             ),
-            sessions=sessions,
-            streams=session_streams,
-            stream_key=session_stream_key,
+            sessions=lambda db, s, e: list(feed.sessions(db, s, e)),
             resting=resting,
             body_fat=body_fat,
             skinfolds=lambda db, day: skinfolds.measurements_on(db, day),
@@ -317,10 +391,6 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
                 saved(profile_body_fat_history, db, s, e),
             ),
             profile=ctx.athlete_profile.get,
-            feedback=partial(
-                ctx.athlete.activity_feedback().for_activity_ids,
-                sessions_only=True,
-            ),
             weighin_counts=lambda db, s, e: weighin_counts(
                 read.observations(db, MetricKind.WEIGHT, start=s, end=e),
                 saved(profile_weight_history, db, s, e),
@@ -329,18 +399,10 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
                 read.observations(db, MetricKind.WEIGHT, start=s, end=e),
                 saved(profile_weight_history, db, s, e),
             ),
-            planned=lambda _db, day: planned_inputs(
-                ctx.planning.planned_unit().list_between(day, day)
-            ),
-            key_units=lambda _db, s, e: ctx.planning.planned_unit().key_units_between(
-                s, e
-            ),
-            competition_days=lambda db, s, e: competition_days(
-                ctx.planning.competition().list(db=db), s, e
-            ),
-            next_race=lambda db, day: next_a_competition(
-                ctx.planning.competition().list(db=db), day
-            ),
+            planned=calendar.planned,
+            key_units=calendar.key_units,
+            competition_days=calendar.competition_days,
+            next_race=calendar.next_race,
         )
 
     def yesterdays_periods(days: int) -> tuple[date, EnergyInputs | None]:
@@ -369,31 +431,16 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
 
         # Only Verlauf's 6 and 12 Monate need the longer read, each its own (#3711).
         if period not in LONG_PERIODS:
-            return _read_energy_day(ctx, energy_sources(), end, day, today)
+            return _read_energy_day(ctx, energy_sources(), calendar, end, day, today)
         days = FIT_PERIODS[period]
 
         def periods() -> EnergyInputs | None:
             kept_end, inputs = kept_periods[period]()
             return inputs if kept_end == end else yesterdays_periods(days)[1]
 
-        return _read_energy_day(ctx, energy_sources(), end, day, today, periods, days)
-
-    def energy_before(day: date) -> dict[str, Any]:
-        # The days before a session (#4136): from the kept history the energy
-        # view reads, so the balance is the app's own and costs no new read;
-        # an older session's days from their own history.
-        days = [day - timedelta(days=n) for n in range(DAYS_BEFORE_SESSION, 0, -1)]
-        end = ctx.clock.now().date() - timedelta(days=1)
-        if history_start(end) <= days[0] and days[-1] <= end:
-            kept_end, history = kept_history()
-            if kept_end != end:
-                kept_end, history = yesterdays_history()
-        else:
-            with ctx.database().reader() as db:
-                history = own_history(db, energy_sources(), days[-1])
-        inputs, windows, health = history
-        own = own_totals(inputs, windows, health, days)
-        return days_before(days, inputs, own, health)
+        return _read_energy_day(
+            ctx, energy_sources(), calendar, end, day, today, periods, days
+        )
 
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
@@ -418,8 +465,7 @@ def build_nutrition(ctx: AppContext) -> NutritionServices:
             db, energy_sources(), ctx.clock.now().date()
         ),
         energy_view=energy_view,
-        session_fuelling=partial(_session_fuelling, ctx),
-        energy_before=energy_before,
+        macro_context=partial(_macro_context, ctx, calendar),
         product_refresh=ProductRefreshRunner(
             # Every product, not the first 1000 the list shows.
             lambda: meal_library_service().product_catalog.list_all_products(

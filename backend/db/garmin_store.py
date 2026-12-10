@@ -4,7 +4,7 @@ Each element of a Garmin section is one ``health`` raw record (id
 ``<section>/<key>``, see ``backend.canonical.section_items``), so a sync writes
 only the elements that changed and a reader loads only the sections and days it
 needs. Everything outside the sections stays in the small ``garmin_state`` value.
-Activities keep their own ``activity`` raw records and the activity tables.
+Activities live in the thin ``garmin_activities`` feed (#4866).
 
 All functions run on the caller's connection and never commit.
 """
@@ -19,7 +19,6 @@ from typing import Any, Final
 
 from backend.canonical.garmin_payload import (
     ACTIVITIES_SECTION,
-    ACTIVITY_RECORD_KIND,
     GARMIN_PROVIDER,
     HEALTH_RECORD_KIND,
     ITEM_SECTIONS,
@@ -37,8 +36,8 @@ from backend.canonical.section_items import (
     unwrapped,
     wrapped,
 )
-from backend.canonical.vocabulary import MetricKind, ProviderId
-from backend.db import canonical_domain_store, canonical_store
+from backend.canonical.vocabulary import MetricKind
+from backend.db import canonical_store
 from backend.db.canonical_store import WriteOutcome
 from backend.observability import sanitized_provider_payload
 
@@ -120,8 +119,7 @@ def prune_section(
 
     With ``start`` and ``end`` (inclusive ISO days) only elements of that window go;
     an element without a day is then kept, unless ``undated`` says it holds the
-    whole section (the weight envelope) and the kept elements replace it. The canonical domain rows (sleep periods,
-    statuses, zones, gear) projected from a deleted element are retired with it.
+    whole section (the weight envelope) and the kept elements replace it.
     Only a windowed prune, which a complete read of that window asserts, also
     retires the observations the element owns on the window's days. An unwindowed
     replace keeps them: a rolling read (max metrics, readiness) drops older days
@@ -151,17 +149,10 @@ def prune_section(
     ]
     now = datetime.now(UTC).isoformat()
     for row in rows:
-        if row["id"] in stale:
-            canonical_domain_store.retire_source_rows(
-                db,
-                provider=ProviderId(GARMIN_PROVIDER),
-                source_record_id=str(row["source_record_id"]),
-                now=now,
+        if row["id"] in stale and windowed:
+            _retire_window_observations(
+                db, str(row["source_record_id"]), str(start), str(end), now
             )
-            if windowed:
-                _retire_window_observations(
-                    db, str(row["source_record_id"]), str(start), str(end), now
-                )
     for row_id in stale:
         db.execute("DELETE FROM provider_records WHERE id = ?", (row_id,))
     return len(stale)
@@ -211,56 +202,6 @@ def _retire_window_observations(
         )
 
 
-def read_activities(
-    db: Any,
-    *,
-    start: str | None = None,
-    end: str | None = None,
-    limit: int | None = None,
-) -> list[Any]:
-    """Return the stored raw Garmin activity rows of an inclusive ISO day window.
-
-    Activities have their own raw records; an activity without a day is always
-    returned. Rows come in day order, the newest ``limit`` of them when limited.
-    """
-    clauses = ["provider = ?", "record_kind = ?", "state = ?"]
-    params: list[object] = [GARMIN_PROVIDER, ACTIVITY_RECORD_KIND, _ACTIVE]
-    if start is not None:
-        clauses.append("(observed_on IS NULL OR observed_on >= ?)")
-        params.append(start)
-    if end is not None:
-        clauses.append("(observed_on IS NULL OR observed_on <= ?)")
-        params.append(end)
-    query = "SELECT payload FROM provider_records WHERE " + " AND ".join(clauses)
-    if limit is not None:
-        query += " ORDER BY observed_on DESC, source_record_id DESC LIMIT ?"
-        params.append(limit)
-    else:
-        query += " ORDER BY observed_on IS NULL, observed_on, source_record_id"
-    rows = db.execute(query, tuple(params)).fetchall()
-    values = [_decoded(row["payload"]) for row in rows]
-    found = [value for value in values if value is not None]
-    return found[::-1] if limit is not None else found
-
-
-def read_activity(db: Any, activity_id: str) -> dict[str, Any] | None:
-    """Return the stored raw Garmin activity row of ``activity_id``, or None."""
-    row = db.execute(
-        "SELECT payload FROM provider_records WHERE provider = ? AND record_kind = ? "
-        "AND state = ? AND source_record_id = ?",
-        (GARMIN_PROVIDER, ACTIVITY_RECORD_KIND, _ACTIVE, activity_id),
-    ).fetchone()
-    value = None if row is None else _decoded(row["payload"])
-    return value if isinstance(value, dict) else None
-
-
-def _decoded(text: Any) -> Any | None:
-    try:
-        return json.loads(text)
-    except TypeError, ValueError, RecursionError:
-        return None
-
-
 def read_sections(
     db: Any,
     sections: Iterable[str] | None = None,
@@ -280,13 +221,6 @@ def read_sections(
     return {
         section: assemble_section(items) for section, items in grouped.items() if items
     }
-
-
-def iter_items(
-    db: Any, sections: Iterable[str] | None = None
-) -> Iterator[tuple[str, SectionItem]]:
-    """Yield every stored element in storage order without holding them all."""
-    yield from _items(db, sections, None, None)
 
 
 def _section_clause(names: list[str]) -> tuple[str, list[object]]:
@@ -401,11 +335,7 @@ def section_names(db: Any) -> frozenset[str]:
 def stored_sources(db: Any) -> frozenset[str]:
     """Return the sections with stored elements, activities included."""
     found = section_names(db)
-    has_activity = db.execute(
-        "SELECT 1 FROM provider_records WHERE provider = ? AND record_kind = ? "
-        "AND state = ? LIMIT 1",
-        (GARMIN_PROVIDER, ACTIVITY_RECORD_KIND, _ACTIVE),
-    ).fetchone()
+    has_activity = db.execute("SELECT 1 FROM garmin_activities LIMIT 1").fetchone()
     return found | {ACTIVITIES_SECTION} if has_activity else found
 
 
@@ -423,17 +353,16 @@ def read_view(
 ) -> dict[str, Any]:
     """Return the Garmin state plus the requested sections as one payload-shaped view.
 
-    The bounded read-window sections (and the activities) honour ``start`` and
-    ``end``, inclusive ISO days; the sections holding the provider's current answer
-    are always read whole. ``sources`` None reads every section, which only the
-    export and the privacy tools should do.
+    The bounded read-window sections honour ``start`` and ``end``, inclusive ISO
+    days; the sections holding the provider's current answer are always read
+    whole. ``sources`` None reads every section, which only the export and the
+    privacy tools should do. Activities live in the thin feed
+    (``garmin_activity_store``), not in the view.
     """
     wanted = SECTIONS if sources is None else SECTIONS & set(sources)
     view = read_state(db)
     view.update(read_sections(db, wanted & set(MERGE_SECTIONS), start=start, end=end))
     view.update(read_sections(db, wanted & set(REPLACE_SECTIONS)))
-    if ACTIVITIES_SECTION in wanted:
-        view[ACTIVITIES_SECTION] = read_activities(db, start=start, end=end)
     return view
 
 
@@ -515,7 +444,6 @@ def weight_origin_counts(
                 {d for d in listed if answer and d < min(answer)}
             ),
         }
-        | _weight_refetch(db)
     )
 
 
@@ -533,21 +461,6 @@ def _last_read_days(db: Any, answer_days: Iterable[str]) -> set[str]:
     if not isinstance(window, dict) or not window.get("start") or not window.get("end"):
         return days
     return {d for d in days if str(window["start"]) <= d <= str(window["end"])}
-
-
-def _weight_refetch(db: Any) -> dict[str, Any]:
-    """The one-off 6-month weigh-in re-read: ``pending`` or ``finished`` and the
-    weigh-in days it added (#3718)."""
-    provider_sync = read_state(db).get("provider_sync")
-    marker = (
-        provider_sync.get("weight_refetch") if isinstance(provider_sync, dict) else None
-    )
-    if not isinstance(marker, dict):
-        return {"refetch_state": "pending", "refetch_added_days": None}
-    return {
-        "refetch_state": str(marker.get("state")),
-        "refetch_added_days": marker.get("added_days"),
-    }
 
 
 def _weight_origin(source_record_id: object) -> str:

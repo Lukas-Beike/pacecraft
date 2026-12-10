@@ -1,15 +1,13 @@
-"""Operating state of the Garmin Personal API key and the optional SDK login.
+"""Operating state of the Garmin Personal API key and the SDK login for the writes.
 
 The Personal API key is renewed by hand in Garmin Connect Web, and Garmin does
 not report its expiry, so the athlete enters the date with the key. The card
-warns ahead of that date. With a key configured, a failed SDK login only drops
-the SDK-only families; the last such skip is kept so the card can ask for a new
-Garmin login. No projection here carries the key, a token or an error text.
+warns ahead of that date. No projection here carries the key, a token or an
+error text.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 from datetime import date
 from typing import Any, Final
@@ -22,10 +20,8 @@ from backend.provider_credentials import (
 
 # Days before the entered expiry date from which the card warns.
 PERSONAL_KEY_WARNING_DAYS: Final = 14
-SDK_SKIPPED_KEY: Final = "garmin_sdk_skipped"
-SDK_SKIP_REASONS: Final = frozenset({"login_failed", "mfa_required"})
 SDK_REQUIRED_MESSAGE: Final = (
-    "Garmin-Workouts brauchen die Garmin-Anmeldung (SDK); "
+    "Garmin-Körperwerte brauchen die Garmin-Anmeldung (SDK); "
     "die Personal API kann nicht schreiben."
 )
 
@@ -75,38 +71,16 @@ def personal_key_state(
     }
 
 
-def sdk_skipped_view(raw: object) -> dict[str, str] | None:
-    """Decode the stored SDK skip, keeping only the known reason and time."""
-    if not isinstance(raw, dict):
-        return None
-    reason = raw.get("reason")
-    at = raw.get("at")
-    if reason not in SDK_SKIP_REASONS or not isinstance(at, str):
-        return None
-    return {"reason": str(reason), "at": at}
+def sdk_write_ready(config: Any, read_value: Callable[[str], str | None]) -> bool:
+    """Whether the SDK login can write the body values to Garmin; the Personal
+    API key cannot.
 
-
-def sdk_login_configured(config: Any, read_value: Callable[[str], str | None]) -> bool:
-    """Whether an SDK login is set up (stored tokens or credentials, not after a
-    disconnect), whether or not the latest refresh could use it; a Garmin test
-    file never writes."""
+    True with stored tokens or credentials (not after a disconnect). A Garmin
+    test file never writes.
+    """
     if config.garmin_fixture_path:
         return False
     return garmin_tokens_connected(read_value, config.garmin_tokenstore) or (
         bool(config.garmin_email)
         and read_value(GARMIN_TOKENSTORE_STATE_KEY) != GARMIN_TOKENSTORE_DISCONNECTED
     )
-
-
-def sdk_write_ready(config: Any, read_value: Callable[[str], str | None]) -> bool:
-    """Whether the SDK login can write Garmin workouts; the Personal API key cannot.
-
-    True with stored tokens or credentials (not after a disconnect) while the
-    latest refresh recorded no SDK skip. A Garmin test file never writes.
-    """
-    login = sdk_login_configured(config, read_value)
-    try:
-        skipped = sdk_skipped_view(json.loads(read_value(SDK_SKIPPED_KEY) or "null"))
-    except TypeError, ValueError:
-        skipped = None
-    return login and skipped is None

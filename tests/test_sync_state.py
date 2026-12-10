@@ -5,9 +5,7 @@ import unittest
 
 from support import temp_database
 
-from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
 from backend.db import row_factory
-from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.sync.state import (
     SyncStateRepository,
@@ -19,7 +17,7 @@ from backend.sync.state import (
 )
 
 NOW = "2026-09-20T12:00:00+00:00"
-DEFAULTS = {"intervals": 90, "garmin": 30}
+DEFAULTS = {"example": 90, "garmin": 30}
 ALL_DAYS = -1
 
 
@@ -53,26 +51,22 @@ class SyncStateRepositoryTests(unittest.TestCase):
         )
 
     def test_sync_period_defaults_clamps_and_all_days(self):
-        self.assertEqual(
-            self.repository.sync_period("intervals", DEFAULTS, ALL_DAYS), 90
-        )
+        self.assertEqual(self.repository.sync_period("example", DEFAULTS, ALL_DAYS), 90)
         self.assertEqual(self.repository.sync_period("garmin", DEFAULTS, ALL_DAYS), 30)
 
-        self.repository.set_sync_period("intervals", ALL_DAYS, ALL_DAYS)
+        self.repository.set_sync_period("example", ALL_DAYS, ALL_DAYS)
         self.assertEqual(
-            self.repository.sync_period("intervals", DEFAULTS, ALL_DAYS), ALL_DAYS
+            self.repository.sync_period("example", DEFAULTS, ALL_DAYS), ALL_DAYS
         )
         with self.database_manager.unit_of_work() as db:
             self.key_values.set(db, "garmin_sync_days", "1000")
-            self.key_values.set(db, "intervals_sync_days", "broken")
+            self.key_values.set(db, "example_sync_days", "broken")
         self.assertEqual(self.repository.sync_period("garmin", DEFAULTS, ALL_DAYS), 90)
-        self.assertEqual(
-            self.repository.sync_period("intervals", DEFAULTS, ALL_DAYS), 90
-        )
+        self.assertEqual(self.repository.sync_period("example", DEFAULTS, ALL_DAYS), 90)
 
     def test_set_sync_period_persists_valid_values_and_rejects_invalid_values(self):
         for source, value in (
-            ("intervals", 365),
+            ("garmin", 90),
             ("garmin", ALL_DAYS),
             ("garmin", "42"),
         ):
@@ -86,10 +80,9 @@ class SyncStateRepositoryTests(unittest.TestCase):
                 )
 
         for source, value in (
-            ("intervals", 366),
             ("garmin", 0),
             ("garmin", 91),
-            ("intervals", "bad"),
+            ("garmin", "bad"),
         ):
             with (
                 self.subTest(source=source, value=value),
@@ -129,65 +122,11 @@ class SyncStateRepositoryTests(unittest.TestCase):
             self.repository.cursor("garmin", "data")["high_water_mark"], ""
         )
 
-    def link_intervals(self, local_id, synced_at, **values):
-        values.setdefault("entity_kind", RemoteEntityKind.PLANNED_UNIT)
-        values.setdefault("sync_state", RemoteLinkState.SYNCED)
-        with self.database_manager.unit_of_work() as db:
-            RemoteLinkRepository().upsert(
-                db,
-                RemoteLink(
-                    local_id=local_id,
-                    provider="intervals",
-                    remote_id=local_id,
-                    last_synced_at=synced_at,
-                    **values,
-                ),
-            )
-
-    def stamp(self, key="intervals_last_output_ok_at"):
-        with self.database_manager.unit_of_work() as db:
-            return self.key_values.get(db, key)
-
-    def test_a_link_from_before_the_stamps_becomes_the_export_stamp_once(self):
-        self.repository.adopt_intervals_export_time()
-        self.assertFalse(self.stamp())
-        self.link_intervals("old", "2026-10-02T08:00:00+00:00")
-        # Offset and naive forms are compared as times, not as text.
-        self.link_intervals("offset", "2026-10-03T10:00:00+02:00")
-        self.link_intervals(
-            "competition",
-            "2026-10-03T09:00:00",
-            entity_kind=RemoteEntityKind.COMPETITION,
-        )
-        self.link_intervals("malformed", "zzzz")
-        self.repository.adopt_intervals_export_time()
-        self.assertEqual(self.stamp(), "2026-10-03T09:00:00")
-        # A later link never moves the stamp: it is written only once.
-        self.link_intervals("newer", "2026-10-09T08:00:00+00:00")
-        self.repository.adopt_intervals_export_time()
-        self.assertEqual(self.stamp(), "2026-10-03T09:00:00")
-        self.assertFalse(self.stamp("intervals_last_output_failed_at"))
-
-    def test_the_stamp_ignores_other_links_and_keeps_existing_stamps(self):
-        at = "2026-10-02T08:00:00+00:00"
-        self.link_intervals("obs", at, entity_kind=RemoteEntityKind.OBSERVATION)
-        self.link_intervals("pending", at, sync_state=RemoteLinkState.PENDING)
-        self.link_intervals("none", None)
-        self.repository.adopt_intervals_export_time()
-        self.assertFalse(self.stamp())
-        self.link_intervals("unit", at)
-        with self.database_manager.unit_of_work() as db:
-            self.key_values.set(db, "intervals_last_output_ok_at", "2026-01-01")
-            self.key_values.set(db, "intervals_last_output_failed_at", "2026-02-01")
-        self.repository.adopt_intervals_export_time()
-        self.assertEqual(self.stamp(), "2026-01-01")
-        self.assertEqual(self.stamp("intervals_last_output_failed_at"), "2026-02-01")
-
     def test_reads_reuse_outer_unit_of_work_connection(self):
         connect_count = self.backend.connect_count
         with self.database_manager.unit_of_work():
             self.assertEqual(
-                self.repository.sync_period("intervals", DEFAULTS, ALL_DAYS), 90
+                self.repository.sync_period("example", DEFAULTS, ALL_DAYS), 90
             )
             self.repository.cursor("garmin", "data")
             self.assertEqual(self.backend.connect_count, connect_count)
@@ -222,8 +161,6 @@ class SyncStateRepositoryTests(unittest.TestCase):
         stale = {
             "garmin_full_resync_running": "1",
             "garmin_full_resync_status": "Garmin: vollständiger Resync läuft…",
-            "wahoo_full_resync_running": "1",
-            "wahoo_full_resync_status": "Wahoo: vollständiger Resync läuft…",
         }
         with self.database_manager.unit_of_work() as db:
             for key, value in stale.items():
@@ -234,8 +171,6 @@ class SyncStateRepositoryTests(unittest.TestCase):
             {
                 "garmin_full_resync_running": "0",
                 "garmin_full_resync_status": "",
-                "wahoo_full_resync_running": "0",
-                "wahoo_full_resync_status": "",
             },
             settled,
         )
@@ -275,10 +210,6 @@ class StoredKeyNameTests(unittest.TestCase):
         stored = {
             "garmin": ("last_garmin_sync_at", "last_garmin_error"),
             "wahoo": ("last_wahoo_sync_at", "last_wahoo_sync_error"),
-            "calendar": (
-                "last_external_calendar_sync_at",
-                "last_external_calendar_sync_error",
-            ),
             "intervals": ("last_competition_sync_at", "last_competition_sync_error"),
         }
         for provider, (at_key, error_key) in stored.items():
@@ -292,18 +223,17 @@ class StoredKeyNameTests(unittest.TestCase):
 
     def test_resync_keys_are_the_stored_names_for_resync_providers_only(self):
         self.assertEqual("garmin_full_resync_running", resync_key("garmin", "running"))
-        self.assertEqual("wahoo_full_resync_status", resync_key("wahoo", "status"))
         self.assertEqual("garmin_full_resync_at", resync_key("garmin", "at"))
-        self.assertEqual("wahoo_full_resync_error", resync_key("wahoo", "error"))
         self.assertEqual(
-            (
-                ("garmin_full_resync_running", "garmin_full_resync_status"),
-                ("wahoo_full_resync_running", "wahoo_full_resync_status"),
-            ),
+            (("garmin_full_resync_running", "garmin_full_resync_status"),),
             resync_reset_keys(),
         )
-        with self.assertRaisesRegex(ValueError, "no full resync"):
-            resync_key("weather", "running")
+        for provider in ("weather", "wahoo", "intervals"):
+            with (
+                self.subTest(provider=provider),
+                self.assertRaisesRegex(ValueError, "no full resync"),
+            ):
+                resync_key(provider, "running")
         with self.assertRaisesRegex(ValueError, "unknown full resync field"):
             resync_key("garmin", "last_at")
 

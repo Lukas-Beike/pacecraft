@@ -23,7 +23,6 @@ from backend.canonical.records import (
     FORM_METHOD,
     FORM_METHOD_VERSION,
     UNKNOWN_CONTEXT,
-    ActivityRecord,
     MeasurementContext,
     MetricValue,
     Observation,
@@ -32,20 +31,16 @@ from backend.canonical.records import (
     fingerprint_inputs,
 )
 from backend.canonical.vocabulary import (
-    Environment,
-    LoadModel,
     MetricKind,
     ObservationAggregation,
     ProviderId,
     RecordingOrigin,
     SourceKind,
-    Sport,
 )
 from backend.db import canonical_store, row_factory
 from backend.db.canonical_store import WriteOutcome
 from backend.db.schema import initialize_schema
 from backend.providers.canonical_plans import (
-    ACTIVITY_RECORD_KIND,
     current_observation_mapper_versions,
 )
 from backend.sync.canonical_table_reader import CanonicalTableReader
@@ -433,133 +428,6 @@ class ObservationMetadataStoreTests(ObservationStoreFixture):
 
 
 ACTIVITY_START = datetime(2026, 6, 1, 7, 0, tzinfo=UTC)
-
-
-class MergedSessionRetentionTests(ObservationStoreFixture):
-    """A deleted alias keeps its merge survivor, so feedback written for it resolves."""
-
-    def seed(self, source_id: str, provider: ProviderId, *, hours: int = 0) -> str:
-        record = ActivityRecord(
-            activity_id="unused",
-            provenance=Provenance(
-                provider=provider,
-                source_kind=SourceKind.PROVIDER_REPORTED,
-                source_record_id=source_id,
-                recorded_by=RecordingOrigin.UNKNOWN,
-                retrieved_at=RETRIEVED_AT,
-                label=None,
-            ),
-            sport=Sport.RIDE,
-            environment=Environment.OUTDOOR,
-            started_at=ACTIVITY_START + timedelta(hours=hours),
-            duration_s=3600.0,
-            distance_m=30000.0,
-            load=50.0,
-            load_model=LoadModel.INTERVALS_TRAINING_LOAD,
-            avg_hr=140.0,
-            avg_power=210.0,
-            name="Synthetic ride",
-        )
-        canonical_store.upsert_activity_record(
-            self.db,
-            record,
-            local_date=date(2026, 6, 1),
-            mapper_version=1,
-            fetched_at=STAMP,
-            now=STAMP,
-        )
-        canonical_store.upsert_provider_record(
-            self.db,
-            provider=provider.value,
-            record_kind=ACTIVITY_RECORD_KIND,
-            source_record_id=source_id,
-            payload={"id": source_id},
-            mapper_version=1,
-            fetched_at=STAMP,
-            now=STAMP,
-        )
-        return str(
-            self.db.execute(
-                "SELECT activity_id FROM activity_records "
-                "WHERE provider = ? AND provider_activity_id = ?",
-                (provider.value, source_id),
-            ).fetchone()["activity_id"]
-        )
-
-    def session(self, activity_id: str) -> tuple[Any, ...]:
-        row = self.db.execute(
-            "SELECT state, merged_into, merged_into_retained FROM activity_sessions "
-            "WHERE activity_id = ?",
-            (activity_id,),
-        ).fetchone()
-        return (row["state"], row["merged_into"], row["merged_into_retained"])
-
-    def merge(self, activity_id: str, into: str) -> None:
-        self.assertTrue(
-            canonical_store.merge_activity_session(
-                self.db, activity_id=activity_id, into=into, now=STAMP
-            )
-        )
-
-    def delete_intervals_alias(self) -> None:
-        self.assertTrue(
-            canonical_store.mark_activity_deleted(
-                self.db,
-                ProviderId.INTERVALS.value,
-                record_kind=ACTIVITY_RECORD_KIND,
-                provider_activity_id="intervals-1",
-                now=LATER,
-            )
-        )
-
-    def test_a_revived_alias_rejoins_its_retained_survivor(self) -> None:
-        keep = self.seed("wahoo-1", ProviderId.WAHOO)
-        alias = self.seed("intervals-1", ProviderId.INTERVALS)
-        self.merge(alias, keep)
-        self.delete_intervals_alias()
-        self.assertEqual(("deleted", None, keep), self.session(alias))
-        self.assertEqual(
-            {alias: keep, keep: keep},
-            canonical_store.effective_session_ids(self.db, [alias, keep, "missing"]),
-        )
-        self.seed("intervals-1", ProviderId.INTERVALS)
-        self.assertEqual(("duplicate", keep, None), self.session(alias))
-        self.assertEqual(
-            {alias: keep}, canonical_store.effective_session_ids(self.db, [alias])
-        )
-        self.assertEqual({}, canonical_store.effective_session_ids(self.db, []))
-
-    def test_merging_the_survivor_re_points_its_deleted_aliases(self) -> None:
-        first = self.seed("wahoo-1", ProviderId.WAHOO)
-        alias = self.seed("intervals-1", ProviderId.INTERVALS)
-        self.merge(alias, first)
-        self.delete_intervals_alias()
-        third = self.seed("garmin-1", ProviderId.GARMIN, hours=2)
-        self.merge(first, third)
-        self.assertEqual(("deleted", None, third), self.session(alias))
-        self.assertEqual(
-            {alias: third, first: third},
-            canonical_store.effective_session_ids(self.db, [alias, first]),
-        )
-
-    def test_a_chain_is_followed_and_a_cycle_stops_the_walk(self) -> None:
-        first = self.seed("wahoo-1", ProviderId.WAHOO)
-        second = self.seed("intervals-1", ProviderId.INTERVALS, hours=2)
-        last = self.seed("garmin-1", ProviderId.GARMIN, hours=4)
-        retain = (
-            "UPDATE activity_sessions SET state = 'deleted', "
-            "merged_into_retained = ? WHERE activity_id = ?"
-        )
-        self.db.execute(retain, (second, first))
-        self.db.execute(retain, (last, second))
-        self.assertEqual(
-            {first: last}, canonical_store.effective_session_ids(self.db, [first])
-        )
-        self.db.execute(retain, (first, last))
-        self.assertEqual(
-            {first: last, second: first, last: second},
-            canonical_store.effective_session_ids(self.db, [first, second, last]),
-        )
 
 
 if __name__ == "__main__":

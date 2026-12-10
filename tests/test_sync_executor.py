@@ -3,28 +3,23 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from inspect import signature
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.errors import AppError
 from backend.sync.executor import (
-    CalendarWeatherJobAdapter,
-    CalendarWeatherSyncJobOwner,
+    RETIRED_JOB_REASON,
     GarminJobAdapter,
     GarminSyncJobOwner,
     HistoricalSyncJobOwner,
-    IntervalsJobAdapter,
-    IntervalsSyncJobOwner,
     SyncJobExecutor,
     dispatch_provider_job,
+    is_retired_job,
 )
-from backend.sync.provider_table import CALENDAR_ID, WEATHER_ID
 
 
 class RecordingService:
@@ -32,20 +27,25 @@ class RecordingService:
         self.result = {"status": "ok"} if result is None else result
         self.error = error
         self.calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-        self.during_call = None
 
     def sync(self, *args: Any, **kwargs: Any) -> Any:
         self.calls.append((args, kwargs))
-        if self.during_call:
-            self.during_call()
         if self.error:
             raise self.error
         return self.result
 
-    def refresh(self, *args: Any, **kwargs: Any) -> Any:
-        self.calls.append((args, kwargs))
-        if self.error:
-            raise self.error
+
+class RecordingWellness:
+    def __init__(self) -> None:
+        self.result: dict[str, Any] = {"status": "ok"}
+        self.is_available = True
+        self.calls: list[tuple[int, date]] = []
+
+    def available(self) -> bool:
+        return self.is_available
+
+    def backfill(self, days: int, end: date) -> dict[str, Any]:
+        self.calls.append((days, end))
         return self.result
 
 
@@ -69,35 +69,6 @@ class RecordingFixtureLoader:
 
     def path(self) -> Path | None:
         return self.fixture_path
-
-
-class RecordingObserver:
-    def __init__(self) -> None:
-        self.calls: list[tuple[Any, ...]] = []
-        self.scopes: list[SimpleNamespace] = []
-
-    @contextmanager
-    def observe(self, *args: Any):
-        self.calls.append(args)
-        scope = SimpleNamespace(result=None)
-        self.scopes.append(scope)
-        yield scope
-
-
-class RecordingGate:
-    def __init__(self) -> None:
-        self.active = 0
-        self.events: list[str] = []
-
-    @contextmanager
-    def operation(self):
-        self.active += 1
-        self.events.append("enter")
-        try:
-            yield
-        finally:
-            self.active -= 1
-            self.events.append("exit")
 
 
 class RecordingOutcomes:
@@ -165,55 +136,27 @@ def build_historical_sync(
 
 class SyncJobExecutorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.intervals = RecordingService()
         self.garmin = RecordingService()
-        self.calendar = RecordingService()
-        self.weather = RecordingService()
-        self.performance = RecordingService()
-        self.selected = RecordingService()
-        self.competitions = RecordingService({"status": "ok", "count": 2})
-        self.observer = RecordingObserver()
-        self.gate = RecordingGate()
+        self.wellness = RecordingWellness()
         self.state = RecordingStateRepository()
         self.outcomes = RecordingOutcomes()
         self.queue = RecordingQueue()
-        self.morning = RecordingService()
         self.fixture = RecordingFixtureLoader()
-        self.details = Mock()
-        self.details.prefetch_new.return_value = {"fetched": 2, "failed": 0}
         self.executor = self.make_executor()
 
     def make_executor(self, after_job: Any = None) -> SyncJobExecutor:
         historical_sync = build_historical_sync(self.state, self.queue)
         self.after_job_calls: list[bool] = []
-        calendar_weather = CalendarWeatherSyncJobOwner(
-            external_calendar_sync_service=self.calendar,
-            weather_sync_service=self.weather,
-        )
         return SyncJobExecutor(
             job_owners={
-                INTERVALS_ID: IntervalsJobAdapter(
-                    jobs=IntervalsSyncJobOwner(
-                        selected_workout_sync_service=self.selected,
-                        competition_sync_service=self.competitions,
-                        sync_operation_observer=self.observer,
-                        intervals_resync_gate=self.gate,
-                    ),
-                ),
                 GARMIN_ID: GarminJobAdapter(
                     jobs=GarminSyncJobOwner(
                         historical_sync=historical_sync,
                         garmin_sync_service=self.garmin,
-                        morning_body_battery_service=self.morning,
                         garmin_fixture_loader=self.fixture,
                         all_sync_days=-1,
+                        wellness_history_service=self.wellness,
                     )
-                ),
-                CALENDAR_ID: CalendarWeatherJobAdapter(
-                    jobs=calendar_weather, provider_id=CALENDAR_ID
-                ),
-                WEATHER_ID: CalendarWeatherJobAdapter(
-                    jobs=calendar_weather, provider_id=WEATHER_ID
                 ),
             },
             historical_sync=historical_sync,
@@ -247,63 +190,37 @@ class SyncJobExecutorTests(unittest.TestCase):
             "payload": {} if payload is None else payload,
         }
 
-    def test_dispatches_specific_intervals_jobs_and_preserves_plan_repair(self) -> None:
-        competition = self.executor.execute(
-            self.job(
-                "intervals",
-                "competition_push",
-                {"reason": "manual", "approval_manifest": []},
-            )
-        )
-        self.assertEqual(competition, {"status": "ok", "count": 2})
-        self.assertEqual(
-            self.competitions.calls[-1],
-            ((), {"reason": "manual", "expected_manifest": []}),
-        )
+    def test_a_job_of_a_retired_provider_or_type_ends_unrun(self) -> None:
+        # Jobs an earlier release queued (Intervals.icu and Wahoo reads and
+        # writes, weather, calendar, the nutrition push #4031) call no service.
+        for provider, job_type, payload in (
+            ("intervals", "plan_push", {"entries": []}),
+            ("intervals", "competition_push", {"reason": "manual"}),
+            ("intervals", "nutrition_sync", {"date": "2026-09-24"}),
+            ("wahoo", "refresh", {}),
+            ("calendar", "refresh", {}),
+            ("weather", "refresh", {"force": False}),
+            ("garmin", "stream_backfill", {}),
+        ):
+            with self.subTest(provider=provider, job_type=job_type):
+                self.outcomes.complete_calls.clear()
+                job = self.job(provider, job_type, payload)
+                self.assertTrue(is_retired_job(job))
 
-        entry = {
-            "library_workout_id": "00000000-0000-0000-0000-000000000001",
-            "expected_payload_hash": "a" * 64,
-        }
-        planned = self.executor.execute(
-            self.job("intervals", "plan_push", {"entries": [entry], "repair": True})
-        )
-        self.assertEqual(planned, {"status": "ok"})
-        self.assertEqual(
-            self.selected.calls,
-            [(({"entries": [entry], "repair": True},), {})],
-        )
+                self.executor.run(job)
 
-    def test_a_stale_nutrition_sync_job_fails_without_reaching_intervals(self) -> None:
-        # Athlete decision (#4031): nutrition is never sent to Intervals.icu. A job
-        # stored by an earlier release fails and calls no provider service.
-        job = self.job("intervals", "nutrition_sync", {"date": "2026-09-24"})
+                self.assertEqual(
+                    self.outcomes.complete_calls,
+                    [("job-123", {"status": "skipped", "reason": RETIRED_JOB_REASON})],
+                )
+                self.assertEqual(self.outcomes.failure_calls, [])
+                self.assertEqual(self.garmin.calls, [])
+                self.assertEqual(self.after_job_calls, [])
 
-        self.executor.run(job)
-
-        self.assertEqual(self.outcomes.complete_calls, [])
-        ((failed_job, error),) = self.outcomes.failure_calls
-        self.assertIs(failed_job, job)
-        assert isinstance(error, AppError)
-        self.assertEqual((error.status, error.reason), (400, "invalid_job_request"))
-        self.assertEqual(str(error), "Unsupported job type.")
-        for service in (self.selected, self.competitions, self.intervals):
-            self.assertEqual(service.calls, [])
-        self.assertEqual(self.after_job_calls, [])
-
-    def test_calendar_and_weather_forward_reason_operation_and_force(self) -> None:
-        self.executor.execute(self.job("calendar", payload={"reason": "morning"}))
-        self.assertEqual(
-            self.calendar.calls,
-            [((), {"reason": "morning", "operation_id": "job-123"})],
-        )
-        self.executor.execute(
-            self.job("weather", payload={"reason": "manual", "force": False})
-        )
-        self.assertEqual(
-            self.weather.calls,
-            [((), {"reason": "manual", "force": False, "operation_id": "job-123"})],
-        )
+    def test_a_live_job_is_not_retired(self) -> None:
+        for job_type in ("refresh", "historical_backfill", "wellness_backfill"):
+            with self.subTest(job_type=job_type):
+                self.assertFalse(is_retired_job(self.job("garmin", job_type)))
 
     def test_garmin_historical_default_starts_after_two_day_refresh_window(
         self,
@@ -313,7 +230,6 @@ class SyncJobExecutorTests(unittest.TestCase):
         self.executor.execute(self.job("garmin", "historical_backfill", {"days": 30}))
 
         self.assertEqual(self.garmin.calls[-1][1]["end_date"], date(2026, 9, 18))
-        self.assertEqual(self.morning.calls, [])
 
     def test_garmin_refresh_forwards_explicit_catchup_end_date(self) -> None:
         self.executor.execute(
@@ -330,9 +246,7 @@ class SyncJobExecutorTests(unittest.TestCase):
         self.assertEqual(self.garmin.calls[-1][1]["days"], 30)
         self.assertEqual(self.state.calls[-1][0], "garmin")
 
-    def test_garmin_historical_fixture_omits_end_date_and_never_refreshes_morning(
-        self,
-    ) -> None:
+    def test_garmin_historical_fixture_omits_end_date(self) -> None:
         self.fixture.fixture_path = Path("fixture.json")
         self.garmin.result = {"status": "partial"}
 
@@ -359,47 +273,43 @@ class SyncJobExecutorTests(unittest.TestCase):
                 )
             ],
         )
-        self.assertEqual(self.morning.calls, [])
 
-    def test_garmin_morning_refresh_is_limited_to_regular_success_or_partial(
-        self,
-    ) -> None:
-        self.fixture.fixture_path = Path("fixture.json")
-        self.garmin.result = {"status": "partial"}
-        self.executor.execute(self.job("garmin", payload={"days": 20}))
-        self.assertEqual(len(self.morning.calls), 1)
+    def test_a_wellness_backfill_chunk_reads_history_only(self) -> None:
+        self.wellness.result = {"status": "ok", "window_records": 4}
 
-        self.garmin.result = {"status": "error"}
-        self.executor.execute(self.job("garmin", payload={"days": 20}))
-        self.assertEqual(len(self.morning.calls), 1)
+        result = self.executor.execute(
+            self.job(
+                "garmin", "wellness_backfill", {"days": 90, "end_date": "2026-09-01"}
+            )
+        )
 
-        self.garmin.result = {"status": "ok"}
-        self.executor.execute(self.job("garmin", payload={"days": -1}))
-        self.assertEqual(len(self.morning.calls), 1)
+        self.assertEqual(self.wellness.calls, [(90, date(2026, 9, 1))])
+        self.assertEqual(self.garmin.calls, [])
+        self.assertEqual(result["historical_next_end"], "2026-06-03")
+
+    def test_a_wellness_backfill_without_credentials_moves_no_cursor(self) -> None:
+        self.wellness.is_available = False
+
+        result = self.executor.execute(
+            self.job("garmin", "wellness_backfill", {"end_date": "2026-09-01"})
+        )
+
+        self.assertEqual(result["reason"], "not_configured")
+        self.assertEqual(self.wellness.calls, [])
+        self.assertEqual(self.state.cursor_updates, [])
 
     def test_backfill_below_the_floor_ends_without_a_fetch(self) -> None:
-        for provider, service in (
-            ("garmin", self.garmin),
-            ("garmin", self.garmin),
-        ):
-            with self.subTest(provider=provider):
-                service.calls.clear()
-                self.queue.calls.clear()
-                self.state.cursor_updates.clear()
+        self.executor.run(
+            self.job(
+                "garmin", "historical_backfill", {"days": 90, "end_date": "1999-12-01"}
+            )
+        )
 
-                self.executor.run(
-                    self.job(
-                        provider,
-                        "historical_backfill",
-                        {"days": 90, "end_date": "1999-12-01"},
-                    )
-                )
-
-                self.assertEqual(service.calls, [])
-                self.assertEqual(self.queue.calls, [])
-                self.assertEqual(
-                    self.state.cursor_updates, [(provider, "historical", "2000-01-01")]
-                )
+        self.assertEqual(self.garmin.calls, [])
+        self.assertEqual(self.queue.calls, [])
+        self.assertEqual(
+            self.state.cursor_updates, [("garmin", "historical", "2000-01-01")]
+        )
 
     def test_historical_window_uses_a_configured_floor(self) -> None:
         historical = build_historical_sync(self.state, self.queue, date(2020, 1, 1))
@@ -449,26 +359,11 @@ class SyncJobExecutorTests(unittest.TestCase):
         self.assertEqual(len(self.queue.calls), 1)
         self.assertNotIn("empty_chunks", self.queue.calls[0][0][2])
 
-    def test_garmin_chain_stops_after_two_empty_chunks(self) -> None:
-        self.garmin.result = {"status": "ok", "window_records": 0}
-        self.executor.run(
-            self.job(
-                "garmin",
-                "historical_backfill",
-                {"days": 90, "end_date": "2026-09-01", "empty_chunks": 1},
-            )
-        )
-
-        self.assertEqual(self.queue.calls, [])
-        self.assertEqual(
-            self.state.cursor_updates, [("garmin", "historical", "2000-01-01")]
-        )
-
     def test_run_stops_historical_chain_after_partial_window(self) -> None:
         self.outcomes.fallback_status = "partial"
-        self.intervals.result = {"status": "partial"}
+        self.garmin.result = {"status": "partial"}
         job = self.job(
-            "intervals",
+            "garmin",
             "historical_backfill",
             {"days": 90, "end_date": "2026-09-01"},
         )
@@ -543,7 +438,7 @@ class SyncJobExecutorTests(unittest.TestCase):
 
     def test_validation_error_keeps_existing_app_error_mapping(self) -> None:
         with self.assertRaises(AppError) as raised:
-            self.executor.execute(self.job("intervals", "refresh", {"unknown": True}))
+            self.executor.execute(self.job("garmin", "refresh", {"unknown": True}))
         self.assertEqual(raised.exception.status, 400)
         self.assertEqual(raised.exception.reason, "invalid_job_request")
 
@@ -577,78 +472,12 @@ class HistoricalWindowTests(unittest.TestCase):
 
 class ProviderJobAdapterTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.job = {"id": "job-123", "provider": "intervals", "type": "refresh"}
+        self.job = {"id": "job-123", "provider": "garmin", "type": "refresh"}
 
-    def test_intervals_output_leaves_a_stamp_only_for_a_real_round_trip(self) -> None:
-        ok, failed = "intervals_last_output_ok_at", "intervals_last_output_failed_at"
-
-        def entry(status: str) -> dict[str, Any]:
-            return {"results": [{"status": status}]}
-
-        cases = [
-            ("plan_push", entry("synced"), ok),
-            ("plan_push", entry("error"), failed),
-            ("plan_push", {"results": [{"status": "synced"}, {"status": "error"}]}, ok),
-            ("plan_push", entry("skipped"), None),
-            ("plan_push", entry("already_synced"), None),
-            ("plan_push", entry("conflict"), None),
-            ("competition_push", {"status": "ok"}, ok),
-            ("competition_push", {"status": "already_running"}, None),
-        ]
-        for job_type, result, expected in cases:
-            with self.subTest(job_type=job_type, result=result):
-                jobs, stamps = Mock(), cast("list[str]", [])
-                jobs.execute_specific.return_value = result
-                adapter = IntervalsJobAdapter(jobs=jobs, record_output=stamps.append)
-                self.assertIs(
-                    result, adapter.execute(self.job, {}, "manual", job_type=job_type)
-                )
-                self.assertEqual(stamps, [expected] if expected else [])
-
-    def test_only_a_provider_failure_leaves_a_failed_stamp(self) -> None:
-        cases = [
-            (
-                AppError(502, "x", reason="provider_http_error", upstream_status=401),
-                True,
-            ),
-            (AppError(502, "x", reason="provider_network_error"), True),
-            (AppError(503, "x", reason="not_configured"), False),
-            (AppError(409, "x", reason="database_busy"), False),
-            (RuntimeError("local bug"), False),
-        ]
-        for error, expected in cases:
-            with self.subTest(error=repr(error)):
-                jobs, stamps = Mock(), cast("list[str]", [])
-                jobs.execute_specific.side_effect = error
-                adapter = IntervalsJobAdapter(jobs=jobs, record_output=stamps.append)
-                with self.assertRaises(type(error)):
-                    adapter.execute(self.job, {}, "manual", job_type="competition_push")
-                self.assertEqual(
-                    stamps, ["intervals_last_output_failed_at"] if expected else []
-                )
-
-    def test_a_stamp_that_cannot_be_stored_leaves_the_job_result_alone(self) -> None:
-        jobs = Mock()
-        jobs.execute_specific.return_value = {"status": "ok"}
-
-        def broken(_key: str) -> None:
-            raise RuntimeError("database busy")
-
-        adapter = IntervalsJobAdapter(jobs=jobs, record_output=broken)
-        self.assertEqual(
-            adapter.execute(self.job, {}, "manual", job_type="competition_push"),
-            {"status": "ok"},
-        )
-
-    def test_garmin_plan_push_is_rejected_and_other_types_delegate(self) -> None:
+    def test_the_adapter_delegates_to_the_owner(self) -> None:
         jobs = Mock()
         jobs.execute.return_value = {"status": "ok"}
         adapter = GarminJobAdapter(jobs=jobs)
-
-        with self.assertRaises(AppError) as raised:
-            adapter.execute(self.job, {}, "manual", job_type="plan_push")
-        self.assertEqual(raised.exception.status, 409)
-        jobs.execute.assert_not_called()
 
         self.assertEqual(
             adapter.execute(self.job, {"days": 3}, "manual", job_type="refresh"),
@@ -656,21 +485,32 @@ class ProviderJobAdapterTests(unittest.TestCase):
         )
         jobs.execute.assert_called_once_with(self.job, {"days": 3}, "manual")
 
-    def test_calendar_and_weather_adapters_reject_plan_push_and_pass_their_id(
-        self,
-    ) -> None:
-        jobs = Mock()
+    def test_only_a_finished_refresh_retries_the_pending_body_writes(self) -> None:
+        jobs, body_push = Mock(), Mock()
         jobs.execute.return_value = {"status": "ok"}
-        for provider_id in (CALENDAR_ID, WEATHER_ID):
-            adapter = CalendarWeatherJobAdapter(jobs=jobs, provider_id=provider_id)
-            with self.assertRaises(AppError) as raised:
-                adapter.execute(self.job, {}, "manual", job_type="plan_push")
-            self.assertEqual(raised.exception.status, 409)
-            adapter.execute(self.job, {"force": False}, "manual", job_type="refresh")
-            jobs.execute.assert_called_with(
-                provider_id, self.job, {"force": False}, "manual"
-            )
-        self.assertEqual(jobs.execute.call_count, 2)
+        adapter = GarminJobAdapter(jobs=jobs, body_push=body_push)
+
+        adapter.execute(self.job, {}, "manual", job_type="historical_backfill")
+        body_push.retry_pending.assert_not_called()
+
+        adapter.execute(self.job, {}, "manual", job_type="refresh")
+        body_push.retry_pending.assert_called_once_with()
+
+    def test_only_a_finished_refresh_retries_the_pending_wahoo_weight(self) -> None:
+        jobs, weight_push = Mock(), Mock()
+        jobs.execute.return_value = {"status": "ok"}
+        adapter = GarminJobAdapter(jobs=jobs, weight_push=weight_push)
+
+        adapter.execute(self.job, {}, "manual", job_type="historical_backfill")
+        weight_push.retry_pending.assert_not_called()
+        jobs.execute.side_effect = RuntimeError("failed refresh")
+        with self.assertRaises(RuntimeError):
+            adapter.execute(self.job, {}, "manual", job_type="refresh")
+        weight_push.retry_pending.assert_not_called()
+
+        jobs.execute.side_effect = None
+        adapter.execute(self.job, {}, "manual", job_type="refresh")
+        weight_push.retry_pending.assert_called_once_with()
 
 
 class DispatchProviderJobTests(unittest.TestCase):
@@ -684,31 +524,6 @@ class DispatchProviderJobTests(unittest.TestCase):
         self.assertEqual(str(raised.exception), "Unbekannter Providerjob.")
         self.assertEqual(raised.exception.reason, "invalid_job_request")
 
-    def test_unknown_provider_plan_push_keeps_the_planning_rejection(self) -> None:
-        envelope = {"provider": "unknown", "type": "plan_push", "payload": {}}
-
-        with self.assertRaises(AppError) as raised:
-            dispatch_provider_job({}, {"id": "job-1"}, envelope)
-
-        self.assertEqual(raised.exception.status, 409)
-        self.assertEqual(raised.exception.reason, "unsupported_job")
-
-    def test_calendar_weather_owner_rejects_an_unknown_provider_id(self) -> None:
-        calendar = Mock()
-        weather = Mock()
-        owner = CalendarWeatherSyncJobOwner(
-            external_calendar_sync_service=calendar,
-            weather_sync_service=weather,
-        )
-
-        with self.assertRaises(AppError) as raised:
-            owner.execute("weathr", {"id": "job-1"}, {}, "manual")
-
-        self.assertEqual(raised.exception.status, 400)
-        self.assertEqual(raised.exception.reason, "invalid_job_request")
-        calendar.sync.assert_not_called()
-        weather.sync.assert_not_called()
-
 
 def _fake_owner(result: dict[str, Any] | None = None) -> Mock:
     """A provider job owner that records its calls and returns a fixed outcome."""
@@ -716,36 +531,36 @@ def _fake_owner(result: dict[str, Any] | None = None) -> Mock:
 
 
 class ProviderJobOwnerDispatchTests(unittest.TestCase):
-    """Drive orchestration through a fake owner registered under a real provider."""
+    """Drive orchestration through a fake owner registered under the Garmin id."""
 
     def setUp(self) -> None:
         self.owner = _fake_owner({"status": "completed", "rows": 3})
         self.job = {
-            "id": "job-wahoo",
-            "provider": WAHOO_ID,
+            "id": "job-garmin",
+            "provider": GARMIN_ID,
             "type": "refresh",
-            "payload": {"reason": "wahoo sync"},
+            "payload": {"reason": "garmin sync"},
         }
         self.envelope = {
-            "provider": WAHOO_ID,
+            "provider": GARMIN_ID,
             "type": "refresh",
-            "payload": {"reason": "wahoo sync"},
+            "payload": {"reason": "garmin sync"},
         }
 
     def executor(self, owner: Mock, **extra: Any) -> SyncJobExecutor:
         return SyncJobExecutor(
-            job_owners={WAHOO_ID: owner},
+            job_owners={GARMIN_ID: owner},
             historical_sync=extra.pop("historical_sync", Mock()),
             outcome_service=cast(Any, extra.pop("outcomes", RecordingOutcomes())),
             all_sync_days=-1,
         )
 
     def test_dispatch_routes_the_owner_by_provider_id(self) -> None:
-        result = dispatch_provider_job({WAHOO_ID: self.owner}, self.job, self.envelope)
+        result = dispatch_provider_job({GARMIN_ID: self.owner}, self.job, self.envelope)
 
         self.assertEqual(result, {"status": "completed", "rows": 3})
         self.owner.execute.assert_called_once_with(
-            self.job, {"reason": "wahoo sync"}, "wahoo sync", job_type="refresh"
+            self.job, {"reason": "garmin sync"}, "garmin sync", job_type="refresh"
         )
 
     def test_executor_normalizes_the_stored_job_and_runs_the_owner(self) -> None:
@@ -753,7 +568,7 @@ class ProviderJobOwnerDispatchTests(unittest.TestCase):
 
         self.assertEqual(result, {"status": "completed", "rows": 3})
         self.owner.execute.assert_called_once_with(
-            self.job, {"reason": "wahoo sync"}, "wahoo sync", job_type="refresh"
+            self.job, {"reason": "garmin sync"}, "garmin sync", job_type="refresh"
         )
 
     def test_run_completes_the_job_and_queues_its_declared_follow_up(self) -> None:
@@ -765,23 +580,27 @@ class ProviderJobOwnerDispatchTests(unittest.TestCase):
             _fake_owner(expected), outcomes=outcomes, historical_sync=historical
         ).run(self.job)
 
-        self.assertEqual(outcomes.complete_calls, [("job-wahoo", expected)])
+        self.assertEqual(outcomes.complete_calls, [("job-garmin", expected)])
         historical.queue_next.assert_called_once_with(self.job, expected, "completed")
         self.assertEqual(outcomes.failure_calls, [])
 
-    def test_unknown_provider_is_rejected_by_normalization_before_dispatch(
-        self,
-    ) -> None:
+    def test_unknown_provider_is_retired_before_dispatch(self) -> None:
         job = {**self.job, "provider": "unregistered"}
-        executor = SyncJobExecutor(
-            job_owners={"unregistered": self.owner},
-            historical_sync=Mock(),
-            outcome_service=cast(Any, RecordingOutcomes()),
-            all_sync_days=-1,
+        outcomes = RecordingOutcomes()
+
+        self.executor(self.owner, outcomes=outcomes).run(job)
+
+        self.assertEqual(
+            outcomes.complete_calls,
+            [("job-garmin", {"status": "skipped", "reason": RETIRED_JOB_REASON})],
         )
+        self.owner.execute.assert_not_called()
+
+    def test_unknown_provider_is_rejected_by_normalization(self) -> None:
+        job = {**self.job, "provider": "unregistered"}
 
         with self.assertRaises(AppError) as raised:
-            executor.execute(job)
+            self.executor(self.owner).execute(job)
 
         self.assertEqual(raised.exception.status, 400)
         self.assertEqual(raised.exception.reason, "invalid_job_request")
@@ -811,11 +630,7 @@ class BackfillChainHookTests(unittest.TestCase):
         return hooked
 
     def test_a_chunk_that_hands_over_to_a_next_chunk_skips_the_hook(self) -> None:
-        for job_type in (
-            "historical_backfill",
-            "wellness_backfill",
-            "stream_backfill",
-        ):
+        for job_type in ("historical_backfill", "wellness_backfill"):
             with self.subTest(job_type=job_type):
                 hooked = self.run_chunk(
                     job_type,
@@ -824,11 +639,7 @@ class BackfillChainHookTests(unittest.TestCase):
                 self.assertEqual(hooked, [])
 
     def test_the_chunk_that_ends_the_chain_runs_the_hook_once(self) -> None:
-        for job_type in (
-            "historical_backfill",
-            "wellness_backfill",
-            "stream_backfill",
-        ):
+        for job_type in ("historical_backfill", "wellness_backfill"):
             with self.subTest(job_type=job_type):
                 hooked = self.run_chunk(
                     job_type, {"status": "ok", "historical_next_end": None}

@@ -90,11 +90,8 @@ class PublicGetRoutes:
 
         Response: 200 with the bounded, local-only projection of
         `PublicBootstrapService.read`, read from one database snapshot. Top-level
-        keys include `state_versions`, `app`, `planned`, `calendar`,
-        `profile`, `competitions`, `planning`, `external_calendar`, `garmin`,
-        `intervals`, `wahoo`, `sync`, `sync_settings`, `configured` and
-        `credentials`. Lists that have their own route (`library`,
-        `activities`, `checkins`) are empty.
+        keys include `state_versions`, `app`, `profile`, `garmin`, `intervals`,
+        `wahoo`, `sync`, `sync_settings`, `configured` and `credentials`.
 
         Errors: none beyond the common ones.
         """

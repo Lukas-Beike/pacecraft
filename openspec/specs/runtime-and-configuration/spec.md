@@ -96,11 +96,11 @@ Evidence: `backend/config.py` (`load_local_env`, `_parse_local_env_line`, `secur
 
 ### Requirement: Ordered startup and durable-work recovery
 
-Startup SHALL validate secure configuration, initialize the database, recover interrupted sync/Coach work, enqueue configured startup refreshes, then start the workers, the canonical backfill and daily scheduling before serving the main loop. The canonical re-projection and the stream-decoding follow-up stages SHALL start no new record or session after a short batch time; those stages SHALL compute before taking the writer, so logins, Coach turns and syncs keep working during a recompute.
+Startup SHALL validate secure configuration, initialize the database, recover interrupted sync work, enqueue the configured Garmin startup refresh, then start the workers, the canonical backfill and daily scheduling before serving the main loop. The canonical re-projection stage SHALL start no new record after a short batch time and compute before taking the writer, so logins, MCP calls and syncs keep working during a recompute.
 
 #### Scenario: Normal start
 - **WHEN** secure initialization succeeds
-- **THEN** job recovery is performed by the startup owner, workers start, and configured startup refreshes (calendar, Garmin, Wahoo, weather) are scheduled; Intervals.icu, an output target, is not read
+- **THEN** job recovery is performed by the startup owner, workers start, and the configured Garmin startup refresh is scheduled; Intervals.icu is not read by any job
 
 #### Scenario: Long recompute after an upgrade
 - **WHEN** a method version bump makes the canonical backfill recompute every stored session
@@ -108,13 +108,13 @@ Startup SHALL validate secure configuration, initialize the database, recover in
 
 #### Scenario: Recompute outside the writer
 - **WHEN** a follow-up stage recomputes changed sessions
-- **THEN** the writer stays free while their streams are decoded and computed; the writer transaction re-checks each session's fingerprint and writes only results whose inputs are unchanged
+- **THEN** the writer stays free while the stage computes;
 
 #### Scenario: Database initialization alone
 - **WHEN** the schema/bootstrap service initializes persistent state
 - **THEN** it does not independently repeat job recovery that belongs to runtime startup
 
-Evidence: `server.py::main`; `backend/db/bootstrap.py::initialize_application_database`; `backend/sync/canonical_backfill.py::timed_batch`; `backend/sync/canonical_backfill.py::precomputed_batch`. Tests: `tests/test_server_runtime.py::test_worker_start_functions_do_not_repeat_recovery`; `tests/test_server_sync.py::test_startup_explicitly_recovers_jobs_before_starting_workers`; `tests/test_session_analysis_stage.py::test_a_long_recompute_leaves_the_writer_to_a_waiting_login`; `tests/test_session_analysis_stage.py::test_sessions_are_analysed_before_the_writer_is_taken`; `tests/test_session_metrics.py::test_metrics_are_computed_before_the_writer_is_taken`; `tests/test_activity_routes.py::test_tracks_are_decoded_before_the_writer_is_taken`; `tests/test_server_database.py::test_database_initialization_does_not_recover_jobs`; `tests/test_startup_sync_scheduler.py::test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`.
+Evidence: `server.py::main`; `backend/db/bootstrap.py::initialize_application_database`. Tests: `tests/test_server_runtime.py::test_worker_start_functions_do_not_repeat_recovery`; `tests/test_server_sync.py::test_startup_explicitly_recovers_jobs_before_starting_workers`; `tests/test_server_database.py::test_database_initialization_does_not_recover_jobs`.
 
 ### Requirement: Startup preparation before workers
 
@@ -130,17 +130,17 @@ After the security check, startup SHALL initialize the database and apply the st
 
 #### Scenario: Recovery before workers
 - **WHEN** the listener is bound
-- **THEN** the interrupted workout-library sync state is reset, interrupted sync jobs and interrupted Coach jobs are resumed, the startup refreshes are enqueued, and only then the sync worker, the Coach worker, the canonical backfill worker and the daily loop start
+- **THEN** interrupted sync jobs are resumed, the startup refresh is enqueued, and only then the sync worker, the canonical backfill worker and the daily loop start
 
 #### Scenario: Startup refresh order
 - **WHEN** startup refreshes are enqueued
-- **THEN** configured providers are visited in the order calendar, Garmin, weather, Wahoo, and a provider with an active refresh job gets no second one
+- **THEN** the configured Garmin provider is visited, and a provider with an active refresh job gets no second one
 
 #### Scenario: Lifecycle log
 - **WHEN** startup begins and when the listener is ready
 - **THEN** INFO logs `server_start` (version, port) and `server_ready` (port) are written
 
-Evidence: `server.py::main`; `server.py::initialise_database`; `backend/backup/staging_sweep.py::remove_orphaned_staging_files`; `backend/sync/scheduler.py::StartupSyncScheduler.schedule`; `backend/sync/provider_registry.py` (`startup_order`). Tests: `tests/test_backup_sweep.py::OrphanedStagingSweepTests.test_removes_only_orphans_directly_in_the_data_directory`; `tests/test_backup_sweep.py::OrphanedStagingSweepTests.test_symlinked_match_is_kept_with_its_target`; `tests/test_server_composition_architecture.py::test_startup_sweeps_orphaned_staging_files_once_before_workers`; `tests/test_server_sync.py::test_startup_explicitly_recovers_jobs_before_starting_workers`; `tests/test_provider_registry.py::test_startup_order_matches_scheduler_ranks`; `tests/test_startup_sync_scheduler.py::test_enqueues_all_provider_jobs_in_contract_order_with_exact_payloads`. No test pins the port-in-use order or the lifecycle log events.
+Evidence: `server.py::main`; `server.py::initialise_database`; `backend/backup/staging_sweep.py::remove_orphaned_staging_files`; `backend/sync/scheduler.py::StartupSyncScheduler.schedule`; `backend/sync/provider_registry.py` (`startup_order`). Tests: `tests/test_backup_sweep.py::OrphanedStagingSweepTests.test_removes_only_orphans_directly_in_the_data_directory`; `tests/test_backup_sweep.py::OrphanedStagingSweepTests.test_symlinked_match_is_kept_with_its_target`; `tests/test_server_composition_architecture.py::test_startup_sweeps_orphaned_staging_files_once_before_workers`; `tests/test_server_sync.py::test_startup_explicitly_recovers_jobs_before_starting_workers`. No test pins the port-in-use order or the lifecycle log events.
 
 ### Requirement: Coordinated maintenance and generation invalidation
 
@@ -256,25 +256,25 @@ Evidence: `backend/runtime/events.py::StateEventBuffer`; `backend/http_api/state
 
 ### Requirement: Explicit bounded retention
 
-With DATA_RETENTION_DAYS at 0 or below (default -1) startup SHALL delete nothing. A positive value SHALL be clamped to 30 through 3650 days; startup SHALL then delete old chat messages, old snapshots except the newest, old finished Coach receipts whose changes can no longer be undone, old unreferenced non-draft Coach plan drafts and expired Coach action proposals.
+With DATA_RETENTION_DAYS at 0 or below (default -1) startup SHALL delete nothing. A positive value SHALL be clamped to 30 through 3650 days; startup SHALL then delete old snapshots except the newest and old finished Coach receipts whose changes can no longer be undone.
 
 #### Scenario: Default/unlimited retention
 - **WHEN** retention_days is zero or negative
-- **THEN** bootstrap deletes no message, snapshot, Coach receipt, plan draft or proposal
+- **THEN** bootstrap deletes no snapshot or Coach receipt
 
 #### Scenario: Positive retention
 - **WHEN** a positive configured retention period is applied
-- **THEN** older messages, non-latest snapshots, completed `coach_commands` and non-draft `coach_plan_artifacts` that no command references are purged using the bounded period; the latest snapshot remains, a receipt whose changes can still be undone is kept only while every change-history row it names is still stored, and expired `coach_action_proposals` are removed
+- **THEN** older non-latest snapshots and completed `coach_commands` are purged using the bounded period; the latest snapshot remains, and a receipt whose changes can still be undone is kept only while every change-history row it names is still stored
 
-#### Scenario: Coach receipts, drafts and proposals
+#### Scenario: Coach receipts
 - **WHEN** a completed Coach command is older than the cutoff
-- **THEN** it is deleted unless its receipt lists undoable changes that are not yet undone; a non-draft Coach plan artifact older than the cutoff and referenced by no command is deleted
+- **THEN** it is deleted unless its receipt lists undoable changes that are not yet undone
 
 #### Scenario: Untouched data
 - **WHEN** retention runs
-- **THEN** athlete records, plans, settings, canonical provider data, change history and diagnostics stay, and one log event `data_retention_purged` carries the clamped days and the deletion counts
+- **THEN** athlete records, settings, canonical provider data, change history and diagnostics stay, and one log event `data_retention_purged` carries the clamped days and the deletion counts
 
-Evidence: `backend/db/bootstrap.py::initialize_application_database`; `backend/config.py::load_config`. Tests: `tests/test_server_runtime.py::test_unlimited_retention_does_not_delete_history`; `tests/test_db_bootstrap.py::test_retention_purges_old_receipts_and_artifacts`; `tests/test_db_bootstrap.py::test_unlimited_retention_keeps_old_receipts`; `tests/test_db_bootstrap.py::test_retention_keeps_the_newest_snapshot_after_a_long_sync_gap`.
+Evidence: `backend/db/bootstrap.py::initialize_application_database`; `backend/config.py::load_config`. Tests: `tests/test_server_runtime.py::test_unlimited_retention_does_not_delete_history`; `tests/test_db_bootstrap.py::test_unlimited_retention_keeps_old_receipts`; `tests/test_db_bootstrap.py::test_retention_keeps_the_newest_snapshot_after_a_long_sync_gap`.
 
 ### Requirement: Bounded request concurrency and graceful stop
 
@@ -328,7 +328,7 @@ The running configuration SHALL be the environment snapshot overlaid with the cr
 - **WHEN** a stored credential overrides an environment secret
 - **THEN** the environment secret is still redacted from logs
 
-Evidence: `server.py` (`CONFIG_HOLDER`, `initialise_database`, `REDACTOR`); `backend/config.py::ConfigHolder.apply`; `backend/provider_credentials.py::ProviderCredentialService.refresh`; `backend/backup/assembly.py` and `backend/privacy.py` (`refresh_credentials` hooks). Tests: `tests/test_provider_credentials.py::test_stored_value_overrides_env_and_clearing_restores_env`; `tests/test_provider_credentials.py::test_refresh_keeps_runtime_settings_outside_the_credentials`; `tests/test_provider_credentials.py::test_hot_swap_is_visible_to_lambda_readers_without_restart`; `tests/test_provider_credentials.py::test_wipe_then_refresh_returns_to_environment`; `tests/test_provider_credentials.py::test_environment_secret_stays_redacted_while_a_stored_value_overrides_it`; `tests/test_database_restore_service.py` (restore calls the credential refresh). The purge call site has no dedicated test.
+Evidence: `server.py` (`CONFIG_HOLDER`, `initialise_database`, `REDACTOR`); `backend/config.py::ConfigHolder.apply`; `backend/provider_credentials.py::ProviderCredentialService.refresh` and `backend/privacy.py` (`refresh_credentials` hooks). Tests: `tests/test_provider_credentials.py::test_stored_value_overrides_env_and_clearing_restores_env`; `tests/test_provider_credentials.py::test_refresh_keeps_runtime_settings_outside_the_credentials`; `tests/test_provider_credentials.py::test_hot_swap_is_visible_to_lambda_readers_without_restart`; `tests/test_provider_credentials.py::test_wipe_then_refresh_returns_to_environment`; `tests/test_provider_credentials.py::test_environment_secret_stays_redacted_while_a_stored_value_overrides_it`; `tests/test_database_restore_service.py` (restore calls the credential refresh). The purge call site has no dedicated test.
 
 ### Requirement: Server-side credentials and retired model settings
 

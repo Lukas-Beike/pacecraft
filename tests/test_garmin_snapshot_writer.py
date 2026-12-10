@@ -14,18 +14,17 @@ from typing import Any
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
+from support import load_provider_fixture
+
 from backend.canonical.vocabulary import ProviderId
-from backend.db import garmin_store
+from backend.db import garmin_activity_store, garmin_store
 from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
-from backend.performance.morning_battery_service import MorningBatteryStore
 from backend.providers.garmin import merge_weight_snapshots
 from backend.providers.garmin_health_mapping import map_garmin_health
 from backend.sync.canonical_coverage_store import CanonicalCoverageStore
 from backend.sync.canonical_ingest import CanonicalIngestCounters
-from backend.sync.garmin import activity_deletion_window
 from backend.sync.garmin_snapshot_writer import (
-    ANALYSIS_SOURCES,
     DAYTIME_SOURCES,
     NUTRITION_SOURCES,
     GarminSnapshotWriter,
@@ -111,18 +110,10 @@ class ActivityFetchTimeTests(WriterFixture):
 
 
 class WriteTests(WriterFixture):
-    def test_write_returns_canonical_counters_and_stores_the_activity(self) -> None:
-        counters = self.writer.write(self.db, payload())
-        self.assertIsInstance(counters, CanonicalIngestCounters)
-        self.assertEqual(counters.written, 1)
-        self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM provider_records").fetchone()[0], 1
-        )
-
     def test_sections_are_stored_per_element_and_state_stays_small(self) -> None:
         value = payload(
-            sleep=[{"calendarDate": "2026-10-08", "note": "Rübe"}],
-            hrv=[{"calendarDate": "2026-10-08"}, {"calendarDate": "2026-10-09"}],
+            daily_stats=[{"calendarDate": "2026-10-08", "note": "Rübe"}],
+            weight=[{"calendarDate": "2026-10-08"}, {"calendarDate": "2026-10-09"}],
             custom_marker="kept",
         )
         self.writer.write(self.db, value)
@@ -133,15 +124,17 @@ class WriteTests(WriterFixture):
                 "WHERE record_kind = 'health'"
             )
         )
-        self.assertEqual(ids, ["hrv/2026-10-08", "hrv/2026-10-09", "sleep/2026-10-08"])
+        self.assertEqual(
+            ids, ["daily_stats/2026-10-08", "weight/2026-10-08", "weight/2026-10-09"]
+        )
         state = garmin_store.read_state(self.db)
         self.assertEqual(state["custom_marker"], "kept")
-        self.assertNotIn("sleep", state)
-        view = garmin_store.read_view(self.db, {"sleep"})
-        self.assertEqual(view["sleep"][0]["note"], "Rübe")
+        self.assertNotIn("daily_stats", state)
+        view = garmin_store.read_view(self.db, {"daily_stats"})
+        self.assertEqual(view["daily_stats"][0]["note"], "Rübe")
 
     def test_a_repeated_write_changes_no_row(self) -> None:
-        value = payload(sleep=[{"calendarDate": "2026-10-08"}])
+        value = payload(daily_stats=[{"calendarDate": "2026-10-08"}])
         self.writer.write(self.db, value)
         before = self.db.total_changes
         self.writer.write(self.db, value)
@@ -153,138 +146,124 @@ class WriteTests(WriterFixture):
         self.assertLessEqual(self.db.total_changes - before, 4)
 
     def test_a_delta_leaves_sections_it_does_not_mention(self) -> None:
-        self.writer.write(self.db, payload(sleep=[{"calendarDate": "2026-10-08"}]))
-        self.writer.write(self.db, payload(hrv=[{"calendarDate": "2026-10-09"}]))
+        self.writer.write(
+            self.db, payload(daily_stats=[{"calendarDate": "2026-10-08"}])
+        )
+        self.writer.write(self.db, payload(weight=[{"calendarDate": "2026-10-09"}]))
         self.assertEqual(
-            garmin_store.section_names(self.db), frozenset({"sleep", "hrv"})
+            garmin_store.section_names(self.db), frozenset({"daily_stats", "weight"})
         )
 
-    def test_the_raw_daily_families_are_stored_replaced_and_mapped_to_nothing(
-        self,
-    ) -> None:
-        # #4800: kept as read; the health mapper has no section for them.
-        raw = {
-            "hrv_readings": {"hrvReadings": [{"value": 61}]},
-            "wellness_activities": [{"id": "a1"}, {"id": "a2"}],
-            "menstrual_cycle": {"summary": {"phase": "x"}, "dayview": {"flag": True}},
-        }
-        self.writer.write(self.db, payload(**raw))
-        view = garmin_store.read_view(self.db, set(raw))
-        self.assertEqual({section: view[section] for section in raw}, raw)
-        self.assertEqual(garmin_store.section_names(self.db), frozenset(raw))
-        state = garmin_store.read_state(self.db)
-        self.assertFalse(set(raw) & set(state))
-
-        # The newest answer replaces the stored one.
-        self.writer.write(self.db, payload(wellness_activities=[{"id": "a2"}]))
-        self.assertEqual(
-            garmin_store.read_view(self.db, {"wellness_activities"})[
-                "wellness_activities"
-            ],
-            [{"id": "a2"}],
+    def test_a_retired_family_is_no_stored_section(self) -> None:
+        # #4866: only the weigh-ins and the daily summaries are stored as rows;
+        # any other key of a payload is small state.
+        self.writer.write(
+            self.db,
+            payload(
+                sleep=[{"calendarDate": "2026-10-08"}],
+                food_logs=[{"id": "a1", "calendarDate": "2026-10-01"}],
+            ),
         )
+        self.assertEqual(garmin_store.section_names(self.db), frozenset())
         self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 0
+            self.db.execute("SELECT COUNT(*) FROM provider_records").fetchone()[0], 0
         )
         mapped = map_garmin_health(
-            raw, zone=ZONE, retrieved_at=datetime(2026, 10, 10, 8, tzinfo=UTC)
+            {"sleep": [{"calendarDate": "2026-10-08", "sleepScore": 80}]},
+            zone=ZONE,
+            retrieved_at=datetime(2026, 10, 10, 8, tzinfo=UTC),
         )
         self.assertEqual((mapped.records, mapped.issues), ((), ()))
-
-    def test_the_sdk_raw_sections_are_replaced_and_the_hand_logged_stress_accumulates(
-        self,
-    ) -> None:
-        # #4801: four SDK answers are kept raw, the hand-logged stress is mapped and
-        # its days accumulate like the other bounded windows.
-        raw = {
-            "health_status": {"metrics": [{"value": 61}]},
-            "stamina_curve": {"latest": {"curve": [1]}},
-            "body_battery_message": {"calendarDate": "2026-10-10", "deltaValue": 7},
-            "exercise_stats": [
-                {
-                    "calendarDate": "2026-10-09",
-                    "exerciseSummaries": [{"category": "A"}],
-                },
-                {
-                    "calendarDate": "2026-10-10",
-                    "exerciseSummaries": [{"category": "B"}],
-                },
-            ],
-        }
-        self.writer.write(self.db, payload(**raw))
-        self.writer.write(
-            self.db,
-            payload(
-                exercise_stats=[{"calendarDate": "2026-10-10", "exerciseSummaries": []}]
-            ),
-        )
-        view = garmin_store.read_view(self.db, set(raw))
-        self.assertEqual(view["health_status"], raw["health_status"])
-        self.assertEqual(view["body_battery_message"], raw["body_battery_message"])
-        # The whole section is replaced: the earlier day went with the old answer.
-        self.assertEqual(
-            view["exercise_stats"],
-            [{"calendarDate": "2026-10-10", "exerciseSummaries": []}],
-        )
-        self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0], 0
-        )
-
-        self.writer.write(
-            self.db,
-            payload(
-                manual_stress=[{"calendarDate": "2026-10-09", "manualStressLevel": 30}]
-            ),
-        )
-        self.writer.write(
-            self.db,
-            payload(
-                manual_stress=[{"calendarDate": "2026-10-10", "manualStressLevel": 55}]
-            ),
-        )
-        self.assertEqual(
-            garmin_store.read_view(self.db, {"manual_stress"})["manual_stress"],
-            [
-                {"calendarDate": "2026-10-09", "manualStressLevel": 30},
-                {"calendarDate": "2026-10-10", "manualStressLevel": 55},
-            ],
-        )
-        rows = self.db.execute(
-            "SELECT metric, value FROM observations ORDER BY observed_on"
-        ).fetchall()
-        self.assertEqual(
-            [(row["metric"], row["value"]) for row in rows],
-            [("manual_stress", 30.0), ("manual_stress", 55.0)],
-        )
-
-    def test_a_raw_family_answer_replaces_its_whole_section_not_only_its_days(
-        self,
-    ) -> None:
-        # #4800: rows of earlier days would otherwise accumulate for good.
-        self.writer.write(
-            self.db,
-            payload(
-                food_logs=[
-                    {"id": "a1", "calendarDate": "2026-10-01"},
-                    {"id": "a2", "calendarDate": "2026-10-09"},
-                ]
-            ),
-        )
-        self.writer.write(
-            self.db, payload(food_logs=[{"id": "a3", "calendarDate": "2026-10-09"}])
-        )
-        self.assertEqual(
-            garmin_store.read_view(self.db, {"food_logs"})["food_logs"],
-            [{"id": "a3", "calendarDate": "2026-10-09"}],
-        )
 
     def test_sync_time_is_read_in_the_zone_from_the_provider(self) -> None:
         self.writer.write(self.db, payload())
         self.zone_provider.assert_called_once_with()
         fetched_at = self.db.execute(
-            "SELECT fetched_at FROM provider_records"
+            "SELECT fetched_at FROM garmin_activities"
         ).fetchone()[0]
         self.assertEqual(fetched_at, "2026-10-10T08:00:00+02:00")
+
+
+def listed(
+    rows: list[Any], start: str = "2026-10-06", end: str = "2026-10-07", **pages: Any
+) -> dict[str, Any]:
+    """A run's activity list read of ``start`` to ``end``, complete by default."""
+    return {
+        "synced_at": "2026-10-08T06:00:00",
+        "activities": rows,
+        "provider_sync": {
+            "read_window": {"start": start, "end": end},
+            "pagination": {"activities": {"complete": True, **pages}},
+        },
+    }
+
+
+class GarminActivityFeedTests(WriterFixture):
+    """The Garmin activity list's thin feed (athlete F1/F4, #4866)."""
+
+    def stored(self) -> dict[str, dict[str, Any]]:
+        rows = self.db.execute("SELECT * FROM garmin_activities").fetchall()
+        return {row["garmin_activity_id"]: dict(row) for row in rows}
+
+    def test_each_listed_activity_is_one_row_with_the_energy_fields(self) -> None:
+        rows = load_provider_fixture("garmin/personal/activities.json")
+        counters = self.writer.write(self.db, listed(rows))
+        self.assertEqual(3, counters.written)
+        ride, run, gym = (self.stored()[key] for key in ("920001", "920002", "920003"))
+        self.assertEqual(
+            ("ride", "virtual", 200.0, 3600.0, 690.0, None),
+            (ride["sport"], ride["environment"], ride["avg_power"],
+             ride["moving_duration_s"], ride["water_estimated_ml"], ride["workout_rpe"]),
+        )  # fmt: skip
+        # hrTimeInZone_4 + hrTimeInZone_5: 380 + 70 s.
+        self.assertEqual(450.0, ride["high_zone_s"])
+        self.assertEqual(
+            ("2026-10-06T16:00:00+00:00", "2026-10-06T18:00:00+02:00", "2026-10-06"),
+            (ride["started_at"], ride["started_at_local"], ride["local_date"]),
+        )
+        # directWorkoutRpe 70 of 10..100 is RPE 7 of 1..10; strides of 102 cm.
+        self.assertEqual(
+            ("run", "outdoor", 10000.0, 500.0, 7.0, 800.0, 1.02, 940.0),
+            (run["sport"], run["environment"], run["distance_m"],
+             run["elevation_gain_m"], run["workout_rpe"], run["high_zone_s"],
+             run["step_length_m"], run["water_estimated_ml"]),
+        )  # fmt: skip
+        self.assertEqual(
+            ("strength", 8.0, 0.0, 2700.0, 600.0),
+            (gym["sport"], gym["workout_rpe"], gym["high_zone_s"],
+             gym["elapsed_duration_s"], gym["steps"]),
+        )  # fmt: skip
+        # The thin feed is the only copy: no raw activity record.
+        self.assertEqual(
+            [], self.db.execute(
+                "SELECT 1 FROM provider_records WHERE record_kind = 'activity'"
+            ).fetchall(),
+        )  # fmt: skip
+
+    def test_a_repeated_read_changes_nothing(self) -> None:
+        rows = load_provider_fixture("garmin/personal/activities.json")
+        self.writer.write(self.db, listed(rows))
+        before = self.stored()
+        again = listed(rows)
+        again["synced_at"] = "2026-10-08T09:00:00"
+        counters = self.writer.write(self.db, again)
+        self.assertEqual((0, 3), (counters.written, counters.unchanged))
+        self.assertEqual(before, self.stored())
+
+    def test_a_complete_read_removes_what_garmin_no_longer_lists(self) -> None:
+        rows = load_provider_fixture("garmin/personal/activities.json")
+        self.writer.write(self.db, listed(rows))
+        # A partial read or a window without the day removes nothing.
+        self.writer.write(self.db, listed(rows[:1], complete=False))
+        self.writer.write(self.db, listed(rows[:1], end="2026-10-06"))
+        self.assertEqual({"920001", "920002", "920003"}, set(self.stored()))
+        counters = self.writer.write(self.db, listed(rows[:1]))
+        self.assertEqual(2, counters.deleted)
+        self.assertEqual({"920001"}, set(self.stored()))
+        self.assertEqual(
+            ["920001"],
+            garmin_activity_store.read_ids(self.db, date(2026, 10, 1)),
+        )
 
     def test_payload_without_a_sync_time_still_stores_state(self) -> None:
         value = payload()
@@ -292,68 +271,6 @@ class WriteTests(WriterFixture):
         counters = self.writer.write(self.db, value)
         self.assertEqual(counters, CanonicalIngestCounters())
         self.assertNotIn("activities", garmin_store.read_state(self.db))
-
-    def test_repeated_writes_never_delete_canonical_activities(self) -> None:
-        self.writer.write(self.db, payload())
-        self.writer.write(self.db, payload(activities=[]))
-        state = self.db.execute("SELECT state FROM activity_records").fetchone()[0]
-        self.assertEqual(state, "active")
-
-
-def garmin_activity(identifier: int) -> dict[str, Any]:
-    return {**payload()["activities"][0], "activityId": identifier}
-
-
-def activity_states(db: sqlite3.Connection) -> dict[str, str]:
-    return {
-        row["provider_activity_id"]: row["state"]
-        for row in db.execute(
-            "SELECT provider_activity_id, state FROM activity_records"
-        )
-    }
-
-
-class ActivityWindowTests(WriterFixture):
-    def refresh(self, ids: list[int], windows: dict[str, Any]) -> None:
-        self.writer.write_refresh(
-            self.db,
-            fetched_at=NOW,
-            sections={"activities": [garmin_activity(item) for item in ids]},
-            view={},
-            windows=windows,
-            allowed=ANALYSIS_SOURCES,
-        )
-
-    def test_a_complete_refresh_tombstones_the_activity_garmin_no_longer_returns(
-        self,
-    ) -> None:
-        window = {"activities": (date(2026, 10, 1), date(2026, 10, 10))}
-        self.refresh([1, 2], window)
-        self.refresh([1], window)
-        self.assertEqual(activity_states(self.db), {"1": "active", "2": "deleted"})
-
-    def test_an_incomplete_refresh_deletes_no_activity(self) -> None:
-        self.refresh([1, 2], {})
-        self.refresh([1], {})
-        self.assertEqual(activity_states(self.db), {"1": "active", "2": "active"})
-
-    def test_a_complete_sync_tombstones_the_activity_garmin_no_longer_returns(
-        self,
-    ) -> None:
-        sync = {
-            "errors": [],
-            "provider_sync": {
-                "read_window": {"start": "2026-10-01", "end": "2026-10-10"},
-                "pagination": {"activities": {"complete": True}},
-            },
-        }
-        for ids in ([1, 2], [1]):
-            value = payload(activities=[garmin_activity(item) for item in ids], **sync)
-            counters = self.writer.write(
-                self.db, value, deletion_window=activity_deletion_window(value)
-            )
-        self.assertEqual(counters.deleted, 1)
-        self.assertEqual(activity_states(self.db), {"1": "active", "2": "deleted"})
 
 
 class WeightWindowTests(WriterFixture):
@@ -417,21 +334,6 @@ class WeightWindowTests(WriterFixture):
 
 
 class BodyBatteryPathTests(WriterFixture):
-    def test_body_battery_persist_goes_through_the_same_write_function(self) -> None:
-        spy = Mock(wraps=self.writer)
-        store = MorningBatteryStore(
-            Mock(unit_of_work=lambda: self._uow()), self.key_values, spy
-        )
-        store.persist(
-            date(2026, 10, 9),
-            None,
-            {"status": "ready", "sleep_date": "2026-10-09", "morning": {"value": 80}},
-            None,
-        )
-        spy.write_refresh.assert_called_once()
-        stored = garmin_store.read_state(self.db)
-        self.assertEqual(stored["morning_body_battery"]["sleep_date"], "2026-10-09")
-
     def _uow(self):
         from contextlib import contextmanager
 
@@ -482,7 +384,6 @@ class DailySummaryMergeTests(WriterFixture):
                 self.db, {"synced_at": NOW, "daily_stats": [row]}
             ),
             "refresh_nutrition": refresh(NUTRITION_SOURCES, window),
-            "recovery refresh": refresh(ANALYSIS_SOURCES, window),
             "daytime values": refresh(DAYTIME_SOURCES, window),
             "wellness backfill": refresh(WELLNESS_SOURCES, {}),
         }

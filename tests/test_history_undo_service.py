@@ -19,13 +19,7 @@ from backend.history.undo_service import HistoryUndoService
 
 _CHANGE_ID = "12345678-1234-1234-1234-123456789abc"
 _ENTITY_ID = "entity-1"
-_TYPES = (
-    "profile",
-    "workout_library",
-    "competition",
-    "planned_unit",
-    "training_plan",
-)
+_TYPES = ("profile", "nutrition_entry", "body_entry")
 _STALE_ERROR = (
     "Die lokale Änderung wurde inzwischen weiter geändert; Undo wurde abgebrochen."
 )
@@ -82,38 +76,16 @@ class _RestoreService:
         self.entity_id = entity_id
         self.error = error
         self.calls = []
-        self.deferred = []
-        self.bounds = []
 
-    def update_bounds(self, db, plan_ids):
-        self.bounds.append(set(plan_ids))
-
-    def restore_in_transaction(self, db, *args, deferred_plans=None):
+    def restore_in_transaction(self, db, *args):
         self.calls.append(args)
-        self.deferred.append(deferred_plans)
-        if deferred_plans is not None:
-            deferred_plans.add("plan-1")
         db.execute(
             "INSERT INTO undo_effects(entity_type, entity_id) VALUES (?, ?)",
             (self.entity_type, self.entity_id),
         )
         if self.error:
             raise self.error
-        return args[-1] if self.entity_type != "planned_unit" else args[-2]
-
-
-class _RevisionService:
-    def __init__(self, error=None):
-        self.error = error
-        self.calls = 0
-
-    def bump(self, db):
-        self.calls += 1
-        db.execute(
-            "INSERT INTO undo_effects(entity_type, entity_id) VALUES ('revision', 'revision')"
-        )
-        if self.error:
-            raise self.error
+        return args[-1]
 
 
 class HistoryUndoServiceTests(unittest.TestCase):
@@ -128,21 +100,20 @@ class HistoryUndoServiceTests(unittest.TestCase):
         self.services = {
             entity_type: _RestoreService(entity_type) for entity_type in _TYPES
         }
-        self.revision = _RevisionService()
         self.service = self._service()
 
-    def _service(self, *, history=None, services=None, revision=None):
+    def _service(self, *, history=None, services=None):
         services = services or self.services
         return HistoryUndoService(
             self.manager,
             history or self.history,
             services["profile"],
-            services["workout_library"],
-            services["competition"],
-            services["planned_unit"],
-            services["training_plan"],
-            revision or self.revision,
             profile_mutation_coordinator=threading.RLock(),
+            record_services={
+                entity_type: service
+                for entity_type, service in services.items()
+                if entity_type != "profile"
+            },
         )
 
     def _insert_history(
@@ -271,10 +242,8 @@ class HistoryUndoServiceTests(unittest.TestCase):
                     current_type: _RestoreService(current_type)
                     for current_type in _TYPES
                 }
-                self.revision = _RevisionService()
                 self.service = self._service()
-                action = "delete" if entity_type == "planned_unit" else "update"
-                self._insert_history(entity_type, action=action)
+                self._insert_history(entity_type)
                 history_count_before, _, _ = self._counts()
                 start_count = self.manager.unit_of_work_count
                 payload = {
@@ -307,22 +276,11 @@ class HistoryUndoServiceTests(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(call[:1], (_ENTITY_ID,))
-                    self.assertEqual(
-                        call[1:3], (self.history.current_value, {"name": "before"})
-                    )
-                if entity_type == "planned_unit":
-                    self.assertEqual(call[-1], "delete")
-                self.assertEqual(
-                    self.revision.calls,
-                    1 if entity_type in {"planned_unit", "training_plan"} else 0,
-                )
+                    self.assertEqual(call[1], self.history.current_value)
                 history_count, undo_count, effects = self._counts()
                 self.assertEqual(history_count, history_count_before + 1)
                 self.assertEqual(undo_count, 1)
-                expected_effects = [(entity_type, _ENTITY_ID)]
-                if entity_type in {"planned_unit", "training_plan"}:
-                    expected_effects.append(("revision", "revision"))
-                self.assertEqual(effects, expected_effects)
+                self.assertEqual(effects, [(entity_type, _ENTITY_ID)])
 
     def test_apply_rejects_stale_hash_before_domain_restore(self):
         current_projection, _ = self._insert_history()
@@ -442,34 +400,14 @@ class HistoryUndoServiceTests(unittest.TestCase):
 
         self.assertEqual(self._counts(), (1, 0, []))
 
-    def test_revision_failure_rolls_back_restore_and_revision(self):
-        self._insert_history("planned_unit")
-        failing_revision = _RevisionService(RuntimeError("revision failed"))
-        service = self._service(revision=failing_revision)
-
-        with self.assertRaisesRegex(RuntimeError, "revision failed"):
-            service.apply(
-                {
-                    "change_id": _CHANGE_ID,
-                    "expected_current_hash": change_history.audit_hash(
-                        change_history.audit_projection(
-                            "planned_unit", self.history.current_value
-                        )
-                    ),
-                }
-            )
-
-        self.assertEqual(failing_revision.calls, 1)
-        self.assertEqual(self._counts(), (1, 0, []))
-
-    def test_history_failure_rolls_back_restore_and_revision(self):
-        self._insert_history("training_plan")
+    def test_history_failure_rolls_back_the_restore(self):
+        self._insert_history("nutrition_entry")
 
         def fail_after_insert(db, *args, **kwargs):
             db.execute(
                 "INSERT INTO change_history "
                 "(id, entity_type, entity_id, action, source, created_at, before_hash, after_hash, diff) "
-                "VALUES ('undo-row', 'training_plan', 'entity-1', 'undo', 'undo', 'now', 'a', 'b', '{}')"
+                "VALUES ('undo-row', 'nutrition_entry', 'entity-1', 'undo', 'undo', 'now', 'a', 'b', '{}')"
             )
             raise RuntimeError("history failed")
 
@@ -485,13 +423,12 @@ class HistoryUndoServiceTests(unittest.TestCase):
                     "change_id": _CHANGE_ID,
                     "expected_current_hash": change_history.audit_hash(
                         change_history.audit_projection(
-                            "training_plan", self.history.current_value
+                            "nutrition_entry", self.history.current_value
                         )
                     ),
                 }
             )
 
-        self.assertEqual(self.revision.calls, 1)
         self.assertEqual(self._counts(), (1, 0, []))
 
     def _insert_legacy_profile_row(self, entity_type="profile"):
@@ -519,15 +456,9 @@ class HistoryUndoServiceTests(unittest.TestCase):
         return legacy_after
 
     def test_legacy_profile_row_stays_undoable_and_later_edits_still_conflict(self):
-        # A competition change recorded before schema v29 added its location
-        # stays undoable after the upgrade too (#2803).
-        for entity_type, added in (
-            ("profile", {"sleep_target_hours": "7.5"}),
-            ("competition", {"location": ""}),
-        ):
-            with self.subTest(entity_type=entity_type):
-                self.setUp()
-                self.assert_legacy_row_undoable(entity_type, added)
+        # A profile change recorded before a later field joined the projection
+        # stays undoable after the upgrade too.
+        self.assert_legacy_row_undoable("profile", {"sleep_target_hours": "7.5"})
 
     def assert_legacy_row_undoable(self, entity_type, added):
         self._insert_legacy_profile_row(entity_type)
@@ -575,31 +506,6 @@ class HistoryUndoServiceTests(unittest.TestCase):
         self.assertEqual(("undone", 1), (result["status"], result["count"]))
         self.assertEqual(len(self.services["profile"].calls), 1)
 
-    def test_a_batch_follows_the_plans_of_its_units_once_at_its_end(self):
-        # #4144: a plan created in the same write must not change before its own entry is undone.
-        current_projection, _ = self._insert_history("planned_unit")
-        after_hash = change_history.audit_hash(current_projection)
-        units, plans = self.services["planned_unit"], self.services["training_plan"]
-
-        with self.raw_manager.unit_of_work() as db:
-            self.service.apply_many(db, [{"id": _CHANGE_ID, "after_hash": after_hash}])
-
-        # The restore collects into one set instead of following, and the plan owner follows after it.
-        self.assertEqual([{"plan-1"}], units.deferred)
-        self.assertEqual([{"plan-1"}], plans.bounds)
-
-    def test_a_single_undo_lets_the_unit_restore_follow_at_once(self):
-        current_projection, _ = self._insert_history("planned_unit")
-        self.service.apply(
-            {
-                "change_id": _CHANGE_ID,
-                "expected_current_hash": change_history.audit_hash(current_projection),
-            }
-        )
-
-        self.assertEqual([None], self.services["planned_unit"].deferred)
-        self.assertEqual([], self.services["training_plan"].bounds)
-
     def test_legacy_row_accepts_batch_after_hash_and_rejects_wrong_expected_hash(self):
         legacy_after = self._insert_legacy_profile_row()
         self.history.current_value = {"name": "after", "sleep_target_hours": "7.5"}
@@ -630,44 +536,30 @@ class HistoryBuilderTests(unittest.TestCase):
 
     def test_undo_service_receives_each_owner_in_its_position(self) -> None:
         ctx = Mock()
-        ctx.athlete.equipment_history.return_value = {"equipment": "records"}
         with (
             patch.object(history_wiring, "ChangeHistoryService") as history,
             patch.object(history_wiring, "HistoryUndoService") as undo,
         ):
             history_wiring.build_history(ctx).undo_service()
 
-        planning = ctx.planning
-        args = undo.call_args.args
         self.assertEqual(
             [
                 ctx.database.return_value,
                 history.return_value,
                 ctx.athlete.profile.return_value,
-                planning.workout_library.return_value,
-                planning.competition.return_value,
-                planning.planned_unit.return_value,
-                planning.training_plan.return_value,
-                ctx.planning_revision,
             ],
-            list(args),
+            list(undo.call_args.args),
         )
         self.assertEqual(
             [
                 "nutrition_entry",
-                "checkin",
                 "nutrition_template",
                 "nutrition_product",
                 # One product cleanup run, undone as a whole (#3444).
                 "nutrition_product_cleanup",
                 "food_database_entry",
-                "equipment",
                 # An entered weight or body fat of one day (#3640).
                 "body_entry",
-                # A dated LT1 of one sport and day (#4522).
-                "first_threshold",
-                # The confirmed caffeine line of a race plan (#4676).
-                "race_caffeine",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

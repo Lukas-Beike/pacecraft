@@ -28,37 +28,6 @@ function addDateKey(value, days) {
   return localDateKey(date);
 }
 
-function plannedEventDate(event) {
-  return String(event?.starts_at_local || event?.started_at_local || event?.date || "").slice(0, 10);
-}
-
-function weatherIcon(code) {
-  const number = Number(code);
-  if (!Number.isFinite(number)) return "🌡️";
-  const exact = { 0: "☀️", 1: "🌤️", 2: "⛅", 3: "☁️", 45: "🌫️", 48: "🌫️", 75: "❄️" };
-  if (exact[number]) return exact[number];
-  const range = [
-    [51, 57, "🌦️"], [61, 67, "🌧️"], [71, 74, "🌨️"], [76, 77, "🌨️"],
-    [80, 80, "🌦️"], [81, 82, "🌧️"], [85, 86, "🌨️"], [95, Number.POSITIVE_INFINITY, "⛈️"],
-  ].find(([minimum, maximum]) => number >= minimum && number <= maximum);
-  return range?.[2] || "🌤️";
-}
-
-function weatherIconFor(item) {
-  return item?.icon || weatherIcon(item?.weather_code);
-}
-
-function weatherNumber(value, suffix = "") {
-  const number = Number(value);
-  return Number.isFinite(number) ? `${AppFormat.number(Math.round(number), { digits: 0 })}${suffix}` : "–";
-}
-
-function weatherDirection(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "";
-  return ["N", "NO", "O", "SO", "S", "SW", "W", "NW"][Math.round(number / 45) % 8];
-}
-
 function renderMoreSegments(segment) {
   const selected = AppNavigation.moreSegments.includes(segment) ? segment : "connections";
   document.querySelectorAll("[data-more-segment-panel]").forEach((panel) => {
@@ -81,46 +50,19 @@ function centerInScroller(link) {
   bar.scrollLeft = link.offsetLeft - (bar.clientWidth - link.offsetWidth) / 2;
 }
 
-function renderPlanSegments(segment) {
-  const selected = AppNavigation.planSegments.includes(segment) ? segment : AppNavigation.planSegments[0];
-  document.querySelectorAll("[data-plan-segment-panel]").forEach((panel) => {
-    panel.hidden = panel.dataset.planSegmentPanel !== selected;
-  });
-  document.querySelectorAll("[data-plan-segment]").forEach((link) => {
-    const active = link.dataset.planSegment === selected;
-    link.classList.toggle("active", active);
-    if (active) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  });
-}
-
-globalThis.AppViews = Object.freeze({ renderMoreSegments, renderPlanSegments });
-function populateProfileSports(form, value) {
-  const selectedSports = new Set(String(value || "").split(",").map((item) => item.trim()).filter(Boolean));
-  form.querySelectorAll('input[name="sports"]').forEach((box) => { box.checked = selectedSports.has(box.value); });
-}
-
+globalThis.AppViews = Object.freeze({ renderMoreSegments });
 function populateProfileTimezone(field, value) {
   if (value && ![...field.options].some((option) => option.value === value)) field.append(new Option(`${value} (gespeichert)`, value));
   field.value = value || "";
 }
 
 function populateProfileField(form, key, value) {
-  if (key === "sports") return populateProfileSports(form, value);
   const field = form.elements[key];
   if (!field) return;
   if (key === "timezone" && field.tagName === "SELECT") return populateProfileTimezone(field, value);
   field.value = value || "";
 }
 
-const PROFILE_SPORT_LABELS = { Cycling: "Radfahren", Running: "Laufen", Swimming: "Schwimmen", Strength: "Kraft", WeightTraining: "Kraft", Ride: "Radfahren", VirtualRide: "Rad indoor", Run: "Laufen", Swim: "Schwimmen", Triathlon: "Triathlon", Other: "Andere", ride: "Radfahren", run: "Laufen", swim: "Schwimmen", strength: "Kraft", other: "Andere" };
-
-function profileSportsLabel(sports) {
-  return String(sports || "").split(",").map((item) => item.trim()).filter(Boolean)
-    .map((item) => (Object.hasOwn(PROFILE_SPORT_LABELS, item) ? PROFILE_SPORT_LABELS[item] : item)).join(", ");
-}
-
-const PROFILE_TRAINING_MODEL_LABELS = { pyramidal: "Pyramidal", polarized: "Polarisiert", threshold: "Schwellenbetont", sweet_spot: "Sweet Spot" };
 const PROFILE_SUMMARY_EMPTY = "Noch nicht ausgefüllt";
 const PROFILE_SUMMARY_GOALS_LENGTH = 40;
 
@@ -129,48 +71,17 @@ function profileGoalsLine(goals) {
   return line.length > PROFILE_SUMMARY_GOALS_LENGTH ? `${line.slice(0, PROFILE_SUMMARY_GOALS_LENGTH - 1).trimEnd()}…` : line;
 }
 
-function profilePreferencesLine(profile) {
-  const count = Object.entries(profile).filter(([key, value]) => key.startsWith("training_preferences") && String(value || "").trim()).length;
-  if (!count) return "";
-  return count === 1 ? "1 Präferenz" : `${count} Präferenzen`;
-}
-
 // The sleep target in the app's duration style ("7 h 30 min", not 7,5 h), empty without one.
 function profileSleepTarget(hours) {
   const text = AppFormat.duration(Number(hours) * 3600);
   return Number(hours) > 0 && text ? `Schlafziel ${text}` : "";
 }
 
-// The computed wake time (HH:MM): the planned bedtime plus the sleep target, "" without both (#4802).
-function profileWakeTime(bedtime, hours) {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(bedtime || ""));
-  const target = Number(hours);
-  if (!match || !Number.isFinite(target) || target <= 0) return "";
-  const minutes = (Number(match[1]) * 60 + Number(match[2]) + Math.round(target * 60)) % 1440;
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-}
-
-// "Schlaf 22:30–06:30" with a planned bedtime, else the sleep target alone (athlete decision B, #4802).
-function profileSleepLine(profile) {
-  const wake = profileWakeTime(profile.planned_bedtime, profile.sleep_target_hours);
-  return wake ? `Schlaf ${profile.planned_bedtime}–${wake}` : profileSleepTarget(profile.sleep_target_hours);
-}
-
-// The read-only "Aufstehen (berechnet)" follows the form; hidden without a bedtime.
-function renderPlannedWake(form) {
-  const wake = profileWakeTime(form.elements.planned_bedtime?.value, form.elements.sleep_target_hours?.value);
-  const field = document.getElementById("plannedWakeField");
-  if (!field) return;
-  field.hidden = !wake;
-  document.getElementById("plannedWakeTime").value = wake;
-}
-
 // One line per profile section: what the athlete finds inside before opening it.
 function profileSummaries(profile) {
   const lines = {
-    profileSummary: [profile.name, profileSportsLabel(profile.sports), profile.timezone, profile.weather_location, profileSleepLine(profile), profileGoalsLine(profile.coaching_style)],
-    profileGoalsSummary: [profile.typical_weekly_volume, profileGoalsLine(profile.goals)],
-    profileTrainingSummary: [PROFILE_TRAINING_MODEL_LABELS[profile.training_model], profilePreferencesLine(profile)],
+    profileSummary: [profile.name, profile.timezone, profileSleepTarget(profile.sleep_target_hours), profileGoalsLine(profile.coaching_style)],
+    profileGoalsSummary: [profileGoalsLine(profile.goals)],
   };
   return Object.fromEntries(Object.entries(lines).map(([id, parts]) => [id, parts.filter(Boolean).join(" · ") || PROFILE_SUMMARY_EMPTY]));
 }
@@ -183,46 +94,13 @@ function renderProfileSummary(profile) {
 }
 
 function renderProfile(profile) {
-  renderFirstThresholdStored(profile);
-  refreshThresholdBox();
-  refreshThresholdOffers();
   setDirtyIndicator("profileDirtyIndicator", state.profileDirty);
   if (state.profileDirty) return;
-  // Nothing unsaved: the Schwellen editor shows the values in effect again (#4524).
-  globalThis.resetThresholdEdits?.();
   const form = $("#profileForm");
   for (const [key, value] of Object.entries(profile)) populateProfileField(form, key, value);
   if (form.elements.coaching_style?.value === "Supportive, direct, and evidence-aware") form.elements.coaching_style.value = "Unterstützend, direkt und evidenzbasiert";
   state.profileBaseline = profileFormValues(form);
-  renderPlannedWake(form);
   renderProfileSummary(profile);
-  renderProfileEquipmentNote(profile.equipment);
-}
-
-// The profile no longer offers the free equipment text; what is stored stays, read-only, under Ausrüstung und
-// Wartung so the athlete can carry it over (athlete decision, #3936 M-04). The Coach keeps reading it.
-function renderProfileEquipmentNote(text) {
-  const note = document.getElementById("profileEquipmentNote");
-  const value = String(text || "").trim();
-  if (!note) return;
-  note.hidden = !value;
-  document.getElementById("profileEquipmentText").textContent = value;
-}
-
-// The stored LT1 in the Schwellen editor: its label names an adopted estimate, the percent is display only.
-function renderFirstThresholdStored(profile = {}) {
-  const stored = document.getElementById("firstThresholdStoredLabel");
-  if (stored) stored.textContent = profile?.first_threshold_hr && profile.first_threshold_origin === "estimated" ? "LT1 Herzfrequenz (bpm, DFA-α1)" : "LT1 Herzfrequenz (bpm)";
-  const percent = document.getElementById("firstThresholdPercent");
-  if (percent) percent.textContent = firstThresholdPercentText(profile?.first_threshold_hr, state.data?.performance?.metrics?.run_threshold_hr_bpm?.value);
-}
-
-// Pure: the stored bpm as percent of today's run threshold HR, display only (#3915).
-function firstThresholdPercentText(bpm, lthr) {
-  const value = Number(bpm);
-  const reference = Number(lthr);
-  if (!bpm || !Number.isFinite(value) || !Number.isFinite(reference) || reference <= 0) return "";
-  return `${String(Math.round((value / reference) * 1000) / 10).replace(".", ",")} % LSHF`;
 }
 
 function renderAppVersion(app = {}) {
@@ -288,17 +166,11 @@ function intervalsConnectionState(data, configured) {
 }
 
 function intervalsConnectionDetail(intervals) {
-  const librarySync = intervals.library_sync || {};
   if (!intervals.configured) return "API-Schlüssel nicht eingerichtet";
-  if (intervals.state === "syncing") return "Intervals.icu wird synchronisiert.";
-  if (intervals.state === "error") return intervals.last_error || "Letzter Export fehlgeschlagen";
+  if (intervals.state === "error") return intervals.last_error || "Letzter Abruf fehlgeschlagen";
   if (intervals.state === "configured") return "Nicht geprüft";
-  const usedAt = intervals.last_used_at || librarySync.last_sync_at;
-  if (!usedAt) return "Noch keine Synchronisierung durchgeführt";
-  const updated = formatTime(usedAt);
-  const libraryCount = Number(librarySync.state?.synced || 0);
-  const counts = libraryCount ? " · " + libraryCount + " Bibliothekseinheiten" : "";
-  return "Letzte Aktualisierung: " + updated + counts;
+  if (!intervals.last_used_at) return "Noch kein Abruf durchgeführt";
+  return "Letzte Aktualisierung: " + formatTime(intervals.last_used_at);
 }
 
 function renderIntervalsConnection(data, configured) {
@@ -308,26 +180,6 @@ function renderIntervalsConnection(data, configured) {
   if (detail) {
     detail.classList.toggle("error", intervals.state === "error");
     detail.textContent = intervalsConnectionDetail(intervals);
-  }
-}
-
-function weatherConnectionDetail(weather) {
-  if (!weather.configured) return "Kein API-Schlüssel erforderlich · Standort im Profil hinterlegen";
-  const location = [weather.location?.name, weather.location?.country].filter(Boolean).join(", ");
-  const prefix = location ? "Standort: " + location + " · " : "";
-  const fetched = weather.fetched_at ? "letzte Abfrage: " + formatTime(weather.fetched_at) : "Standort im Profil hinterlegen";
-  return weather.loading ? prefix + "wird geladen" : prefix + fetched;
-}
-
-function renderWeatherConnection(weather) {
-  setConnectionChip("#weatherConnectionStatus", connectionKind({ configured: weather.configured }));
-  const detail = $("#weatherConnectionDetail");
-  if (detail) detail.textContent = weatherConnectionDetail(weather);
-  const button = $("#weatherSyncButton");
-  if (button) {
-    const running = Boolean(state.localSync.weather);
-    button.disabled = !weather.configured || running;
-    button.textContent = running ? "Wetter wird aktualisiert…" : "Wetter aktualisieren";
   }
 }
 
@@ -370,6 +222,49 @@ function renderSettingsSyncControls(data, configured) {
   renderGarminSyncControl(data);
 }
 
+function garminDetailText(garmin) {
+  if (garmin.last_sync_at) return `Letzter Abruf: ${formatTime(garmin.last_sync_at)}`;
+  if (garmin.source === "fixture") return "Testdatei ist konfiguriert; synchronisiere sie mit dem Button.";
+  return "Noch kein Garmin-Abruf durchgeführt.";
+}
+
+function renderUnavailableGarmin(garmin, status, detail, button) {
+  const unavailable = !garmin?.available;
+  if (!unavailable && garmin.configured) return false;
+  // An unset card is named by its chip alone (#3936 M-03).
+  status.textContent = unavailable ? "Garmin nicht verfügbar" : "";
+  detail.textContent = "";
+  button.disabled = true;
+  return true;
+}
+
+function renderGarminKeyHint(garmin) {
+  const node = $("#garminKeyHint");
+  if (!node) return;
+  const hint = garminKeyHint(garmin);
+  node.textContent = hint.text;
+  node.hidden = !hint.text;
+  node.classList.toggle("error", hint.urgent);
+}
+
+function renderGarmin(garmin) {
+  const status = $("#garminStatus");
+  const detail = $("#garminDetail");
+  const button = $("#garminSyncButton");
+  if (!status || !detail || !button) return;
+  renderGarminKeyHint(garmin);
+  const fullResync = state.data?.provider_resync?.garmin || {};
+  const fullRunning = Boolean(fullResync.running || state.localSync.garminFull);
+  button.disabled = Boolean(state.data?.garmin_sync?.running || fullRunning);
+  const unavailable = renderUnavailableGarmin(garmin, status, detail, button);
+  renderGarminFullResync(state.data, garmin);
+  if (unavailable) return;
+  if (garmin.source === "fixture") status.textContent = "Lokale Garmin-Testdaten aktiv";
+  else if (garmin.last_error) status.textContent = "Mit Fehlern synchronisiert";
+  else status.textContent = "Optionaler Direktabruf aktiv";
+  detail.textContent = garminDetailText(garmin);
+}
+
 function renderGarminConnection(data) {
   const garmin = data.garmin || {};
   setConnectionChip("#garminConnectionStatus", garminConnectionKind(garmin));
@@ -387,7 +282,6 @@ function renderSettings(data) {
   const configured = data.configured || {};
   renderIntervalsConnection(data, configured);
   renderGarminConnection(data);
-  renderWeatherConnection(data.weather || {});
   renderWahooConnection(data);
   renderSettingsInputs(data);
   renderSettingsSyncControls(data, configured);

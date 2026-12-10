@@ -11,7 +11,6 @@ from datetime import date
 from typing import Any
 
 from backend.errors import AppError
-from backend.performance.morning_battery_service import MorningBodyBatteryService
 from backend.runtime.maintenance import MaintenanceGate
 from backend.sync.backfill_resume import historical_backfill_payload
 from backend.sync.daily import DailySyncMarkerService
@@ -137,26 +136,21 @@ class DailySyncScheduler:
 
 
 class DailySyncLoop:
-    """Run daily scheduling and morning battery refresh on a fixed cadence."""
+    """Run daily scheduling and housekeeping on a fixed cadence."""
 
     def __init__(
         self,
         daily_scheduler: DailySyncScheduler,
-        morning_battery: MorningBodyBatteryService,
         *,
         sleep: Callable[[float], None],
         logger: logging.Logger,
         stop_event: threading.Event | None = None,
         housekeeping: Callable[[], object] | None = None,
         wal_checkpoint: Callable[[], object] | None = None,
-        morning_due: Callable[[], bool] | None = None,
     ) -> None:
-        # False while the Garmin change check waits for the night (#2303).
-        self._morning_due = morning_due
         self._housekeeping = housekeeping
         self._wal_checkpoint = wal_checkpoint
         self._daily_scheduler = daily_scheduler
-        self._morning_battery = morning_battery
         self._sleep = sleep
         self._logger = logger
         self._stop_event = stop_event
@@ -176,7 +170,6 @@ class DailySyncLoop:
             self._run_wal_checkpoint()
             try:
                 self._daily_scheduler.schedule()
-                self._refresh_morning()
             except AppError as exc:
                 if exc.reason != "maintenance":
                     self._logger.error(
@@ -194,11 +187,6 @@ class DailySyncLoop:
                         },
                     },
                 )
-
-    def _refresh_morning(self) -> None:
-        """Refresh the morning reading unless the change check holds it back."""
-        if self._morning_due is None or self._morning_due():
-            self._morning_battery.refresh()
 
     def _run_housekeeping(self) -> None:
         """Run the periodic upkeep; its failure never skips the scheduling."""
@@ -264,7 +252,6 @@ class StartupSyncScheduler:
 
     def schedule(self) -> None:
         """Queue startup work in the provider table's startup rank order."""
-        self._sync_state.adopt_intervals_export_time()
         for provider_id in DEFAULT_PROVIDER_REGISTRY.startup_order():
             policy = self._policies.get(provider_id)
             if policy is not None:

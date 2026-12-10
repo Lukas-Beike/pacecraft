@@ -8,53 +8,21 @@ from unittest.mock import Mock
 
 from support import temp_database
 
-from backend.activities.feedback import ActivityFeedbackService
 from backend.athlete.body_entry import BODY_FAT_ENTRY, WEIGHT_ENTRY, BodyEntryService
-from backend.athlete.checkins import CheckinService
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.dialogue_action import CoachDialogueActionService
 from backend.errors import AppError
-from backend.planning.competition_service import CompetitionService
 
 
 class CoachAthleteRecordToolServiceTests(unittest.TestCase):
     def setUp(self):
-        self.checkins = Mock()
-        self.feedback = Mock()
-        self.competitions = Mock()
         self.nutrition = Mock()
-        self.service = CoachAthleteRecordToolService(
-            self.checkins,
-            self.feedback,
-            self.competitions,
-            self.nutrition,
-            self.nutrition,
-        )
+        self.service = CoachAthleteRecordToolService(self.nutrition, self.nutrition)
 
-    def test_success_routes_all_five_tools_and_preserves_response_shapes(self):
-        self.checkins.save_coach.return_value = {"status": "ok"}
-        self.feedback.save_coach.return_value = {"status": "ok"}
-        self.feedback.save.return_value = {"status": "ok"}
-        self.competitions.save.return_value = {"status": "created"}
-        self.competitions.delete.return_value = {"status": "deleted"}
+    def test_the_nutrition_entry_tools_preserve_response_shapes(self):
         self.nutrition.log_meal.return_value = {"id": "nut-1", "meal_type": "lunch"}
         self.nutrition.delete_meal.return_value = {"status": "deleted", "id": "nut-1"}
-        # A meal outside a session slot has no session to report.
-        self.nutrition.session_info.return_value = None
         cases = (
-            ("save_checkin", {"payload": {"notes": "Synthetic"}}, "local_checkin"),
-            (
-                "save_activity_feedback",
-                # The athlete's feel (#4199) passes through like the session RPE.
-                {"payload": {"activity_id": "a1", "notes": "Synthetic", "feel": 2}},
-                "activity_feedback",
-            ),
-            (
-                "save_competition",
-                {"payload": {"name": "Synthetic"}},
-                "local_competitions",
-            ),
-            ("delete_competition", {"competition_id": " a1 "}, "competition:a1"),
             (
                 "save_nutrition_entry",
                 {"payload": {"description": "Oatmeal", "kcal": 450}},
@@ -63,14 +31,6 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
             ("delete_nutrition_entry", {"id": "nut-1"}, "local_nutrition"),
         )
         expected = {
-            "save_checkin": {"ok": True, "status": "ok"},
-            "save_activity_feedback": {
-                "ok": True,
-                "stored_locally": True,
-                "status": "ok",
-            },
-            "save_competition": {"ok": True, "status": "created"},
-            "delete_competition": {"ok": True, "status": "deleted"},
             "save_nutrition_entry": {
                 "ok": True,
                 "entry": {"id": "nut-1", "meal_type": "lunch"},
@@ -87,12 +47,6 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
                 self.assertEqual(result, expected[name])
 
         self.assertEqual(self.service.execute("other", {}, {}), None)
-        self.checkins.save_coach.assert_called_once_with({"notes": "Synthetic"})
-        self.feedback.save_coach.assert_called_once_with(
-            "a1", {"notes": "Synthetic", "feel": 2}
-        )
-        self.competitions.save.assert_called_once_with({"name": "Synthetic"})
-        self.competitions.delete.assert_called_once_with("a1")
         self.nutrition.log_meal.assert_called_once_with(
             {"description": "Oatmeal", "kcal": 450}
         )
@@ -113,9 +67,7 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
                 on_change=lambda day: pushed.append((kind, day)) or "scheduled",
             )
 
-        service = CoachAthleteRecordToolService(
-            Mock(), Mock(), Mock(), body_entries=entries
-        )
+        service = CoachAthleteRecordToolService(body_entries=entries)
 
         def run(name, arguments, scope="local_body"):
             return service.execute(
@@ -158,104 +110,12 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
                 run(name, arguments, scope)
         self.assertEqual(3, len(pushed))
 
-    def test_the_zone_tools_refuse_without_scope_or_action(self):
-        # #3956: authorization, scope and the action are checked before any
-        # zone or threshold service is reached.
-        zones, first, second = Mock(), Mock(), Mock()
-        service = CoachAthleteRecordToolService(
-            Mock(), Mock(), Mock(),
-            athlete=Mock(zones=lambda: zones, first_threshold=lambda: first),
-            second_threshold=lambda: second, step_test=Mock(),
-        )  # fmt: skip
-        for name, arguments, operation, scope, status in (
-            ("save_zones", {"action": "save", "sport": "run"}, "save_checkin", "local_zones", 403),
-            ("save_zones", {"action": "save", "sport": "run"}, "save_zones", "local_profile", 403),
-            ("save_zones", {"action": "remove", "key": "k"}, "save_zones", "local_zones", 400),
-            ("save_zones", {}, "save_zones", "local_zones", 400),
-        ):  # fmt: skip
-            with self.subTest(name=name, arguments=arguments, operation=operation):
-                with self.assertRaises(AppError) as refused:
-                    service.execute(
-                        name,
-                        arguments,
-                        {"operation": operation, "authorization_scope": [scope]},
-                    )
-                self.assertEqual(status, refused.exception.status)
-        for mock in (zones, first, second):
-            self.assertEqual([], mock.method_calls)
-
-    def test_a_purpose_marking_reaches_the_feedback_service(self):
-        for purpose in ("commute", None):
-            with self.subTest(purpose=purpose):
-                self.feedback.save_coach.reset_mock()
-                self.feedback.save_coach.return_value = {"status": "ok"}
-                self.service.execute(
-                    "save_activity_feedback",
-                    {"payload": {"activity_id": "a1", "purpose": purpose}},
-                    {
-                        "operation": "save_activity_feedback",
-                        "authorization_scope": ["activity_feedback"],
-                    },
-                )
-
-                self.feedback.save_coach.assert_called_once_with(
-                    "a1", {"purpose": purpose}
-                )
-
-    def test_session_tools_call_the_correction_service_with_coach_source(self):
-        sessions = Mock()
-        receipt = {"status": "ok", "change": {"id": "c1"}}
-        sessions.confirm.return_value = sessions.split.return_value = receipt
-        sessions.merge.return_value = receipt
-        service = CoachAthleteRecordToolService(
-            self.checkins,
-            self.feedback,
-            self.competitions,
-            session_corrections=sessions,
-        )
-        cases = (
-            (
-                "confirm_activity_session",
-                {"payload": {"activity_id": "act_1"}},
-                sessions.confirm,
-                ("act_1",),
-            ),
-            (
-                "split_activity_session",
-                {"payload": {"activity_id": "act_1", "member_id": "act_2"}},
-                sessions.split,
-                ("act_1", "act_2"),
-            ),
-            (
-                "merge_activity_sessions",
-                {"payload": {"activity_id": "act_1", "other_id": "act_3"}},
-                sessions.merge,
-                ("act_1", "act_3"),
-            ),
-        )
-        for name, arguments, method, expected in cases:
-            with self.subTest(name=name):
-                intent = {
-                    "operation": name,
-                    "authorization_scope": ["local_activity_session"],
-                }
-                result = service.execute(name, arguments, intent)
-                self.assertEqual(
-                    result, {"ok": True, "stored_locally": True, **receipt}
-                )
-                method.assert_called_once_with(*expected, source="coach")
-                with self.assertRaises(AppError) as raised:
-                    service.execute(
-                        name, arguments, {**intent, "authorization_scope": []}
-                    )
-                self.assertEqual(raised.exception.reason, "intent_scope_denied")
-
     def test_the_product_tools_refuse_without_scope_or_action(self):
         # #3958: authorization, scope and the action are checked before any
         # product, clean-up or re-check is reached.
         cleanup = Mock()
         service = CoachAthleteRecordToolService(
-            Mock(), Mock(), Mock(), self.nutrition, self.nutrition,
+            self.nutrition, self.nutrition,
             nutrition_services=Mock(product_cleanup=lambda: cleanup),
         )  # fmt: skip
         for name, payload, operation, scope, status in (
@@ -276,30 +136,6 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
 
     def test_operation_and_scope_denials_block_each_tool(self):
         cases = (
-            (
-                "save_checkin",
-                {"payload": {}},
-                "local_checkin",
-                "Die strukturierte Coach-Autorisierung erlaubt diesen Check-in nicht.",
-            ),
-            (
-                "save_activity_feedback",
-                {"payload": {}},
-                "activity_feedback",
-                "Die strukturierte Coach-Autorisierung erlaubt dieses Aktivitätsfeedback nicht.",
-            ),
-            (
-                "save_competition",
-                {"payload": {}},
-                "local_competitions",
-                "Die strukturierte Coach-Autorisierung erlaubt diese Aktion in diesem Turn nicht.",
-            ),
-            (
-                "delete_competition",
-                {"competition_id": "a1"},
-                "competition:a1",
-                "Die strukturierte Coach-Autorisierung erlaubt diese Aktion in diesem Turn nicht.",
-            ),
             (
                 "save_nutrition_entry",
                 {"payload": {}},
@@ -333,11 +169,6 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
                 raised.exception.message,
                 "Die strukturierte Coach-Autorisierung umfasst dieses Objekt nicht.",
             )
-        self.checkins.save_coach.assert_not_called()
-        self.feedback.save_coach.assert_not_called()
-        self.feedback.save.assert_not_called()
-        self.competitions.save.assert_not_called()
-        self.competitions.delete.assert_not_called()
 
     def test_meal_template_tools_require_operation_and_nutrition_scope(self):
         for name in (
@@ -503,47 +334,6 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
                     name, {}, action
                 )
             self.assertEqual(raised.exception.reason, "intent_scope_denied")
-
-    def test_invalid_payloads_keep_shared_and_domain_validation(self):
-        invalid_saves = (
-            ("save_checkin", "local_checkin"),
-            ("save_activity_feedback", "activity_feedback"),
-            ("save_competition", "local_competitions"),
-            ("save_nutrition_entry", "local_nutrition"),
-        )
-        for name, scope in invalid_saves:
-            with self.subTest(name=name), self.assertRaises(AppError) as raised:
-                self.service.execute(
-                    name,
-                    {"payload": []},
-                    {"operation": name, "authorization_scope": [scope]},
-                )
-            self.assertEqual(
-                (raised.exception.status, raised.exception.reason),
-                (400, "invalid_action"),
-            )
-            self.assertEqual(raised.exception.message, "Diese Aktion benötigt payload.")
-
-        manager = Mock()
-        feedback = ActivityFeedbackService(manager, Mock())
-        checkins = CheckinService(manager, Mock(), date.today)
-        competitions = CompetitionService(
-            manager, Mock(), lambda: "2026-09-23T00:00:00Z", date.today
-        )
-        service = CoachAthleteRecordToolService(checkins, feedback, competitions)
-        with self.assertRaises(AppError) as raised:
-            service.execute(
-                "delete_competition",
-                {"competition_id": ""},
-                {
-                    "operation": "delete_competition",
-                    "authorization_scope": ["competition:"],
-                },
-            )
-        self.assertEqual(raised.exception.status, 400)
-        self.assertEqual(
-            raised.exception.message, "Eine lokale Wettkampf-ID ist erforderlich."
-        )
 
 
 if __name__ == "__main__":

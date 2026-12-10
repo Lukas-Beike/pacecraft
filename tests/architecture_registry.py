@@ -238,7 +238,7 @@ FORBIDDEN_SERVER_SYMBOLS = (
     "_garmin_capability_failure",
     "_garmin_capability_success",
     "_garmin_error_entries",
-    "_garmin_core_error_entries",
+    "_garmin_error_entries",
     "_set_garmin_error_entries",
     "_persist_garmin_sync_payload",
     "garmin_snapshot",

@@ -21,7 +21,6 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-from backend.activities.route_store import INDEX_KEY
 from backend.backup.database import DatabaseBackupConfig, DatabaseBackupService
 from backend.db.manager import (
     JOURNAL_SIZE_LIMIT_BYTES,
@@ -33,7 +32,6 @@ from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
 from backend.privacy import (
-    GPS_TRACKS_DELETE_CONFIRMATION_TEXT,
     PRIVACY_DELETE_CONFIRMATION_TEXT,
     PrivacyDeleteDependencies,
     PrivacyDeleteService,
@@ -96,9 +94,15 @@ def _seed_sentinel(manager: DatabaseManager, route: str = SENTINEL) -> None:
     with manager.unit_of_work() as db:
         for index in range(40):
             db.execute(
-                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
-                "updated_at) VALUES (?, ?, ?, ?)",
-                (f"act-{index}", f"{SENTINEL} {index} " + "x" * 400, STAMP, STAMP),
+                "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, created_at, updated_at) "
+                "VALUES (?, '2026-09-01', ?, 'snack', ?, 100, ?, ?)",
+                (
+                    f"act-{index}",
+                    STAMP,
+                    f"{SENTINEL} {index} " + "x" * 400,
+                    STAMP,
+                    STAMP,
+                ),
             )
         db.execute(
             "INSERT INTO snapshots(payload, created_at) VALUES (?, ?)",
@@ -106,21 +110,19 @@ def _seed_sentinel(manager: DatabaseManager, route: str = SENTINEL) -> None:
         )
         db.execute(
             "INSERT INTO kv(key, value, updated_at) VALUES (?, ?, ?)",
-            (INDEX_KEY, json.dumps({"route": route}), STAMP),
+            ("activity_routes", json.dumps({"route": route}), STAMP),
         )
 
 
 def _delete_service(
     manager: DatabaseManager, logger: Any | None = None
 ) -> PrivacyDeleteService:
-    planning = Mock()
     return PrivacyDeleteService(
         PrivacyDeleteDependencies(
             database_manager=manager,
             key_value_repository=KeyValueRepository(lambda: STAMP),
             maintenance_gate=MaintenanceGate(),
             profile_mutation_coordinator=threading.RLock(),
-            planning_revision_service=planning,
             logger=logger or Mock(),
             diagnostics_suspended=nullcontext,
         )
@@ -151,7 +153,7 @@ class JournalSizeLimitTests(unittest.TestCase):
 
         self.assertEqual(wal.stat().st_size, 0)
         with manager.reader() as db:
-            count = db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0]
+            count = db.execute("SELECT COUNT(*) FROM nutrition_logs").fetchone()[0]
         self.assertEqual(count, 40)
 
     def test_checkpoint_does_not_wait_on_an_open_reader(self) -> None:
@@ -160,7 +162,7 @@ class JournalSizeLimitTests(unittest.TestCase):
         reader = sqlite3.connect(Path(root) / "athlete.db", timeout=20)
         self.addCleanup(reader.close)
         reader.execute("BEGIN")
-        reader.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()
+        reader.execute("SELECT COUNT(*) FROM nutrition_logs").fetchone()
         with manager.unit_of_work() as db:
             db.execute(
                 "INSERT INTO kv(key, value, updated_at) VALUES ('later', '1', ?)",
@@ -209,7 +211,7 @@ class SecureDeleteTests(unittest.TestCase):
                 self.skipTest("this SQLite build zeroes deleted content already")
         _seed_sentinel(manager)
         with manager.unit_of_work() as db:
-            db.execute("DELETE FROM activity_feedback")
+            db.execute("DELETE FROM nutrition_logs")
             db.execute("DELETE FROM snapshots")
         manager.checkpoint_wal()
 
@@ -218,7 +220,7 @@ class SecureDeleteTests(unittest.TestCase):
     def test_reclaim_inside_a_transaction_is_refused(self) -> None:
         _root, manager = _open(self)
         with manager.unit_of_work() as db:
-            db.execute("DELETE FROM activity_feedback")
+            db.execute("DELETE FROM nutrition_logs")
             with self.assertRaises(RuntimeError):
                 manager.reclaim_space()
 
@@ -235,28 +237,9 @@ class PurgeLeavesNoTraceTests(unittest.TestCase):
         self.assertNotIn(SENTINEL.encode(), _storage_bytes(root))
         with manager.reader() as db:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 0
+                db.execute("SELECT COUNT(*) FROM nutrition_logs").fetchone()[0], 0
             )
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-
-    def test_gps_track_delete_removes_the_routes_from_the_file_and_the_wal(
-        self,
-    ) -> None:
-        root, manager = _open(self)
-        _seed_sentinel(manager, ROUTE_SENTINEL)
-        self.assertIn(ROUTE_SENTINEL.encode(), _storage_bytes(root))
-
-        result = _delete_service(manager).delete_gps_tracks(
-            GPS_TRACKS_DELETE_CONFIRMATION_TEXT
-        )
-
-        self.assertEqual(result["status"], "ok")
-        self.assertNotIn(ROUTE_SENTINEL.encode(), _storage_bytes(root))
-        with manager.reader() as db:
-            # Only the routes and tracks go; other data stays.
-            self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 40
-            )
 
     def test_a_failing_vacuum_leaves_the_data_intact_and_the_purge_succeeds(
         self,
@@ -275,15 +258,15 @@ class PurgeLeavesNoTraceTests(unittest.TestCase):
         self.assertEqual(warning["context"], {"error_class": "OperationalError"})
         with manager.reader() as db:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM activity_feedback").fetchone()[0], 0
+                db.execute("SELECT COUNT(*) FROM nutrition_logs").fetchone()[0], 0
             )
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
         # The writer is free again for the next request.
         with manager.unit_of_work(timeout=1) as db:
             db.execute(
-                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
-                "updated_at) VALUES ('next', 'next', ?, ?)",
-                (STAMP, STAMP),
+                "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, created_at, updated_at) "
+                "VALUES ('next', '2026-09-01', ?, 'snack', 'next', 100, ?, ?)",
+                (STAMP, STAMP, STAMP),
             )
 
     def test_an_incomplete_checkpoint_is_logged_without_failing_the_purge(
@@ -325,14 +308,14 @@ class SameBuildRestartAfterReclaimTests(unittest.TestCase):
         self.addCleanup(restarted.close)
         with restarted.unit_of_work() as db:
             db.execute(
-                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
-                "updated_at) VALUES ('later', 'after restart', ?, ?)",
-                (STAMP, STAMP),
+                "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, created_at, updated_at) "
+                "VALUES ('later', '2026-09-01', ?, 'snack', 'after restart', 100, ?, ?)",
+                (STAMP, STAMP, STAMP),
             )
         with restarted.reader() as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(
-                db.execute("SELECT notes FROM activity_feedback").fetchone()[0],
+                db.execute("SELECT description FROM nutrition_logs").fetchone()[0],
                 "after restart",
             )
 
@@ -344,9 +327,9 @@ class BackupAndRestoreAfterReclaimTests(unittest.TestCase):
         _delete_service(manager).delete(PRIVACY_DELETE_CONFIRMATION_TEXT)
         with manager.unit_of_work() as db:
             db.execute(
-                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
-                "updated_at) VALUES ('kept', 'kept', ?, ?)",
-                (STAMP, STAMP),
+                "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, created_at, updated_at) "
+                "VALUES ('kept', '2026-09-01', ?, 'snack', 'kept', 100, ?, ?)",
+                (STAMP, STAMP, STAMP),
             )
         config = DatabaseBackupConfig(
             database_path=Path(root) / "athlete.db",
@@ -371,7 +354,8 @@ class BackupAndRestoreAfterReclaimTests(unittest.TestCase):
         with manager.reader() as db:
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
             self.assertEqual(
-                db.execute("SELECT notes FROM activity_feedback").fetchone()[0], "kept"
+                db.execute("SELECT description FROM nutrition_logs").fetchone()[0],
+                "kept",
             )
 
 
@@ -389,7 +373,6 @@ class IdleCheckpointLoopTests(unittest.TestCase):
         scheduler = Mock()
         DailySyncLoop(
             scheduler,
-            Mock(),
             sleep=lambda _seconds: None,
             logger=logger,
             stop_event=cast(Any, self._Stop(waits)),
@@ -452,9 +435,7 @@ class DailyLoopBuilderTests(unittest.TestCase):
         schedulers = build_sync_schedulers(
             ctx,
             window=SyncWindow({}, -1, 1, date(2020, 1, 1)),
-            weather_sync=Mock(),
             garmin_resync_gate=Mock(),
-            wahoo_resync_gate=Mock(),
             retry_held=Mock(),
             sleep=lambda _s: None,
         )

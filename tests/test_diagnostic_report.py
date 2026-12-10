@@ -19,7 +19,6 @@ from backend.diagnostics.report import (
     DiagnosticReportDependencies,
     DiagnosticReportService,
 )
-from backend.sync import session_rebundle
 
 _OTHER_TABLES = (
     "sync_jobs",
@@ -142,7 +141,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 config=SimpleNamespace(
                     wahoo_configured=False,
                     intervals_api_key="fake-intervals-secret",
-                    calendar_ical_url="https://calendar.invalid/fake-token",
                     garmin_tokenstore="/does-not-exist/fake-token-store",
                     sync_history_earliest_date=date(2020, 1, 1),
                 ),
@@ -158,23 +156,10 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 redactor=self.redactor,
                 provider_freshness=self.freshness,
                 profile=self.profile,
-                garmin_sync_state=SimpleNamespace(
-                    core_error_entries=list, error_entries=list
-                ),
-                external_calendar_sync=SimpleNamespace(running=lambda: False),
-                external_calendar_reader=self.calendar_reader,
-                workout_library_sync_state=SimpleNamespace(
-                    summary=lambda: {"local": 2}
-                ),
-                canonical_coverage=self.coverage,
+                garmin_sync_state=SimpleNamespace(error_entries=list),
                 recent_logs=SimpleNamespace(report_entries=lambda: [{"event": "safe"}]),
                 diagnostic_capture=self.capture,
                 heavy_read_gate=lambda: {"waits_over_1s": 1, "timeouts": 0},
-                offen_counts=lambda: {
-                    "computed_at": "2026-09-23T09:00:00Z",
-                    "as_of": "2026-09-23",
-                    "kinds": {"missed_units": {"status": "ok", "count": 2}},
-                },
                 energy_balance=lambda _db: {"windows_with_estimate": 3},
                 garmin_day_steps=lambda _db: {"steps_days": 7},
             )
@@ -213,15 +198,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         # The adaptive expenditure basis, counts only (#3100).
         self.assertEqual(report["energy_balance"], {"windows_with_estimate": 3})
         self.assertEqual(report["garmin_day_steps"], {"steps_days": 7})
-        # The Offen list's last counts per kind: counts and status, no samples (#4678).
-        self.assertEqual(
-            {
-                "computed_at": "2026-09-23T09:00:00Z",
-                "as_of": "2026-09-23",
-                "kinds": {"missed_units": {"status": "ok", "count": 2}},
-            },
-            report["offen"],
-        )
+        # #4866: the training sections left the report.
         self.assertEqual(
             set(report),
             {
@@ -234,121 +211,24 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin",
                 "provider_freshness",
                 "garmin_errors",
-                "garmin_detail_pending",
                 "garmin_calls",
-                "external_calendar",
                 "database",
                 "energy_balance",
                 "garmin_day_steps",
                 "wahoo",
                 "push_notifications",
-                "coach_current_performance",
-                "plan_sync",
-                "garmin_past_workout_removal",
                 "garmin_daily_calories",
-                "garmin_sleep_temperature_keys",
                 "garmin_summary_keys",
                 "nutrition_expenditure_gaps",
-                "canonical_coverage",
-                "canonical_backfill",
-                "canonical_read",
-                "canonical_session_conflicts",
-                "canonical_provider_composition",
-                "local_load",
                 "garmin_change_check",
-                "lt1_ride_coverage",
-                "curve_build",
                 "garmin_body_push",
-                "garmin_nutrition_push",
-                "garmin_illness_push",
-                "garmin_sleep_push",
-                "garmin_history_refetch",
                 "wahoo_weight_push",
                 "mcp",
-                "offen",
-                "competition_sync",
-                "garmin_auto_send",
-                "garmin_own_workouts",
-                "garmin_strength_push",
                 "recovery_copies",
                 "backup",
-                "stream_backfill",
-                "fit_inventory",
-                "dfa_series",
-                "garmin_detail_fallback",
-                "mapper_replay",
-                "session_metrics",
-                "activity_weather",
-                "activity_routes",
-                "session_analysis",
-                "garmin_threshold_store",
-                "first_threshold",
-                "session_rebundle",
-                "logs",
                 "debug_capture",
+                "logs",
                 "note",
-            },
-        )
-        self.assertEqual(
-            report["garmin_past_workout_removal"],
-            {
-                "one_time_done": False,
-                "checked": 0,
-                "removed": 0,
-                "last_run_at": None,
-                "last_outcome": None,
-                "past_links_pending": 0,
-            },
-        )
-        self.assertEqual(
-            report["canonical_coverage"], {"status": "available", "providers": []}
-        )
-        self.assertEqual(report["canonical_backfill"], {"status": "unavailable"})
-        # Counts only, per recording origin and sport; empty before any file (#2220).
-        self.assertEqual(report["fit_inventory"], {})
-        # The retired value probe of #3374 is gone (#3396).
-        self.assertNotIn("fit_value_probe", report)
-        # Chest-strap runs by DFA-a1 method, counts only (#3273).
-        self.assertEqual(
-            report["dfa_series"],
-            {
-                "runs": 0,
-                "with_series": 0,
-                "unreadable_series": 0,
-                "before_series": 0,
-                "without_result": 0,
-            },
-        )
-        # Fallback detail sets kept out or stored, counts only (#3122).
-        self.assertEqual(report["garmin_detail_fallback"], {"kept": 0, "stored": 0})
-        # Window records the next mapper bump downloads again, counts only (#2220).
-        self.assertEqual(
-            report["mapper_replay"],
-            {
-                "garmin": {
-                    "window_days": 90,
-                    "pending": 0,
-                    "passed_over": 0,
-                    "passed_over_empty": 0,
-                    "passed_over_retries": 0,
-                    "records": 0,
-                    "strength": 0,
-                    "daily_budget": 20,
-                    "per_refresh": 20,
-                    "replayed_today": 0,
-                    "clean_today": True,
-                    "issue_kinds": {},
-                },
-                "wahoo": {"window_days": 365, "records": 0},
-            },
-        )
-        self.assertEqual(report["canonical_read"], {"status": "unavailable"})
-        self.assertEqual(
-            report["canonical_session_conflicts"],
-            {
-                "total": 0,
-                "sessions": [],
-                "link_kinds": {},
             },
         )
         self.assertEqual(set(report["sync"]), {"last_error", "providers"})
@@ -363,18 +243,10 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             report["database"],
             {
                 "schema_version": 25,
-                "workout_library": 4,
-                "competitions": 5,
-                "athlete_checkins": 6,
-                "activity_feedback": 7,
                 "change_history": 8,
                 "nutrition_logs": 9,
                 "entered_weights": 0,
                 "entered_body_fats": 0,
-                "adopted_zone_maximums": 0,
-                "activity_sessions": 0,
-                "activity_sessions_365d": 0,
-                "activity_sessions_84d": 0,
                 "stored_payload_bytes": {
                     "garmin_state": 4096,
                     "garmin_snapshot_legacy": 0,
@@ -384,18 +256,12 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "file_bytes": None,
                 "wal_bytes": None,
                 "data_dir_free_bytes": None,
-                "workout_library_state": {"local": 2},
-                "workout_library_archive": {"waiting": 0, "last_purged": 0},
-                "external_calendar_events": 400,
             },
         )
-        self.assertEqual(report["external_calendar"]["events"], 320)
         self.assertEqual(report["sync"]["last_error"], "[REDACTED]")
         self.assertEqual(
             report["debug_capture"]["entries"], self.capture.entries.return_value
         )
-        self.calendar_reader.event_counts.assert_called_once_with(self.db)
-        self.calendar_reader.list_events.assert_not_called()
         self.profile.get.assert_called_once_with()
         self.assertEqual(
             self.freshness.current.call_args.kwargs["profile"],
@@ -435,95 +301,22 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             )
             and not any(table in query for table in _OTHER_TABLES)
         ]
-        # The provider composition adds five reads (sessions, observations and
-        # three domain tables) to the same snapshot; the stream backfill counts
-        # add two (Garmin records, the stream cursor); the provider sync times add
-        # two (refresh history, push jobs); the schema version adds one; the
-        # Garmin past-workout removal adds its stored state; the strength push
-        # counts add two reads: the remembered Garmin exercises and the linked
-        # units (#2850); the plan push counts add three (jobs, items, stuck jobs;
-        # #2878, #2953); the library archive counts add two (archived templates
-        # and the last purge, #3141); the Garmin daily calorie counts add one read
-        # of the stored daily summaries (#3157); the mapper replay size adds nine
-        # (the Garmin window and its candidates, each for this and the next
-        # mapper and once without empty marks, the records with outdated file
-        # sets, and two Wahoo selections; #2220); the diary count adds one (#3234);
-        # the DFA-a1 method counts of chest-strap runs add one (#3273); the
-        # entered weights add one (#3252), the entered body fats one (#3402); the
-        # Garmin body push adds its counts and its links (#3403); the Wahoo
-        # weight push adds its state (#3559); the Garmin history re-read reads
-        # the Garmin state (#3729); the competition sync reads its failure
-        # record and last success (#3838); the sleep key names read the stored
-        # nights once (#4017); the adopted zone maximums add one (#4161); the
-        # one-time Garmin store counts its history rows (#4135); the app's own
-        # Garmin workouts read their links, and the orphans their links and the
-        # remembered exercises, and the automatic send its state and the units
-        # removed on purpose (#4456); the dated LT1 reads its rows (#4523); the
-        # SQLite and SQLCipher versions add two (#4571); the active sessions in
-        # all, the last year and the last 12 weeks add three (#4623); the new Garmin
-        # activities with incomplete details add two (#4755); the Garmin calls of the
-        # last day add one (#4765); the daily summary key tree reads the stored
-        # summaries once (#4798); the diary meals' Garmin mirror reads its counts,
-        # links and backfill mark, the illness log and the sleep times their
-        # counts and links (#4802); the retired messages table leaves (#4404).
-        self.assertEqual(len(self.db.queries), 75)
+        # The training counts left with #4866: the diary and the change
+        # history, the stored payload sizes, the Garmin body push, the Wahoo
+        # weight push and the Garmin call buckets.
+        self.assertEqual(len(self.db.queries), 16)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
-                "workout_library",
-                "competitions",
-                "athlete_checkins",
-                "activity_feedback",
                 "change_history",
                 "nutrition_logs",
                 "kv WHERE key IN (?, ?, ?)",
-                # The last archive purge's count (#3141).
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
-                # The Garmin body push counts (#3403).
-                "kv WHERE key = ?",
-                # The diary meals' Garmin counts, backfill mark and the meals
-                # answer's key tree (#4802, #4831).
-                "kv WHERE key = ?",
-                "kv WHERE key = ?",
-                "kv WHERE key = ?",
-                # The illness log's Garmin counts (#4802).
-                "kv WHERE key = ?",
-                # The sleep times' Garmin counts (#4802).
-                "kv WHERE key = ?",
-                # The competition sync failure and last success (#3838).
-                "kv WHERE key = ?",
-                "kv WHERE key = ?",
-                # The Wahoo weight push state (#3559).
-                "kv WHERE key = ?",
-                # The Garmin history re-read marker in the Garmin state (#3729).
-                "kv WHERE key = ?",
-                # The automatic Garmin send and its units left off (#4456).
-                "kv WHERE key = ?",
-                "kv WHERE key = ?",
-                "provider_sync_cursors WHERE provider=? AND stream=?",
-                # The Garmin call buckets of the last day (#4765).
                 "kv WHERE substr(key, 1, ?) = ? AND key >= ?",
-                # The one-time Garmin store's history rows (#4135).
-                "change_history WHERE source = ?",
             ],
         )
-        # Two extra reads: the Garmin configured signal checks the token blob and
-        # the disconnect marker inside the same snapshot (see transactions above).
-        # One more reads the local load state (card M6).
-        # The stream backfill reads its state once (the read stops at the fake db).
-        # The Wahoo block reads the token record and the last sync time and error.
-        # The session rebundle state is one more read, the FIT inventory one more (#2220).
-        # The newest app backup is one more (#2996), the Garmin detail fallback
-        # counts one more (#3122), the mapper replay size the backfill state and the
-        # mapping issue kinds (#2220); the retired FIT value probe no more (#3396).
-        # Web Push reads its counts and subscriptions, two more (#3914).
-        # The sleep key names read their state, one more (#4017), and the one-time
-        # Garmin store its state, one more (#4135). The MCP credentials per level
-        # (#4519), one more. The LT1 copy and the cap origin backfill states,
-        # two more (#4523). The new Garmin activities with incomplete details read the
-        # backfill state, one more (#4755).
-        self.assertEqual(self.key_values.get.call_count, 28)
+        self.assertEqual(self.key_values.get.call_count, 10)
 
     def test_storage_and_recovery_copies_are_sizes_and_ages_only(self):
         # Stat only: sizes, free space and the newest copy's age; no name or path.
@@ -555,14 +348,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         )
         self.assertEqual(self.service._recovery_copies(), {"available": False})
 
-    def test_strength_push_counts_start_on_the_athletes_local_day(self):
-        # 10:00 UTC is already the next day at UTC+14 (#2850).
-        self.assertEqual(self.service._local_today({}), "2026-09-23")
-        self.assertEqual(
-            self.service._local_today({"timezone": "Pacific/Kiritimati"}),
-            "2026-09-24",
-        )
-
     def test_payload_sizes_count_utf8_bytes_without_fetching_the_payload(self):
         with closing(sqlite3.connect(":memory:")) as db:
             db.row_factory = sqlite3.Row
@@ -576,26 +361,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             db.execute(
                 "CREATE TABLE zone_configurations "
                 "(provider TEXT, state TEXT, maximum REAL, details TEXT)"
-            )
-            db.execute("CREATE TABLE activity_sessions (state TEXT, local_date TEXT)")
-            # The sessions the slow reads walk: active ones, by local day (#4623).
-            db.executemany(
-                "INSERT INTO activity_sessions VALUES (?, date('now', ?))",
-                [
-                    ("active", "-10 days"),
-                    ("active", "-100 days"),
-                    ("active", "-400 days"),
-                    ("duplicate", "-1 days"),
-                ],
-            )
-            counts = self.service._database_counts(db)
-            self.assertEqual(
-                (
-                    counts["activity_sessions"],
-                    counts["activity_sessions_365d"],
-                    counts["activity_sessions_84d"],
-                ),
-                (3, 2, 1),
             )
             # Only the athlete's own active weigh-ins count (#3252).
             db.executemany(
@@ -613,19 +378,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             # And the body fats the athlete entered as a percentage (#3402).
             counts = self.service._database_counts(db)
             self.assertEqual(counts["entered_body_fats"], 1)
-            # #4161: active adopted local zones with a maximum, never their values.
-            db.executemany(
-                "INSERT INTO zone_configurations VALUES (?, ?, ?, ?)",
-                [
-                    (None, "active", 192.0, '{"threshold_origin":"dfa_alpha1"}'),
-                    (None, "active", None, '{"threshold_origin":"dfa_alpha1"}'),
-                    (None, "active", 192.0, "{}"),
-                    (None, "retired", 192.0, '{"threshold_origin":"garmin"}'),
-                    ("garmin", "active", 192.0, "{}"),
-                ],
-            )
-            counts = self.service._database_counts(db)
-            self.assertEqual(counts["adopted_zone_maximums"], 1)
             self.assertEqual(
                 self.service._database_counts(db)["stored_payload_bytes"],
                 {
@@ -743,20 +495,6 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "last_wahoo_sync_error": None,
             },
         )
-
-    def test_a_failing_section_is_unavailable_and_the_report_still_builds(self):
-        self.service._deps.workout_library_sync_state.summary = Mock(
-            side_effect=sqlite3.DatabaseError("malformed row")
-        )
-        # K-009: a malformed stored rebundle state fails only its own section.
-        self.values[session_rebundle.STATE_KEY] = '{"counts": {"days": "malformed"}}'
-
-        report = self.service.report()
-
-        self.assertEqual(report["database"], {"status": "unavailable"})
-        self.assertEqual(report["session_rebundle"], {"status": "unavailable"})
-        self.assertEqual(report["app"]["version"], "1.2.3")
-        self.assertEqual(report["wahoo"]["connected"], False)
 
     def test_a_failing_garmin_section_keeps_the_configuration(self):
         self.garmin_projection.public_state.side_effect = RuntimeError("x")

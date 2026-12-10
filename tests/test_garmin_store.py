@@ -86,32 +86,34 @@ class GarminStoreTests(unittest.TestCase):
     def test_a_repeated_write_changes_no_row_and_a_delta_writes_only_itself(
         self,
     ) -> None:
-        first = self.put("sleep", days("2026-10-01", "2026-10-02"))
+        first = self.put("daily_stats", days("2026-10-01", "2026-10-02"))
         self.assertEqual((first.written, first.changed), (2, 2))
-        again = self.put("sleep", days("2026-10-01", "2026-10-02"))
+        again = self.put("daily_stats", days("2026-10-01", "2026-10-02"))
         self.assertEqual((again.unchanged, again.changed), (2, 0))
-        delta = self.put("sleep", days("2026-10-01", "2026-10-02", "2026-10-03")[2:])
+        delta = self.put(
+            "daily_stats", days("2026-10-01", "2026-10-02", "2026-10-03")[2:]
+        )
         self.assertEqual(delta.changed, 1)
         self.assertEqual(
-            len(garmin_store.read_sections(self.db, {"sleep"})["sleep"]), 3
+            len(garmin_store.read_sections(self.db, {"daily_stats"})["daily_stats"]), 3
         )
 
     def test_a_replacing_write_drops_missing_elements_but_an_empty_one_clears_nothing(
         self,
     ) -> None:
-        self.put("sleep", days("2026-10-01", "2026-10-02"))
-        self.assertEqual(self.put("sleep", [], replace=True).removed, 0)
-        removed = self.put("sleep", days("2026-10-02"), replace=True).removed
+        self.put("daily_stats", days("2026-10-01", "2026-10-02"))
+        self.assertEqual(self.put("daily_stats", [], replace=True).removed, 0)
+        removed = self.put("daily_stats", days("2026-10-02"), replace=True).removed
         self.assertEqual(removed, 1)
 
     def test_the_elements_of_a_day_are_read_through_the_day_index(self) -> None:
-        # #2844: a re-projection reads the day's readings of every readiness
-        # element, so the read must not scan every stored record.
-        self.put("readiness", days("2026-10-01", "2026-10-02") * 2)
-        self.put("sleep", days("2026-10-01"))
+        # #2844: a re-projection reads the day's readings of every element, so
+        # the read must not scan every stored record.
+        self.put("daily_stats", days("2026-10-01", "2026-10-02") * 2)
+        self.put("weight", days("2026-10-01"))
         statements: list[str] = []
         self.db.set_trace_callback(statements.append)
-        items = garmin_store.day_items(self.db, "readiness", "2026-10-01")
+        items = garmin_store.day_items(self.db, "daily_stats", "2026-10-01")
         self.db.set_trace_callback(None)
 
         self.assertEqual([item.key for item in items], ["2026-10-01", "2026-10-01#1"])
@@ -122,13 +124,13 @@ class GarminStoreTests(unittest.TestCase):
         self.assertIn("idx_provider_records_observed", plan)
 
     def test_windowed_pruning_keeps_elements_outside_the_window(self) -> None:
-        self.put("sleep", days("2026-09-01", "2026-10-01", "2026-10-05"))
-        keep = {record_id("sleep", "2026-10-05")}
+        self.put("daily_stats", days("2026-09-01", "2026-10-01", "2026-10-05"))
+        keep = {record_id("daily_stats", "2026-10-05")}
         removed = garmin_store.prune_section(
-            self.db, "sleep", keep, start="2026-10-01", end="2026-10-07"
+            self.db, "daily_stats", keep, start="2026-10-01", end="2026-10-07"
         )
         self.assertEqual(removed, 1)
-        view = garmin_store.read_sections(self.db, {"sleep"})["sleep"]
+        view = garmin_store.read_sections(self.db, {"daily_stats"})["daily_stats"]
         self.assertEqual(
             sorted(item["calendarDate"] for item in view), ["2026-09-01", "2026-10-05"]
         )
@@ -136,15 +138,15 @@ class GarminStoreTests(unittest.TestCase):
     def test_the_view_loads_only_the_requested_window_and_state_is_separate(
         self,
     ) -> None:
-        self.put("sleep", days("2026-09-01", "2026-10-05"))
+        self.put("daily_stats", days("2026-09-01", "2026-10-05"))
         garmin_store.write_state(
             self.db, {"synced_at": FETCHED, "note": "kept"}, now=NOW
         )
         view = garmin_store.read_view(
-            self.db, {"sleep"}, start="2026-10-01", end="2026-10-10"
+            self.db, {"daily_stats"}, start="2026-10-01", end="2026-10-10"
         )
         self.assertEqual(
-            [item["calendarDate"] for item in view["sleep"]], ["2026-10-05"]
+            [item["calendarDate"] for item in view["daily_stats"]], ["2026-10-05"]
         )
         self.assertEqual(view["note"], "kept")
         self.assertEqual(garmin_store.read_state(self.db)["note"], "kept")
@@ -193,9 +195,6 @@ class GarminStoreTests(unittest.TestCase):
                 "answer_days_without_current_row": 2,
                 "current_list_days_in_answer_span": 1,
                 "current_list_days_before_answer": 0,
-                # No re-read yet (#3718).
-                "refetch_state": "pending",
-                "refetch_added_days": None,
             },
         )
 

@@ -7,7 +7,6 @@ import shutil
 import struct
 import tempfile
 import unittest
-from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -100,7 +99,6 @@ def frontend_source():
             "status-strip.js",
             "sync-status.js",
             "notifications.js",
-            "performance-view.js",
             "diagnostics.js",
             "state-loader.js",
             "sync-actions.js",
@@ -113,14 +111,12 @@ def frontend_source():
     )
 
 
-from backend.canonical.planning_fields import FOCUS_LABELS_DE
 from backend.errors import AppError
 from backend.http_api.static_assets import (
     CACHE_NAME_TOKEN,
     UNVERSIONED_STATIC_ASSETS,
     StaticAssetService,
 )
-from backend.sync.adaptive import ILLNESS_CALENDAR_CATEGORY
 
 
 class ServerFrontendTests(ServerTestCase):
@@ -144,10 +140,12 @@ class ServerFrontendTests(ServerTestCase):
                 "enableNotifications",
                 "registerServiceWorker",
             ),
-            "performance-view.js": (
-                "renderPerformance",
-                "activitySportLabel",
+            "body-charts.js": (
+                "renderBodyAnalysis",
+                "openWeightDialog",
+                "renderDiaryEnergy",
             ),
+            "energy.js": ("loadEnergy",),
             "diagnostics.js": ("loadLogs", "deleteDiagnostics"),
             "state-loader.js": ("loadState", "load", "render"),
             "sync-actions.js": ("syncGarmin", "fullResync"),
@@ -172,40 +170,6 @@ class ServerFrontendTests(ServerTestCase):
                 self.assertRegex(source, rf"(?:async )?function {name}\(")
                 self.assertNotRegex(app, rf"(?:async )?function {name}\(")
 
-    def test_structured_coach_deletes_local_planned_unit_without_ui_preview(self):
-        planned = server.PLANNING_DATA.planned_unit().create(
-            {
-                "date": (
-                    server.ATHLETE_CLOCK.now().date() + timedelta(days=1)
-                ).isoformat(),
-                "sport": "Ride",
-                "name": "Remove me",
-                "description": "- 20m 60% easy",
-            }
-        )
-        state = server.PLANNING_WORKFLOWS.structured_training_state_service().read()
-        target = next(
-            item for item in state["planned_units"] if item["local_id"] == planned["id"]
-        )
-        result = server.PLANNING_WORKFLOWS.structured_training_change_service().apply(
-            {
-                "expected_revision": state["planning_revision"],
-                "changes": [
-                    {
-                        "local_id": planned["id"],
-                        "action": "delete",
-                        "expected_payload_hash": target["expected_payload_hash"],
-                    }
-                ],
-            },
-            require_revision=False,
-            authorized_plan_id=None,
-        )
-
-        self.assertEqual(result["status"], "applied")
-        self.assertEqual(result["changes"][0]["status"], "deleted")
-        self.assertEqual(server.PLANNING_DATA.planned_unit().list(), [])
-
     def test_message_action_icons_and_styles_are_defined(self):
         root = Path(__file__).resolve().parents[1]
         index = (root / "public" / "index.html").read_text(encoding="utf-8")
@@ -229,7 +193,8 @@ class ServerFrontendTests(ServerTestCase):
         self.assertIn(asset_ref("/app.js"), index)
         self.assertIn(asset_ref("/styles.css"), index)
         self.assertRegex(service_worker, CACHE_NAME_PATTERN)
-        self.assertIn(asset_ref("/analysis.js"), index)
+        self.assertIn(asset_ref("/body-charts.js"), index)
+        self.assertIn(asset_ref("/energy.js"), index)
         self.assertIn(f'"{asset_ref("/navigation.js")}"', service_worker)
         self.assertIn(f'"{asset_ref("/appearance.js")}"', service_worker)
         self.assertIn(f'"{asset_ref("/state.js")}"', service_worker)
@@ -336,102 +301,14 @@ class ServerFrontendTests(ServerTestCase):
             "activity-type-button",
         ):
             self.assertNotIn(marker, sync_status)
-        self.assertIn(
-            'activity_feedback: ["feedback", "plan", "performance"]', sync_status
-        )
         self.assertNotIn('"^/api/activities/([^/]+)/feedback$"', backend)
         self.assertNotIn("function analysisSegmentFromRoute(", navigation)
         self.assertNotIn("function renderActivities(", app)
         self.assertNotIn("activityFromDate", app + state + index)
         self.assertNotIn("analysis-segment-nav", styles + index)
-        self.assertEqual(index.count('aria-label="Kalender"'), 2)
+        self.assertNotIn('aria-label="Kalender"', index)
         self.assertNotIn("coachReceipts", state)
         self.assertNotIn('id="activitiesPanel"', index)
-
-    def test_the_coach_names_each_focus_with_the_calendar_label(self):
-        # #4292: the tool schema's German focus labels are the calendar's.
-        public = Path(__file__).resolve().parents[1] / "public"
-        plan_views = (public / "plan-views.js").read_text(encoding="utf-8")
-        for key, label in FOCUS_LABELS_DE.items():
-            with self.subTest(key=key):
-                self.assertIn(f'{key}: "{label}"', plan_views)
-
-    def test_plan_route_has_read_only_overview_and_library_segments(self):
-        public = server.PUBLIC_DIR
-        app = frontend_source()
-        state = (public / "state.js").read_text(encoding="utf-8")
-        index = (public / "index.html").read_text(encoding="utf-8")
-        plan_views = (public / "plan-views.js").read_text(encoding="utf-8")
-        self.assertIn("function ensureRouteData(route = state.route)", app)
-        self.assertIn('load("/api/bootstrap?local=1", requested)', app)
-        self.assertIn('api("/api/library?limit=100")', app)
-        self.assertIn('aria-label="Trainingskalender und Trainingsbibliothek"', index)
-        self.assertIn(
-            'id="planOverviewTitle" class="sr-only">Trainingskalender</h3>', index
-        )
-        self.assertNotIn('id="trainingPlans"', index)
-        self.assertNotIn('id="libraryLoadButton"', index)
-        self.assertIn("state.data?.planning_compliance", plan_views)
-        self.assertNotIn('"Trainingsload"', plan_views)
-        self.assertNotIn("Plan/Ist:", plan_views)
-        self.assertIn("card.open = openPlannedEntries.has(entryKey)", plan_views)
-        # Library sections start closed; one the athlete opened stays open across a reload (#3028).
-        self.assertIn("section.open = openSports.has(sport)", plan_views)
-        self.assertNotIn("function renderPlanned(", app)
-        plan_markup = index[
-            index.index('id="workoutsPanel"') : index.index('id="dataPanel"')
-        ]
-        # The calendar and library are read-only. The only buttons: the refresh button
-        # (reload + shared calendar sync), the competition add button (#3837) and the retry.
-        self.assertEqual(plan_markup.count("<button"), 3)
-        self.assertIn('id="planRefreshButton"', plan_markup)
-        self.assertIn('id="competitionAdd" class="secondary-button"', plan_markup)
-        self.assertIn('id="competitionRetry" type="button"', plan_markup)
-        self.assertNotIn("planningEditDirty", state)
-        self.assertNotIn("plannedWeekOpen", state)
-
-    def test_calendar_badges_are_text_safe_and_status_aware(self):
-        root = server.PUBLIC_DIR
-        plan_views = (root / "plan-views.js").read_text(encoding="utf-8")
-        styles = (root / "styles.css").read_text(encoding="utf-8")
-        self.assertIn(
-            "plannedDayNotes(noteContext, state.data?.competitions, dateKey, daySessions > 0)",
-            plan_views,
-        )
-        self.assertIn("state.data?.competitions, state.data?.weather", plan_views)
-        self.assertNotIn("plannedDayCheckin", plan_views)
-        self.assertNotIn("innerHTML", plan_views)
-        # Conflicts use one component; day markers are neutral note text, not pills or link-blue text.
-        self.assertNotIn(".planned-badge.is-conflict", styles)
-        self.assertNotIn(".planned-badge.is-marker", styles)
-        self.assertNotIn(
-            "var(--link)", styles[styles.index(".planned-day-calendar") :][:200]
-        )
-        self.assertIn(".planned-entry.is-skipped .planned-entry-status", styles)
-        self.assertIn(".planned-badges { display: flex; flex-wrap: wrap;", styles)
-
-    def test_calendar_polish_texts_and_wrapping(self):
-        public = server.PUBLIC_DIR
-        plan_views = (public / "plan-views.js").read_text(encoding="utf-8")
-        styles = (public / "styles.css").read_text(encoding="utf-8")
-        self.assertNotIn("Zusätzlich absolviert", plan_views)
-        self.assertNotIn("Abgeschlossen", plan_views)
-        self.assertNotIn("is-missing", plan_views)
-        self.assertNotIn("weatherMissing", plan_views)
-        self.assertIn(".planned-weather-hint {", styles)
-
-    def test_frontend_preserves_date_only_values_and_renders_checkins(self):
-        app = frontend_source()
-        index = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
-        self.assertNotIn('id="checkinDialog"', index)
-        self.assertNotIn('id="todayPanel"', index)
-        self.assertNotIn('id="syncIllnessToIntervals"', app)
-        self.assertNotIn('id="coachAdaptivePlanningButton"', index)
-        self.assertEqual(ILLNESS_CALENDAR_CATEGORY, "SICK")
-        self.assertNotIn('class="checkin-section"', index)
-        self.assertNotIn("planned-day-checkin-button", app)
-        self.assertNotIn('id="weatherNotice"', index)
-        self.assertNotIn("function renderWeatherNotice", app)
 
     def test_intervals_connection_status_has_detail_and_refreshes_assets(self):
         markup = served_page("index.html")
@@ -565,7 +442,7 @@ class ServerFrontendTests(ServerTestCase):
         ).read_text(encoding="utf-8")
         markup = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         app_source = frontend_source()
-        for route in ("plan/overview", "analysis/running", "#more"):
+        for route in ("nutrition/diary", "#more"):
             self.assertIn(route, e2e_source)
         self.assertNotIn("#today", e2e_source)
         for guard in (
@@ -681,8 +558,15 @@ class ServerFrontendTests(ServerTestCase):
     def test_nutrition_and_view_refresh_assets_are_served_as_immutable_javascript(
         self,
     ):
-        for path in ("/nutrition.js", "/view-refresh.js"):
+        worker = served_page("service-worker.js")
+        for path in (
+            "/nutrition.js",
+            "/view-refresh.js",
+            "/body-charts.js",
+            "/energy.js",
+        ):
             with self.subTest(path=path):
+                self.assertIn(f'"{asset_ref(path)}"', worker)
                 response = StaticAssetService(server.PUBLIC_DIR).render(
                     path, asset_ref(path), None
                 )
@@ -692,41 +576,6 @@ class ServerFrontendTests(ServerTestCase):
                     dict(response.headers)["Cache-Control"],
                     "public, max-age=31536000, immutable",
                 )
-
-    def test_analysis_asset_is_served_and_precached_as_javascript(self):
-        response = StaticAssetService(server.PUBLIC_DIR).render(
-            "/analysis.js", asset_ref("/analysis.js"), None
-        )
-        self.assertEqual(response.status, 200)
-        self.assertIn("javascript", dict(response.headers)["Content-Type"])
-        self.assertEqual(
-            dict(response.headers)["Cache-Control"],
-            "public, max-age=31536000, immutable",
-        )
-        self.assertIn(b"function renderAnalysisHistory", response.body)
-        worker = served_page("service-worker.js")
-        self.assertIn(f'"{asset_ref("/analysis.js")}"', worker)
-        index = served_page("index.html")
-        self.assertIn(f'{asset_ref("/analysis.js")}"', index)
-        self.assertEqual(index.count("/analysis.js?v="), 1)
-        self.assertRegex(worker, CACHE_NAME_PATTERN)
-
-    def test_analysis_chart_wiring_and_removed_labels(self):
-        analysis = (server.PUBLIC_DIR / "analysis.js").read_text(encoding="utf-8")
-        self.assertNotIn("Endurance Score", analysis)
-        self.assertNotIn("Running Tolerance", analysis)
-        self.assertIn("unit: providerMetricUnit(key)", analysis)
-        self.assertIn('item.cadenceDays === 7 ? "Wochen" : "Tagen"', analysis)
-        self.assertNotIn("Tage mit Messung", analysis)
-        self.assertNotIn("${readings.length}/${item.points.length}", analysis)
-        self.assertNotIn("function analysisIsoWeek(dateKey)", analysis)
-        self.assertNotIn("renderExistingPerformanceReports", analysis)
-        self.assertNotIn("renderRacePredictionCharts", analysis)
-        self.assertIn(
-            "weekTicks ? analysisWeekTickLabel : analysisDayTickLabel", analysis
-        )
-        self.assertIn("calendarWeeks: true", analysis)
-        self.assertIn("calendarWeeks = false", analysis)
 
     def test_scroll_region_focus_ring_is_styled(self):
         styles = (server.PUBLIC_DIR / "styles.css").read_text(encoding="utf-8")
@@ -1063,7 +912,7 @@ class ServerFrontendTests(ServerTestCase):
         self.assertIn(f'"{asset_ref("/appearance.js")}"', source)
         self.assertIn(f'"{asset_ref("/state.js")}"', source)
         self.assertIn(f'"{asset_ref("/views.js")}"', source)
-        self.assertIn(f'"{asset_ref("/plan-views.js")}"', source)
+        self.assertIn(f'"{asset_ref("/body-charts.js")}"', source)
         self.assertIn(f'"{asset_ref("/components.js")}"', source)
         self.assertNotIn("forms.js", source)
         self.assertNotIn("/coach.js", source)
@@ -1075,21 +924,14 @@ class ServerFrontendTests(ServerTestCase):
 
     def test_provider_refresh_markup_and_versioned_icon(self):
         index = served_page("index.html")
-        for provider in (
-            "garmin",
-            "wahoo",
-            "intervals",
-            "yazio",
-            "calendar",
-            "weather",
-        ):
+        for provider in ("garmin", "wahoo", "intervals", "yazio"):
             self.assertIn(
                 f'<details id="connection-{provider}" class="connection-card">', index
             )
-        for provider in ("openai", "anthropic"):
+        for provider in ("openai", "anthropic", "calendar", "weather"):
             self.assertNotIn(f'id="connection-{provider}"', index)
         # Only the registered providers have freshness and retry entries.
-        for provider in ("garmin", "wahoo", "intervals", "calendar", "weather"):
+        for provider in ("garmin", "wahoo", "intervals"):
             self.assertIn(f'id="freshness-{provider}"', index)
         self.assertIn(asset_ref("/icon.svg"), index)
         self.assertIn('id="connectionsSyncProgress"', index)
@@ -1155,28 +997,17 @@ class ServerFrontendTests(ServerTestCase):
         )
         self.assertIn(".secondary-button.danger-button", styles)
 
-    def test_removed_season_preparation_code_stays_out_of_the_competition_overview(
-        self,
-    ):
-        public = Path(__file__).resolve().parents[1] / "public"
-        analysis = (public / "analysis.js").read_text(encoding="utf-8")
-        self.assertNotIn('"/api/analysis/season"', analysis)
-        self.assertNotIn('"/api/analysis/scenarios"', analysis)
-        self.assertNotIn("parseSeasonLoadFactor", analysis)
-        plan_views = (public / "plan-views.js").read_text(encoding="utf-8")
-        self.assertNotIn("SEASON_PHASE_LABELS", plan_views)
-
     def test_removed_ux_copy_stays_out(self):
         index = (server.PUBLIC_DIR / "index.html").read_text(encoding="utf-8")
         notifications = (server.PUBLIC_DIR / "notifications.js").read_text(
             encoding="utf-8"
         )
-        analysis = (server.PUBLIC_DIR / "analysis.js").read_text(encoding="utf-8")
+        body = (server.PUBLIC_DIR / "body-charts.js").read_text(encoding="utf-8")
         self.assertNotIn("Tab „Kalender“", index)
         self.assertNotIn("Tab „Plan“", index)
         self.assertNotIn("-1 = alle verfügbaren Daten", index)
         self.assertNotIn("Aktiviert", notifications)
-        self.assertNotIn('analysisValue(percent, "%")', analysis)
+        self.assertNotIn('analysisValue(percent, "%")', body)
 
 
 if __name__ == "__main__":

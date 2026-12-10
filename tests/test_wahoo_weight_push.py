@@ -6,7 +6,6 @@ Wahoo is a mocked client: no request leaves the test.
 import threading
 import unittest
 from datetime import date
-from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 from support import temp_database
@@ -14,7 +13,6 @@ from support import temp_database
 from backend.athlete.body_entry import BODY_FAT_ENTRY, BodyEntryService
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
-from backend.sync.executor import WahooJobAdapter
 from backend.sync.wahoo_weight_push import (
     STATE_KEY,
     WahooWeightPushService,
@@ -69,10 +67,8 @@ class WahooWeightPushTests(unittest.TestCase):
             return summarize_weight_push(db)
 
     def refresh(self):
-        WahooJobAdapter(
-            sync=SimpleNamespace(sync=lambda days, reason, operation_id: {}),
-            weight_push=self.push,
-        ).execute({"id": "job"}, {}, "manual", job_type="refresh")
+        # A completed Garmin refresh retries a pending write (#3559, #4866).
+        self.push.retry_pending()
 
     def test_save_change_and_remove_write_the_newest_entered_weight(self):
         self.weights.save({"date": EARLIER.isoformat(), "kg": "81,2"})

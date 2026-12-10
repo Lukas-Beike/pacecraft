@@ -166,7 +166,6 @@ function refreshOpenProviderChecks() {
   if (!connectionsShown()) return;
   void loadYazioStatus();
   void loadMcpCredentials();
-  void loadGarminOwnWorkouts();
   void loadProviderChecks();
 }
 

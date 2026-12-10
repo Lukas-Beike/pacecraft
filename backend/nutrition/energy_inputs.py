@@ -13,12 +13,9 @@ from __future__ import annotations
 
 import math
 import statistics
-import threading
-from collections import OrderedDict
 from collections.abc import (
     Callable,
     Collection,
-    Hashable,
     Iterable,
     Mapping,
     Sequence,
@@ -46,12 +43,7 @@ from backend.athlete.skinfolds import (
     measurement_sd_pct,
     repeatability,
 )
-from backend.canonical.activity_summary import stored_activity_key
-from backend.canonical.vocabulary import ProviderId, StreamChannel
-from backend.db.activity_detail_store import (
-    stream_channels_for_session,
-    stream_set_keys,
-)
+from backend.canonical.vocabulary import ProviderId
 from backend.nutrition.energy_balance import (
     BAND_Z,
     BASE_DAYS,
@@ -82,11 +74,6 @@ from backend.nutrition.energy_balance import (
 from backend.nutrition.intake_totals import salt_totals
 from backend.performance import activity_energy as energy
 from backend.performance.daily_health import complete_garmin_day
-from backend.performance.session_rpe_load import (
-    FeedbackLookup,
-    feedback_by_session,
-    session_rating,
-)
 
 # Session sports by how M11 prices them.
 RUN_SPORTS = frozenset({"run"})
@@ -106,16 +93,12 @@ class EnergySources:
     diary: Callable[[Any, date, date], Sequence[Mapping[str, Any]]]
     daily_health: Callable[[Any, date, date], Mapping[str, Mapping[str, Any]]]
     weights: Callable[[Any, date, date], Mapping[date, float]]
+    # The completed sessions of the local days, the Garmin activity list's
+    # summaries (``garmin_activity_store.read_sessions``, #4866).
     sessions: Callable[[Any, date, date], Sequence[Mapping[str, Any]]]
-    streams: Callable[[Any, str], Mapping[StreamChannel, Sequence[float | None]]]
     resting: Callable[[Any, date], tuple[float, str] | None]
     body_fat: Callable[[Any, date, date], Mapping[date, float]]  # skinfolds
     profile: Callable[[], Mapping[str, str]] = field(default=dict)
-    # What identifies a session's stored streams (None: do not keep what is derived
-    # from them); a session's grade segments are kept while it is unchanged (#4623).
-    stream_key: Callable[[Any, str], Hashable | None] = field(
-        default=lambda _db, _id: None
-    )
     # A device's or scale's body fat per day with its provider (#3362).
     device_body_fat: Callable[[Any, date, date], Mapping[date, tuple[float, Any]]] = (
         field(default=lambda _db, _start, _end: {})
@@ -124,8 +107,6 @@ class EnergySources:
     skinfolds: Callable[[Any, date], Sequence[SkinfoldMeasurement]] = field(
         default=lambda _db, _day: ()
     )
-    # The sessions' saved feedback, for a strength session's RPE (#3530).
-    feedback: FeedbackLookup | None = None
     # The weigh-in counts per source and dropped days per provider (#3557).
     weighin_counts: Callable[[Any, date, date], Mapping[str, Any]] = field(
         default=lambda _db, _start, _end: {}
@@ -167,7 +148,7 @@ class SessionCost:
     steps: float
     # A foot session's ascent leaves the day's floors (#3255); 0 otherwise.
     climb_m: float = 0.0
-    # A strength session's RPE, local first, and the MET it set (#3530).
+    # A strength session's watch RPE (1..10) and the MET it set (#3530, #4866).
     rpe: float | None = None
     met: float | None = None
     # The session's sport and priced duration, for the planned units' cost.
@@ -257,18 +238,6 @@ def recent_fat_pct(
         folds[measurement.measured_on] = measurement.body_fat_pct
     newest = max(folds, default=None)
     return folds[newest] if newest is not None and newest >= since else None
-
-
-# What the grade of a session needs of its stream set; the other channels (heart
-# rate, power, cadence, position, ...) are never decoded for the energy reads (#4623).
-GRADE_CHANNELS = (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
-
-
-def session_streams(
-    db: Any, activity_id: str
-) -> Mapping[StreamChannel, Sequence[float | None]]:
-    """The distance and altitude of the session's first stored stream set, else none."""
-    return stream_channels_for_session(db, activity_id, GRADE_CHANNELS)
 
 
 def source_offset(
@@ -374,95 +343,34 @@ def _heart_rate_cost(
 
 
 def _work_kj(summary: Mapping[str, Any], duration: float | None) -> float | None:
-    work = _number(summary.get("work_kj"))
+    """A ride's work: its average power times its duration (athlete F1, #4866)."""
     power = _number(summary.get("avg_power"))
-    if work:
-        return work
     return power * duration / 1000.0 if power and duration else None
 
 
-class GradeSegmentCache:
-    """The grade segments of a session's streams by what identifies those streams.
-
-    Content-addressed (``stream_set_keys``: provider, record and content hash of
-    each stored stream set), so it survives every commit that leaves the
-    session's streams alone and never serves a changed one. Process-wide, a
-    bounded least-recently-used list of small tuples, not the channels (#4623).
-    """
-
-    SIZE = 512
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._kept: OrderedDict[Hashable, tuple[tuple[float, float], ...]] = (
-            OrderedDict()
-        )
-
-    def get(self, key: Hashable) -> tuple[tuple[float, float], ...] | None:
-        with self._lock:
-            found = self._kept.get(key)
-            if found is not None:
-                self._kept.move_to_end(key)
-            return found
-
-    def put(self, key: Hashable, segments: Sequence[tuple[float, float]]) -> None:
-        with self._lock:
-            self._kept[key] = tuple(segments)
-            self._kept.move_to_end(key)
-            while len(self._kept) > self.SIZE:
-                self._kept.popitem(last=False)
-
-
-GRADE_SEGMENTS = GradeSegmentCache()
-
-
-def _stream_segments(
-    sources: EnergySources, db: Any, activity_id: str
-) -> list[tuple[float, float]]:
-    key = sources.stream_key(db, activity_id)
-    kept = None if key is None else GRADE_SEGMENTS.get(key)
-    if kept is not None:
-        return list(kept)
-    channels = sources.streams(db, activity_id)
-    segments = energy.graded_segments(
-        channels.get(StreamChannel.DISTANCE_M) or [],
-        channels.get(StreamChannel.ALTITUDE_M) or [],
-    )
-    if key is not None:
-        GRADE_SEGMENTS.put(key, segments)
-    return segments
-
-
-def _graded(
-    sources: EnergySources, db: Any, summary: Mapping[str, Any]
-) -> list[tuple[float, float]]:
-    """Grade segments from the stored streams, else the distance as flat."""
-    segments = _stream_segments(sources, db, str(summary.get("id") or ""))
-    total = _number(summary.get("distance_m"))
-    return segments or ([(total, 0.0)] if total else [])
-
-
-def session_stream_key(db: Any, activity_id: str) -> Hashable:
-    """What identifies the session's stored streams: the keys of its stream sets."""
-    return ("grade", stream_set_keys(db, activity_id))
+def coarse_grade(summary: Mapping[str, Any]) -> float:
+    """The activity's total ascent over its distance, as one grade over the whole
+    distance (athlete F1, #4866): the activity list has no altitude stream, so
+    the descent counts as flat. 0 without an ascent or a distance."""
+    gain = _number(summary.get("elevation_gain_m"))
+    distance = _number(summary.get("distance_m"))
+    return max(0.0, gain) / distance if gain and distance and distance > 0 else 0.0
 
 
 def session_cost(
-    sources: EnergySources,
-    db: Any,
     summary: Mapping[str, Any],
     mass: float | None,
     rmr: float | None,
     hr_cost: HeartRateCost,
     step_m: float | None,
-    rpe: float | None = None,
 ) -> SessionCost:
     """Net cost of one session by its sport, with the M11 method name.
 
     Every session takes its steps out of the day's NEAT (#3255): the device's
     recorded count first, since the watch also counts steps in a strength
     session or on a ride. A foot session without one estimates them from its
-    cadence, else its distance; a bike cadence is no step.
+    cadence, else its distance; a bike cadence is no step. A strength
+    session's MET follows the watch's RPE (``workout_rpe``, 1..10).
     """
     day = date.fromisoformat(str(summary.get("started_at_local") or "")[:10])
     sport = str(summary.get("sport") or "")
@@ -475,14 +383,15 @@ def session_cost(
     )
     span = session_span(summary)
     if sport in FOOT_SPORTS and mass:
-        kcal = _foot_kcal(sources, db, summary, sport, mass)
+        kcal = _foot_kcal(summary, sport, mass)
         method = "minetti" if kcal is not None else "unknown"
         return SessionCost(
             day, kcal, method, steps, climb, sport=sport, duration_s=duration,
             span=span,
         )  # fmt: skip
     if sport in STRENGTH_SPORTS:
-        # Its MET follows its session RPE (#3530), the general one without.
+        # Its MET follows the watch RPE (#3530, #4866), the general one without.
+        rpe = _number(summary.get("workout_rpe"))
         met = energy.strength_met(rpe)
         kcal = (
             energy.strength_net_kcal(duration, rmr, met)
@@ -500,25 +409,18 @@ def session_cost(
     )  # fmt: skip
 
 
-def _foot_kcal(
-    sources: EnergySources,
-    db: Any,
-    summary: Mapping[str, Any],
-    sport: str,
-    mass: float,
-) -> float | None:
-    """A run's or walk's net kcal from Minetti's cost over its graded
-    distance; without any distance it is unknown, not 0 (#3617 item 4)."""
-    graded = _graded(sources, db, summary)
-    if not graded:
+def _foot_kcal(summary: Mapping[str, Any], sport: str, mass: float) -> float | None:
+    """A run's or walk's net kcal from Minetti's cost at its coarse grade over
+    its distance; without any distance it is unknown, not 0 (#3617 item 4)."""
+    distance = _number(summary.get("distance_m"))
+    if not distance or distance <= 0:
         return None
     cost = (
         energy.running_cost_j_per_kg_m
         if sport in RUN_SPORTS
         else energy.walking_cost_j_per_kg_m
     )
-    joules = sum(run * cost(grade) for run, grade in graded)
-    return mass * joules / energy.J_PER_KCAL
+    return mass * distance * cost(coarse_grade(summary)) / energy.J_PER_KCAL
 
 
 def _session_steps(
@@ -723,21 +625,14 @@ def read_energy_inputs(
         )
     rmr, rmr_source, step_m, step_source, flex = basis
     hr_cost = _heart_rate_cost(flex, profile, rmr or 0.0)
-    feedback = feedback_by_session(
-        [s for s in sessions if str(s.get("sport") or "") in STRENGTH_SPORTS],
-        sources.feedback,
-    )
     costs = tuple(
         session_cost(
-            sources,
-            db,
             summary,
             # Körper's weigh-ins carry the mass; the profile is none (#3640).
             weight_on(trend, date.fromisoformat(str(summary["started_at_local"])[:10])),
             rmr,
             hr_cost,
             step_m,
-            _rpe(summary, feedback),
         )
         for summary in sessions
         if summary.get("started_at_local")
@@ -1348,16 +1243,6 @@ def underlog_counts(
             "stable": _narrow_share(inputs, [w for w in estimated if is_stable(w)]),
         },
     }
-
-
-def _rpe(
-    summary: Mapping[str, Any], feedback: Mapping[str, Mapping[str, Any]]
-) -> float | None:
-    """A strength session's RPE, the local rating first (#3530)."""
-    if str(summary.get("sport") or "") not in STRENGTH_SPORTS:
-        return None
-    rating = session_rating(summary, feedback.get(stored_activity_key(summary)))
-    return None if isinstance(rating, str) else rating[0]
 
 
 MEASURED_WEIGHT_BANDS = (

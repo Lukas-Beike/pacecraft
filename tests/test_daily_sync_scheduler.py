@@ -17,14 +17,6 @@ from backend.sync.scheduler import (
 )
 
 
-class _Profile:
-    def __init__(self, location: str = "Synthetic city"):
-        self.location = location
-
-    def get(self):
-        return {"weather_location": self.location}
-
-
 class _Queue:
     def __init__(self, active: set[str] | None = None):
         self.active_providers = active or set()
@@ -39,7 +31,7 @@ class _Queue:
 
 class _Markers:
     def __init__(self, due: dict[str, bool] | None = None):
-        self.due = due or {"calendar": True, "garmin": True}
+        self.due = due or {"garmin": True}
         self.checked = []
 
     def is_due(self, provider: str) -> bool:
@@ -117,14 +109,12 @@ class DailySyncSchedulerTests(unittest.TestCase):
     def make_scheduler(
         self,
         *,
-        profile=None,
         queue=None,
         markers=None,
         garmin=None,
         sync_running=None,
         reset_gate=None,
         maintenance_gate=None,
-        calendar_enabled=True,
     ):
         self.queue = queue or _Queue()
         self.markers = markers or _Markers()
@@ -136,14 +126,12 @@ class DailySyncSchedulerTests(unittest.TestCase):
                 auto_update_label="automatic refresh",
             ),
             schedule_policies=build_schedule_policies(
-                profile=profile or _Profile(),
                 garmin=garmin or _Garmin(),
-                calendar_enabled=calendar_enabled,
                 garmin_automatic_sync_days=2,
             ),
         )
 
-    def test_enqueues_due_jobs_in_order_with_existing_payloads(self):
+    def test_enqueues_the_due_garmin_refresh_with_its_payload(self):
         scheduler = self.make_scheduler()
 
         scheduler.schedule()
@@ -151,13 +139,6 @@ class DailySyncSchedulerTests(unittest.TestCase):
         self.assertEqual(
             self.queue.jobs,
             [
-                (
-                    "weather",
-                    "refresh",
-                    {"force": False, "reason": "automatic refresh"},
-                    "scheduler",
-                ),
-                ("calendar", "refresh", {"reason": "automatic refresh"}, "scheduler"),
                 (
                     "garmin",
                     "refresh",
@@ -167,21 +148,17 @@ class DailySyncSchedulerTests(unittest.TestCase):
             ],
         )
 
-    def test_skips_disabled_or_unconfigured_providers_before_marker_checks(self):
-        scheduler = self.make_scheduler(
-            profile=_Profile(""),
-            garmin=_Garmin(False),
-            calendar_enabled=False,
-        )
+    def test_skips_an_unconfigured_garmin_before_marker_checks(self):
+        scheduler = self.make_scheduler(garmin=_Garmin(False))
 
         scheduler.schedule()
 
         self.assertEqual(self.queue.jobs, [])
         self.assertEqual(self.markers.checked, [])
 
-    def test_skips_active_jobs_and_not_due_markers(self):
-        queue = _Queue({"weather", "calendar", "garmin"})
-        markers = _Markers({"calendar": True, "garmin": True})
+    def test_skips_an_active_job_and_a_not_due_marker(self):
+        queue = _Queue({"garmin"})
+        markers = _Markers({"garmin": True})
         scheduler = self.make_scheduler(queue=queue, markers=markers)
 
         scheduler.schedule()
@@ -189,6 +166,11 @@ class DailySyncSchedulerTests(unittest.TestCase):
         self.assertEqual(self.queue.jobs, [])
         # An active job skips the provider before its due check (#2303).
         self.assertEqual(markers.checked, [])
+
+        scheduler = self.make_scheduler(markers=_Markers({"garmin": False}))
+        scheduler.schedule()
+        self.assertEqual(self.queue.jobs, [])
+        self.assertEqual(self.markers.checked, ["garmin"])
 
     def test_a_held_provider_gets_no_refresh_until_its_retry_is_due(self):
         held = {"garmin"}
@@ -202,17 +184,13 @@ class DailySyncSchedulerTests(unittest.TestCase):
                 auto_update_label="automatic refresh",
             ),
             schedule_policies=build_schedule_policies(
-                profile=_Profile(),
-                garmin=_Garmin(),
-                calendar_enabled=True,
-                garmin_automatic_sync_days=2,
+                garmin=_Garmin(), garmin_automatic_sync_days=2
             ),
             retry_held=lambda provider: provider in held,
         )
 
         scheduler.schedule()
-        self.assertNotIn("garmin", [job[0] for job in queue.jobs])
-        self.assertIn("calendar", [job[0] for job in queue.jobs])
+        self.assertEqual([], queue.jobs)
         # A held provider's due check (the Garmin change check) never runs.
         self.assertNotIn("garmin", markers.checked)
 
@@ -313,36 +291,32 @@ class DailySyncSchedulerTests(unittest.TestCase):
                     policy.asked, 0 if wait_over and not held else int(not held)
                 )
 
-    def test_a_failing_due_check_skips_neither_later_providers_nor_morning_refresh(
+    def test_a_failing_due_check_is_logged_without_detail_and_the_loop_goes_on(
         self,
     ):
         class Failing(_Markers):
             def is_due(self, provider):
-                if provider == "calendar":
-                    raise RuntimeError("private provider detail")
-                return super().is_due(provider)
+                raise RuntimeError("private provider detail")
 
         class Stop:
             count = 0
 
             def wait(self, _timeout):
                 self.count += 1
-                return self.count == 2
+                return self.count == 3
 
         scheduler = self.make_scheduler(markers=Failing())
-        morning = Mock()
 
         with self.assertLogs("intervals_coach", level="ERROR") as logged:
             DailySyncLoop(
                 scheduler,
-                morning,
                 sleep=lambda _seconds: None,
                 logger=Mock(),
                 stop_event=Stop(),
             ).run()
 
-        self.assertEqual([job[0] for job in self.queue.jobs], ["weather", "garmin"])
-        morning.refresh.assert_called_once_with()
+        self.assertEqual(self.queue.jobs, [])
+        self.assertEqual(len(logged.records), 2)
         record = logged.records[0]
         self.assertEqual(record.event, "daily_sync_provider_failed")
         self.assertEqual(record.context["error_class"], "RuntimeError")
@@ -370,7 +344,6 @@ class DailySyncSchedulerTests(unittest.TestCase):
         logger = Mock()
         DailySyncLoop(
             scheduler,
-            Mock(),
             sleep=lambda _seconds: None,
             logger=logger,
             stop_event=Stop(),
@@ -410,18 +383,15 @@ class DailySyncSchedulerTests(unittest.TestCase):
                     raise RuntimeError("private detail")
 
         scheduler = Scheduler()
-        morning = Mock()
         logger = Mock()
         DailySyncLoop(
             scheduler,
-            morning,
             sleep=lambda _seconds: None,
             logger=logger,
             stop_event=Iterations(),
         ).run()
 
         self.assertEqual(scheduler.calls, 2)
-        morning.refresh.assert_called_once_with()
         self.assertEqual(
             logger.error.call_args.kwargs["extra"]["context"]["error_class"],
             "RuntimeError",

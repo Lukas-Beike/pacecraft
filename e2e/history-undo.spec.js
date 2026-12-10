@@ -7,13 +7,13 @@ test("@responsive the change history loads when opened and undoes its newest ent
   const timeZone = (await (await request.get("/api/bootstrap")).json()).profile?.timezone || undefined;
   await page.goto("/#more/operations");
   await expect(page.locator("#appShell")).toBeVisible();
-  // A change to list: the answer "Ich bin krank" writes today's check-in with its history entry.
-  await page.evaluate((date) => api("/api/infection-hint/ill", { method: "POST", body: JSON.stringify({ date }) }), todayIn(timeZone));
+  // A change to list: an entered weight writes its history entry.
+  await page.evaluate((date) => api("/api/body/weight", { method: "PUT", body: JSON.stringify({ date, kg: 80.1 }) }), todayIn(timeZone));
   expect(historyRequests).toHaveLength(0);
   const section = page.locator("#changeHistorySection");
   await section.locator("summary").click();
   const entry = page.locator("#changeHistoryList .change-history-item").first();
-  await expect(entry).toContainText("Check-in");
+  await expect(entry).toContainText("Gewicht");
   await expect(entry.getByRole("button", { name: "Rückgängig" })).toBeVisible();
   expect(historyRequests).toHaveLength(1);
   await expect(page.locator("#diagnosticsButton")).toBeAttached();

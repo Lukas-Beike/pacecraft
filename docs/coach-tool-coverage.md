@@ -30,63 +30,28 @@ generated from the `covers` declarations; regenerate it with
 <!-- BEGIN GENERATED TOOL TABLE -->
 | Tool | Successful variants | Scenario tests |
 | --- | --- | --- |
-| `apply_adaptive_replan` | `intervals`, `local` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout`, `test_illness_sync_requires_explicit_remote_acceptance_after_preview` |
-| `apply_training_patch` | `create`, `delete`, `move`, `update` | `test_planned_unit_lifecycle_keeps_identity_until_deleted` |
-| `apply_workout_library_plan` | `success` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
-| `assign_activity_equipment` | `activity`, `planned_unit` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `calculate_food_nutrition` | `success` | `test_food_database_read_tools_calculate_without_writing` |
-| `classify_calendar_event` | `success` | `test_the_coach_classifies_a_calendar_event_like_einordnen` |
-| `commit_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
-| `confirm_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `delete_competition` | `success` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
 | `delete_nutrition_entry` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `fill_nutrition_product_gaps` | `success` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
-| `get_activity_details` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `get_sync_job` | `success` | `test_provider_reads_and_job_status_use_correct_provider` |
-| `get_training_report` | `success` | `test_training_report_returns_same_local_facts_without_mutation` |
 | `list_change_history` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_competitions` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_incomplete_nutrition_products` | `success` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
-| `list_planned_workouts` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_recent_activities` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_training_plans` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_workout_library` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `log_equipment_maintenance` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
+| `list_incomplete_nutrition_products` | `success` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`, `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `log_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `lookup_food` | `success` | `test_food_database_read_tools_calculate_without_writing` |
 | `manage_nutrition_products` | `favorite` | `test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app` |
-| `manage_training_templates` | `archive`, `create`, `restore`, `update` | `test_template_lifecycle_and_scheduling_preserve_the_scheduled_copy` |
-| `merge_activity_sessions` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `preview_adaptive_replan` | `success` | `test_adaptive_preview_requires_later_acceptance_before_changing_workout` |
-| `push_strength_to_garmin` | `push`, `remove` | `test_garmin_strength_push_is_bound_to_the_stored_units` |
 | `read_coach_context` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `read_nutrition` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted`, `test_training_records_and_equipment_tools_use_confirmed_local_state` |
+| `read_nutrition` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `read_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
-| `read_threshold_estimates` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `read_training_records` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
-| `read_training_state` | `success` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `rename_activity_route` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `replace_training_plan` | `success` | `test_replacement_changes_only_requested_period` |
-| `save_activity_feedback` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
 | `save_body_entry` | `success` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
-| `save_checkin` | `success` | `test_daily_feedback_and_activity_feedback_are_separate_from_profile` |
-| `save_competition` | `create`, `update` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
-| `save_equipment` | `success` | `test_training_records_and_equipment_tools_use_confirmed_local_state` |
 | `save_nutrition_entry` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | `success` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_skinfolds` | `success` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
-| `save_zones` | `adopt_first_threshold`, `adopt_lt2`, `save` | `test_the_coach_saves_and_adopts_zones_like_the_zone_editor` |
-| `split_activity_session` | `success` | `test_session_tools_correct_the_bundle_and_leave_a_change_receipt` |
-| `stage_training_plan` | `success` | `test_requested_draft_commit_and_metadata_lifecycle` |
-| `start_intervals_plan_sync` | `created`, `selected` | `test_new_plan_sync_and_later_selected_sync_use_real_ids` |
-| `start_provider_refresh` | `calendar`, `garmin`, `wahoo`, `weather` | `test_provider_reads_and_job_status_use_correct_provider` |
-| `sync_competitions` | `success` | `test_competition_lifecycle_syncs_only_after_explicit_followup` |
+| `start_provider_refresh` | `garmin` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | `success` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
 | `update_nutrition_entry` | `success` | `test_nutrition_correction_preserves_fields` |
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
-| `update_training_plan` | `archive`, `update` | `test_requested_draft_commit_and_metadata_lifecycle` |
 <!-- END GENERATED TOOL TABLE -->
 
 `get_activity_details` returns a recognised route as `route` with `label`,

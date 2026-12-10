@@ -8,7 +8,6 @@ const CREDENTIAL_FORMS = Object.freeze({
   garmin_personal: Object.freeze(["garmin_personal_api_key", "garmin_personal_api_key_expires"]),
   wahoo: Object.freeze(["wahoo_client_id", "wahoo_client_secret"]),
   yazio: Object.freeze(["yazio_email", "yazio_password"]),
-  calendar: Object.freeze(["calendar_ical_url"]),
 });
 
 // Setting one of these needs the APP_PASSWORD again; the password is sent once with the
@@ -24,7 +23,6 @@ const CREDENTIAL_FIELD_LABELS = Object.freeze({
   wahoo_client_secret: "Wahoo-Client-Secret",
   yazio_email: "Yazio-E-Mail",
   yazio_password: ["Yazio", "Passwort"].join("-"),
-  calendar_ical_url: "Kalender-Adresse",
 });
 
 // Non-secret values the server echoes back; they are shown as the current value.
@@ -175,125 +173,10 @@ function renderGarminCard(data) {
   setCredentialHidden("garmin-login-form", view.mode !== "login");
   setCredentialHidden("garmin-mfa-form", view.mode !== "mfa");
   setCredentialHidden("garmin-connected", view.mode !== "connected");
-  // Stored consent stays visible and revocable while Garmin is disconnected.
-  setCredentialHidden("garmin-metric-export", view.mode !== "connected" && !data.garmin?.metric_export_enabled);
   for (const id of ["garmin-login-submit", "garmin-mfa-submit", "garmin-mfa-cancel", "garmin-disconnect"]) {
     const node = $("#" + id);
     if (node) node.disabled = busy;
   }
-}
-
-// Pure: consent text, toggle label and last sync receipt of the automatic Intervals.icu export.
-function metricExportView(enabled, status) {
-  return {
-    text: enabled
-      ? "Schwellenwerte aus lokalen Zonen, sonst Garmin, sonst Wahoo, überschreiben Intervals.icu; Körperwerte von Garmin."
-      : "Schwellenwerte aus lokalen Zonen, sonst Garmin, sonst Wahoo, automatisch an Intervals.icu senden.",
-    button: enabled ? "Automatischen Abgleich deaktivieren" : "Werte automatisch an Intervals.icu senden",
-    status: status || "",
-  };
-}
-
-function renderMetricExport(garmin) {
-  const view = metricExportView(Boolean(garmin?.metric_export_enabled), garmin?.metric_export_status);
-  setCredentialText("garmin-metric-export-text", view.text);
-  setCredentialText("garmin-metric-export-toggle", view.button);
-  setCredentialText("garmin-metric-export-status", view.status);
-  setCredentialHidden("garmin-metric-export-status", !view.status);
-  renderMetricExportFields(garmin);
-}
-
-// Pure: one checkbox per exportable field, shown only while the export is enabled.
-function metricExportFieldsView(enabled, fields) {
-  return enabled ? (fields || []).map((item) => ({ key: item.key, label: item.label, checked: Boolean(item.enabled) })) : [];
-}
-
-// Pure: the receipt of a consent change, one entry per changed field.
-function metricExportReceipt(receipt) {
-  const changes = (receipt?.changes || []).map((item) => item.label + (item.enabled ? " an" : " aus"));
-  return "Intervals.icu-Abgleich: " + (changes.length ? changes.join(", ") : "keine Änderung");
-}
-
-// Rebuilds the checkboxes only when the field list changes; otherwise it updates
-// them in place, so polling and saved changes keep keyboard focus.
-let metricExportFieldsKeys = "";
-const metricExportInputs = new Map();
-let metricExportFieldsBusy = false;
-function renderMetricExportFields(garmin) {
-  const node = $("#garmin-metric-export-fields");
-  if (!node) return;
-  const items = metricExportFieldsView(Boolean(garmin?.metric_export_enabled), garmin?.metric_export_fields);
-  node.hidden = !items.length;
-  const keys = items.map((item) => `${item.key}:${item.label}`).join("|");
-  if (metricExportFieldsKeys !== keys) {
-    metricExportFieldsKeys = keys;
-    metricExportInputs.clear();
-    node.replaceChildren(...items.map((item) => {
-      const label = document.createElement("label");
-      label.className = "garmin-metric-export-field";
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.addEventListener("change", () => void changeMetricExportField(item, input));
-      metricExportInputs.set(item.key, input);
-      label.append(input, document.createTextNode(item.label));
-      return label;
-    }));
-  }
-  if (metricExportFieldsBusy) return;
-  for (const item of items) {
-    const input = metricExportInputs.get(item.key);
-    if (input) input.checked = item.checked;
-  }
-}
-
-function setMetricExportFieldsBusy(busy) {
-  metricExportFieldsBusy = busy;
-  for (const input of metricExportInputs.values()) input.disabled = busy;
-}
-
-// Each field change names the field and the target, and is confirmed first.
-// The server applies the one change to the stored consent; all boxes wait for the reload.
-async function changeMetricExportField(item, input) {
-  const enabled = input.checked;
-  const remaining = (state.data?.garmin?.metric_export_fields || [])
-    .filter((field) => field.enabled && field.key !== item.key).length;
-  let message = `${item.label} wird künftig automatisch an Intervals.icu gesendet.`;
-  if (!enabled) {
-    message = `${item.label} wird nicht mehr automatisch an Intervals.icu gesendet.`;
-    if (!remaining) message += " Damit endet der automatische Abgleich.";
-  }
-  setMetricExportFieldsBusy(true);
-  try {
-    if (!await requestConfirmation(message, { title: "Intervals.icu-Abgleich ändern?", confirmLabel: "Ändern" })) {
-      input.checked = !enabled;
-      return;
-    }
-    const body = { enabled: true, field: item.key, field_enabled: enabled, confirmed: true, source: providerIds().garmin, provider: providerIds().intervals };
-    toast(metricExportReceipt(await api("/api/metric-export/automatic", { method: "POST", body: JSON.stringify(body) })));
-    await load();
-  } catch (error) {
-    input.checked = !enabled;
-    toast(error.message, true);
-  } finally { setMetricExportFieldsBusy(false); }
-}
-
-// The toggle reads the last loaded state; the confirmation and the POST live in configureAutomaticMetricExport.
-function toggleMetricExport(button) {
-  void configureAutomaticMetricExport(!state.data?.garmin?.metric_export_enabled, button);
-}
-
-async function configureAutomaticMetricExport(enabled, button) {
-  const message = enabled
-    ? "LSHF, maximale Herzfrequenz und Lauf-Schwellenpace werden künftig automatisch an Intervals.icu gesendet (lokale Zonen, sonst Garmin, sonst Wahoo). Abweichende Werte dort werden überschrieben, die Herzfrequenzzonen neu berechnet."
-    : "Schwellenwerte werden nicht mehr automatisch an Intervals.icu gesendet.";
-  if (!await requestConfirmation(message, { title: enabled ? "Automatischen Abgleich aktivieren?" : "Automatischen Abgleich deaktivieren?", confirmLabel: enabled ? "Aktivieren" : "Deaktivieren" })) return;
-  button.disabled = true;
-  try {
-    const receipt = await api("/api/metric-export/automatic", { method: "POST", body: JSON.stringify({ enabled, confirmed: true, source: providerIds().garmin, provider: providerIds().intervals }) });
-    toast(metricExportReceipt(receipt));
-    await load();
-  } catch (error) { toast(error.message, true); }
-  finally { button.disabled = false; }
 }
 
 // Updates badges, current values and busy states from the bootstrap or public state.
@@ -312,7 +195,6 @@ function renderProviderCredentials(data = {}) {
     for (const field of CREDENTIAL_FORMS[provider]) renderCredentialField(field, fields, busy);
   }
   renderGarminCard(data);
-  renderMetricExport(data.garmin);
 }
 
 // Keeps the provider's controls disabled for the whole request, including the reload.
@@ -511,95 +393,7 @@ if (typeof module !== "undefined") {
     credentialSavePayload,
     credentialSourceView,
     garminCardView,
-    garminOwnWorkoutsView,
   };
-}
-
-// The app's own Garmin workouts (#4456): a read-only check, the surplus by kind and
-// "N entfernen" for exactly that check; the clean-up then runs with the Garmin refreshes.
-const GARMIN_OWN_KINDS = [["vergangen", "vergangen"], ["doppelt", "doppelt"], ["ohne_einheit", "ohne Einheit"]];
-let garminOwnView = null;
-let garminOwnDismissed = null;
-
-// Pure: what the section shows for one view of GET /api/garmin/own-workouts.
-function garminOwnWorkoutsView(view, dismissed = null) {
-  const status = view?.status || "idle";
-  const preview = status === "preview" && view.check_id !== dismissed;
-  const copies = Number(view?.intervals_copies) || 0;
-  let line = "";
-  if (status === "checking") line = "Prüfe …";
-  else if (status === "running") line = `Läuft noch · ${view.done} von ${view.total}`;
-  else if (status === "clean") line = `Sauber · ${view.planned} geplant`;
-  else if (status === "partial") line = "Nicht alles gelesen · erneut prüfen";
-  return {
-    planned: `${Number(view?.planned) || 0} geplant · ${view?.horizon_days || 14} Tage`,
-    line,
-    preview,
-    surplus: preview ? `${view.surplus} eigene Workouts überzählig` : "",
-    counts: preview ? GARMIN_OWN_KINDS.filter(([key]) => view.counts?.[key]).map(([key, label]) => `${view.counts[key]} ${label}`) : [],
-    remove: preview ? `${view.surplus} entfernen` : "",
-    intervals: copies && status !== "running"
-      ? `${copies} sehen nach Intervals.icu-Uploads aus: dort „Geplante Workouts zu Garmin hochladen“ ausschalten.`
-      : "",
-    check: status !== "checking" && status !== "running" && !preview,
-    stop: status === "running",
-  };
-}
-
-function renderGarminOwnWorkouts(view) {
-  const section = $("#garmin-own-workouts");
-  if (!section) return;
-  garminOwnView = view;
-  section.hidden = !view || view.status === "unconfigured";
-  if (section.hidden) return;
-  const shown = garminOwnWorkoutsView(view, garminOwnDismissed);
-  $("#garminOwnPlanned").textContent = shown.planned;
-  $("#garminOwnStatus").textContent = shown.line;
-  $("#garminOwnPreview").hidden = !shown.preview;
-  $("#garminOwnSurplus").textContent = shown.surplus;
-  $("#garminOwnCounts").replaceChildren(...shown.counts.map((text) => h("li", null, text)));
-  $("#garminOwnRemove").textContent = shown.remove;
-  $("#garminOwnIntervals").textContent = shown.intervals;
-  $("#garminOwnIntervals").hidden = !shown.intervals;
-  $("#garminOwnCheck").hidden = !shown.check;
-  $("#garminOwnStop").hidden = !shown.stop;
-}
-
-async function loadGarminOwnWorkouts() {
-  let view = null;
-  try { view = await api("/api/garmin/own-workouts"); }
-  catch { /* Garmin unset or offline: the section stays hidden. */ }
-  renderGarminOwnWorkouts(view);
-}
-
-async function sendGarminOwnWorkouts(path, body, button) {
-  button.disabled = true;
-  try {
-    renderGarminOwnWorkouts(await api(path, { method: "POST", body: JSON.stringify(body) }));
-  } catch (error) {
-    toast(error.message || "Garmin-Workouts konnten nicht bearbeitet werden.", true);
-    await loadGarminOwnWorkouts();
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function checkGarminOwnWorkouts(event) {
-  garminOwnDismissed = null;
-  void sendGarminOwnWorkouts("/api/garmin/own-workouts/check", {}, event.currentTarget);
-}
-
-function removeGarminOwnWorkouts(event) {
-  void sendGarminOwnWorkouts("/api/garmin/own-workouts/cleanup", { check_id: garminOwnView?.check_id }, event.currentTarget);
-}
-
-function stopGarminOwnWorkouts(event) {
-  void sendGarminOwnWorkouts("/api/garmin/own-workouts/cancel", {}, event.currentTarget);
-}
-
-function cancelGarminOwnWorkouts() {
-  garminOwnDismissed = garminOwnView?.check_id || null;
-  renderGarminOwnWorkouts(garminOwnView);
 }
 
 let yazioStatusGeneration = 0;
@@ -693,7 +487,7 @@ function changesLine(turn, changes, labels, onUndone = null) {
 async function undoMcpTurn(clientTurnId, button, onUndone = null) {
   if (button.disabled) return;
   button.disabled = true;
-  const confirmed = await requestConfirmation("Alle lokalen Änderungen dieser Operation werden zurückgenommen. Intervals.icu bleibt unverändert.", { title: "Änderungen zurücknehmen?", confirmLabel: "Zurücknehmen" });
+  const confirmed = await requestConfirmation("Alle lokalen Änderungen dieser Operation werden zurückgenommen.", { title: "Änderungen zurücknehmen?", confirmLabel: "Zurücknehmen" });
   if (!confirmed) {
     button.disabled = false;
     return;
@@ -704,7 +498,7 @@ async function undoMcpTurn(clientTurnId, button, onUndone = null) {
     // A removal a sync already carried comes back unsynced: say so (#4438).
     toast(result.sync_note || "Änderungen zurückgenommen");
     onUndone?.();
-    await load("/api/bootstrap?local=1", ["plan", "library", "profile"]);
+    await load("/api/bootstrap?local=1", ["profile", "body"]);
   } catch (error) {
     setSaving(button, false);
     toast(error.message, true);

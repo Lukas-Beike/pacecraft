@@ -35,7 +35,6 @@ from backend.providers.garmin_personal import PERSONAL_KEY_REJECTED_REASON
 from backend.sync.garmin_personal_status import (
     PERSONAL_KEY_WARNING_DAYS,
     personal_key_state,
-    sdk_skipped_view,
     sdk_write_ready,
 )
 from backend.sync.garmin_service import GarminRemoteReader
@@ -115,15 +114,6 @@ class PersonalKeyStateTests(unittest.TestCase):
             TODAY,
         )
         self.assertEqual(view, {"configured": False})
-
-    def test_sdk_skip_view_keeps_only_known_reasons(self) -> None:
-        at = "2026-11-06T08:00:00+00:00"
-        self.assertEqual(
-            sdk_skipped_view({"reason": "mfa_required", "at": at, "x": 1}),
-            {"reason": "mfa_required", "at": at},
-        )
-        self.assertIsNone(sdk_skipped_view({"reason": "secret text", "at": at}))
-        self.assertIsNone(sdk_skipped_view(None))
 
 
 class ExpiryCredentialTests(unittest.TestCase):
@@ -215,11 +205,11 @@ class KeyChangeClearsExpiryTests(unittest.TestCase):
         key_values.values["garmin_personal_key_rejected"] = "2026-11-06T08:00:00Z"
         key_values.values["garmin_capability_activities"] = '{"count":3}'
         key_values.values["garmin_capability_wellness_backfill_sleep"] = '{"count":3}'
-        key_values.values["garmin_sdk_threshold_failures"] = '{"count":2}'
+        key_values.values["garmin_last_rate_limit_at"] = '{"count":2}'
         service.update({"garmin_personal_api_key": "renewed-key-1723"})
         self.assertNotIn("garmin_capability_activities", key_values.values)
         self.assertNotIn("garmin_capability_wellness_backfill_sleep", key_values.values)
-        self.assertIn("garmin_sdk_threshold_failures", key_values.values)
+        self.assertIn("garmin_last_rate_limit_at", key_values.values)
         self.assertNotIn("garmin_personal_api_key_expires", stored())
         self.assertNotIn("garmin_personal_key_rejected", key_values.values)
         self.assertEqual(holder["config"].garmin_personal_api_key_expires, "")
@@ -259,25 +249,8 @@ def _external_call(_service: str, _operation: str, call: Any, _details: Any) -> 
     return call()
 
 
-class SdkSkipHintTests(unittest.TestCase):
-    def test_failed_sdk_login_records_the_skip_and_a_success_clears_it(self) -> None:
-        def fail(_argument: Any) -> Any:
-            raise RuntimeError("synthetic SDK login failure")
-
-        config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
-        failing = _reader(config, _factory(fail))
-        failing._authenticated_client(_external_call)
-        failing._state_service.record_sdk_skipped.assert_called_once_with(
-            "login_failed"
-        )
-
-        working = _reader(config, _factory(lambda _argument: (None, None)))
-        client, _argument = working._authenticated_client(_external_call)
-        self.assertIsNotNone(client.sdk)
-        working._state_service.clear_sdk_skipped.assert_called_once_with()
-        working._state_service.record_sdk_skipped.assert_not_called()
-
-    def test_an_outage_or_rate_limit_at_login_asks_for_no_new_login(self) -> None:
+class SdkLoginOutageTests(unittest.TestCase):
+    def test_an_outage_or_rate_limit_at_login_leaves_no_sdk(self) -> None:
         config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
         for name in (
             "GarminConnectConnectionError",
@@ -292,36 +265,6 @@ class SdkSkipHintTests(unittest.TestCase):
             with self.subTest(name):
                 client, _argument = reader._authenticated_client(_external_call)
                 self.assertIsNone(client.sdk)
-                reader._state_service.record_sdk_skipped.assert_not_called()
-
-    def test_a_rejected_login_with_an_outage_class_cause_still_asks_for_a_new_login(
-        self,
-    ) -> None:
-        connection = type("GarminConnectConnectionError", (Exception,), {})
-        rejected = type("GarminConnectAuthenticationError", (Exception,), {})(
-            "synthetic"
-        )
-        rejected.__cause__ = connection("synthetic")
-
-        def fail(_argument: Any) -> Any:
-            raise rejected
-
-        config = _config(garmin_email="athlete@example.invalid", garmin_password="x")
-        reader = _reader(config, _factory(fail))
-        reader._authenticated_client(_external_call)
-        reader._state_service.record_sdk_skipped.assert_called_once_with("login_failed")
-
-    def test_threshold_failure_needs_a_configured_sdk(self) -> None:
-        failure = {"reason": "login_failed", "at": "2026-11-06T08:00:00Z"}
-        configured = _reader(
-            _config(garmin_email="athlete@example.invalid", garmin_password="x"),
-            _factory(lambda _argument: (None, None)),
-        )
-        configured._state_service.sdk_threshold_failure.return_value = failure
-        self.assertEqual(configured.sdk_threshold_failure(), failure)
-        unconfigured = _reader(_config(), _factory(lambda _argument: (None, None)))
-        unconfigured._state_service.sdk_threshold_failure.return_value = failure
-        self.assertIsNone(unconfigured.sdk_threshold_failure())
 
 
 class _Tokens:
@@ -473,7 +416,6 @@ class GarminProbeTests(unittest.TestCase):
     def _checks(self, config: Any, login: Any) -> ProviderConnectionChecks:
         probes = build_probes(
             config=lambda: config,
-            request=Mock(),
             intervals_get=Mock(),
             wahoo_status=dict,
             wahoo_user=Mock(),
@@ -514,17 +456,15 @@ class SdkWriteReadyTests(unittest.TestCase):
     def _db(**stored: str) -> Callable[[str], str | None]:
         return stored.get
 
-    def test_the_personal_key_alone_cannot_write_workouts(self) -> None:
+    def test_the_personal_key_alone_cannot_write_body_values(self) -> None:
         self.assertFalse(sdk_write_ready(_config(), self._db()))
 
-    def test_an_sdk_login_can_until_a_refresh_skips_it(self) -> None:
-        skipped = json.dumps({"reason": "mfa_required", "at": "2026-11-06T08:00:00Z"})
+    def test_an_sdk_login_can_write_until_it_is_disconnected(self) -> None:
         login = _config(garmin_email="synthetic@example.test")
         self.assertTrue(sdk_write_ready(login, self._db()))
         self.assertTrue(
             sdk_write_ready(_config(), self._db(**{GARMIN_TOKENS_KEY: "x"}))
         )
-        self.assertFalse(sdk_write_ready(login, self._db(garmin_sdk_skipped=skipped)))
         self.assertFalse(
             sdk_write_ready(
                 login,

@@ -4,7 +4,7 @@
 
 Expose useful local technical evidence while redacting secrets, bounding captures and keeping diagnostics distinct from athlete dialogue.
 
-Owns logs, technical capture and local reports. Sanitized Coach request/response bodies can be retained by diagnostics; this is not a blanket body-free logging promise. Credentials, tokens, sessions and raw secret-bearing error values remain excluded/redacted by the implemented sanitizer.
+Owns logs, technical capture and local reports. Sanitized request and response bodies can be retained by diagnostics; this is not a blanket body-free logging promise. Credentials, tokens, sessions and raw secret-bearing error text are not diagnostic content.
 
 ## Requirements
 
@@ -108,14 +108,6 @@ The diagnostic report SHALL compose local configuration flags, provider/job stat
 - **WHEN** the platform lacks readable Linux process counter files
 - **THEN** available diagnostic information is still returned without treating missing counters as athlete values
 
-#### Scenario: Plan-sync outcomes
-- **WHEN** the report is generated
-- **THEN** it lists the recent plan-push jobs of every provider with their unsettled items and the unsynced planned units (upcoming first, with their total count), with error classes only and no provider error text or workout content
-
-#### Scenario: Canonical session conflicts
-- **WHEN** the report is generated
-- **THEN** `canonical_session_conflicts` lists the newest canonical sessions (with their total count) that hold more than one active record of one provider and recording origin, by session id, local date, provider, origin and record count only (at most 50 sessions), and `link_kinds` counts the active sessions per link kind
-
 #### Scenario: Section list and guard
 - **WHEN** the report is built
 - **THEN** it is one JSON object whose top-level keys are those of `DiagnosticReportService.report` (listed in `docs/api-routes.md` under `GET /api/diagnostics`), and a section that fails is `{"status": "unavailable"}`, logged as `diagnostics_section_unavailable` with the section name and the error type only, while the rest is still returned
@@ -126,11 +118,11 @@ The diagnostic report SHALL compose local configuration flags, provider/job stat
 
 #### Scenario: Configuration and database sections
 - **WHEN** the report is generated
-- **THEN** `configuration` holds booleans and names only (`intervals_configured`, `garmin_library_available`, `garmin_configured` and `garmin_fixture_configured`), and `database` holds `schema_version`, the row counts of messages, workout library, competitions, check-ins, activity feedback and change history, `stored_payload_bytes`, `workout_library_state`, `workout_library_archive` (counts only: `waiting` archived templates no provider holds and `last_purged`, #3141) and `external_calendar_events`
+- **THEN** `configuration` holds booleans and names only (`intervals_configured`, `garmin_library_available`, `garmin_configured` and `garmin_fixture_configured`), and `database` holds `schema_version`, the row counts of change history, nutrition logs and the entered weights and body fats, `stored_payload_bytes` and the database and write-ahead log sizes
 
 #### Scenario: Provider sync times
 - **WHEN** the report is generated
-- **THEN** `sync.providers` holds for `garmin`, `wahoo` and `intervals` the fields `last_sync_at` (the last successful or partial refresh; for the output target Intervals.icu the last completed push job) and `last_plan_sync_at` (the last completed plan push)
+- **THEN** `sync.providers` holds for `garmin` the field `last_sync_at` (the last successful or partial refresh)
 
 #### Scenario: Logs and capture
 - **WHEN** the report is generated
@@ -138,23 +130,13 @@ The diagnostic report SHALL compose local configuration flags, provider/job stat
 
 #### Scenario: Canonical provider composition
 - **WHEN** the report is generated
-- **THEN** `canonical_provider_composition` counts the surviving canonical sessions by the set of providers of their active records, counts the stored observation kinds outside the vocabulary, and counts active sleep period, zone configuration and power curve rows per provider
-- **AND** it carries only provider identifiers, table names and counts; other provider text is reported as `other` and observation kinds outside the vocabulary only as a count, never as ids, names, dates or values
-- **AND** a failing count reports the section as `unavailable` without details instead of failing the report
+- **THEN** the canonical sections carry only provider identifiers, table names and counts; other provider text is reported as `other` and observation kinds outside the vocabulary only as a count, never as ids, names, dates or values
 
-Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/diagnostics/plan_sync.py::summarize_plan_sync`; `tests/test_diagnostic_plan_sync.py`; `backend/diagnostics/session_conflicts.py::summarize_session_conflicts`; `tests/test_diagnostic_session_conflicts.py`; `backend/diagnostics/provider_composition.py::summarize_provider_composition`; `tests/test_diagnostic_provider_composition.py`; `backend/diagnostics/provider_sync.py::summarize_provider_sync`; `tests/test_diagnostic_provider_sync.py`; `backend/diagnostics/canonical_coverage.py`; `backend/runtime/memory.py::process_memory`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_diagnostic_report.py::test_database_counts_and_kv_reads_share_one_read_snapshot`; `tests/test_diagnostic_report.py::test_payload_sizes_count_utf8_bytes_without_fetching_the_payload`; `tests/test_diagnostic_report.py::test_a_failing_section_is_unavailable_and_the_report_still_builds`; `tests/test_diagnostic_report.py::test_diagnostic_capture_is_snapshotted_before_the_read_snapshot`; `tests/test_diagnostic_report.py::test_log_files_are_read_before_the_read_snapshot`; `tests/test_diagnostic_report.py::test_schema_version_wahoo_state_and_base_url_flag_carry_no_secrets`; `tests/test_diagnostic_report.py::test_note_states_what_the_capture_keeps`; `tests/test_diagnostic_logs.py::test_report_keeps_overnight_warnings_beyond_routine_info`; `tests/test_diagnostic_provider_sync.py` (sync times).
+Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/diagnostics/provider_sync.py::summarize_provider_sync`; `tests/test_diagnostic_provider_sync.py`; `backend/runtime/memory.py::process_memory`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_diagnostic_report.py::test_database_counts_and_kv_reads_share_one_read_snapshot`; `tests/test_diagnostic_report.py::test_payload_sizes_count_utf8_bytes_without_fetching_the_payload`; `tests/test_diagnostic_report.py::test_diagnostic_capture_is_snapshotted_before_the_read_snapshot`; `tests/test_diagnostic_report.py::test_log_files_are_read_before_the_read_snapshot`; `tests/test_diagnostic_report.py::test_schema_version_wahoo_state_and_base_url_flag_carry_no_secrets`; `tests/test_diagnostic_report.py::test_note_states_what_the_capture_keeps`; `tests/test_diagnostic_logs.py::test_report_keeps_overnight_warnings_beyond_routine_info`; `tests/test_diagnostic_provider_sync.py` (sync times).
 
-### Requirement: Content-free migration and method state in the report
+### Requirement: Content-free backup, storage and Garmin state in the report
 
-The diagnostic report SHALL include the state of the local method passes as counts and state words only, and a failing read of a section SHALL report it as `unavailable` without failing the report.
-
-#### Scenario: Local method passes
-- **WHEN** the report is generated
-- **THEN** `local_load`, `session_metrics` and `session_analysis` each carry the status, method version and counts of their last pass, never ids, dates, names or values
-
-#### Scenario: LT1 ride coverage
-- **WHEN** the report is generated
-- **THEN** `lt1_ride_coverage` counts the rides of the last 60 days with a power profile, outdoor and indoor, and per power variation limit 0.15, 0.20 and 0.25 how many have a 10 bpm band with at least 10 steady minutes within it; counts only, never dates, values or names (#2535)
+The diagnostic report SHALL include the state of backups, storage and the Garmin feed as counts and state words only, and a failing read of a section SHALL report it as `unavailable` without failing the report.
 
 #### Scenario: Newest app backup
 - **WHEN** the report is generated
@@ -164,35 +146,11 @@ The diagnostic report SHALL include the state of the local method passes as coun
 - **WHEN** the report is generated
 - **THEN** `runtime` carries the uptime in seconds and the allocator arena limit, `database` carries the database and write-ahead log sizes and the free space of the data directory, and `recovery_copies` carries the count, newest age in hours and total size of the recovery copies beside the database, measured by stat only, never a name, path or content (#2848)
 
-#### Scenario: Garmin strength push counts
-- **WHEN** the report is generated
-- **THEN** `garmin_strength_push` counts the active strength units dated today or later: with a Garmin copy, those changed since their push, and of the others their exercise structure (none, one, several) and whether a weight is sent; and the units the app sent only to Intervals.icu, with and without a structure; imports from Intervals.icu are left out; counts only, never names, ids or dates (#2850)
-
-#### Scenario: The app's own Garmin workouts
-- **WHEN** the report is generated
-- **THEN** `garmin_own_workouts` counts the Garmin workouts the app sent and still links, one per unit: in total, of past days, from today on (split into days 0 to 6, 7 to 13, 14 to 27 and 28 or more ahead), without a day (the unit was deleted for good) and the leftovers whose unit can no longer be sent; counts only, never names, ids or dates (#4456)
-
-#### Scenario: All-time curve build
-- **WHEN** the report is generated
-- **THEN** `curve_build` carries the state word of the background all-time session-curve build (`pending`, `building`, `ready`, `failed`), the finished builds and failures, and in seconds the last build's duration, the running build's time so far and the age of a failure (#2852)
-
-#### Scenario: FIT file inventory
-- **WHEN** a Garmin or Wahoo FIT file is read by the detail fetch or the stream backfill
-- **THEN** `fit_inventory` counts it once per recording origin and sport (`files`) with the files holding each unmapped message number, unread field of a mapped message and declared developer field, (what the detail mapper reads since FIT mapper 10, such as the breathing rate, lap triggers, workout steps and the zone basis, is no longer listed as unmapped) and under `new_decodes` the files whose breathing rates (record 20.108, lap 19.136 and 19.137) and lap grade-adjusted speed (19.161) lie inside or outside the canonical bounds, with laps naming a workout step (and whether all or not all of them name a workout step of the file), with workout steps (and the most steps of one file) and with a zone basis, as numbers only; an unreadable file counts nothing, and no value, name, id, position or file hash is shown
-
-#### Scenario: Garmin detail fallback
-- **WHEN** a Garmin detail fetch brings no full-resolution streams, because its original-file call failed or hit a rate limit
-- **THEN** a stored full stream set and its laps stay instead of the chart streams and splits, the fetch counts as incomplete, and `garmin_detail_fallback` counts the sets `kept` out and those `stored` where nothing better was stored, as numbers only (#3122)
-
 #### Scenario: Garmin daily-summary key tree
 - **WHEN** the diagnostics report is built
-- **THEN** `garmin_summary_keys` lists the key paths of the newest stored Garmin daily summary grouped by value type (`number`, `string`, `bool`, `null`, `object`, `list`), each with the number of summaries of the last 90 days that carried it, at most 4 levels and 200 paths with keys of letters, digits and underscores only, plus how many of those summaries carried the `hydration`, `intensityMinutes`, `pulseOx` and `jetLag` blocks and how many observations each new hydration, intensity-minute and daytime SpO2 kind has; it holds no value and makes no Garmin call, and `hydration_row_stored` says raw hydration rows are not stored (#4798). Its `families` lists, for each raw Garmin daily family (HRV readings, SpO2 acclimation, profile settings, fitness age, weight goal, wellness activities, food logs, menstrual cycle), the stored element count, the key tree of its stored answer by the same rules, its empty days and failed reads in a row and whether it is skipped; the menstrual cycle shows key names only, never a value or a date (#4800). The same list also carries the SDK families (health status, stamina curve, Body Battery message, hand-logged stress, exercise stats), and `activity_parts` gives, for each raw SDK-only activity part (time in gear, stamina zones, Connect IQ fields), the number of activities it is stored for and the key tree of its newest stored answers, never a value or a date (#4801).
+- **THEN** `garmin_summary_keys` lists the key paths of the newest stored Garmin daily summary grouped by value type (`number`, `string`, `bool`, `null`, `object`, `list`), each with the number of summaries of the last 90 days that carried it, at most 4 levels and 200 paths with keys of letters, digits and underscores only, plus how many of those summaries carried the `hydration`, `intensityMinutes`, `pulseOx` and `jetLag` blocks and how many observations each new hydration, intensity-minute and daytime SpO2 kind has; it holds no value and makes no Garmin call, and `hydration_row_stored` says raw hydration rows are not stored (#4798).
 
-#### Scenario: Failing section
-- **WHEN** reading the local load state fails
-- **THEN** that section reports `{"status": "unavailable"}` and the rest of the report is still returned
-
-Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/garmin_summary_keys.py::summarize_summary_keys`; `tests/test_garmin_summary_keys.py`, `tests/test_garmin_summary_keys.py::test_each_raw_family_shows_its_key_tree_and_skip_state_without_values`; `backend/sync/local_load.py::summarize_local_load`; `backend/sync/session_metrics.py::summarize_session_metrics`; `backend/sync/session_analysis_stage.py::summarize_session_analysis`; `backend/diagnostics/plan_sync.py::summarize_garmin_own_workouts`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`; `tests/test_garmin_strength_push.py::test_deleted_and_vanished_units_are_removed_on_the_next_sync`.
+Evidence: `backend/diagnostics/report.py::DiagnosticReportService.report`; `backend/sync/garmin_summary_keys.py::summarize_summary_keys`; `tests/test_garmin_summary_keys.py`. Tests: `tests/test_diagnostic_report.py::test_report_shape_counts_redaction_and_privacy`.
 
 ### Requirement: Diagnostics and log routes
 

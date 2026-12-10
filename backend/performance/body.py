@@ -1,33 +1,28 @@
-"""Historical body metrics and cycling power-to-weight projections."""
+"""The Körper tab's weight and body fat history (#4866)."""
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from typing import Any
 
-from backend.canonical.decimal_text import comma_decimal_float
-from backend.canonical.vocabulary import ProviderId
-from backend.performance.activity_validation import bounded_performance_metric
-from backend.performance.canonical_body import CanonicalBodyInputs
-from backend.performance.display_sources import preferred_providers
+from backend.canonical.vocabulary import MetricKind, ProviderId
+from backend.db import garmin_store
+from backend.errors import AppError
+from backend.performance.canonical_body import CanonicalBodyInputs, read_body_inputs
 from backend.performance.freshness import GarminSyncStatus
+from backend.performance.source_policy import preferred_provider
 from backend.providers.source_labels import SourceView, provider_label
+from backend.runtime.ports import ObservationReader
 
 GARMIN_SOURCE = provider_label(ProviderId.GARMIN, SourceView.BODY_HISTORY)
 # The periods of the base read; a longer one is read on demand with its own span.
 BODY_PERIODS = (28, 91)
+# The longer periods the Körper tab offers (6 and 12 months).
+LONG_BODY_PERIODS = (182, 365)
 # None: the weights the athlete entered by hand (#3252).
 _MEASUREMENT_SOURCES = {ProviderId.GARMIN: GARMIN_SOURCE, None: "Lokal"}
-
-
-def _number(value: Any) -> float | None:
-    try:
-        result = comma_decimal_float(value)
-    except TypeError, ValueError:
-        return None
-    return result if math.isfinite(result) else None
+_DISPLAY_KINDS = {"weight_kg": MetricKind.WEIGHT, "body_fat_pct": MetricKind.BODY_FAT}
 
 
 def _sync_timestamp(status: GarminSyncStatus, source: str) -> Any:
@@ -35,19 +30,6 @@ def _sync_timestamp(status: GarminSyncStatus, source: str) -> Any:
     if details is not None:
         return details.get("fetched_at") or details.get("synced_at") or status.synced_at
     return status.synced_at
-
-
-def _garmin_ftp(
-    garmin: GarminSyncStatus, today: date, history: Mapping[date, float]
-) -> dict[date, tuple[float, str, Any]]:
-    """Garmin's cycling FTP per day from the canonical history."""
-    synced_at = _sync_timestamp(garmin, "cycling_ftp_history")
-    return {
-        day: (float(value), day.isoformat(), synced_at)
-        for day, value in history.items()
-        if day <= today
-        and bounded_performance_metric("cycling_ftp_watts", value) is not None
-    }
 
 
 def _point(day: date, record: tuple[float, str, Any] | None) -> dict[str, Any]:
@@ -189,71 +171,6 @@ def _edge_means(
     }
 
 
-def _quotient_series(
-    ftp: dict[date, tuple[float, str, Any]],
-    weights: dict[ProviderId, dict[date, tuple[float, str, Any]]],
-    start: date,
-    end: date,
-) -> dict[str, Any]:
-    """Garmin FTP per kg with a weight from the seven preceding days.
-
-    The newest weight wins (Garmin on a tie).
-    """
-    all_weights = [
-        (day, record, weight_provider)
-        for weight_provider, records in weights.items()
-        for day, record in records.items()
-    ]
-    points: list[dict[str, Any]] = []
-    for index in range((end - start).days + 1):
-        day = start + timedelta(days=index)
-        ftp_record = ftp.get(day)
-        point = _point(day, None)
-        if ftp_record is not None:
-            ftp_value, observed_at, synced_at = ftp_record
-            candidates = [
-                item
-                for item in all_weights
-                if day - timedelta(days=7) <= item[0] <= day
-            ]
-            weight_item = max(
-                candidates,
-                key=lambda item: (item[0], item[2] is ProviderId.GARMIN),
-                default=None,
-            )
-            point.update(
-                {
-                    "ftp_watts": ftp_value,
-                    "observed_at": observed_at,
-                    "synced_at": synced_at,
-                    "ftp_observed_at": observed_at,
-                    "ftp_synced_at": synced_at,
-                }
-            )
-            if weight_item is not None:
-                weight_day, weight_record, weight_provider = weight_item
-                weight_value = weight_record[0]
-                point.update(
-                    {
-                        "value": round(ftp_value / weight_value, 3),
-                        "weight_kg": weight_value,
-                        "weight_source": _MEASUREMENT_SOURCES[weight_provider],
-                        "weight_observed_at": weight_record[1],
-                        "weight_synced_at": weight_record[2],
-                        "weight_age_days": (day - weight_day).days,
-                    }
-                )
-        points.append(point)
-    return {
-        "source": GARMIN_SOURCE,
-        "source_provider": ProviderId.GARMIN.value,
-        "power_method": "FTP",
-        "unit": "W/kg",
-        "points": points,
-        "weekly": _weekly(points, start, end),
-    }
-
-
 def _stamped(
     values: Mapping[date, float], synced_at: Any
 ) -> dict[date, tuple[float, str, Any]]:
@@ -275,58 +192,46 @@ def body_composition(canonical: CanonicalBodyInputs) -> dict[str, dict[str, Any]
     }
 
 
+def _preferred_providers() -> dict[str, str]:
+    """The provider each chart prefers, by the source policy's first rule."""
+    preferred = {key: preferred_provider(kind) for key, kind in _DISPLAY_KINDS.items()}
+    return {key: provider.value for key, provider in preferred.items() if provider}
+
+
 def body_history(
     garmin: GarminSyncStatus,
     today: date,
     *,
     canonical: CanonicalBodyInputs,
-    garmin_ftp: Mapping[date, float],
     periods: Sequence[int] = BODY_PERIODS,
 ) -> dict[str, Any]:
-    """Return API-ready charts per period (``28d``, ``91d``) under performance.history.body.
+    """Return API-ready charts per period (``28d``, ``91d``).
 
-    Daily points include observed_at and synced_at when measured. Derived power-
-    to-weight points also retain separate FTP and weight dates, sync times, and
-    weight age. Missing dates stay null; profile values are never observations.
-
-    Garmin weight, body fat and FTP come solely from canonical observations. The
-    W/kg series divides Garmin's dated FTP only. The Garmin sync status supplies
-    only sync times. Weight and body fat are one series each: the athlete's own
-    entry wins its day over Garmin's value, and each point names its source
-    (#3252, #3402, #3464).
+    Daily points include observed_at and synced_at when measured. Missing dates
+    stay null; profile values are never observations. Garmin weight and body
+    fat come solely from canonical observations; the Garmin sync status
+    supplies only sync times. Weight and body fat are one series each: the
+    athlete's own entry wins its day over Garmin's value, and each point names
+    its source (#3252, #3402, #3464).
     """
     garmin_synced_at = _sync_timestamp(garmin, "weight")
-    garmin_values = {
-        "weight_kg": _stamped(canonical.garmin_weight_kg, garmin_synced_at),
-        "body_fat_pct": _stamped(canonical.garmin_body_fat_pct, garmin_synced_at),
-    }
-    weights = {ProviderId.GARMIN: garmin_values["weight_kg"]}
+    garmin_weight = _stamped(canonical.garmin_weight_kg, garmin_synced_at)
+    garmin_fat = _stamped(canonical.garmin_body_fat_pct, garmin_synced_at)
     entered = _stamped(canonical.entered_weight_kg, None)
     entered_fat = _stamped(canonical.entered_body_fat_pct, None)
-    ftp = _garmin_ftp(garmin, today, garmin_ftp)
+    skinfolds = _stamped(canonical.skinfold_body_fat_pct, None)
     windows: dict[str, Any] = {}
     for days in periods:
-        key = f"{days}d"
         start = today - timedelta(days=days - 1)
-        windows[key] = {
+        windows[f"{days}d"] = {
             "start": start.isoformat(),
             "end": today.isoformat(),
             "days": days,
             "metrics": {
-                "weight_kg": [
-                    _day_series("kg", garmin_values["weight_kg"], entered, start, today)
-                ],
+                "weight_kg": [_day_series("kg", garmin_weight, entered, start, today)],
                 "body_fat_pct": [
-                    _day_series(
-                        "%",
-                        garmin_values["body_fat_pct"],
-                        entered_fat,
-                        start,
-                        today,
-                        _stamped(canonical.skinfold_body_fat_pct, None),
-                    )
+                    _day_series("%", garmin_fat, entered_fat, start, today, skinfolds)
                 ],
-                "cycling_w_per_kg": [_quotient_series(ftp, weights, start, today)],
             },
         }
     return {
@@ -334,5 +239,23 @@ def body_history(
         "default_window": f"{periods[-1]}d",
         "windows": windows,
         "composition": body_composition(canonical),
-        "preferred_providers": preferred_providers(),
+        "preferred_providers": _preferred_providers(),
     }
+
+
+def read_body_history(
+    database_manager: Any,
+    reader: ObservationReader,
+    today: date,
+    days: int | None = None,
+) -> dict[str, Any]:
+    """Read the body history of the base periods, or of one longer period."""
+    if days is not None and days not in LONG_BODY_PERIODS + BODY_PERIODS[-1:]:
+        raise AppError(400, "Der Zeitraum ist ungültig.")
+    periods = BODY_PERIODS if days in (None, BODY_PERIODS[-1]) else (days,)
+    with database_manager.reader() as db:
+        status = GarminSyncStatus.from_state(
+            garmin_store.read_state(db), stored_sections=garmin_store.section_names(db)
+        )
+        canonical = read_body_inputs(reader, db, today, max(periods))
+    return body_history(status, today, canonical=canonical, periods=periods)

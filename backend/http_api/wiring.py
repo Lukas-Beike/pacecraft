@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -11,38 +10,27 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
-from backend.athlete.body_records import read_current_body
 from backend.backup.database import MAX_BACKUP_BYTES
-from backend.calendar import local as calendar_local
-from backend.canonical.records import Observation
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.mcp_credentials import McpCredentialStore
-from backend.coach.mcp_packs import McpContextPacks, read_briefing
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.mcp_snapshots import McpSnapshotStore
 from backend.coach.mcp_surface import McpCoachSurface
 from backend.coach.turn_undo import CoachTurnUndoService
 from backend.diagnostics.readiness_probe import ReadinessProbeService
-from backend.errors import INTERNAL_SERVER_ERROR, AppError
-from backend.http_api.activity_route_post import ActivityRoutePostRoutes
-from backend.http_api.adaptive_replan_post import AdaptiveReplanPostRoutes
-from backend.http_api.analysis import AnalysisRoutes
-from backend.http_api.athlete_get import AthleteGetRoutes, RaceReadinessGetRoutes
+from backend.errors import INTERNAL_SERVER_ERROR
+from backend.http_api.athlete_get import AthleteGetRoutes
 from backend.http_api.athlete_put import AthletePutRoutes
 from backend.http_api.auth_post import AuthPostRoutes
 from backend.http_api.bootstrap_state import (
     PublicBootstrapDependencies,
     PublicBootstrapService,
 )
-from backend.http_api.calendar_decision_post import CalendarDecisionPostRoutes
-from backend.http_api.competition_conflict_post import CompetitionConflictPostRoutes
 from backend.http_api.credentials_put import CredentialsPutRoutes
 from backend.http_api.diagnostics_delete_post import DiagnosticsDeletePostRoutes
 from backend.http_api.diagnostics_get import DiagnosticsGetRoutes
-from backend.http_api.equipment_post import EquipmentPostRoutes
 from backend.http_api.export_streams import ExportStreamTransport
-from backend.http_api.feedback_post import FeedbackPostRoutes
-from backend.http_api.first_threshold_post import FirstThresholdPostRoutes
-from backend.http_api.garmin_post import GarminOwnWorkoutRoutes, GarminPostRoutes
+from backend.http_api.garmin_post import GarminPostRoutes
 from backend.http_api.handler import (
     HttpRequestHandlerDependencies,
     create_request_handler,
@@ -50,17 +38,12 @@ from backend.http_api.handler import (
 from backend.http_api.history_get import HistoryGetRoutes
 from backend.http_api.history_undo_post import HistoryUndoPostRoutes
 from backend.http_api.idempotency import IdempotencyStore
-from backend.http_api.library_page import LibraryPageService
-from backend.http_api.library_post import LibraryPostRoutes
 from backend.http_api.mcp import McpRoutes, default_gateways
-from backend.http_api.metric_export_post import MetricExportPostRoutes
 from backend.http_api.nutrition import (
     NutritionGetRoutes,
     NutritionPostRoutes,
     NutritionPutRoutes,
 )
-from backend.http_api.planned_unit_focus_post import PlannedUnitFocusPostRoutes
-from backend.http_api.planning_get import PlanningGetRoutes
 from backend.http_api.privacy_delete_post import PrivacyDeletePostRoutes
 from backend.http_api.privacy_get import PrivacyGetRoutes
 from backend.http_api.privacy_restore_post import PrivacyRestorePostRoutes
@@ -69,72 +52,28 @@ from backend.http_api.provider_connections import (
     ProviderConnectionPostRoutes,
 )
 from backend.http_api.public_get import PublicGetRoutes
-from backend.http_api.public_performance import (
-    PublicFeedbackStateService,
-    PublicPerformanceStateService,
-)
-from backend.http_api.public_plan import PublicPlanDependencies, PublicPlanStateService
-from backend.http_api.public_weather import PublicWeatherStateService
 from backend.http_api.push import PushRoutes
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import HttpResponseTransport
 from backend.http_api.route_table import RouteTable
-from backend.http_api.second_threshold_post import SecondThresholdPostRoutes
 from backend.http_api.state_events_get import StateEventsGetRoutes
 from backend.http_api.state_events_transport import StateEventTransport
 from backend.http_api.state_versions import StateVersionService
 from backend.http_api.static_assets import StaticAssetService
-from backend.http_api.sync_commands import (
-    PROVIDER_NOT_CONFIGURED_MESSAGES,
-    SyncCommandEndpoint,
-)
+from backend.http_api.sync_commands import SyncCommandEndpoint
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
-from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
-from backend.http_api.training_plan_post import TrainingPlanPostRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
-from backend.nutrition.macro_context import body_weight, macro_context
-from backend.performance import step_test
-from backend.performance.briefing import BriefingSources
-from backend.performance.canonical_current import read_zone_thresholds
-from backend.performance.canonical_inputs import (
-    CanonicalPerformanceSource,
-    resolve_reader,
-)
-from backend.performance.infection_hint import infection_hint_reader
-from backend.performance.season_inputs import SeasonSource
-from backend.performance.wiring import threshold_estimates_reader
-from backend.planning import season as planning_season
-from backend.planning.adaptive_replan_action import AdaptiveReplanActionService
-from backend.planning.changes import TRAINING_CHANGE_LIMIT
-from backend.planning.compact_activities import ActivitySummarySource
-from backend.planning.planned_unit_edit_service import PlannedUnitEditService
-from backend.planning.race_plan import read_race_plan
-from backend.planning.race_results import with_race_results
-from backend.planning.training_plan_artifact_service import TrainingPlanArtifactService
-from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
-from backend.sync import intervals_state
-from backend.sync.adaptive import AdaptivePreviewFollowupService
-from backend.sync.analysis_refresh import AnalysisRefreshService
-from backend.sync.authority import competition_push_manifest
-from backend.sync.library import workout_library_sync_running
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.status import SyncPublicStateService
-from backend.weather.recommendations import PLANNED_WORKOUT_LABEL
 
 
 @dataclass(frozen=True)
 class PublicStateServices:
     bootstrap_service: Callable[[], PublicBootstrapService]
-    plan_state_service: Callable[[], PublicPlanStateService]
-    weather_state_service: Callable[[], PublicWeatherStateService]
-    performance_state_service: Callable[[], PublicPerformanceStateService]
-    feedback_state_service: Callable[[], PublicFeedbackStateService]
     sync_public_state_service: Callable[[], SyncPublicStateService]
-    canonical_performance_source: Callable[[], CanonicalPerformanceSource]
-    season_source: Callable[[], SeasonSource]
 
 
 def build_public_state(
@@ -148,33 +87,12 @@ def build_public_state(
     running_probes: Mapping[str, Callable[[], bool]],
     sync_period_defaults: Callable[[], Any],
     all_sync_days: int,
-    external_calendar_window_days: Callable[[], int],
 ) -> PublicStateServices:
     """Public read projections, each service fresh per call over the context.
 
     Owners are read from the context when a service is built, so owners the
-    context receives later (the canonical read, the performance reports) are found.
+    context receives later are found.
     """
-
-    def canonical_performance_source() -> CanonicalPerformanceSource:
-        return CanonicalPerformanceSource(
-            ctx.database,
-            lambda: ctx.canonical_read,
-            serving=lambda: ctx.canonical_read,
-            activity_summaries=lambda: ctx.canonical_read,
-            coverage=lambda: ctx.canonical_read,
-            current_body=lambda reader, db, day: read_current_body(
-                reader, db, day, ctx.athlete.skinfolds().measurements_on
-            ),
-        )
-
-    def plan_zone_thresholds(db: Any) -> tuple[Observation, ...]:
-        """The plan-zone thresholds inside the plan's read."""
-        return read_zone_thresholds(
-            resolve_reader(ctx.canonical_read, db),
-            db,
-            as_of=ctx.clock.now().date(),
-        )
 
     def state_version_service() -> StateVersionService:
         return StateVersionService(
@@ -184,18 +102,12 @@ def build_public_state(
     def body_push_state() -> dict[str, Any]:
         """The running and pending Garmin body and Wahoo weight pushes (#4267)."""
         from backend.sync.garmin_body_push import push_state as garmin_push_state
-        from backend.sync.garmin_nutrition_push import push_state as meal_push_state
-        from backend.sync.garmin_sleep_push import push_state as sleep_push_state
         from backend.sync.wahoo_weight_push import push_state as wahoo_push_state
 
         with ctx.database().reader() as db:
             return {
                 ProviderId.GARMIN.value: garmin_push_state(db, ctx.clock.now().date()),
                 ProviderId.WAHOO.value: wahoo_push_state(db),
-                # The diary meals' Garmin food-log pushes, by entry (#4802).
-                "garmin_meals": meal_push_state(db, ctx.clock.now().date()),
-                # Garmin's sleep times from the planned bedtime (#4802).
-                "garmin_sleep": sleep_push_state(db),
             }
 
     def sync_public_state_service() -> SyncPublicStateService:
@@ -213,29 +125,7 @@ def build_public_state(
             body_push=body_push_state,
         )
 
-    def performance_state_service() -> PublicPerformanceStateService:
-        garmin = ctx.garmin
-        athlete = ctx.athlete
-        return PublicPerformanceStateService(
-            garmin.payload_service(),
-            athlete.profile(),
-            garmin.projection_service(),
-            lambda: ctx.clock.now().date(),
-            canonical_performance_source(),
-            session_feedback=partial(
-                athlete.activity_feedback().for_activity_ids, sessions_only=True
-            ),
-            now=ctx.clock.now,
-            lt1_session_records=lambda days: ctx.performance.curve_records(days),
-            chest_strap_max_hr=ctx.performance.chest_strap_max_hr,
-            lt1_history_records=ctx.performance.all_time_records,
-            first_thresholds=lambda: athlete.first_thresholds().dated(),
-        )
-
     def bootstrap_service() -> PublicBootstrapService:
-        planning = ctx.planning
-        athlete = ctx.athlete
-        calendar = ctx.external_calendar
         garmin = ctx.garmin
         return PublicBootstrapService(
             PublicBootstrapDependencies(
@@ -245,92 +135,25 @@ def build_public_state(
                 app_version=ctx.app_version,
                 key_values=key_value_service(),
                 sync_state_repository=ctx.sync_persistence.state_repository,
-                planned_unit_service=planning.planned_unit,
-                competition_service=planning.competition,
-                external_calendar_reader=calendar.reader,
-                profile_service=athlete.profile,
+                profile_service=ctx.athlete.profile,
                 provider_freshness_service=ctx.provider_sync.freshness_service,
                 garmin_sync_state_service=garmin.sync_state_service,
                 garmin_sync_service=garmin.sync_service,
                 sync_job_queue_service=ctx.sync_job_queue.service,
                 state_version_service=state_version_service,
-                local_calendar_events=calendar_local.local_calendar_events,
-                planning_state=planning_season.planning_state,
-                adaptive_replan_preview_service=ctx.planning_workflows.adaptive_replan_preview_service,
-                external_calendar_sync_service=calendar.sync_service,
-                external_calendar_window_days=external_calendar_window_days(),
                 garmin_projection_service=garmin.projection_service,
                 diagnostic_capture=ctx.diagnostic_capture,
-                intervals_public_state=intervals_state.public_state,
-                workout_library_sync_running=workout_library_sync_running,
-                workout_library_sync_state_service=ctx.workout_library_sync.sync_state_service,
                 full_provider_resync_service=provider_resync().full_resync_service,
                 sync_public_state_service=sync_public_state_service,
                 sync_period_defaults=sync_period_defaults(),
                 all_sync_days=all_sync_days,
-                local_date=lambda: ctx.clock.now().date(),
                 provider_credentials=provider_credentials,
-                threshold_warnings=lambda: athlete.zones().threshold_warnings(),
-            )
-        )
-
-    def plan_state_service() -> PublicPlanStateService:
-        planning = ctx.planning
-        athlete = ctx.athlete
-        calendar = ctx.external_calendar
-        workflows = ctx.planning_workflows
-        return PublicPlanStateService(
-            PublicPlanDependencies(
-                planned_units=planning.planned_unit(),
-                activity_feedback=athlete.activity_feedback(),
-                weather=ctx.weather.service(),
-                adaptive_followup=AdaptivePreviewFollowupService(
-                    workflows.adaptive_replan_preview_service(), ctx.logger
-                ),
-                database_manager_factory=ctx.database,
-                key_values=ctx.key_values,
-                training_plans=planning.training_plan(),
-                external_calendar=calendar.reader(),
-                external_calendar_sync=calendar.sync_service(),
-                daily_context=workflows.daily_planning_context_service(),
-                checkins=athlete.checkin(),
-                competitions=planning.competition(),
-                adaptive_preview=workflows.adaptive_replan_preview_service(),
-                today=lambda: ctx.clock.now().date(),
-                external_calendar_configured=bool(ctx.config().calendar_ical_url),
-                external_calendar_window_days=external_calendar_window_days(),
-                default_workout_name=PLANNED_WORKOUT_LABEL,
-                activity_rows=ActivitySummarySource(
-                    ctx.database, lambda: ctx.canonical_read
-                ),
-                zone_configurations=athlete.zones().configurations,
-                sport_thresholds=plan_zone_thresholds,
-                first_thresholds=lambda db: athlete.first_thresholds().dated(db),
-                template_names=lambda: {
-                    str(item["id"]): str(item.get("name") or "")
-                    for item in planning.workout_library().list(
-                        1000, include_archived=True
-                    )
-                },
-                step_test_templates=lambda: step_test.template_ids(
-                    planning.workout_library().list(1000, include_archived=True)
-                ),
             )
         )
 
     return PublicStateServices(
         bootstrap_service=bootstrap_service,
-        plan_state_service=plan_state_service,
-        weather_state_service=lambda: PublicWeatherStateService(ctx.weather.service()),
-        performance_state_service=performance_state_service,
-        feedback_state_service=lambda: PublicFeedbackStateService(
-            ctx.athlete.checkin(), ctx.athlete.activity_feedback()
-        ),
         sync_public_state_service=sync_public_state_service,
-        canonical_performance_source=canonical_performance_source,
-        season_source=lambda: SeasonSource(
-            ctx.database, lambda: ctx.canonical_read, lambda: ctx.canonical_read
-        ),
     )
 
 
@@ -341,13 +164,10 @@ class HttpApi:
     route_table: RouteTable
     response_transport: HttpResponseTransport
     public_get_routes: PublicGetRoutes
-    planning_get_routes: PlanningGetRoutes
-    analysis_routes: AnalysisRoutes
     history_undo_post_routes: HistoryUndoPostRoutes
     sync_command_post_route: SyncCommandPostRoute
     readiness_service: Callable[[], ReadinessService]
     export_stream_transport: Callable[[], ExportStreamTransport]
-    library_page_service: Callable[[], LibraryPageService]
     sync_command_endpoint: Callable[[], SyncCommandEndpoint]
     request_handler_class: Callable[[], type[BaseHTTPRequestHandler]]
 
@@ -356,87 +176,10 @@ def _local_today(ctx: Any) -> Any:
     return ctx.clock.now().date()
 
 
-def _race_plan_read(ctx: Any) -> Callable[[str], dict[str, Any] | None]:
-    """The race plan of a competition, with its stored race-day weather."""
-    return partial(
-        read_race_plan,
-        ctx.planning.competition,
-        partial(body_weight, ctx.public_state.performance_state_service),
-        lambda competition: ctx.weather.competition_weather().for_competition(
-            competition
-        ),
-        lambda competition_id: ctx.planning.race_caffeine().confirmed(competition_id),
-    )
-
-
-def briefing_sources(ctx: Any) -> BriefingSources:
-    """The owners' reads behind the briefing of what needs attention (#4585)."""
-
-    def week_plan() -> dict[str, Any]:
-        reports = ctx.performance.training_reports()
-        return reports.report.week_review("current", reports.timezone())["plan"]
-
-    return BriefingSources(
-        unrated_sessions=lambda day: (
-            ctx.activity_reads.activity_read().unrated_sessions(day)
-        ),
-        week_plan=week_plan,
-        threshold_offers=lambda: ctx.athlete.second_threshold(
-            ctx.performance.curve_records
-        ).offers(),
-        threshold_warnings=lambda: ctx.athlete.zones().threshold_warnings(),
-        infection_hint=lambda: infection_hint_reader(
-            ctx.database(),
-            ctx.key_values,
-            lambda: ctx.canonical_read,
-            lambda: _local_today(ctx),
-        )(),
-        sync_jobs=lambda: ctx.sync_job_queue.service().list(),
-        planned_units=lambda: ctx.planning.planned_unit().list(
-            TRAINING_CHANGE_LIMIT, future_only=True, push_state=True
-        ),
-        equipment=lambda: ctx.athlete.equipment().read(),
-        recorded=ctx.briefing_counts.record,
-    )
-
-
-def _race_results_read(
-    ctx: Any,
-) -> Callable[[list[dict[str, Any]]], list[dict[str, Any]]]:
-    """Each past competition with the result of its linked session."""
-    return lambda competitions: with_race_results(
-        competitions,
-        _local_today(ctx),
-        ctx.activity_reads.activity_read().summaries_on_days,
-    )
-
-
 def _context_packs(ctx: Any) -> McpContextPacks:
     """The context packs over the Coach's own local read tools."""
     return McpContextPacks(
-        lambda: ctx.coach_read_tools.read_service(),
-        lambda: _local_today(ctx),
-        _race_plan_read(ctx),
-        _race_results_read(ctx),
-        briefing_sources(ctx),
-    )
-
-
-def _race_readiness_read(ctx: Any) -> Callable[[str], dict[str, Any]]:
-    """The readiness of a competition, the same facts as the race pack."""
-    return lambda competition_id: _context_packs(ctx).race_readiness(competition_id)
-
-
-def _step_test(ctx: Any, activity_id: str) -> Any:
-    """The run step test result of one session (#3833), for an adoption."""
-    return ctx.activity_reads.activity_read().step_test_for(
-        activity_id, _local_today(ctx)
-    )
-
-
-def _session_rpe_load(ctx: Any, activity_id: str) -> Any:
-    return ctx.activity_reads.activity_read().session_rpe_load(
-        activity_id, _local_today(ctx)
+        lambda: ctx.coach_read_tools.read_service(), lambda: _local_today(ctx)
     )
 
 
@@ -455,15 +198,6 @@ def _export_stream_transport(ctx: Any) -> ExportStreamTransport:
     )
 
 
-def _library_page_service(ctx: Any) -> LibraryPageService:
-    wahoo = ctx.wahoo.library_state
-    return LibraryPageService(
-        ctx.database(),
-        ctx.planning.workout_library(),
-        wahoo_states=lambda rows: wahoo().states(rows),
-    )
-
-
 def _sync_command_endpoint(
     ctx: Any,
     provider_configured: Mapping[str, Callable[[], bool]],
@@ -477,39 +211,20 @@ def _sync_command_endpoint(
         ctx.ids,
         period_defaults,
         all_sync_days,
-        provider_configured=lambda provider_id: provider_configured[provider_id](),
-        competition_manifest=lambda: _competition_manifest(ctx),
+        provider_configured=lambda provider_id: (
+            provider_id in provider_configured and provider_configured[provider_id]()
+        ),
     )
-
-
-def _garmin_refresh(ctx: Any) -> dict[str, Any]:
-    """Queue the Garmin refresh that runs the own-workout check or clean-up."""
-    garmin = ProviderId.GARMIN.value
-    if not ctx.garmin.sync_service().configured():
-        raise AppError(
-            409, PROVIDER_NOT_CONFIGURED_MESSAGES[garmin], reason="not_configured"
-        )
-    return ctx.sync_job_queue.service().enqueue(
-        garmin, "refresh", {"reason": "manual"}, requested_by="user"
-    )
-
-
-def _competition_manifest(ctx: Any) -> list[dict[str, str]]:
-    with ctx.database().reader() as db:
-        return competition_push_manifest(db)
 
 
 def _read_routes(
     ctx: Any,
     session_auth_service: Callable[[], Any],
     readiness_service: Callable[[], ReadinessService],
-    library_page_service: Callable[[], LibraryPageService],
-    all_sync_days: int,
 ) -> tuple[Any, ...]:
-    """Routes that only read: public state, planning, athlete, sync, diagnostics."""
+    """Routes that only read: public state, athlete, sync, diagnostics."""
     public = ctx.public_state
     athlete = ctx.athlete
-    activity_read = ctx.activity_reads.activity_read
     return (
         PublicGetRoutes(
             ctx.maintenance,
@@ -517,78 +232,27 @@ def _read_routes(
             session_auth_service,
             public.bootstrap_service,
         ),
-        PlanningGetRoutes(
-            public.plan_state_service,
-            public.weather_state_service,
-            library_page_service,
-            ctx.planning.planned_unit,
-            ctx.planning_workflows.workout_library_plan_service,
-            ctx.plan_guard.plan_guard_service,
-            lambda: read_briefing(
-                ctx.coach_read_tools.read_service(),
-                briefing_sources(ctx),
-                _local_today(ctx),
-            ),
-        ),
         SyncGetRoutes(
             ctx.sync_job_queue.service,
             public.sync_public_state_service,
-            activity_read,
-            lambda: _local_today(ctx),
-            all_sync_days,
-            athlete.session_corrections,
             ctx.provider_resync.full_resync_service,
             dict(DEFAULT_PROVIDER_REGISTRY.full_resync_routes()),
-            lambda: ctx.coach_read_tools.activity_read_service(),
         ),
         StateEventsGetRoutes(
             session_auth_service,
             StateEventTransport(runtime_events.STATE_EVENT_BUFFER),
         ),
         AthleteGetRoutes(
-            public.performance_state_service,
             athlete.profile,
-            ctx.planning.competition,
-            public.feedback_state_service,
-            athlete.zones,
-            race_results=_race_results_read(ctx),
-            first_threshold_service=athlete.first_threshold,
-            second_threshold_service=lambda: athlete.second_threshold(
-                ctx.performance.curve_records
-            ),
             skinfold_service=athlete.skinfolds,
             energy_view=ctx.nutrition.energy_view,
-            race_plan=_race_plan_read(ctx),
+            body_history=athlete.body_history,
         ),
-        ThresholdEstimatesGetRoutes(threshold_estimates_reader(ctx)),
-        RaceReadinessGetRoutes(_race_readiness_read(ctx)),
         HistoryGetRoutes(ctx.history.change_history_service),
         DiagnosticsGetRoutes(
             ctx.diagnostics.recent_log_entries_service,
             ctx.diagnostics.report_service,
         ),
-        AnalysisRoutes(
-            ctx.performance.training_reports,
-            lambda: AnalysisRefreshService(
-                ctx.garmin.targeted_refresh_service,
-                lambda: _local_today(ctx),
-                ctx.wahoo.sync_service,
-            ),
-            lambda days: public.performance_state_service().trend_history(days),
-        ),
-    )
-
-
-def _unit_edit_service(ctx: Any) -> Callable[[], PlannedUnitEditService]:
-    """The athlete's unit edits, library scheduling and plan replacement over the Coach's use cases and plan checks."""
-    return lambda: PlannedUnitEditService(
-        ctx.database(),
-        ctx.planning_workflows.structured_training_change_service,
-        ctx.planning.workout_library,
-        ctx.plan_guard.plan_guard_service,
-        ctx.planning_workflows.workout_library_plan_service,
-        ctx.planning_workflows.structured_training_plan_replacement_service,
-        ctx.planning.training_plan,
     )
 
 
@@ -598,7 +262,6 @@ def _athlete_write_routes(
     """Session and CSRF routes that change settings, the profile and records."""
     athlete = ctx.athlete
     history_undo = ctx.history.undo_service
-    rpe_load = partial(_session_rpe_load, ctx)
 
     def body_changed(day: date) -> str:
         """Mirror an entered body day to Garmin Connect (#3403)."""
@@ -614,69 +277,18 @@ def _athlete_write_routes(
         AthletePutRoutes(
             athlete.profile,
             ctx.database,
-            athlete.zones,
             skinfold_service=lambda: athlete.skinfolds(body_changed),
             weight_service=lambda: athlete.weight_entries(weight_changed),
             body_fat_service=lambda: athlete.body_fat_entries(body_changed),
-            competition_service=ctx.planning.competition,
-            threshold_change=athlete.threshold_change,
-            race_caffeine=ctx.planning.race_caffeine,
         ),
         AuthPostRoutes(session_auth_service, ctx.maintenance),
-        FeedbackPostRoutes(
-            athlete.activity_feedback,
-            rpe_load,
-            athlete.session_corrections,
-            athlete.checkin,
-        ),
         HistoryUndoPostRoutes(
             history_undo,
             CoachTurnUndoService(
                 ctx.database, history_undo, snapshots=McpSnapshotStore(ctx.key_values)
             ),
-            rpe_load,
-        ),
-        PlannedUnitFocusPostRoutes(
-            ctx.planning.planned_unit,
-            ctx.database,
-            ctx.planning_workflows.structured_training_change_service,
-            _unit_edit_service(ctx),
-        ),
-        LibraryPostRoutes(ctx.planning.workout_library, _unit_edit_service(ctx)),
-        TrainingPlanPostRoutes(
-            ctx.planning.training_plan,
-            _unit_edit_service(ctx),
-            lambda: TrainingPlanArtifactService(
-                ctx.database(),
-                ctx.planning_workflows.local_plan_creation_service(),
-                lambda: _local_today(ctx),
-                runtime_clock.utc_now,
-                uuid.uuid4,
-                ctx.plan_guard.plan_guard_service,
-            ),
-        ),
-        CompetitionConflictPostRoutes(lambda: ctx.sync_commands.conflicts()),
-        AdaptiveReplanPostRoutes(
-            lambda: AdaptiveReplanActionService(
-                ctx.database(),
-                ctx.planning_workflows.adaptive_replan_preview_service,
-                ctx.sync_commands.illness_pause,
-                ctx.plan_guard.plan_guard_service,
-            ),
-            ctx.planning_workflows.adaptive_replan_preview_service,
         ),
         CredentialsPutRoutes(ctx.provider_credential_service, session_auth_service),
-        EquipmentPostRoutes(athlete.equipment),
-        FirstThresholdPostRoutes(
-            athlete.first_threshold,
-            step_test=lambda activity_id: _step_test(ctx, activity_id),
-        ),
-        SecondThresholdPostRoutes(
-            lambda: athlete.second_threshold(ctx.performance.curve_records),
-            step_test=lambda activity_id: _step_test(ctx, activity_id),
-        ),
-        ActivityRoutePostRoutes(lambda: ctx.activity_routes),
-        CalendarDecisionPostRoutes(lambda: ctx.external_calendar.decisions()),
     )
 
 
@@ -688,7 +300,6 @@ def _domain_routes(
 ) -> tuple[Any, ...]:
     """Privacy, nutrition, sync command and provider connection routes."""
     nutrition = ctx.nutrition
-    public = ctx.public_state
     privacy_delete = ctx.privacy.delete_service
     wahoo_connection = ctx.wahoo_connection.service
     return (
@@ -697,12 +308,7 @@ def _domain_routes(
             nutrition.diary_service,
             nutrition.meal_library_service,
             ctx.clock.now,
-            partial(
-                macro_context,
-                public.performance_state_service,
-                public.plan_state_service,
-            ),
-            nutrition.session_fuelling,
+            nutrition.macro_context,
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
         ),
         NutritionPutRoutes(nutrition.meal_library_service),
@@ -727,13 +333,7 @@ def _domain_routes(
         WahooPostRoutes(wahoo_connection),
         ProviderConnectionGetRoutes(lambda: ctx.provider_connection_checks),
         ProviderConnectionPostRoutes(lambda: ctx.provider_connection_checks),
-        MetricExportPostRoutes(lambda: ctx.metric_export),
         GarminPostRoutes(lambda: ctx.garmin_login),
-        GarminOwnWorkoutRoutes(
-            lambda: ctx.garmin.own_cleanup(),
-            lambda: _garmin_refresh(ctx),
-            lambda: bool(ctx.garmin.sync_service().configured()),
-        ),
         PushRoutes(lambda: ctx.push),
     )
 
@@ -780,13 +380,12 @@ def build_http_api(
     """The HTTP routes and the request handler class over the context.
 
     The routes take most owners from the context while they are built, so every
-    owner they use must be on the context before this call; the page, export,
+    owner they use must be on the context before this call; the export,
     readiness and sync services read theirs on each use. The handler class is
     built fresh on every call from the live version, logger and maintenance gate.
     """
     readiness_service = partial(_readiness_service, ctx)
     export_stream_transport = partial(_export_stream_transport, ctx)
-    library_page_service = partial(_library_page_service, ctx)
     sync_command_endpoint = partial(
         _sync_command_endpoint,
         ctx,
@@ -794,109 +393,16 @@ def build_http_api(
         sync_period_defaults,
         all_sync_days,
     )
-    (
-        public_get,
-        planning_get,
-        sync_get,
-        state_events_get,
-        athlete_get,
-        threshold_estimates_get,
-        race_readiness_get,
-        history_get,
-        diagnostics_get,
-        analysis,
-    ) = _read_routes(
-        ctx,
-        session_auth_service,
-        readiness_service,
-        library_page_service,
-        all_sync_days,
-    )
-    (
-        athlete_put,
-        auth_post,
-        feedback_post,
-        history_undo_post,
-        planned_unit_focus_post,
-        library_post,
-        training_plan_post,
-        adaptive_replan_post,
-        competition_conflict_post,
-        credentials_put,
-        equipment_post,
-        first_threshold_post,
-        second_threshold_post,
-        activity_route_post,
-        calendar_decision_post,
-    ) = _athlete_write_routes(ctx, session_auth_service)
-    (
-        privacy_get,
-        nutrition_get,
-        nutrition_put,
-        privacy_restore_post,
-        nutrition_post,
-        sync_command_post,
-        privacy_delete_post,
-        diagnostics_delete_post,
-        wahoo_get,
-        wahoo_post,
-        provider_connection_get,
-        provider_connection_post,
-        metric_export_post,
-        garmin_post,
-        garmin_own_workouts,
-        push_routes,
-    ) = _domain_routes(
+    read_routes = _read_routes(ctx, session_auth_service, readiness_service)
+    write_routes = _athlete_write_routes(ctx, session_auth_service)
+    domain_routes = _domain_routes(
         ctx, session_auth_service, export_stream_transport, sync_command_endpoint
     )
     mcp_routes = _mcp_routes(ctx, session_auth_service)
     route_table = RouteTable(
         [
             route
-            for owner in (
-                mcp_routes,
-                public_get,
-                planning_get,
-                sync_get,
-                state_events_get,
-                athlete_get,
-                threshold_estimates_get,
-                race_readiness_get,
-                history_get,
-                diagnostics_get,
-                privacy_get,
-                nutrition_get,
-                analysis,
-                athlete_put,
-                nutrition_put,
-                auth_post,
-                privacy_restore_post,
-                feedback_post,
-                sync_command_post,
-                history_undo_post,
-                privacy_delete_post,
-                diagnostics_delete_post,
-                nutrition_post,
-                planned_unit_focus_post,
-                library_post,
-                training_plan_post,
-                adaptive_replan_post,
-                competition_conflict_post,
-                credentials_put,
-                wahoo_get,
-                wahoo_post,
-                provider_connection_get,
-                provider_connection_post,
-                equipment_post,
-                metric_export_post,
-                garmin_post,
-                garmin_own_workouts,
-                push_routes,
-                first_threshold_post,
-                second_threshold_post,
-                activity_route_post,
-                calendar_decision_post,
-            )
+            for owner in (mcp_routes, *read_routes, *write_routes, *domain_routes)
             for route in owner.routes()
         ]
     )
@@ -922,17 +428,23 @@ def build_http_api(
             )
         )
 
+    public_get = next(
+        route for route in read_routes if isinstance(route, PublicGetRoutes)
+    )
+    history_undo_post = next(
+        route for route in write_routes if isinstance(route, HistoryUndoPostRoutes)
+    )
+    sync_command_post = next(
+        route for route in domain_routes if isinstance(route, SyncCommandPostRoute)
+    )
     return HttpApi(
         route_table=route_table,
         response_transport=response_transport,
         public_get_routes=public_get,
-        planning_get_routes=planning_get,
-        analysis_routes=analysis,
         history_undo_post_routes=history_undo_post,
         sync_command_post_route=sync_command_post,
         readiness_service=readiness_service,
         export_stream_transport=export_stream_transport,
-        library_page_service=library_page_service,
         sync_command_endpoint=sync_command_endpoint,
         request_handler_class=request_handler_class,
     )

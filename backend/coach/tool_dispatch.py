@@ -7,15 +7,11 @@ from collections.abc import Callable
 from typing import Any
 
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
-from backend.coach.library_plan_tools import CoachLibraryPlanToolService
-from backend.coach.plan_artifact_tools import CoachPlanArtifactToolService
-from backend.coach.planning_action_tools import CoachPlanningActionToolService
-from backend.coach.planning_change_tools import CoachPlanningChangeToolService
 from backend.coach.profile_update import CoachProfileUpdateService
 from backend.coach.read_tools import CoachReadToolService
 from backend.coach.sync_tools import CoachSyncToolService
 from backend.coach.tool_specs import SYNC_TOOL_NAMES
-from backend.coach.training_template_tools import TrainingTemplateToolService
+from backend.coach.undo_tools import CoachUndoToolService
 from backend.errors import AppError
 
 
@@ -27,22 +23,14 @@ class CoachToolDispatchService:
         read_tools: Callable[[], CoachReadToolService],
         profile_update: Callable[[], CoachProfileUpdateService],
         athlete_records: Callable[[], CoachAthleteRecordToolService],
-        plan_artifacts: CoachPlanArtifactToolService,
-        planning_changes: CoachPlanningChangeToolService,
-        training_templates: TrainingTemplateToolService,
-        library_plans: Callable[[], CoachLibraryPlanToolService],
         sync_tools: Callable[[], CoachSyncToolService],
-        planning_actions: CoachPlanningActionToolService,
+        undo_tools: CoachUndoToolService,
     ) -> None:
         self._read_tools = read_tools
         self._profile_update = profile_update
         self._athlete_records = athlete_records
-        self._plan_artifacts = plan_artifacts
-        self._planning_changes = planning_changes
-        self._training_templates = training_templates
-        self._library_plans = library_plans
         self._sync_tools = sync_tools
-        self._planning_actions = planning_actions
+        self._undo_tools = undo_tools
 
     def execute(
         self,
@@ -50,8 +38,6 @@ class CoachToolDispatchService:
         arguments: dict[str, Any],
         *,
         intent: dict[str, Any],
-        conversation_id: str,
-        client_turn_id: str,
         session_csrf_hash: str,
         sync_job_ids: list[str],
         cancel_event: threading.Event | None = None,
@@ -64,20 +50,6 @@ class CoachToolDispatchService:
         athlete_result = self._athlete_records().execute(name, arguments, intent)
         if athlete_result is not None:
             return athlete_result
-        if name in {"stage_training_plan", "commit_training_plan"}:
-            result = self._plan_artifacts.execute(
-                name, arguments, intent, conversation_id, client_turn_id
-            )
-            if result is not None:
-                return result
-        if name == "replace_training_plan":
-            result = self._planning_changes.execute(name, arguments, intent)
-            if result is not None:
-                return result
-        if name == "manage_training_templates":
-            return self._training_templates.execute(arguments, intent)
-        if name == "apply_workout_library_plan":
-            return self._library_plans().execute(arguments, intent)
         if name in SYNC_TOOL_NAMES:
             sync_result = self._sync_tools().execute(
                 name,
@@ -88,9 +60,9 @@ class CoachToolDispatchService:
             )
             if sync_result is not None:
                 return sync_result
-        planning_result = self._planning_actions.execute(
+        undo_result = self._undo_tools.execute(
             name, arguments, intent, session_csrf_hash
         )
-        if planning_result is not None:
-            return planning_result
+        if undo_result is not None:
+            return undo_result
         raise AppError(400, "Unbekanntes Coach-Werkzeug.", reason="unknown_coach_tool")

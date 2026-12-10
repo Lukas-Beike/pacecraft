@@ -4,23 +4,17 @@ The credential's scope is the only authority (#4404): the turn's write gate
 decides a call by it and by the tables of ``write_gate``, nothing else. A
 "Lesend" credential writes nothing. A "Schreibend" one ("full", the only writing
 level since #4519; the former "Vollzugriff" of #4402) runs ordinary local
-writes and the app's own body push (#3403/#3559); deletes, archives, bulk and
-whole-plan changes, other remote writes, approvals and the illness override
-stay denied unless a table names them. Every other step is the Coach's: request
-validation, preparation, replay, the plan guard, the transaction, the change
-history and the receipt.
+writes and the app's own body push (#3403/#3559); deletes, archives and bulk
+changes stay denied unless a table names them. Every other step is the Coach's:
+request validation, preparation, replay, the transaction, the change history
+and the receipt.
 
-A full credential also runs the planning bulk changes,
-whole plans, preview approvals, bounded syncs and a normal refresh that
+A full credential also runs the bulk changes and the normal Garmin refresh that
 ``write_gate.MCP_FULL_ALLOWED`` names, each bulk call with an undo snapshot
 (``mcp_snapshots``), each but a refresh announced by an ``mcp_action`` push.
 Its authority is read from the credential store under the write lock, with its
 bound client; revoking it cancels the jobs its calls queued that have not
-started. Over any MCP credential a check-in never ends or shortens an
-illness the plan guard reads as reported, and a plan write never overrides an
-illness block, unless a full credential names that decision with
-``illness_action`` (#4432): the server derives the effect from the stored state
-before and after the call and refuses, rolling it back, any other.
+started. Pacecraft writes nothing remote through a tool (#4866).
 
 All MCP writes share one server-owned turn, a ``coach_commands`` row with the
 ``client_turn_id`` ``mcp:<uuid>``. It opens with a write and closes after
@@ -40,7 +34,6 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
-from backend.coach.adaptive_apply import MCP_ILLNESS_ACTION
 from backend.coach.authorization import MCP_SOURCE_MESSAGE_ID, MCP_TURN_PREFIX
 from backend.coach.change_receipts import change_summary
 from backend.coach.mcp_snapshots import (
@@ -59,7 +52,6 @@ from backend.coach.tool_failures import CoachStructuredToolFailureService
 from backend.coach.tool_preparation import CoachStructuredToolPreparationService
 from backend.coach.tool_replay import CoachStructuredToolReplayService
 from backend.coach.tool_specs import (
-    APPROVAL_TOOLS,
     EXTERNAL_FOOD_LOOKUP_TOOLS,
     OPERATION_LABELS,
     PROFILE_MUTATING_TOOLS,
@@ -69,22 +61,13 @@ from backend.coach.tool_specs import (
 )
 from backend.coach.turn_write_gate import (
     MCP_GUIDANCE,
-    CoachTurnWriteGate,
     CoachWriteGateService,
 )
-from backend.coach.write_gate import (
-    BULK,
-    DELETE,
-    MCP_FULL_ALLOWED,
-    MCP_FULL_ILLNESS_ACTIONS,
-    REFRESH,
-    REMOTE,
-)
+from backend.coach.write_gate import BULK, DELETE, MCP_FULL_ALLOWED, REFRESH
 from backend.db import coach_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
-from backend.planning.plan_guard_service import illness_confirmation
 from backend.push.service import Notification, mcp_action, removed_label
 
 _LOGGER = logging.getLogger("intervals_coach")
@@ -94,19 +77,6 @@ TURN_IDLE_SECONDS = 30 * 60
 # An identical call within this window is a client retry and is replayed; a
 # later identical call (a second coffee) is a new entry (#4397 review).
 REPLAY_SECONDS = 120
-# A full credential's named illness decision (#4432).
-ILLNESS_ACTION = "illness_action"
-_ILLNESS_LABELS = {
-    "override": "Krankheitssperre übergangen",
-    "end": "Krankheit beendet",
-    "shorten": "Krankheit verkürzt",
-    "end_pause": "Krankheitspause beendet",
-    "approve_return": "Rückkehr nach Krankheit freigegeben",
-}
-_SYNCED_PAUSE_NOTE = (
-    "Die Krankheitspause steht schon in Intervals.icu; dort bleibt sie, bis sie "
-    "in der Pacecraft-App angepasst wird."
-)
 _STATE_KEY = MCP_STATE_KEY
 _RATE_LIMITS = {"food": (30, 3600)}
 _RATE_KINDS = dict.fromkeys(EXTERNAL_FOOD_LOOKUP_TOOLS, "food")
@@ -130,15 +100,13 @@ KEPT_TURNS_LISTED = 50
 
 class McpWriteLimits:
     """Process-wide: one gated MCP write at a time, its authority read from the
-    credential store under the lock, the food lookup's call counts, the illness the
-    plan guard reads (until when, and the approved pause it comes from), the
+    credential store under the lock, the food lookup's call counts, the
     ``mcp_action`` push and the cancel of queued jobs."""
 
     def __init__(
         self,
         authority_of: Callable[[str, str | None], str | None],
         *,
-        illness: Callable[[], dict[str, Any]],
         notify: Callable[[Notification], Any],
         cancel_queued: Callable[[list[str]], tuple[int, list[str]]] = (
             lambda _jobs: (0, [])
@@ -146,7 +114,6 @@ class McpWriteLimits:
     ) -> None:
         self.lock = threading.Lock()
         self.authority_of = authority_of
-        self.illness = illness
         self.notify = notify
         # The sync queue's cancel of jobs that have not started (#4402).
         self.cancel_queued = cancel_queued
@@ -184,15 +151,10 @@ def _counted(step: dict[str, Any], name: str) -> dict[str, Any]:
     return {**step, "record_count": 0} if name == UNDO_TOOL else step
 
 
-def _in_one_transaction(name: str, action: dict[str, Any]) -> bool:
+def _in_one_transaction(name: str) -> bool:
     """Whether a call and its receipt commit in one transaction. A refresh or
-    a food lookup calls out in its own; an approval that writes its illness
-    pause to Intervals.icu commits the local apply first and calls out after,
-    holding no writer, its receipt kept in a transaction of its own (#4432)."""
-    remote = (action.get("request") or {}).get("remote_write") is True
-    return name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS and not (
-        remote and name in APPROVAL_TOOLS
-    )
+    a food lookup calls out in its own."""
+    return name not in EXTERNAL_FOOD_LOOKUP_TOOLS | PROVIDER_READ_JOB_TOOLS
 
 
 def _stepped(name: str, full: bool) -> bool:
@@ -201,66 +163,16 @@ def _stepped(name: str, full: bool) -> bool:
     return name in TOOL_DOMAIN or (full and name in MCP_FULL_ALLOWED)
 
 
-def _full_kind(name: str, impact: frozenset[str], remote: bool) -> str | None:
-    """The kind of a full credential's call: a refresh, a remote sync
-    (an approval whose illness pause it syncs too, #4432), bulk, approval or
-    none."""
-    allowed = MCP_FULL_ALLOWED.get(name, frozenset())
-    if REFRESH in allowed:
+def _full_kind(name: str, impact: frozenset[str]) -> str | None:
+    """The kind of a full credential's call: a refresh, bulk or none."""
+    if REFRESH in MCP_FULL_ALLOWED.get(name, frozenset()):
         return REFRESH
-    if remote and REMOTE in allowed:
-        return REMOTE
-    if BULK in impact:
-        return "bulk"
-    return "approval" if name in APPROVAL_TOOLS else None
+    return "bulk" if BULK in impact else None
 
 
 def _jobs(state: dict[str, Any]) -> list[dict[str, Any]]:
     """The jobs full calls queued, for a revoke to cancel (#4402)."""
     return [job for job in state.get("full_jobs") or [] if isinstance(job, dict)]
-
-
-def _short_day(value: Any) -> str:
-    try:
-        return date.fromisoformat(str(value)[:10]).strftime("%d.%m.")
-    except ValueError:
-        return "?"
-
-
-def _illness_label(info: dict[str, Any]) -> str:
-    """A full credential's illness decision with its dates (#4432)."""
-    days = "–".join(_short_day(day) for day in info.get("dates") or [] if day)
-    label = f"{_ILLNESS_LABELS[info['action']]} ({days})"
-    if info["action"] == "shorten":
-        label += f", jetzt bis {_short_day(info.get('until'))}"
-    return label
-
-
-def _covers(pause: Any, day: str) -> bool:
-    window = pause if isinstance(pause, dict) else {}
-    return bool(window) and str(window.get("start_date") or "") <= day <= str(
-        window.get("end_date") or ""
-    )
-
-
-def _checkin_effect(before: Any, after: Any, day: str) -> str | None:
-    """What a check-in did to the illness the plan guard reads (#4432): None
-    when it reported, extended or left it; else ``end`` when it is reported no
-    longer than the check-in day, ``shorten`` when it still is, until earlier."""
-    if before is None or (after is not None and after >= before):
-        return None
-    return "end" if after is None or after <= day else "shorten"
-
-
-def _illness_sync_label(result: dict[str, Any]) -> str:
-    """An approval whose illness pause a full credential synced, with its
-    dates and whether Intervals.icu took it (#4432)."""
-    pause = result.get("illness_pause") or {}
-    days = [_short_day(pause.get(key)) for key in ("start_date", "end_date")]
-    synced = (result.get("intervals_sync") or {}).get("status") == "ok"
-    return f"Vorschlag übernommen, Krankheitspause {days[0]}–{days[1]} " + (
-        "zu Intervals.icu synchronisiert" if synced else "nicht synchronisiert"
-    )
 
 
 def _snapshot_diff(
@@ -276,50 +188,20 @@ def _with_receipt(
     result: dict[str, Any], turn_id: str | None, summary: dict[str, Any]
 ) -> dict[str, Any]:
     """A call's result with its MCP receipt."""
-    illness = result.get(MCP_ILLNESS_ACTION) or {}
     receipt = {
         "mcp_turn_id": turn_id,
         "labels": summary.get("labels", []),
         "undoable": bool(summary.get("undoable")),
     }
-    if illness.get("synced"):
-        # An affected pause already at Intervals.icu stays there (#4432).
-        receipt["illness_note"] = _SYNCED_PAUSE_NOTE
     return result | {"receipt": receipt}
 
 
-def _action_label(kind: str, name: str, result: dict[str, Any]) -> str:
-    """What an mcp_action push names for a full credential's sync, approval
-    or bulk call, with its counts."""
-    if kind == REMOTE and name in APPROVAL_TOOLS:
-        return _illness_sync_label(result)
-    if kind == REMOTE:
-        counts = result.get("sync_counts") or {}
-        # What a full sync leaves to the app is named too (#4424).
-        left = counts.get("left_for_app") or 0
-        # The deletions MCP deletes caused, and in how many MCP turns (#4438).
-        turns = len(counts.get("mcp_turns") or [])
-        caused = counts.get("mcp_deleted") or 0
-        return (
-            f"{_SYNC_LABELS.get(name, name)} ({counts.get('created', 0)} neu, "
-            f"{counts.get('changed', 0)} geändert, "
-            f"{counts.get('deleted', 0)} gelöscht"
-            + (f", davon {caused} aus {turns} MCP-Löschung(en)" if caused else "")
-            + (f", {left} für die App)" if left else ")")
-        )
-    if kind == "approval":
-        return "Vorschlag übernommen"
+def _action_label(name: str, result: dict[str, Any]) -> str:
+    """What an mcp_action push names for a full credential's bulk call, with
+    its counts."""
     removed = result.get("removed")
     label = OPERATION_LABELS.get(name, name)
     return f"{label} ({removed_label(removed)})" if removed else label
-
-
-# What an mcp_action push names for a full credential's sync (#4402).
-_SYNC_LABELS = {
-    "start_intervals_plan_sync": "Plan zu Intervals.icu synchronisiert",
-    "sync_competitions": "Wettkämpfe zu Intervals.icu synchronisiert",
-    "push_strength_to_garmin": "Einheiten an Garmin gesendet",
-}
 
 
 class McpWriteService:
@@ -511,26 +393,21 @@ class McpWriteService:
             "job": {key: job.get(key) for key in _JOB_FIELDS},
         }
 
-    def _request(
-        self, name: str, full: bool, arguments: dict[str, Any]
-    ) -> dict[str, Any]:
+    @staticmethod
+    def _request(arguments: dict[str, Any]) -> dict[str, Any]:
         """The Coach's request envelope; the server sets provenance and the sync
-        fields, except for a full credential's sync, whose fields the Coach's
-        request validation checks as in the app (#4402)."""
+        fields: no remote write over MCP (#4866)."""
         given = arguments.get("_request")
         given = given if isinstance(given, dict) else {}
-        remote = full and REMOTE in MCP_FULL_ALLOWED.get(name, frozenset())
         return {
             "source_message_ids": [MCP_SOURCE_MESSAGE_ID],
             "target": given.get("target", "local"),
             "summary": given.get("summary", ""),
             "scope": given.get("scope", []),
-            # Constraints would persist as plan constraints: none over MCP.
             "constraints": [],
             "period": given.get("period"),
-            # No remote write over MCP but a full credential's sync (#4402).
-            "remote_write": given.get("remote_write", False) if remote else False,
-            "sync_scope": given.get("sync_scope") if remote else None,
+            "remote_write": False,
+            "sync_scope": None,
         }
 
     def _call(
@@ -552,19 +429,9 @@ class McpWriteService:
                 f"Körperwerte über MCP nur für die letzten {BODY_DAYS} Tage bis "
                 "heute; ältere Tage in der Pacecraft-App eintragen.",
             )
-        # A full credential's named illness decision stays with the server; the
-        # tool never sees it (#4432).
-        illness_action = arguments.get(ILLNESS_ACTION)
-        arguments = {k: v for k, v in arguments.items() if k != ILLNESS_ACTION}
-        if illness_action is not None and (
-            not full
-            or not isinstance(illness_action, str)
-            or illness_action not in MCP_FULL_ILLNESS_ACTIONS.get(name, ())
-        ):
-            return _denied("illness_action_mismatch", MCP_GUIDANCE)
         # Every non-read Coach tool carries the request envelope (refreshes too).
         if name not in READ_ONLY_TOOLS:
-            arguments = {**arguments, "_request": self._request(name, full, arguments)}
+            arguments = {**arguments, "_request": self._request(arguments)}
         item = {
             "name": name,
             "call_id": "mcp-" + self._new_id(),
@@ -604,21 +471,22 @@ class McpWriteService:
                 **metadata["arguments"],
                 "_request": action.get("request"),
             }
-            # Read by the adaptive apply's MCP approval rule and the sync
-            # bounds (#4402), and its named illness decision (#4432).
             action["mcp_full"] = full
-            action[MCP_ILLNESS_ACTION] = illness_action
             # A named delete or archive runs in a turn of its own; its impact is
             # judged there (#4432).
             removing = full and DELETE in gate.impact(name, gate_arguments)
             if removing:
                 turn_id, receipts = None, []
                 gate = self._write_gate.open_mcp_turn([], full=full)
-            kind, denial = self._admit(name, full, gate, gate_arguments, action)
+            kind = _full_kind(name, gate.impact(name, gate_arguments)) if full else None
+            denial = gate.denial(name, gate_arguments)
             if denial is not None:
                 return denial
             flags = _flags(full, kind, removing)
-            turn_id, receipts = self._turn_for(kind, flags, (turn_id, receipts))
+            if flags.get("mcp_snapshot"):
+                # A snapshotted call runs in a turn of its own, so its snapshot
+                # stays the turn's whole undo whatever is written next.
+                turn_id, receipts = None, []
             result = self._execute(
                 (credential_id, label),
                 metadata,
@@ -673,31 +541,13 @@ class McpWriteService:
             return None
         return self._replay.lookup(metadata, recent)
 
-    def _turn_for(
-        self,
-        kind: str | None,
-        flags: dict[str, bool],
-        turn: tuple[str | None, list[Any]],
-    ) -> tuple[str | None, list[Any]]:
-        """The MCP turn a call runs in: a snapshotted call its own, so its
-        snapshot stays the turn's whole undo whatever is written next; a sync
-        the turn it opens, a new one after such a call closed its own."""
-        if flags.get("mcp_snapshot"):
-            return None, []
-        if kind == REMOTE and turn[0] is None:
-            return MCP_TURN_PREFIX + self._new_id(), turn[1]
-        return turn
-
     def _announce(
         self, kind: str | None, name: str, call_id: str, result: dict[str, Any]
     ) -> None:
-        """The mcp_action push of a full credential's bulk call, approval or sync
-        with its counts, and of its illness decision; a refresh has none."""
+        """The mcp_action push of a full credential's bulk call or removal with
+        its counts; a refresh has none."""
         if result.get("ok") is False:
             return
-        illness = result.get(MCP_ILLNESS_ACTION)
-        if isinstance(illness, dict):
-            self._push(f"illness:{call_id}", f"Über MCP: {_illness_label(illness)}")
         removed = result.get("removed")
         if isinstance(removed, dict) and removed and kind != "bulk":
             # A delete or archive names its counts (#4432).
@@ -705,32 +555,7 @@ class McpWriteService:
             return
         if kind in (None, REFRESH):
             return
-        self._push(
-            f"{kind}:{call_id}", f"Über MCP: {_action_label(kind, name, result)}"
-        )
-
-    def _admit(
-        self,
-        name: str,
-        full: bool,
-        gate: CoachTurnWriteGate,
-        arguments: dict[str, Any],
-        action: dict[str, Any],
-    ) -> tuple[str | None, dict[str, Any] | None]:
-        """The call's kind and its denial: the turn's write gate, then a
-        sync's bounds and an approval's illness decision (#4402)."""
-        request = arguments.get("_request")
-        remote = isinstance(request, dict) and request.get("remote_write") is True
-        kind = _full_kind(name, gate.impact(name, arguments), remote) if full else None
-        denial = gate.denial(name, arguments)
-        if denial is not None:
-            return kind, denial
-        if kind == REMOTE:
-            self._execution.check_mcp_sync(name, arguments, action)
-        if full and name in APPROVAL_TOOLS:
-            # So does a refused illness decision of a replan apply (#4432).
-            self._execution.check_mcp_illness(arguments, action)
-        return kind, None
+        self._push(f"{kind}:{call_id}", f"Über MCP: {_action_label(name, result)}")
 
     def _execute(
         self,
@@ -749,31 +574,18 @@ class McpWriteService:
             if name in TOOL_DOMAIN
             else nullcontext([])
         )
-        local = _in_one_transaction(name, action)
+        local = _in_one_transaction(name)
         # The jobs a call queues, kept for a revoke to cancel (#4402).
         jobs: list[str] = []
         transaction: AbstractContextManager[Any] = (
             self._database_manager().unit_of_work() if local else nullcontext()
         )
-        named = action.get(MCP_ILLNESS_ACTION)
-        asked: list[bool] = []
-
-        def confirm() -> bool:
-            # Asked only when this write overrides a reported illness; only an
-            # override named for this call says yes (#4432).
-            asked.append(True)
-            return named == "override"
-
         with (
             self._profile_mutation_coordinator
             if name in PROFILE_MUTATING_TOOLS
             else nullcontext(),
             transaction as db,
             recorder as changes,
-            # An illness finding is never overridden over MCP, whatever
-            # accept_plan_findings says, but by a full credential's named
-            # override (#4432).
-            illness_confirmation(confirm),
         ):
             # The rows a bulk or removing call may change, for its undo.
             before = (
@@ -781,28 +593,14 @@ class McpWriteService:
                 if flags.get("mcp_snapshot")
                 else None
             )
-            reading = (
-                self._limits.illness()
-                if named or name in {"save_checkin", UNDO_TOOL}
-                else {}
-            )
             result = self._execution.execute(
                 metadata,
                 action=action,
                 context=context,
-                # A staged plan belongs to this credential's MCP conversation:
-                # only the same credential commits it (#4402).
-                conversation_id=MCP_TURN_PREFIX + credential_id,
-                client_turn_id=turn_id or "",
                 session_csrf_hash=MCP_TURN_PREFIX + credential_id,
                 sync_job_ids=jobs,
                 cancel_event=None,
             )
-            effect = self._illness_effect(
-                name, named, reading, bool(asked), metadata["arguments"]
-            )
-            if effect is not None:
-                result = {**result, MCP_ILLNESS_ACTION: effect}
             if not _stepped(name, bool(flags)):
                 return result
             # The receipt commits with the write, or neither does;
@@ -830,58 +628,6 @@ class McpWriteService:
                     flags,
                 )
         return _with_receipt(result, turn_id, summary or {})
-
-    def _illness_effect(
-        self,
-        name: str,
-        named: Any,
-        reading: dict[str, Any],
-        asked: bool,
-        arguments: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        """The call's illness decision, derived from the stored state before
-        and after it in its transaction; any decision its ``illness_action``
-        does not name raises, rolling the call back (#4402, #4432)."""
-        today = self._local_day()
-        if name == "save_checkin":
-            return self._checkin_decision(named, reading, arguments, today)
-        if name == UNDO_TOOL:
-            # Undoing a check-in must not end a reported illness (#4597).
-            after = self._limits.illness().get("until")
-            if _checkin_effect(reading.get("until"), after, today) is not None:
-                raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
-            return None
-        if named == "override":
-            if not asked:
-                # No blocking illness finding: nothing to override.
-                raise AppError(409, MCP_GUIDANCE, reason="illness_action_mismatch")
-            return {"action": "override", "dates": [today, reading.get("until")]}
-        return None
-
-    def _checkin_decision(
-        self, named: Any, reading: dict[str, Any], arguments: dict[str, Any], today: str
-    ) -> dict[str, Any] | None:
-        """A check-in's illness decision: the end it moves (#4432)."""
-        payload = arguments.get("payload")
-        payload = payload if isinstance(payload, dict) else {}
-        day = str(payload.get("checkin_date") or today)[:10]
-        after = self._limits.illness()
-        effect = _checkin_effect(reading.get("until"), after.get("until"), day)
-        if effect is not None and named is None:
-            # Over MCP a check-in may set or extend an illness, never end or
-            # shorten one the plan guard reads as reported (#4402).
-            raise AppError(409, MCP_GUIDANCE, reason="illness_clear_denied")
-        if effect != named:
-            raise AppError(409, MCP_GUIDANCE, reason="illness_action_mismatch")
-        if effect is None:
-            return None
-        return {
-            "action": effect,
-            "dates": [today, reading.get("until")],
-            "until": after.get("until"),
-            "synced": bool(reading.get("synced"))
-            and _covers(reading.get("pause"), today),
-        }
 
     def _record(
         self,

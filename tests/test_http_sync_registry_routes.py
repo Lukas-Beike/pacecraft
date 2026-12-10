@@ -1,7 +1,7 @@
-"""Table-derived sync HTTP routes keep the previous literal contract.
+"""Table-derived sync HTTP routes keep the literal Garmin-only contract (#4866).
 
-The literal tables below are the pre-table values. Derived sets must equal them
-exactly, and every provider route reaches the same HTTP command path.
+The literal tables below are the surface that is left. Derived sets must equal
+them exactly, and every provider route reaches the same HTTP command path.
 """
 
 from __future__ import annotations
@@ -21,47 +21,27 @@ from backend.http_api.sync_commands import (
     SyncCommandEndpoint,
 )
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
-from backend.sync.provider_table import WAHOO_NOT_CONFIGURED_MESSAGE
 
-INTERVALS_MESSAGE = (
-    "Intervals.icu ist nicht eingerichtet. Zugangsdaten unter Mehr → Anbindungen "
-    "hinterlegen."
-)
 GARMIN_MESSAGE = (
     "Garmin ist nicht eingerichtet. Unter Mehr → Anbindungen bei Garmin anmelden "
     "oder einen Schlüssel der Garmin Personal API hinterlegen."
-)
-INTERVALS_PERIOD_MESSAGE = (
-    "Der Zeitraum für intervals muss -1 oder zwischen 1 und 365 Tagen liegen."
 )
 GARMIN_PERIOD_MESSAGE = (
     "Der Zeitraum für garmin muss -1 oder zwischen 1 und 90 Tagen liegen."
 )
 NON_INTEGER_PERIOD_MESSAGE = "Der Synchronisationszeitraum muss eine ganze Zahl sein."
-PREVIOUS_POST_PATHS = frozenset(
-    {
-        "/api/sync/jobs",
-        "/api/garmin/sync",
-        "/api/external-calendar/sync",
-        "/api/weather/sync",
-        "/api/garmin/full-resync",
-        "/api/wahoo/sync",
-        "/api/wahoo/full-resync",
-    }
+POST_PATHS = frozenset(
+    {"/api/sync/jobs", "/api/garmin/sync", "/api/garmin/full-resync"}
 )
-PREVIOUS_BODY_PATHS = frozenset(
-    {
-        "/api/sync/jobs",
-        "/api/garmin/sync",
-        "/api/garmin/full-resync",
-        "/api/wahoo/full-resync",
-    }
+BODY_PATHS = POST_PATHS
+RETIRED_PATHS = (
+    "/api/external-calendar/sync",
+    "/api/weather/sync",
+    "/api/wahoo/sync",
+    "/api/wahoo/full-resync",
+    "/api/intervals/competitions/send",
 )
-PREVIOUS_NOT_CONFIGURED_MESSAGES = {
-    "intervals": INTERVALS_MESSAGE,
-    "garmin": GARMIN_MESSAGE,
-    "wahoo": WAHOO_NOT_CONFIGURED_MESSAGE,
-}
+NOT_CONFIGURED_MESSAGES = {"garmin": GARMIN_MESSAGE}
 
 
 def _build() -> tuple[SyncCommandEndpoint, Mock, Mock]:
@@ -76,7 +56,7 @@ def _build() -> tuple[SyncCommandEndpoint, Mock, Mock]:
         state,
         Mock(),
         lambda: "operation-1",
-        {"intervals": 90, "garmin": 30},
+        {"garmin": 30},
         -1,
         provider_configured=Mock(return_value=True),
     )
@@ -84,27 +64,27 @@ def _build() -> tuple[SyncCommandEndpoint, Mock, Mock]:
 
 
 class DerivedSyncTableTests(unittest.TestCase):
-    def test_post_and_body_paths_equal_previous_literal_tables(self) -> None:
-        self.assertEqual(PREVIOUS_POST_PATHS, SYNC_POST_PATHS)
-        self.assertEqual(PREVIOUS_BODY_PATHS, SYNC_BODY_PATHS)
+    def test_post_and_body_paths_equal_the_literal_tables(self) -> None:
+        self.assertEqual(POST_PATHS, SYNC_POST_PATHS)
+        self.assertEqual(BODY_PATHS, SYNC_BODY_PATHS)
 
-    def test_module_path_exports_equal_previous_literals(self) -> None:
+    def test_module_path_exports_equal_literals(self) -> None:
         self.assertEqual("/api/garmin/sync", GARMIN_SYNC_PATH)
         self.assertEqual("/api/garmin/full-resync", GARMIN_FULL_RESYNC_PATH)
 
     def test_not_configured_messages_are_byte_identical(self) -> None:
-        self.assertEqual(
-            PREVIOUS_NOT_CONFIGURED_MESSAGES, PROVIDER_NOT_CONFIGURED_MESSAGES
-        )
+        self.assertEqual(NOT_CONFIGURED_MESSAGES, PROVIDER_NOT_CONFIGURED_MESSAGES)
 
-    def test_endpoint_accepts_exactly_the_previous_routes(self) -> None:
-        for path in PREVIOUS_POST_PATHS:
+    def test_endpoint_accepts_exactly_the_garmin_routes(self) -> None:
+        for path in POST_PATHS:
             with self.subTest(path=path):
                 self.assertTrue(SyncCommandEndpoint.handles(path))
                 self.assertEqual(
-                    path in PREVIOUS_BODY_PATHS, SyncCommandEndpoint.needs_body(path)
+                    path in BODY_PATHS, SyncCommandEndpoint.needs_body(path)
                 )
-        self.assertFalse(SyncCommandEndpoint.handles("/api/other"))
+        for path in ("/api/other", *RETIRED_PATHS):
+            with self.subTest(path=path):
+                self.assertFalse(SyncCommandEndpoint.handles(path))
 
 
 class SyncRouteDispatchTests(unittest.TestCase):
@@ -123,31 +103,6 @@ class SyncRouteDispatchTests(unittest.TestCase):
                 self.assertEqual(raised.exception.status, 400)
                 self.assertEqual(expected, raised.exception.message)
                 queue.enqueue.assert_not_called()
-
-    def test_fixed_payload_routes_enqueue_without_sync_period(self) -> None:
-        endpoint, queue, state = _build()
-        self.assertEqual(
-            (202, {"id": "job-1"}), endpoint.execute("/api/external-calendar/sync")
-        )
-        queue.enqueue.assert_called_with(
-            "calendar", "refresh", {"reason": "manuell"}, requested_by="user"
-        )
-        self.assertEqual(
-            (202, {"id": "job-1"}), endpoint.execute("/api/weather/sync", None)
-        )
-        queue.enqueue.assert_called_with(
-            "weather",
-            "refresh",
-            {"reason": "manuell", "force": True},
-            requested_by="user",
-        )
-        self.assertEqual(
-            (202, {"id": "job-1"}), endpoint.execute("/api/wahoo/sync", None)
-        )
-        queue.enqueue.assert_called_with(
-            "wahoo", "refresh", {"reason": "manual"}, requested_by="user"
-        )
-        state.set_sync_period.assert_not_called()
 
     def test_period_route_stores_the_period_and_enqueues_with_the_fixed_payload(
         self,
@@ -181,30 +136,27 @@ class SyncRouteDispatchTests(unittest.TestCase):
             ),
         )
         queue.enqueue.assert_called_once_with(
-            5,
-            "refresh",
-            {"reason": "manual"},
-            requested_by="user",
-            item_operations=None,
+            5, "refresh", {"reason": "manual"}, requested_by="user"
         )
 
     def test_unknown_path_is_rejected_by_execute(self) -> None:
         endpoint, _, _ = _build()
-        with self.assertRaises(ValueError):
-            endpoint.execute("/api/other")
+        for path in ("/api/other", *RETIRED_PATHS):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                endpoint.execute(path)
 
 
 class PostRouteTableTests(unittest.TestCase):
     """The POST route handles every provider path and reads a body only where due."""
 
     def test_every_path_is_handled_and_reads_a_body_only_when_required(self) -> None:
-        for path in sorted(PREVIOUS_POST_PATHS):
+        for path in sorted(POST_PATHS):
             with self.subTest(path=path):
                 endpoint = Mock()
                 endpoint.execute.return_value = (202, {"id": "job-9"})
                 handler = Mock()
                 handler.read_json.return_value = {"days": 7}
-                expects_body = path in PREVIOUS_BODY_PATHS
+                expects_body = path in BODY_PATHS
 
                 handled = dispatch_route(
                     SyncCommandPostRoute(Mock(return_value=endpoint)),
@@ -221,16 +173,18 @@ class PostRouteTableTests(unittest.TestCase):
                 handler.send_json.assert_called_once_with(202, {"id": "job-9"})
 
     def test_a_path_no_provider_declares_is_not_handled(self) -> None:
-        factory = Mock()
-        handler = Mock()
+        for path in ("/api/wahoo/other", *RETIRED_PATHS):
+            with self.subTest(path=path):
+                factory = Mock()
+                handler = Mock()
 
-        handled = dispatch_route(
-            SyncCommandPostRoute(factory), handler, "/api/wahoo/other", method="POST"
-        )
+                handled = dispatch_route(
+                    SyncCommandPostRoute(factory), handler, path, method="POST"
+                )
 
-        self.assertFalse(handled)
-        factory.assert_not_called()
-        handler.read_json.assert_not_called()
+                self.assertFalse(handled)
+                factory.assert_not_called()
+                handler.read_json.assert_not_called()
 
 
 if __name__ == "__main__":

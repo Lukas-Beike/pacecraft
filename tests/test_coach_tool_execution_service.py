@@ -12,13 +12,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
-from backend.coach.proposal_creation import CoachProposalCreationService
 from backend.coach.tool_dispatch import CoachToolDispatchService
 from backend.coach.tool_execution_service import CoachStructuredToolExecutionService
-from backend.coach.training_patch import CoachTrainingPatchService
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
-from backend.errors import AppError
 
 
 class TrackingDatabaseManager(DatabaseManager):
@@ -55,13 +52,9 @@ class StructuredToolExecutionTests(unittest.TestCase):
             )
             db.execute("CREATE TABLE synthetic_writes (value TEXT NOT NULL)")
         self.key_values = KeyValueRepository(lambda: "2026-09-24T00:00:00+00:00")
-        self.training_patch = Mock(spec=CoachTrainingPatchService)
-        self.proposal_creation = Mock(spec=CoachProposalCreationService)
         self.tool_dispatch = Mock(spec=CoachToolDispatchService)
         self.service = CoachStructuredToolExecutionService(
             self.database_manager,
-            self.training_patch,
-            self.proposal_creation,
             self.tool_dispatch,
             threading.RLock(),
         )
@@ -76,42 +69,12 @@ class StructuredToolExecutionTests(unittest.TestCase):
         values: dict[str, Any] = {
             "action": {"operation": name, "authorization_scope": ["local_plan"]},
             "context": {"messages": [{"role": "user", "id": 3}]},
-            "conversation_id": "conversation-1",
-            "client_turn_id": "turn-1",
             "session_csrf_hash": "csrf-hash",
             "sync_job_ids": ["job-1"],
             "cancel_event": threading.Event(),
         }
         values.update(kwargs)
         return self.service.execute(self.metadata(name, arguments), **values)
-
-    def test_training_patch_failure_rolls_back_and_releases_the_writer(self) -> None:
-        arguments = {"changes": [{"local_id": "unit-1", "action": "update"}]}
-        action = {
-            "operation": "apply_training_patch",
-            "authorization_scope": ["local_plan"],
-        }
-
-        def write_then_fail(
-            _arguments: dict[str, Any], _action: dict[str, Any]
-        ) -> None:
-            with self.database_manager.unit_of_work() as db:
-                db.execute(
-                    "INSERT INTO synthetic_writes(value) VALUES ('should roll back')"
-                )
-            raise AppError(409, "Revision changed", reason="revision_conflict")
-
-        self.training_patch.apply.side_effect = write_then_fail
-        with self.assertRaisesRegex(AppError, "Revision changed"):
-            self.execute("apply_training_patch", arguments, action=action)
-
-        with closing(sqlite3.connect(self.database_manager.path)) as db:
-            self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM synthetic_writes").fetchone()[0], 0
-            )
-        self.assertFalse(self.database_manager.held)
-        self.assertEqual(self.database_manager.uow_count, 2)
-        self.training_patch.apply.assert_called_once_with(arguments, action)
 
     def test_dispatch_receives_complete_turn_and_cancellation_context(self) -> None:
         expected = {"ok": True, "status": "completed"}
@@ -128,8 +91,6 @@ class StructuredToolExecutionTests(unittest.TestCase):
                 "start_provider_refresh",
                 arguments,
                 action=action,
-                conversation_id="conversation-x",
-                client_turn_id="turn-x",
                 session_csrf_hash="csrf-x",
                 sync_job_ids=["sync-x"],
                 cancel_event=cancel_event,
@@ -140,78 +101,11 @@ class StructuredToolExecutionTests(unittest.TestCase):
             "start_provider_refresh",
             arguments,
             intent=action,
-            conversation_id="conversation-x",
-            client_turn_id="turn-x",
             session_csrf_hash="csrf-x",
             sync_job_ids=["sync-x"],
             cancel_event=cancel_event,
         )
         self.assertEqual(self.database_manager.uow_count, 0)
-
-    def test_a_client_sent_cap_origin_never_reaches_the_owner(self) -> None:
-        # #4523: the server derives a cap's origin; a Coach or MCP "lt1" claim
-        # would let a cap above LT1 pass the plan check.
-        cap = {"percent_lthr": 95.0, "low_percent_lthr": 65.0, "source": "measured"}
-        self.tool_dispatch.execute.return_value = {"ok": True}
-        self.execute(
-            "apply_training_changes",
-            {"changes": [{"action": "update", "hr_cap": {**cap, "origin": "lt1"}}]},
-        )
-        sent = self.tool_dispatch.execute.call_args.args[1]
-        self.assertEqual({"changes": [{"action": "update", "hr_cap": cap}]}, sent)
-
-    def test_adaptive_apply_is_also_outside_local_database_transaction(self) -> None:
-        self.tool_dispatch.execute.return_value = {"ok": True}
-
-        self.assertEqual(self.execute("apply_adaptive_replan"), {"ok": True})
-        self.assertEqual(self.database_manager.uow_count, 0)
-
-    def test_a_named_illness_sync_runs_the_bound_payload_with_accepted_findings(
-        self,
-    ) -> None:
-        # No card (#2342): the bound payload runs, and findings the athlete
-        # accepted in the same message stay with it.
-        bound = {"adjustment_id": "adj-1", "sync_illness_to_intervals": True}
-        self.proposal_creation.removes_garmin_workouts.return_value = False
-        self.proposal_creation.prepare_remote_write.return_value = {
-            "payload": {"arguments": bound, "intent": {"bound": True}},
-            "details": [],
-            "receipt": {},
-        }
-        self.tool_dispatch.execute.return_value = {"ok": True, "status": "queued"}
-        action = {"intent": "remote_sync", "request": {"remote_write": True}}
-
-        result = self.execute(
-            "apply_adaptive_replan",
-            {**bound, "extra": 1, "accept_plan_findings": ["illness_hard"]},
-            action=action,
-        )
-
-        self.assertEqual(result, {"ok": True, "status": "queued"})
-        name, arguments = self.tool_dispatch.execute.call_args.args
-        self.assertEqual(
-            (name, arguments, self.tool_dispatch.execute.call_args.kwargs["intent"]),
-            (
-                "apply_adaptive_replan",
-                {**bound, "accept_plan_findings": ["illness_hard"]},
-                {"bound": True},
-            ),
-        )
-
-    def test_an_explicit_garmin_removal_without_a_card_is_refused(self) -> None:
-        # #4404: its chat card is gone; nothing is bound or sent.
-        self.proposal_creation.removes_garmin_workouts.return_value = True
-        action = {"intent": "remote_sync", "request": {"remote_write": True}}
-
-        with self.assertRaises(AppError) as raised:
-            self.execute("push_strength_to_garmin", {"entries": []}, action=action)
-
-        self.assertEqual(
-            (raised.exception.status, raised.exception.reason),
-            (403, "intent_scope_denied"),
-        )
-        self.proposal_creation.prepare_remote_write.assert_not_called()
-        self.tool_dispatch.execute.assert_not_called()
 
     def test_only_the_athletes_own_request_names_a_provider_or_session(self) -> None:
         # #3080: scripted turns; the model's copy of the argument is replaced.
@@ -249,32 +143,6 @@ class StructuredToolExecutionTests(unittest.TestCase):
         self.assertNotIn(
             "_named_food_sources", self.tool_dispatch.execute.call_args.args[1]
         )
-        # The session the analyse button names is read from the same request.
-        button = (
-            "Analysiere meine Einheit vom 14. Nov. (Laufen, 07:10, 45 min, ID act_42)."
-        )
-        for message, session in (
-            (button, "act_42"),
-            ("Wie lief mein Lauf?", None),
-            # Free text naming an "ID" is not the button's format.
-            ("Welche ID hat mein Lauf von gestern?", None),
-            # The planned-unit button names a unit, not a session.
-            ("Zur geplanten Einheit am 16. Nov. (Laufen, 07:00, ID unit-7): ", None),
-            # The last named session, the current message's, wins.
-            (f"{button} {button.replace('act_42', 'act_43')}", "act_43"),
-        ):
-            context = {
-                "current_user_message_id": 3,
-                "messages": [{"role": "user", "id": 3, "content": message}],
-            }
-            with self.subTest(message=message):
-                self.execute(
-                    "get_activity_details",
-                    {"activity_id": "act_1", "_named_activity_id": "act_9"},
-                    context=context,
-                )
-                arguments = self.tool_dispatch.execute.call_args.args[1]
-                self.assertEqual(session, arguments["_named_activity_id"])
 
     def test_food_lookups_do_not_hold_a_local_database_transaction(self) -> None:
         self.tool_dispatch.execute.side_effect = lambda *_args, **_kwargs: (

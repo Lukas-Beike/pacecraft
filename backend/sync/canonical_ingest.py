@@ -4,39 +4,27 @@ The functions run inside the caller's unit of work, so the rows written here and
 the legacy snapshot write commit or roll back together. They return counters
 only and never commit or log provider content.
 
-Deletion rule: only a completely read activity list marks missing activities
-deleted, and only inside its window shrunk by one edge day: a Garmin activity
-range read without failure or pause, or a fully paged Wahoo listing. Partial,
-failed, paused or truncated fetches never delete.
+Garmin activities go to the thin ``garmin_activities`` feed (#4866), one row per
+listed activity; a complete read of a window removes the rows of that window
+the list no longer returns.
 """
 
 from __future__ import annotations
 
-import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import date, datetime, tzinfo
 from typing import Any
 
-from backend.activities.activity_summary import activity_summaries
-from backend.activities.session_linking import (
-    link_activity_sessions,
-    split_unmatched_sessions,
-)
-from backend.canonical.garmin_payload import DEDICATED_ACTIVITY_SECTIONS
 from backend.canonical.vocabulary import ProviderId
-from backend.db import canonical_domain_store, canonical_store, garmin_store
-from backend.db.canonical_domain_store import ReplaceResult
+from backend.db import canonical_store, garmin_activity_store
 from backend.db.canonical_store import ObservationScope, WriteOutcome
-from backend.nutrition.session_fuelling import reattach_entries
 from backend.observability import sanitized_provider_payload
 from backend.providers.canonical_plans import (
-    ACTIVITY_RECORD_KIND,
     IngestPlan,
     garmin_ingest_plan,
     garmin_payload_retrieved_at,
 )
-from backend.sync.canonical_table_reader import CanonicalTableReader
 
 
 @dataclass(slots=True)
@@ -48,8 +36,6 @@ class CanonicalIngestCounters:
     unchanged: int = 0
     skipped_invalid: int = 0
     deleted: int = 0
-    linked: int = 0
-    split: int = 0
     retired: int = 0
 
     def count(self, outcome: WriteOutcome) -> None:
@@ -60,12 +46,6 @@ class CanonicalIngestCounters:
         else:
             self.unchanged += 1
 
-    def add(self, result: ReplaceResult) -> None:
-        self.written += result.written
-        self.updated += result.updated
-        self.unchanged += result.unchanged
-        self.retired += result.retired
-
     def as_dict(self) -> dict[str, int]:
         return {
             "written": self.written,
@@ -73,40 +53,8 @@ class CanonicalIngestCounters:
             "unchanged": self.unchanged,
             "skipped_invalid": self.skipped_invalid,
             "deleted": self.deleted,
-            "linked": self.linked,
-            "split": self.split,
             "retired": self.retired,
         }
-
-
-DELETION_EDGE_MARGIN = timedelta(days=1)
-_LOGGER = logging.getLogger("intervals_coach")
-
-
-@dataclass(frozen=True, slots=True)
-class DeletionWindow:
-    """Inclusive athlete-local date range in which a full fetch may delete."""
-
-    start: date
-    end: date
-
-
-def fetch_deletion_window(start: date, end: date) -> DeletionWindow | None:
-    """Return the inner days of a completely read provider date range.
-
-    The provider filters on its own local dates while stored rows carry the
-    athlete-local date, so a deletion at the first or last day might hit an
-    activity the fetch never asked for; both days are excluded. A range of two days or less returns None.
-    """
-    window = DeletionWindow(
-        start=start + DELETION_EDGE_MARGIN, end=end - DELETION_EDGE_MARGIN
-    )
-    return window if window.start <= window.end else None
-
-
-def _has_activity_list(raw: object) -> bool:
-    """A missing or non-list activity block must never be read as "nothing fetched"."""
-    return isinstance(raw, Mapping) and isinstance(raw.get("activities"), list)
 
 
 def ingest_garmin_payload(
@@ -114,40 +62,33 @@ def ingest_garmin_payload(
     payload: Mapping[str, Any],
     *,
     zone: tzinfo,
-    deletion_window: DeletionWindow | None = None,
+    activity_window: tuple[date, date] | None = None,
 ) -> CanonicalIngestCounters:
     """Write one stored Garmin payload.
 
     Rows keep the fetch time of their own section; the latest fetch time of the
     payload is the write time. A payload without any fetch time writes nothing.
-    ``deletion_window`` comes from a completely read activity list.
+    ``activity_window`` is the local day range the payload's activity list read
+    completely: its stored activities the list no longer holds are deleted.
     """
     retrieved_at = garmin_payload_retrieved_at(payload, zone=zone)
     if retrieved_at is None:
         return CanonicalIngestCounters()
-    plan = garmin_ingest_plan(
-        payload, zone=zone, training_loads=stored_training_loads(db)
-    )
-    return ingest_plan(
-        db, plan, retrieved_at=retrieved_at, deletion_window=deletion_window, zone=zone
-    )
-
-
-def stored_training_loads(db: Any) -> Callable[[str], Any]:
-    """Look up the stored dedicated Garmin rows of an activity id, combined.
-
-    The rating row and the training-load row merge into one; None without either.
-    """
-
-    def lookup(activity_id: str) -> Any:
-        combined: dict[str, Any] = {}
-        for section in DEDICATED_ACTIVITY_SECTIONS:
-            row = garmin_store.read_item(db, section, activity_id)
-            if isinstance(row, dict):
-                combined.update(row)
-        return combined or None
-
-    return lookup
+    plan = garmin_ingest_plan(payload, zone=zone)
+    counters = ingest_plan(db, plan, retrieved_at=retrieved_at)
+    stamp = retrieved_at.isoformat()
+    for item in plan.activities:
+        row = garmin_activity_store.activity_row(item.record, zone)
+        fetched = _fetched_at(item.retrieved_at, stamp)
+        if garmin_activity_store.upsert(db, row, fetched_at=fetched):
+            counters.written += 1
+        else:
+            counters.unchanged += 1
+    if activity_window is not None and plan.activity_ids_complete:
+        counters.deleted += garmin_activity_store.delete_missing(
+            db, *activity_window, plan.present_activity_ids
+        )
+    return counters
 
 
 def ingest_plan(
@@ -155,19 +96,14 @@ def ingest_plan(
     plan: IngestPlan,
     *,
     retrieved_at: datetime,
-    deletion_window: DeletionWindow | None,
-    zone: tzinfo,
 ) -> CanonicalIngestCounters:
-    """Write raw records, activities, observations and domain rows, then apply deletions.
+    """Write raw records and observations.
 
-    The domain rows of each raw record replace the rows that record projected
-    before. Likewise, an observation owned by one of the plan's
-    ``observation_owners`` that the plan no longer emits is retired. A raw record
-    the plan does not carry keeps its rows, so a payload without a section (a
-    failed or skipped fetch) never retires that section's rows.
-
-    The written activities are then linked to duplicates from other providers on
-    the athlete's wall clock ``zone`` (see ``link_activity_sessions``).
+    An observation owned by one of the plan's ``observation_owners`` that the plan
+    no longer emits is retired. A raw record the plan does not carry keeps its
+    rows, so a payload without a section (a failed or skipped fetch) never
+    retires that section's rows. The plan's activities are written by
+    ``ingest_garmin_payload``.
     """
     stamp = retrieved_at.isoformat()
     provider = plan.provider.value
@@ -185,17 +121,6 @@ def ingest_plan(
             observed_on=raw.observed_on,
             # Garmin re-projects with the latest delivery time (#2782).
             refresh_fetched_at=plan.provider is ProviderId.GARMIN,
-        )
-    for activity in plan.activities:
-        counters.count(
-            canonical_store.upsert_activity_record(
-                db,
-                activity.record,
-                local_date=activity.local_date,
-                mapper_version=activity.mapper_version,
-                fetched_at=_fetched_at(activity.retrieved_at, stamp),
-                now=stamp,
-            )
         )
     # First retire what an owner no longer emits, then write: a value that
     # another record still emits (a fill-only history, a key collision) is then
@@ -232,76 +157,6 @@ def ingest_plan(
                 ranks=item.ranks,
             )
         )
-    raw_ids = {raw.source_record_id for raw in plan.raw_records}
-    for batch in plan.domain_batches:
-        if batch.source_record_id not in raw_ids:
-            raise ValueError("a domain batch needs its raw record in the same plan")
-        counters.add(
-            canonical_domain_store.replace_source_rows(
-                db,
-                provider=plan.provider,
-                source_record_id=batch.source_record_id,
-                mapper_version=batch.mapper_version,
-                now=stamp,
-                sleep_periods=batch.sleep_periods,
-                categorical=batch.categorical,
-                zones=batch.zones,
-                gear_items=batch.gear_items,
-                gear_links=batch.gear_links,
-            )
-        )
-    for provider_activity_id in sorted(plan.withdrawn_activity_ids):
-        counters.deleted += canonical_store.mark_placeholder_deleted(
-            db,
-            provider,
-            record_kind=ACTIVITY_RECORD_KIND,
-            provider_activity_id=provider_activity_id,
-            now=stamp,
-        )
-    # A plan whose activity list is missing or holds a row without an id cannot
-    # tell which stored activities the provider dropped, so it never deletes.
-    if deletion_window is not None and plan.activity_ids_complete:
-        counters.deleted += canonical_store.mark_missing_deleted(
-            db,
-            provider,
-            record_kind=ACTIVITY_RECORD_KIND,
-            window_start=deletion_window.start,
-            window_end=deletion_window.end,
-            present_ids=plan.present_activity_ids,
-            now=stamp,
-        )
-    if plan.activities:
-        touched = {activity.local_date for activity in plan.activities}
-        # After the deletions, so a tombstoned activity is never bundled. Copies
-        # that no longer match their session are split off before linking.
-        counters.split = split_unmatched_sessions(
-            db, touched_dates=touched, zone=zone, now=stamp
-        )
-        counters.linked = link_activity_sessions(
-            db, touched_dates=touched, zone=zone, now=stamp
-        )
-        # Diary entries that waited for a session attach in this same transaction
-        # (#3234), inside a savepoint: an odd diary row never fails the ingest.
-        db.execute("SAVEPOINT diary_reattach")
-        try:
-            reattach_entries(
-                db,
-                touched,
-                lambda start, end: [
-                    dict(summary)
-                    for summary in activity_summaries(
-                        CanonicalTableReader().activity_sessions(
-                            db, start=start, end=end
-                        ),
-                        zone,
-                    )
-                ],
-                stamp,
-            )
-        except Exception:
-            db.execute("ROLLBACK TO diary_reattach")
-            _LOGGER.warning("Diary session attach skipped", exc_info=True)
-        db.execute("RELEASE diary_reattach")
     return counters
 
 

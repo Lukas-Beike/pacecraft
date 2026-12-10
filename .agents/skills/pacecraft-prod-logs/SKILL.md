@@ -15,9 +15,7 @@ python scripts/prod_logs.py --log-file <scratchpad>/container.log [--since <cont
 python scripts/prod_logs.py --url-file <scratchpad>/app-url.txt --password-file <secret file>
 ```
 
-It prints counts per level and per event name, the number of removed past
-app-created Garmin workouts (`garmin_past_workouts_removed`), and the number of
-plan-sync error events. Event names that are not plain identifiers are counted
+It prints counts per level and per event name. Event names that are not plain identifiers are counted
 as `unnamed`. `coach tool failed <tool> <reason> <count>` counts the Coach tool
 failures per allow-listed tool and reason code (else the exception type; other
 text prints as `?`); a tool with repeated failures gets its own issue (#3460).

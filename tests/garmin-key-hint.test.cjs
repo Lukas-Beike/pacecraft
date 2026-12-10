@@ -5,7 +5,7 @@ const { extractFunctions } = require("./frontend-harness.cjs");
 const { garminKeyHint } = extractFunctions("sync-status.js", ["GARMIN_KEY_RENEWAL", "garminKeyDaysLeft", "garminKeyHint"]);
 
 test("no Personal API key shows no hint", () => {
-  assert.deepEqual({ ...garminKeyHint({ personal_api: { configured: false }, sdk_skipped: { reason: "login_failed" } }) }, { text: "", urgent: false });
+  assert.deepEqual({ ...garminKeyHint({ personal_api: { configured: false } }) }, { text: "", urgent: false });
   assert.deepEqual({ ...garminKeyHint(undefined) }, { text: "", urgent: false });
 });
 
@@ -26,9 +26,9 @@ test("expiring keys warn with the remaining days", () => {
   assert.equal(view(5).urgent, false);
 });
 
-test("missing expiry and a skipped SDK login are quiet hints", () => {
-  const hint = garminKeyHint({ personal_api: { configured: true, state: "expiry_missing" }, sdk_skipped: { reason: "mfa_required", at: "x" } });
+test("a missing expiry is a quiet hint", () => {
+  const hint = garminKeyHint({ personal_api: { configured: true, state: "expiry_missing" } });
   assert.equal(hint.urgent, false);
-  assert.equal(hint.text, "Ablaufdatum des Personal-API-Schlüssels fehlt · Garmin-Login für Zusatzwerte erneuern");
+  assert.equal(hint.text, "Ablaufdatum des Personal-API-Schlüssels fehlt");
   assert.equal(garminKeyHint({ personal_api: { configured: true, state: "valid" } }).text, "");
 });

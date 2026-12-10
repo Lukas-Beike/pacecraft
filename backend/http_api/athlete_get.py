@@ -2,24 +2,13 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import unquote
 
 from backend.athlete.profile import ProfileService
-from backend.errors import AppError
-from backend.http_api.public_performance import (
-    PublicFeedbackStateService,
-    PublicPerformanceStateService,
-)
 from backend.http_api.route_table import Access, Route, RouteRequest
-from backend.planning.competition_service import CompetitionService
 
-ZONES_PATH = "/api/zones"
 SKINFOLDS_PATH = "/api/body/skinfolds"
-RACE_PLAN_PATH = "/api/competitions/{id}/race-plan"
-_LOGGER = logging.getLogger("intervals_coach")
 
 
 class AthleteGetRoutes:
@@ -27,71 +16,30 @@ class AthleteGetRoutes:
 
     def __init__(
         self,
-        public_performance_state_service: Callable[[], PublicPerformanceStateService],
         profile_service: Callable[[], ProfileService],
-        competition_service: Callable[[], CompetitionService],
-        public_feedback_state_service: Callable[[], PublicFeedbackStateService],
-        zone_service: Callable[[], Any] | None = None,
-        race_results: Callable[[list[dict[str, Any]]], list[dict[str, Any]]]
-        | None = None,
-        first_threshold_service: Callable[[], Any] | None = None,
-        second_threshold_service: Callable[[], Any] | None = None,
-        race_plan: Callable[[str], dict[str, Any] | None] | None = None,
         skinfold_service: Callable[[], Any] | None = None,
         energy_view: Callable[..., dict[str, Any]] | None = None,
+        body_history: Callable[[int | None], dict[str, Any]] | None = None,
     ) -> None:
+        self._body_history = body_history
         self._skinfold_service = skinfold_service
         self._energy_view = energy_view
-        self._first_threshold_service = first_threshold_service
-        self._second_threshold_service = second_threshold_service
-        self._race_plan = race_plan
-        self._race_results = race_results
-        self._public_performance_state_service = public_performance_state_service
         self._profile_service = profile_service
-        self._competition_service = competition_service
-        self._public_feedback_state_service = public_feedback_state_service
-        self._zone_service = zone_service
-
-    def _competitions(self) -> list[dict[str, Any]]:
-        competitions = self._competition_service().list(limit=100)
-        if self._race_results is None:
-            return competitions
-        try:
-            return self._race_results(competitions)
-        except Exception as exc:  # noqa: BLE001 - results are optional; never fail the profile
-            _LOGGER.warning(
-                "competition race results unavailable: %s", type(exc).__name__
-            )
-            return competitions
-
-    @staticmethod
-    def _first_threshold_estimate(
-        service: Callable[[], Any],
-    ) -> dict[str, Any] | None:
-        try:
-            return service().estimate()
-        except Exception as exc:  # noqa: BLE001 - the estimate is optional; never fail the profile
-            _LOGGER.warning(
-                "first threshold estimate unavailable: %s", type(exc).__name__
-            )
-            return None
 
     def routes(self) -> list[Route]:
-        routes = [
-            Route(
-                "GET",
-                "/api/performance",
-                Access.SESSION,
-                self._performance,
-                heavy=True,
-            ),
-            Route("GET", "/api/profile", Access.SESSION, self._profile),
-            Route("GET", "/api/feedback", Access.SESSION, self._feedback),
-        ]
-        if self._zone_service is not None:
-            routes.append(Route("GET", ZONES_PATH, Access.SESSION, self._zones))
+        routes = [Route("GET", "/api/profile", Access.SESSION, self._profile)]
         if self._skinfold_service is not None:
             routes.append(Route("GET", SKINFOLDS_PATH, Access.SESSION, self._skinfolds))
+        if self._body_history is not None:
+            routes.append(
+                Route(
+                    "GET",
+                    "/api/body/history",
+                    Access.SESSION,
+                    self._body_history_read,
+                    heavy=True,
+                )
+            )
         if self._energy_view is not None:
             routes.append(
                 Route(
@@ -102,135 +50,18 @@ class AthleteGetRoutes:
                     heavy=True,
                 )
             )
-        if self._race_plan is not None:
-            routes.append(
-                Route("GET", RACE_PLAN_PATH, Access.SESSION, self._race_plan_read)
-            )
         return routes
 
-    def _performance(self, handler: Any, _request: RouteRequest) -> None:
-        """Performance projection.
-
-        Request: no query, no body.
-
-        Response: 200 with `performance` (the current performance context, with
-        `history` (with `first_thresholds`, the LT1 chart history) and
-        `training_focus_periods` added; built by
-        `PublicPerformanceStateService.performance_state`) and `garmin` (the public
-        Garmin projection).
-
-        Errors: none beyond the common ones.
-        """
-        handler.send_json(
-            200,
-            self._public_performance_state_service().performance_state(
-                first_thresholds=True
-            ),
-        )
-
-    @staticmethod
-    def _lt2_estimates(service: Callable[[], Any]) -> dict[str, Any] | None:
-        try:
-            result: dict[str, Any] = service().estimates()
-        except Exception as exc:  # noqa: BLE001 - the estimates are optional; never fail the profile
-            _LOGGER.warning("LT2 estimates unavailable: %s", type(exc).__name__)
-            return None
-        return result
-
-    @staticmethod
-    def _threshold_offers(
-        service: Callable[[], Any], estimates: dict[str, Any] | None
-    ) -> list[dict[str, Any]] | None:
-        try:
-            result: list[dict[str, Any]] = service().offers(estimates)
-        except Exception as exc:  # noqa: BLE001 - the offers are optional; never fail the profile
-            _LOGGER.warning("Threshold offers unavailable: %s", type(exc).__name__)
-            return None
-        return result
-
     def _profile(self, handler: Any, _request: RouteRequest) -> None:
-        """Profile, competitions and the threshold estimates.
+        """The athlete's profile.
 
         Request: no query, no body.
 
-        Response: 200 with `profile` (every profile field as a string),
-        `competitions` (up to 100; a past competition carries `result` when a
-        session is linked to it) and `first_threshold_estimate`: `percent_lthr`,
-        `bpm`, `sessions`, `quality`, `from`, `to`, `spread_pct`, `source`, or null
-        without an estimate or when computing it fails. `lt2_estimates` (#3273)
-        holds per sport (`run`, `ride`) the local LT2 estimate `dfa_alpha1` and
-        the model values `critical_speed` (run) or `critical_power` (ride), never
-        LT2 or FTP: `status` `ok` with the
-        value (`heart_rate_bpm` and `pace_seconds_per_km`, or
-        `pace_seconds_per_km`, or `power_w`), `quality`, its basis and `source`, or
-        `unknown` with `reason`; null when computing them fails.
-        `threshold_offers` (#4135) lists the open offers of a new LT1 or LT2, each
-        with `key`, `threshold` (`lt1`, `lt2`), `sport`, `metric` (`heart_rate`,
-        `pace`, `power`), `source` (`dfa_alpha1`, `garmin`; critical speed
-        and power are never offered, #4858), `value` and `unit` (bpm, s/km, W), `current`
-        (the value in effect, null when none), `sessions`, `window_days`,
-        `quality`, `spread_pct` and `newest` (the newest session's or Garmin
-        value's day; each null when the source has none) and `adopt`, the exact
-        request body: for `lt1` `{"percent_lthr"}` of `POST
-        /api/profile/first-threshold/adopt`, for `lt2` `{"sport", "source",
-        "value", "shown"}` of `POST /api/zones/lt2/adopt`; null when computing
-        them fails.
+        Response: 200 with `profile` (every profile field as a string).
 
         Errors: none beyond the common ones.
         """
-        payload: dict[str, Any] = {
-            "profile": self._profile_service().get(),
-            "competitions": self._competitions(),
-        }
-        if self._first_threshold_service is not None:
-            payload["first_threshold_estimate"] = self._first_threshold_estimate(
-                self._first_threshold_service
-            )
-        if self._second_threshold_service is not None:
-            estimates = self._lt2_estimates(self._second_threshold_service)
-            payload["lt2_estimates"] = estimates
-            payload["threshold_offers"] = self._threshold_offers(
-                self._second_threshold_service, estimates
-            )
-        handler.send_json(200, payload)
-
-    def _feedback(self, handler: Any, _request: RouteRequest) -> None:
-        """Activity feedback projection.
-
-        Request: no query, no body.
-
-        Response: 200 with `checkins` (the latest 30 check-ins), `local_feedback`
-        (the check-in context) and `activity_feedback` (the activity feedback
-        context).
-
-        Errors: none beyond the common ones.
-        """
-        handler.send_json(200, self._public_feedback_state_service().feedback_state())
-
-    def _zones(self, handler: Any, _request: RouteRequest) -> None:
-        """Local and provider zone configurations.
-
-        Request: no query, no body.
-
-        Response: 200 with `sports` (`ride`, `run`, `swim`), `today` (athlete-local
-        date), `configurations` (each with `key`, `source` `local` or the provider,
-        `label`, `sport`, `metric`, `environment`, `valid_from`, `valid_until`,
-        `threshold`, `maximum`, `limits`, `percent_limits`, `percent_basis`),
-        `effective` (per sport, metric and environment the configuration in effect
-        today: `sport`, `metric`, `environment`, `key`), `defaults` (the standard
-        zones that apply where no configuration exists: per metric `power`,
-        `heart_rate` and `pace` the upper limits in percent of the threshold),
-        only when there is one, `threshold_warnings`, and `threshold_previews`:
-        the heart-rate zones a threshold change kept that still wait for
-        "Übernehmen" (each `sport`, `environment`, `expected_after_hash`,
-        `text`, as a `threshold_receipt` preview of `PUT /api/profile`, for
-        `POST /api/thresholds/zones`), recomputed while the kept zones are
-        unchanged.
-
-        Errors: none beyond the common ones.
-        """
-        if self._zone_service is not None:
-            handler.send_json(200, self._zone_service().read())
+        handler.send_json(200, {"profile": self._profile_service().get()})
 
     def _skinfolds(self, handler: Any, _request: RouteRequest) -> None:
         """The athlete's 3-site skinfold measurements, newest first.
@@ -252,18 +83,43 @@ class AthleteGetRoutes:
         if self._skinfold_service is not None:
             handler.send_json(200, self._skinfold_service().read())
 
+    def _body_history_read(self, handler: Any, request: RouteRequest) -> None:
+        """The weight and body fat history of the Körper tab (#4866).
+
+        Request: optional query `days` (`91`, `182` or `365`); no body.
+
+        Response: 200 with `version`, `default_window`, `preferred_providers`
+        (`weight_kg`, `body_fat_pct`), `composition` (Garmin's newest value of
+        each body-composition kind with `value`, `unit`, `date` and `source`)
+        and `windows`: without `days` (or with 91) `28d` and `91d`, else the
+        one window `182d` or `365d`; each with `start`, `end`, `days` and
+        `metrics` `weight_kg` and `body_fat_pct`, one series each with
+        `source`, `source_provider` (null for the athlete's own entries),
+        `unit`, `edge_means`, `weekly` and `points` per day (`date`, `value`
+        null on a day without one, else with `observed_at`, `synced_at` and
+        `source_label`).
+
+        Errors: 400 "Der Zeitraum ist ungültig.".
+        """
+        if self._body_history is None:
+            return
+        values = request.query.get("days") or []
+        try:
+            days = int(values[0]) if values else None
+        except ValueError:
+            days = -1
+        handler.send_json(200, self._body_history(days))
+
     def _energy(self, handler: Any, request: RouteRequest) -> None:
         """Resting and daily expenditure per source for one diary day.
 
         Request: optional query `date` (ISO day, tomorrow or earlier; default
         yesterday); no body. Today's read carries `tomorrow` (#4591): `day`,
         `expected_total_kcal` (as below, for tomorrow's planned units, with the
-        usual steps and digestion and nothing counted so far), `carbs_g` (the
-        day's carbohydrate range, `[low, high]`; null without a weight) and
-        `fuelling` (the advice of `GET /api/nutrition/session-fuelling` with
-        `sport`, for the first planned run or ride of an hour or more by its
-        known start; null without one). With tomorrow as `date` only that part
-        answers, with `day_partial` true, from today's read.
+        usual steps and digestion and nothing counted so far) and `carbs_g` (the
+        day's carbohydrate range, `[low, high]`; null without a weight). With
+        tomorrow as `date` only that part answers, with `day_partial` true, from
+        today's read.
 
         Response: 200 with `end` (yesterday, where the windows end), `day` (the
         day the source rows show) and `day_partial` (true for today, whose values
@@ -412,80 +268,3 @@ class AthleteGetRoutes:
                     days[0] if days else None, periods[0] if periods else None
                 ),
             )
-
-    def _race_plan_read(self, handler: Any, request: RouteRequest) -> None:
-        """Race plan of one stored competition, computed from local data.
-
-        Request: path `id`, the competition id; no body.
-
-        Response: 200 with `ok` and `race_plan`: `competition_id`,
-        `method_version`, `duration` (`seconds`, `source` `target` or
-        `planned_duration`; null when unknown), `pacing` (`status` `ready` with
-        `method` `equal_effort` or `power_variation`, `sections_from`,
-        `profile_rejected`, `sections` and for cycling `target_w`, or
-        `unavailable` with `reason` `sport`, `distance` or `duration`) and
-        `carbohydrates` (`source`, `during`, `before`, `weight`) and `weather`
-        (`status` `ready` with the stored race-day `day`, `name`, `country` and
-        `fetched_at`, or `no_location`, `not_in_horizon`, `pending`,
-        `not_found` or `unavailable`) and `caffeine` (`source`,
-        `method_version`, `efsa_single_dose_mg`, `max_mg_per_kg`, `proposal`
-        with `status` `ready`, `weight_kg`, `doses` (`kind` `pre` or `late`,
-        `mg`, `minutes_from_start`, `above_efsa_single_dose`, for the late dose
-        also `mg_range`) and `max_mg`, or `no_weight`; `confirmed`, the
-        athlete's confirmed line or null; and `confirmed_now`, that line
-        against today's weight: `weight_kg`, `mg_per_kg` and `above_limit`,
-        true when it now exceeds 6 mg/kg, null without a line or weight). It
-        changes no state and calls no provider: only the weather sync job
-        fetches race-day forecasts.
-
-        Errors: 404 `competition_not_found` "Dieser Wettkampf ist lokal nicht
-        vorhanden." when the id is unknown.
-        """
-        assert self._race_plan is not None
-        plan = self._race_plan(unquote(request.params["id"]))
-        if plan is None:
-            raise AppError(
-                404,
-                "Dieser Wettkampf ist lokal nicht vorhanden.",
-                reason="competition_not_found",
-            )
-        handler.send_json(200, {"ok": True, "race_plan": plan})
-
-
-class RaceReadinessGetRoutes:
-    """The readiness of one competition (#4587), over the local read tools."""
-
-    def __init__(self, race_readiness: Callable[[str], dict[str, Any]]) -> None:
-        self._race_readiness = race_readiness
-
-    def routes(self) -> list[Route]:
-        return [
-            Route(
-                "GET",
-                "/api/competitions/{id}/readiness",
-                Access.SESSION,
-                self._read,
-                heavy=True,
-            )
-        ]
-
-    def _read(self, handler: Any, request: RouteRequest) -> None:
-        """Readiness of one stored competition, read from local data.
-
-        Request: path `id`, the competition id; no body.
-
-        Response: 200 with `ok` and `readiness`, the facts of
-        `race_readiness`: `competition`, `season` (`phase`, `weeks_to_go`),
-        `race_plan` and `race_weather` (as in `GET
-        /api/competitions/{id}/race-plan`), `longest_session`, `taper`,
-        `last_comparable_result` and `predictions` (`garmin` and
-        `critical_power_model`, never combined). A part that cannot be read
-        carries `status` `unavailable`. It changes no state and calls no
-        provider.
-
-        Errors: 404 `unknown_competition` "Der Wettkampf ist nicht bekannt."
-        when the id is unknown; 503 `pack_unavailable` when a local read
-        is not available.
-        """
-        readiness = self._race_readiness(unquote(request.params["id"]))
-        handler.send_json(200, {"ok": True, "readiness": readiness})

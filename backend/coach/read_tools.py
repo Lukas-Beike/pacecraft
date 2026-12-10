@@ -4,19 +4,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from datetime import date
 from typing import Any, Final
 
 from backend.athlete.profile import ProfileService, coach_profile
-from backend.coach.activity_read_tools import CoachActivityReadToolService
 from backend.coach.context import (
+    CONTEXT_SECTIONS,
+    CoachContextService,
     bounded_coach_context_sections_by_priority,
     coach_context_json_size,
-)
-from backend.coach.context_selection import (
-    CONTEXT_SECTIONS,
-    CoachContextSelection,
 )
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
@@ -25,13 +21,6 @@ from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.food_database import ambiguity
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
-from backend.performance.threshold_estimates import DEFAULT_WEEKS, ThresholdEstimates
-from backend.planning.competition_service import CompetitionService
-from backend.planning.library import workout_library_type
-from backend.planning.library_service import WorkoutLibraryService
-from backend.planning.planned_unit_service import PlannedUnitService
-from backend.planning.state_service import StructuredTrainingStateService
-from backend.planning.training_plans import TrainingPlanService
 
 # All ingredients of one meal fit one lookup, matching nutrition_components.
 MAX_FOOD_LOOKUP_QUERIES = 20
@@ -59,24 +48,8 @@ _FOOD_SOURCE_NAMES: Final = (
     ("open_food_facts", re.compile(r"open\s*food\s*facts|\boff\b", re.IGNORECASE)),
     ("bls", re.compile(r"\bbls\b|bundeslebensmittelschl", re.IGNORECASE)),
 )
-
-
-def _library_filter(sport: Any, query: Any) -> Callable[[Mapping[str, Any]], bool]:
-    """Templates of the sport type whose name or description holds every query
-    word, also inside a longer word ("tempo" finds "Tempolauf"); a query
-    without a word matches nothing."""
-    wanted = workout_library_type({"sport": sport}) if sport else None
-    words = re.findall(r"\w+", str(query or "").casefold())
-
-    def matches(template: Mapping[str, Any]) -> bool:
-        if wanted and workout_library_type(dict(template)) != wanted:
-            return False
-        if query is not None and not words:
-            return False
-        text = f"{template.get('name') or ''} {template.get('description') or ''}"
-        return all(word in text.casefold() for word in words)
-
-    return matches
+# The context a read returns at most, in characters.
+CONTEXT_CHARACTER_LIMIT: Final = 40_000
 
 
 def athlete_request_text(context: Mapping[str, Any]) -> str:
@@ -99,45 +72,21 @@ def named_food_sources(text: str) -> list[str]:
     return [source for source, words in _FOOD_SOURCE_NAMES if words.search(text)]
 
 
-@dataclass(frozen=True)
-class DerivedReads:
-    """The reads another owner computes: the energy card of read_nutrition and
-    the threshold estimates (#4673); a read without its owner is not served."""
-
-    energy_view: Callable[[str | None], dict[str, Any]] | None = None
-    threshold_estimates: Callable[[], ThresholdEstimates] | None = None
-
-
 class CoachReadToolService:
     """Own read-tool selection, bounds, and response projection."""
 
     def __init__(
         self,
         profile_service: Callable[[], ProfileService],
-        structured_training_state_service: Callable[[], StructuredTrainingStateService],
-        activity_read_tool_service: Callable[[], CoachActivityReadToolService],
-        workout_library_service: Callable[[], WorkoutLibraryService],
-        planned_unit_service: Callable[[], PlannedUnitService],
         change_history_service: Callable[[], ChangeHistoryService],
-        competition_service: Callable[[], CompetitionService],
-        training_plan_service: Callable[[], TrainingPlanService],
-        training_change_limit: int,
         nutrition_diary: Callable[[], NutritionDiaryService] | None = None,
         nutrition_meal_library: Callable[[], NutritionMealLibraryService] | None = None,
-        context_service: Callable[[], Any] | None = None,
-        derived: DerivedReads = DerivedReads(),
+        context_service: Callable[[], CoachContextService] | None = None,
+        energy_view: Callable[[str | None], dict[str, Any]] | None = None,
     ) -> None:
-        self._energy_view = derived.energy_view
-        self._threshold_estimates = derived.threshold_estimates
+        self._energy_view = energy_view
         self._profile_service = profile_service
-        self._structured_training_state_service = structured_training_state_service
-        self._activity_read_tool_service = activity_read_tool_service
-        self._workout_library_service = workout_library_service
-        self._planned_unit_service = planned_unit_service
         self._change_history_service = change_history_service
-        self._competition_service = competition_service
-        self._training_plan_service = training_plan_service
-        self._training_change_limit = training_change_limit
         self._nutrition_diary = nutrition_diary
         self._nutrition_meal_library = nutrition_meal_library
         self._context_service = context_service
@@ -145,19 +94,13 @@ class CoachReadToolService:
     def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
         if name == "read_coach_context":
             return self._read_coach_context(arguments)
-        estimates = self._threshold_estimates
-        if name == "read_threshold_estimates" and estimates:
-            # The app's own estimates of one window, unchanged (#4673); "ok" is
-            # the envelope every Coach read result carries.
-            weeks = arguments.get("weeks", DEFAULT_WEEKS)
-            return {"ok": True, **estimates().read(weeks)}
         return self._execute_domain_read(name, arguments)
 
     def context_sections(self, sections: Any) -> tuple[list[str], dict[str, Any]]:
         """The requested context sections, validated and unbounded."""
         if (
             not isinstance(sections, list)
-            or not 1 <= len(sections) <= 15
+            or not 1 <= len(sections) <= len(CONTEXT_SECTIONS)
             or any(
                 not isinstance(section, str) or section not in CONTEXT_SECTIONS
                 for section in sections
@@ -171,25 +114,20 @@ class CoachReadToolService:
         if self._context_service is None:
             raise AppError(503, "Coach-Kontext ist nicht verfügbar.")
         requested = list(dict.fromkeys(sections))
-        context = self._context_service().build(
-            selection=CoachContextSelection(
-                "requested_details",
-                frozenset(requested),
-                include_library=False,
-            )
-        )
-        return requested, context
+        return requested, self._context_service().build(frozenset(requested))
 
     def _read_coach_context(self, arguments: dict[str, Any]) -> dict[str, Any]:
         requested, context = self.context_sections(arguments.get("sections"))
-        bounded = bounded_coach_context_sections_by_priority(context, 40_000)
+        bounded = bounded_coach_context_sections_by_priority(
+            context, CONTEXT_CHARACTER_LIMIT
+        )
         return {
             "ok": True,
             "context": bounded,
             "projection": {
                 "requested_sections": requested,
                 "characters": coach_context_json_size(bounded),
-                "complete": coach_context_json_size(context) <= 40_000,
+                "complete": coach_context_json_size(context) <= CONTEXT_CHARACTER_LIMIT,
                 "omitted_sections": sorted(
                     section for section in requested if section not in bounded
                 ),
@@ -201,60 +139,11 @@ class CoachReadToolService:
     ) -> dict[str, Any] | None:
         if name == "read_profile":
             return {"ok": True, "profile": coach_profile(self._profile_service().get())}
-        if name == "read_training_state":
-            return {
-                "ok": True,
-                **self._structured_training_state_service().read(
-                    include_inactive=bool(arguments.get("include_inactive")),
-                    cursor=arguments.get("cursor"),
-                    limit=arguments.get("limit"),
-                ),
-            }
-        if name in {
-            "list_recent_activities",
-            "get_activity_details",
-            "get_training_report",
-            "read_training_records",
-        }:
-            return self._activity_read_tool_service().execute(name, arguments)
-        if name == "list_workout_library":
-            limit = self._bounded_integer(
-                arguments, "limit", 100, 100, "Bibliothekslimit ist ungültig."
-            )
-            sport, query = arguments.get("sport"), arguments.get("query")
-            # A filter reads up to 1000 templates, so one beyond the first page
-            # is found before a duplicate is created (#3080).
-            templates = self._workout_library_service().list(
-                1000 if sport or query is not None else limit,
-                include_archived=bool(arguments.get("include_archived")),
-            )
-            return {
-                "ok": True,
-                "templates": list(filter(_library_filter(sport, query), templates))[
-                    :limit
-                ],
-            }
-        if name == "list_planned_workouts":
-            limit = self._bounded_integer(
-                arguments,
-                "limit",
-                100,
-                self._training_change_limit,
-                "Planungslimit ist ungültig.",
-            )
-            return {"ok": True, **self._planned_unit_service().list_for_coach(limit)}
         if name == "list_change_history":
             limit = self._bounded_integer(
                 arguments, "limit", 100, 500, "Historienlimit ist ungültig."
             )
             return {"ok": True, "changes": self._change_history_service().list(limit)}
-        if name == "list_competitions":
-            return {"ok": True, "competitions": self._competition_service().list()}
-        if name == "list_training_plans":
-            return {
-                "ok": True,
-                "training_plans": self._training_plan_service().list(100),
-            }
         if name == "read_nutrition":
             return self._read_nutrition(arguments)
         if name in {"lookup_food", "calculate_food_nutrition"}:
@@ -444,15 +333,7 @@ class CoachReadToolService:
             {"products": products} if isinstance(products, list) else {}
         )
         if arguments.get("date"):
-            day = service.with_sessions(
-                service.sync_status.get_day_summary(str(arguments["date"]))
-            )
-            # The app checks, the model explains: each session's intake report
-            # (#3234), facts with the one notable flag.
-            day["session_intake"] = [
-                service.session_intake(s["id"], str(s["started_at_local"])[:10])
-                for s in day["sessions"]
-            ]
+            day = service.sync_status.get_day_summary(str(arguments["date"]))
             return {"ok": True, "templates": templates, **product_projection, **day}
         if arguments.get("start") and arguments.get("end"):
             start = validate_iso_date(arguments["start"])

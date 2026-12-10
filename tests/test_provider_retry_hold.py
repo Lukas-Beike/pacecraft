@@ -202,12 +202,17 @@ class ProviderRetryHoldTests(unittest.TestCase):
         self.assertFalse(self.hold.held("garmin"))
 
     def test_a_provider_is_held_only_by_its_own_history(self) -> None:
+        # A history row of a provider without a freshness area (Wahoo is no
+        # sync provider, #4866) holds nothing, not even itself.
         self.record(
             "error", error_code="auth_required", provider="wahoo", area="activities"
         )
 
         self.assertFalse(self.hold.held("garmin"))
-        self.assertTrue(self.hold.held("wahoo"))
+        self.assertFalse(self.hold.held("wahoo"))
+
+        self.record("error", error_code="auth_required")
+        self.assertTrue(self.hold.held("garmin"))
 
 
 if __name__ == "__main__":

@@ -9,40 +9,26 @@ import sqlite3
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 from backend import config as app_config
 from backend import observability
-from backend.activities.route_store import ActivityRouteService
 from backend.app.context import AppContext
-from backend.athlete.checkins import (
-    CHECKIN_SCORE_FIELDS,
-    CHECKIN_TEXT_LIMITS,
-)
 from backend.athlete.clock import AthleteLocalClock
 from backend.athlete.profile import DEFAULT_PROFILE
 from backend.athlete.sessions import AthleteSessionService
 from backend.backup.staging_sweep import remove_orphaned_staging_files
 from backend.backup.wiring import build_backup
 from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
-from backend.coach import limits as coach_limits
 from backend.coach.authorization import dialogue_tools
 from backend.coach.tool_registry import build_tool_contracts
 from backend.coach.tool_wiring import (
     build_coach_command_tools,
-    build_coach_planning_tools,
     build_coach_tool_dispatch,
     build_coach_tool_rounds,
 )
-from backend.coach.wiring import (
-    build_coach_context,
-    build_coach_local,
-    build_coach_proposals,
-    build_coach_read_tools,
-)
+from backend.coach.wiring import build_coach_read_tools
 from backend.config import ConfigHolder, load_config
 from backend.db import row_factory as database_row_factory
 from backend.db.bootstrap import (
@@ -53,13 +39,7 @@ from backend.db.manager import (
     DatabaseHolder,
     background_writer,
 )
-from backend.db.repositories import (
-    ActivityFeedbackRepository,
-    KeyValueRepository,
-    PlanAdjustmentRepository,
-    PlanningStateRepository,
-    TrainingPlanRepository,
-)
+from backend.db.repositories import KeyValueRepository
 from backend.db.schema import configure_cipher
 from backend.diagnostics.wiring import DiagnosticsServices, build_diagnostics
 from backend.history.wiring import build_history
@@ -74,38 +54,7 @@ from backend.http_api.wiring import (
     build_public_state,
 )
 from backend.nutrition.wiring import NutritionServices, build_nutrition
-from backend.performance.infection_hint import infection_hint_reader
-from backend.performance.morning_battery_service import (
-    MORNING_BODY_BATTERY_SERVICE_CACHE,
-    MorningBatteryClock,
-    MorningBatteryEvents,
-    MorningBatteryExecutionGate,
-    MorningBatteryRetryPolicy,
-    MorningBatterySource,
-    MorningBatteryStore,
-    MorningBodyBatteryService,
-)
-from backend.performance.threshold_staleness import ThresholdStalenessService
-from backend.performance.wiring import (
-    build_activity_reads,
-    build_athlete_data,
-    build_performance,
-)
-from backend.planning import training_plans as planning_training_plans
-from backend.planning.block_review import block_review, last_completed_test
-from backend.planning.leg_strength import sides as strength_sides
-from backend.planning.plan_guard_service import (
-    illness_waiting_units,
-    read_load_thresholds,
-)
-from backend.planning.revision import PlanningRevisionService
-from backend.planning.run_lthr import RunLthr
-from backend.planning.season_preparation import season_preparation
-from backend.planning.wiring import (
-    build_plan_guard,
-    build_planning_data,
-    build_planning_workflows,
-)
+from backend.performance.wiring import build_athlete_data
 from backend.privacy import build_privacy
 from backend.provider_credentials import (
     GARMIN_SOURCE_DB,
@@ -115,8 +64,6 @@ from backend.provider_credentials import (
     WAHOO_TOKENS_KEY,
     ProviderCredentialService,
 )
-from backend.providers import activity_weather as activity_weather_provider
-from backend.providers import calendar as calendar_provider
 from backend.providers.connection_check_probes import (
     build_probes as build_connection_probes,
 )
@@ -128,64 +75,28 @@ from backend.providers.transport_wiring import (
 from backend.push.checks import PushChecks
 from backend.push.service import PushService
 from backend.runtime import clock as runtime_clock
-from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync import observation as sync_observation
 from backend.sync import scheduler as sync_scheduler_runtime
 from backend.sync import worker as sync_worker_runtime
-from backend.sync.canonical_read_selector import CanonicalReadSelector
 from backend.sync.canonical_table_reader import CanonicalTableReader
-from backend.sync.canonical_wiring import (
-    CanonicalBackfillServices,
-    build_canonical_backfill,
-    build_canonical_read,
-)
-from backend.sync.cap_origin_backfill import CapOriginBackfill
 from backend.sync.daily import DailySyncMarkerService
 from backend.sync.execution_wiring import (
     build_sync_job_execution,
-    configured_for_job,
     provider_configured_checks,
 )
-from backend.sync.executor import chained_after_job
-from backend.sync.first_threshold_seed import FirstThresholdSeed
-from backend.sync.flow_wiring import (
-    build_export_thresholds,
-    build_external_calendar,
-    build_metric_export,
-    build_planned_calendar_sync,
-    build_planned_unit_sync,
-    build_selected_workout_sync,
-    build_workout_library_sync,
-)
-from backend.sync.garmin_activity_details import detail_completeness
 from backend.sync.garmin_login import (
     GarminLoginService,
     GarminSecretRegistry,
     GarminTokenStore,
 )
-from backend.sync.garmin_service import (
-    GarminMorningRemoteReader,
-    shared_garmin_sync_lock,
-)
-from backend.sync.garmin_sleep_keys import SleepKeyRecorder
-from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
-from backend.sync.garmin_threshold_store import GarminThresholdStore
+from backend.sync.garmin_service import shared_garmin_sync_lock
 from backend.sync.garmin_wiring import GarminServices, build_garmin
-from backend.sync.gates import (
-    GARMIN_RESYNC_GATE,
-    INTERVALS_RESYNC_GATE,
-    WAHOO_RESYNC_GATE,
-)
-from backend.sync.local_load import refresh_after_job
-from backend.sync.metric_export import MetricExportService
-from backend.sync.metric_export_runner import MetricExportRunner
+from backend.sync.gates import GARMIN_RESYNC_GATE, INTERVALS_RESYNC_GATE
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.rating_backfill_removal import RatingBackfillRemoval
 from backend.sync.resync_wiring import build_provider_resync
 from backend.sync.retry_hold import ProviderRetryHold
 from backend.sync.scheduler_wiring import SyncSchedulerServices, build_sync_schedulers
-from backend.sync.session_rebundle import SessionRebundle
 from backend.sync.state import (
     SyncStateRepository,
     settle_interrupted_sync_state,
@@ -196,7 +107,6 @@ from backend.sync.wahoo_wiring import (
     build_wahoo_connection,
     build_wahoo_sync,
 )
-from backend.sync.weather import build_weather_sync
 from backend.sync.wiring import (
     SyncWindow,
     build_provider_sync,
@@ -206,8 +116,6 @@ from backend.sync.wiring import (
     build_sync_worker,
     coach_synchronous_refreshes,
 )
-from backend.weather.activity_weather_store import home_coordinates
-from backend.weather.wiring import WeatherServices, build_weather
 
 try:
     from sqlcipher3 import dbapi2 as sqlite_backend
@@ -258,13 +166,9 @@ REDACTOR = observability.Redactor(
 
 KEY_VALUE_REPOSITORY = KeyValueRepository(runtime_clock.utc_now)
 ATHLETE_SESSION_SERVICE = AthleteSessionService()
-TRAINING_PLAN_REPOSITORY = TrainingPlanRepository()
-PLANNING_STATE_REPOSITORY = PlanningStateRepository()
-PLAN_ADJUSTMENT_REPOSITORY = PlanAdjustmentRepository()
-ACTIVITY_FEEDBACK_REPOSITORY = ActivityFeedbackRepository(runtime_clock.utc_now)
 
 
-GARMIN_MORNING_BODY_BATTERY_LOCK_WAIT_SECONDS = 120
+GARMIN_LOCK_WAIT_SECONDS = 120
 
 
 database_manager = DatabaseHolder(
@@ -276,10 +180,6 @@ database_manager = DatabaseHolder(
     plain_backend=sqlite3,
     configure=configure_cipher,
     row_factory=database_row_factory,
-)
-# The post-purge revision reset is used up only when its first write commits (#4686).
-PLANNING_REVISION_SERVICE = PlanningRevisionService(
-    PLANNING_STATE_REPOSITORY, runtime_clock.utc_now, database_manager.after_commit
 )
 
 
@@ -293,91 +193,25 @@ def session_auth_service() -> SessionAuthService:
     )
 
 
-def morning_body_battery_service() -> MorningBodyBatteryService:
-    """Compose morning recovery orchestration from concrete runtime resources."""
-    manager = database_manager()
-    # The generation guards against a reused id after the configuration is replaced.
-    config_id = (id(CONFIG_HOLDER.value), CONFIG_HOLDER.generation)
-    return MORNING_BODY_BATTERY_SERVICE_CACHE.get(
-        manager,
-        config_id,
-        MorningBatteryStore(
-            manager,
-            KEY_VALUE_REPOSITORY,
-            GarminSnapshotWriter(
-                KEY_VALUE_REPOSITORY, lambda: ATHLETE_CLOCK.now().tzinfo
-            ),
-            CanonicalTableReader(),
-        ),
-        MorningBatterySource(
-            GARMIN_ASSEMBLY.fixture_loader(),
-            GarminMorningRemoteReader(
-                CONFIG_HOLDER.value,
-                GARMIN_ASSEMBLY.client_factory(),
-                ATHLETE_DATA.profile(),
-                ATHLETE_CLOCK,
-                DIAGNOSTIC_CAPTURE,
-                LOGGER,
-                garmin_tokens=GARMIN_TOKENS,
-                sleep_keys=SleepKeyRecorder(
-                    manager,
-                    KEY_VALUE_REPOSITORY,
-                    lambda: ATHLETE_CLOCK.now().date(),
-                ).observe,
-                on_call=GARMIN_ASSEMBLY.record_call,
-            ),
-            observability.safe_diagnostic_error,
-        ),
-        MorningBatteryExecutionGate(
-            shared_garmin_sync_lock(),
-            runtime_maintenance.MAINTENANCE_GATE,
-            GARMIN_RESYNC_GATE,
-            GARMIN_MORNING_BODY_BATTERY_LOCK_WAIT_SECONDS,
-        ),
-        MorningBatteryClock(lambda: datetime.now(UTC), ATHLETE_CLOCK.now),
-        MorningBatteryEvents(runtime_events.STATE_EVENT_BUFFER.publish, LOGGER),
-        MorningBatteryRetryPolicy(),
-    )
-
-
 PROFILE_MUTATION_COORDINATOR = threading.RLock()
 
-# Declared ahead of its first lambda reference; assigned before the plan guard.
-RUN_LTHR: RunLthr
-
-# Declared ahead of its first lambda reference; assigned after METRIC_EXPORT below.
-METRIC_EXPORT_RUNNER: MetricExportRunner
-# Declared ahead of its first lambda reference; assigned after METRIC_EXPORT_RUNNER.
-THRESHOLD_WARNINGS: ThresholdStalenessService
-# Declared ahead of its first lambda reference; assigned after the coach turns.
-PUBLIC_STATE: PublicStateServices
 # Declared ahead of their first lambda reference; assigned by their builders below.
+PUBLIC_STATE: PublicStateServices
 PROVIDER_TRANSPORT: ProviderTransportServices
 WAHOO_CONNECTION: WahooConnectionServices
-CANONICAL_BACKFILL: CanonicalBackfillServices
 DIAGNOSTICS: DiagnosticsServices
 PROVIDER_CREDENTIAL_SERVICE: ProviderCredentialService
+APP: AppContext
+ATHLETE_CLOCK: AthleteLocalClock
 ATHLETE_DATA = build_athlete_data(
     database_manager=database_manager,
     key_values=KEY_VALUE_REPOSITORY,
-    activity_feedback_repository=ACTIVITY_FEEDBACK_REPOSITORY,
     profile_mutation_coordinator=PROFILE_MUTATION_COORDINATOR,
     utc_now=runtime_clock.utc_now,
     local_date=lambda: ATHLETE_CLOCK.now().date(),
-    event_buffer=runtime_events.STATE_EVENT_BUFFER,
-    activity_rows=lambda: CANONICAL_READ,
-    table_reader=CanonicalTableReader,
-    run_lthr=lambda: RUN_LTHR,
-    load_inputs_changed=lambda: CANONICAL_BACKFILL.worker.start(),
-    metric_export=lambda: METRIC_EXPORT_RUNNER,
-    threshold_warnings=lambda: THRESHOLD_WARNINGS.read(),
+    observation_reader=lambda: APP.canonical_read,
 )
 ATHLETE_PROFILE_SERVICE = ATHLETE_DATA.profile_for(database_manager)
-# Declared ahead of its first lambda reference; assigned by build_canonical_read below.
-CANONICAL_READ: CanonicalReadSelector
-
-# Renames a recognised route of outdoor sessions (#1868); only the label is exposed.
-ACTIVITY_ROUTES = ActivityRouteService(database_manager, KEY_VALUE_REPOSITORY)
 
 ATHLETE_CLOCK = AthleteLocalClock(ATHLETE_PROFILE_SERVICE)
 
@@ -406,53 +240,9 @@ APP = AppContext(
     app_version=APP_VERSION,
     athlete=ATHLETE_DATA,
     athlete_profile=ATHLETE_PROFILE_SERVICE,
-    planning_revision=PLANNING_REVISION_SERVICE,
-    morning_body_battery_service=morning_body_battery_service,
 )
 PROVIDER_SYNC = build_provider_sync(APP)
 APP.provider_sync = PROVIDER_SYNC
-PLANNING_DATA = build_planning_data(APP)
-APP.planning = PLANNING_DATA
-PLANNING_WORKFLOWS = build_planning_workflows(APP)
-APP.planning_workflows = PLANNING_WORKFLOWS
-PERFORMANCE = build_performance(
-    APP,
-    session_activities=CanonicalTableReader().session_activities,
-    # Defined below; the HTTP public-state projections the reports read.
-    plan_state=lambda: PUBLIC_STATE.plan_state_service(),
-    performance_state=lambda: PUBLIC_STATE.performance_state_service(),
-    canonical_performance_source=lambda: PUBLIC_STATE.canonical_performance_source(),
-    season_source=lambda: PUBLIC_STATE.season_source(),
-    block_review=block_review,
-    last_completed_test=last_completed_test,
-    strength_sides=strength_sides,
-    season_preparation=season_preparation,
-)
-APP.performance = PERFORMANCE
-PLAN_GUARD = build_plan_guard(APP)
-APP.plan_guard = PLAN_GUARD
-ACTIVITY_READS = build_activity_reads(
-    APP,
-    session_activities=CanonicalTableReader().session_activities,
-    refreshable_providers=lambda: configured_for_job(
-        PROVIDER_CONFIGURED, "activity_details"
-    ),
-    planned_units=lambda: APP.planning.planned_unit(),
-    unit_thresholds=PLAN_GUARD.planned_unit_estimator,
-    # A Garmin session whose details are still being loaded says so (#4755).
-    detail_completeness=lambda: (
-        lambda db, provider, provider_activity_id: (
-            detail_completeness(
-                db,
-                APP.key_values,
-                provider_activity_id,
-                now=datetime.fromisoformat(runtime_clock.utc_now()),
-            )
-            if provider == GARMIN_ID
-            else None
-        )
-    ),
-)
 HISTORY = build_history(APP)
 BACKUP = build_backup(APP)
 
@@ -460,11 +250,6 @@ BACKUP = build_backup(APP)
 PRIVACY = build_privacy(
     database_manager=database_manager,
     profile_service=ATHLETE_DATA.profile,
-    competition_service=PLANNING_DATA.competition,
-    adaptive_preview_service=lambda: (
-        PLANNING_WORKFLOWS.adaptive_replan_preview_service()
-    ),
-    planning_revision_service=PLANNING_REVISION_SERVICE,
     local_now=lambda: ATHLETE_CLOCK.now(),
     diagnostics_suspended=lambda: APP.diagnostic_capture.suspended(),
     refresh_credentials=lambda: PROVIDER_CREDENTIAL_SERVICE.refresh(),
@@ -501,7 +286,6 @@ SYNC_PERIOD_DEFAULTS = DEFAULT_PROVIDER_REGISTRY.sync_period_defaults()
 ALL_SYNC_DAYS = -1
 SYNC_CHUNK_DAYS = 90
 SYNC_EARLIEST_DATE = CONFIG_HOLDER.value.sync_history_earliest_date
-PLANNED_CALENDAR_FUTURE_DAYS = 35
 SYNC_WINDOW = SyncWindow(
     SYNC_PERIOD_DEFAULTS, ALL_SYNC_DAYS, SYNC_CHUNK_DAYS, SYNC_EARLIEST_DATE
 )
@@ -572,40 +356,16 @@ GARMIN_ASSEMBLY: GarminServices = build_garmin(
     sync_state_repository=sync_state_repository,
     daily_sync_markers=sync_daily_markers,
     resync_gate=GARMIN_RESYNC_GATE,
-    lock_wait_seconds=GARMIN_MORNING_BODY_BATTERY_LOCK_WAIT_SECONDS,
-    metric_export=lambda: (
-        METRIC_EXPORT.sync_automatic()
-        if CONFIG_HOLDER.value.intervals_export_configured
-        else None
-    ),
+    lock_wait_seconds=GARMIN_LOCK_WAIT_SECONDS,
     tokens=GARMIN_TOKENS,
-    run_zones=lambda: RUN_LTHR.run_resolver(),
-    illness_unit_ids=lambda: illness_waiting_units(
-        PLAN_GUARD.plan_guard_service(),
-        lambda first, last: APP.planning.planned_unit().list_between(first, last),
-        APP.clock.now().date(),
-    ),
 )
 APP.garmin = GARMIN_ASSEMBLY
-# A check-in's illness reaches Garmin's lifestyle log (#4802).
-ATHLETE_DATA.checkin_hooks.append(
-    lambda db, day, push: GARMIN_ASSEMBLY.illness_push_service().changed(db, day, push)
-)
-# The planned bedtime sets Garmin's sleep times (#4802).
-ATHLETE_DATA.sleep_hooks.append(
-    lambda db, before, after, push: GARMIN_ASSEMBLY.sleep_push_service().changed(
-        db, before, after, push
-    )
-)
 
 
 SYNC_JOB_QUEUE = build_sync_job_queue(
     APP, all_sync_days=ALL_SYNC_DAYS, daily_sync_markers=sync_daily_markers
 )
 APP.sync_job_queue = SYNC_JOB_QUEUE
-
-EXTERNAL_CALENDAR = build_external_calendar(APP)
-APP.external_calendar = EXTERNAL_CALENDAR
 
 
 PROVIDER_TRANSPORT = build_provider_transport(
@@ -619,89 +379,22 @@ PROVIDER_TRANSPORT = build_provider_transport(
     intervals_operation=INTERVALS_RESYNC_GATE.operation,
 )
 APP.provider_transport = PROVIDER_TRANSPORT
-WAHOO_CONNECTION = build_wahoo_connection(
-    APP,
-    secret_registry=WAHOO_SECRET_REGISTRY,
-    on_connected=lambda: SYNC_SCHEDULERS.backfill_resumer().resume_provider(
-        WAHOO_ID, requested_by="connection"
-    ),
-)
-
-
-# The thresholds every outbound export sends (Intervals.icu metrics, Wahoo plan
-# headers): local zones, then Garmin, then Wahoo, current on the athlete's today.
-EXPORT_THRESHOLDS = build_export_thresholds(APP)
-WAHOO_SYNC = build_wahoo_sync(
-    APP,
-    connection=WAHOO_CONNECTION.service,
-    daily_markers=sync_daily_markers,
-    resync_gate=WAHOO_RESYNC_GATE,
-    export_thresholds=EXPORT_THRESHOLDS,
-    history_earliest_date=SYNC_EARLIEST_DATE,
-    fit_opener=lambda: PROVIDER_TRANSPORT.observed_opener(WAHOO_ID, include_path=False),
-)
+WAHOO_CONNECTION = build_wahoo_connection(APP, secret_registry=WAHOO_SECRET_REGISTRY)
+WAHOO_SYNC = build_wahoo_sync(APP, connection=WAHOO_CONNECTION.service)
 APP.wahoo = WAHOO_SYNC
+# The canonical observations (daily health, weigh-ins, body composition).
+CANONICAL_READ = CanonicalTableReader()
+APP.canonical_read = CANONICAL_READ
 NUTRITION_SERVICES: NutritionServices = build_nutrition(APP)
 APP.nutrition = NUTRITION_SERVICES
-COACH_LOCAL = build_coach_local(APP)
-APP.coach_local = COACH_LOCAL
-PLANNED_UNIT_SYNC = build_planned_unit_sync(APP)
-PLANNED_CALENDAR_SYNC = build_planned_calendar_sync(
-    APP,
-    state_writer=PLANNED_UNIT_SYNC.state_writer,
-    future_days=PLANNED_CALENDAR_FUTURE_DAYS,
-)
-WORKOUT_LIBRARY_SYNC = build_workout_library_sync(APP)
-APP.workout_library_sync = WORKOUT_LIBRARY_SYNC
-SELECTED_WORKOUT_SYNC = build_selected_workout_sync(
-    APP, planned_calendar=PLANNED_CALENDAR_SYNC, resync_gate=INTERVALS_RESYNC_GATE
-)
-WEATHER: WeatherServices = build_weather(APP)
-APP.weather = WEATHER
-WEATHER_SYNC = build_weather_sync(APP, WEATHER)
-
-COACH_CONTEXT = build_coach_context(
-    APP, threshold_warnings=lambda: THRESHOLD_WARNINGS.read(), plan_guard=PLAN_GUARD
-)
-APP.coach_context = COACH_CONTEXT
-COACH_READ_TOOLS = build_coach_read_tools(
-    APP,
-    activity_read=ACTIVITY_READS.activity_read,
-    history=HISTORY,
-    plan_guard=PLAN_GUARD,
-    # Late-bound: the derived-pass hook is built below.
-    after_details=lambda job: DERIVED_PASS_HOOK(job),
-)
-APP.coach_read_tools = COACH_READ_TOOLS
-COACH_PROPOSALS = build_coach_proposals(APP)
-APP.coach_proposals = COACH_PROPOSALS
-
-# Derived passes (local load, canonical backfill, Wahoo metric export) after any
-# provider read: a queued job, an MCP refresh that waits and a full resync.
-DERIVED_PASS_HOOK: Callable[[Mapping[str, Any]], None] = chained_after_job(
-    refresh_after_job(lambda: CANONICAL_BACKFILL.worker.start()),
-    lambda job: METRIC_EXPORT_RUNNER.after_job(job),
-)
 
 PROVIDER_RESYNC = build_provider_resync(
-    APP,
-    garmin_resync_gate=GARMIN_RESYNC_GATE,
-    wahoo_resync_gate=WAHOO_RESYNC_GATE,
-    all_sync_days=ALL_SYNC_DAYS,
-    after_resync=DERIVED_PASS_HOOK,
+    APP, garmin_resync_gate=GARMIN_RESYNC_GATE, all_sync_days=ALL_SYNC_DAYS
 )
 
-PROVIDER_CONFIGURED: dict[str, Callable[[], bool]] = provider_configured_checks(APP)
+PROVIDER_CONFIGURED = provider_configured_checks(APP)
 
-SYNC_JOB_EXECUTION = build_sync_job_execution(
-    APP,
-    window=SYNC_WINDOW,
-    selected_workout_sync_service=SELECTED_WORKOUT_SYNC.service,
-    competition_sync_service=PROVIDER_RESYNC.competition_sync_service,
-    weather_sync_service=WEATHER_SYNC,
-    intervals_resync_gate=INTERVALS_RESYNC_GATE,
-    after_job=DERIVED_PASS_HOOK,
-)
+SYNC_JOB_EXECUTION = build_sync_job_execution(APP, window=SYNC_WINDOW)
 
 
 SYNC_WORKERS = build_sync_worker(APP, executor=SYNC_JOB_EXECUTION.executor)
@@ -725,19 +418,14 @@ PROVIDER_RETRY_HOLD = ProviderRetryHold(
 SYNC_SCHEDULERS: SyncSchedulerServices = build_sync_schedulers(
     APP,
     window=SYNC_WINDOW,
-    weather_sync=WEATHER_SYNC,
     garmin_resync_gate=GARMIN_RESYNC_GATE,
-    wahoo_resync_gate=WAHOO_RESYNC_GATE,
     retry_held=PROVIDER_RETRY_HOLD.held,
     retry_due=PROVIDER_RETRY_HOLD.retry_due,
 )
 
 SYNC_COMMANDS = build_sync_commands(
     APP,
-    intervals_client=lambda: APP.provider_transport.intervals_client(),
     synchronous_refreshes=lambda: coach_synchronous_refreshes(APP, SYNC_WINDOW),
-    after_refresh=DERIVED_PASS_HOOK,
-    training_change_limit=coach_limits.COACH_TRAINING_CHANGE_LIMIT,
 )
 APP.sync_commands = SYNC_COMMANDS
 
@@ -750,43 +438,19 @@ APP.sync_commands = SYNC_COMMANDS
     COACH_TOOL_CAPABILITIES,
 ) = build_tool_contracts(
     default_profile=DEFAULT_PROFILE,
-    checkin_text_limits=CHECKIN_TEXT_LIMITS,
-    checkin_score_fields=CHECKIN_SCORE_FIELDS,
-    training_change_limit=coach_limits.COACH_TRAINING_CHANGE_LIMIT,
-    training_plan_statuses=planning_training_plans.TRAINING_PLAN_STATUSES,
     dialogue_tools=dialogue_tools,
 )
 APP.coach_dialogue_tools = COACH_DIALOGUE_TOOLS
 
 
-RUN_LTHR = RunLthr(
-    thresholds=lambda: read_load_thresholds(
-        database_manager(),
-        CANONICAL_READ,
-        ATHLETE_CLOCK.now().date(),
-        ATHLETE_DATA.zones().configurations(),
-    ),
-    today=lambda: ATHLETE_CLOCK.now().date(),
-    key_values=KEY_VALUE_REPOSITORY,
-    first_thresholds=lambda: ATHLETE_DATA.first_thresholds().dated(),
-)
-APP.run_lthr = RUN_LTHR
-
-
-COACH_PLANNING_TOOLS = build_coach_planning_tools(
-    APP, plan_guard=PLAN_GUARD, sync_commands=SYNC_COMMANDS
-)
-APP.coach_planning_tools = COACH_PLANNING_TOOLS
+COACH_READ_TOOLS = build_coach_read_tools(APP, history=HISTORY)
+APP.coach_read_tools = COACH_READ_TOOLS
 COACH_COMMAND_TOOLS = build_coach_command_tools(APP, sync_commands=SYNC_COMMANDS)
 APP.coach_command_tools = COACH_COMMAND_TOOLS
 COACH_TOOL_DISPATCH = build_coach_tool_dispatch(APP, history=HISTORY)
 APP.coach_tool_dispatch = COACH_TOOL_DISPATCH
 COACH_TOOL_ROUNDS = build_coach_tool_rounds(
-    APP,
-    root=ROOT,
-    read_only_tools=STRUCTURED_READ_ONLY_TOOLS,
-    plan_guard=PLAN_GUARD,
-    sync_commands=SYNC_COMMANDS,
+    APP, root=ROOT, read_only_tools=STRUCTURED_READ_ONLY_TOOLS
 )
 APP.coach_tool_rounds = COACH_TOOL_ROUNDS
 
@@ -796,117 +460,10 @@ PUBLIC_STATE = build_public_state(
     key_value_service=key_value_service,
     provider_credentials=lambda: PROVIDER_CREDENTIAL_SERVICE,
     provider_resync=lambda: PROVIDER_RESYNC,
-    running_probes={
-        GARMIN_ID: shared_garmin_sync_lock().locked,
-        WAHOO_ID: lambda: WAHOO_SYNC.sync_service().running(),
-    },
+    running_probes={GARMIN_ID: shared_garmin_sync_lock().locked},
     sync_period_defaults=lambda: SYNC_PERIOD_DEFAULTS,
     all_sync_days=ALL_SYNC_DAYS,
-    external_calendar_window_days=lambda: (
-        calendar_provider.EXTERNAL_CALENDAR_WINDOW_DAYS
-    ),
 )
-
-CANONICAL_READ = build_canonical_read(
-    key_values=KEY_VALUE_REPOSITORY,
-    profile=ATHLETE_PROFILE_SERVICE,
-)
-APP.canonical_read = CANONICAL_READ
-METRIC_EXPORT: MetricExportService = build_metric_export(
-    APP, thresholds=EXPORT_THRESHOLDS
-)
-
-
-METRIC_EXPORT_RUNNER = MetricExportRunner(
-    lambda: METRIC_EXPORT,
-    enabled=lambda: CONFIG_HOLDER.value.intervals_export_configured,
-    maintenance_gate=lambda: runtime_maintenance.MAINTENANCE_GATE,
-)
-THRESHOLD_WARNINGS = ThresholdStalenessService(
-    database_manager,
-    lambda: CANONICAL_READ,
-    lambda: ATHLETE_CLOCK.now().date(),
-    zone_configurations=CanonicalTableReader().zone_configurations,
-    sdk_failure=lambda: GARMIN_ASSEMBLY.sync_service().sdk_threshold_failure(),
-)
-
-
-RATING_BACKFILL_REMOVAL = RatingBackfillRemoval(
-    key_values=KEY_VALUE_REPOSITORY, clock=runtime_clock.utc_now
-)
-
-SESSION_REBUNDLE = SessionRebundle(
-    key_values=KEY_VALUE_REPOSITORY,
-    clock=runtime_clock.utc_now,
-    zone_provider=lambda: ATHLETE_CLOCK.now().tzinfo,
-    database_manager=database_manager,
-)
-
-# Garmin's LT2 values in effect become local values once; later ones are offers (#4135).
-GARMIN_THRESHOLD_STORE = GarminThresholdStore(
-    key_values=KEY_VALUE_REPOSITORY,
-    zones=ATHLETE_DATA.zones,
-    reader=lambda: CANONICAL_READ,
-    today=lambda: ATHLETE_CLOCK.now().date(),
-    clock=runtime_clock.utc_now,
-)
-
-# The profile's run LT1 becomes a dated local LT1 valid from the beginning once (#4522).
-FIRST_THRESHOLD_SEED = FirstThresholdSeed(
-    key_values=KEY_VALUE_REPOSITORY,
-    store=ATHLETE_DATA.first_thresholds,
-    legacy=lambda db: ATHLETE_DATA.profile().legacy_first_threshold(db),
-    clock=runtime_clock.utc_now,
-)
-
-# The planned run caps from today get their origin, LT1 rule or manual, once (#4523).
-CAP_ORIGIN_BACKFILL = CapOriginBackfill(
-    key_values=KEY_VALUE_REPOSITORY,
-    cap_origins=lambda db: APP.run_lthr.cap_origins(db),
-    update_unit=lambda *args, **kwargs: PLANNING_DATA.planned_unit().update(
-        *args, **kwargs
-    ),
-    bump_planning_revision=PLANNING_REVISION_SERVICE.bump,
-    clock=runtime_clock.utc_now,
-)
-
-CANONICAL_BACKFILL = build_canonical_backfill(
-    database=database_manager,
-    key_values=KEY_VALUE_REPOSITORY,
-    zone_provider=lambda: ATHLETE_CLOCK.now().tzinfo,
-    maintenance_gate=runtime_maintenance.MAINTENANCE_GATE,
-    clock=runtime_clock.utc_now,
-    # Strength sessions read their session RPE (card M6 v2).
-    session_feedback=lambda keys: ATHLETE_DATA.activity_feedback().for_activity_ids(
-        keys, sessions_only=True
-    ),
-    # Session analyses freeze matched planned targets (#1685).
-    planned_units=lambda: PLANNING_DATA.planned_unit().list(500),
-    # The heart-rate branch's TRIMP constants follow the profile sex (M6 v3).
-    athlete_sex=lambda db: ATHLETE_DATA.profile().get_from_db(db).get("sex"),
-    # The LT1 of each session's day and sport moves its 3-zone band split (#4522).
-    first_thresholds=lambda db: ATHLETE_DATA.first_thresholds().dated(db),
-    # The one-time upgrade stages run after all other stages (docs/schema-history.md).
-    extra_followups=(
-        RATING_BACKFILL_REMOVAL,
-        SESSION_REBUNDLE,
-        GARMIN_THRESHOLD_STORE,
-        FIRST_THRESHOLD_SEED,
-        CAP_ORIGIN_BACKFILL,
-    ),
-    # Weather during outdoor sessions (#1868); only 2-decimal coordinates leave.
-    activity_weather_fetch=lambda *position: (
-        activity_weather_provider.ActivityWeatherClient(
-            PROVIDER_TRANSPORT.json_http_client().request
-        ).fetch(*position)
-    ),
-    home_location=lambda db: home_coordinates(
-        KEY_VALUE_REPOSITORY,
-        db,
-        ATHLETE_DATA.profile().get_from_db(db).get("weather_location", ""),
-    ),
-)
-APP.canonical_backfill = CANONICAL_BACKFILL
 
 DIAGNOSTICS = build_diagnostics(APP)
 
@@ -914,9 +471,6 @@ DIAGNOSTICS = build_diagnostics(APP)
 PROVIDER_CONNECTION_CHECKS = ProviderConnectionChecks(
     build_connection_probes(
         config=CONFIG_HOLDER,
-        request=lambda *args, **kwargs: PROVIDER_TRANSPORT.json_http_client().request(
-            *args, **kwargs
-        ),
         intervals_get=lambda path: APP.provider_transport.intervals_client().get(path),
         wahoo_status=lambda: WAHOO_CONNECTION.service().status(),
         wahoo_user=lambda: WAHOO_SYNC.client().user(),
@@ -928,8 +482,6 @@ PROVIDER_CONNECTION_CHECKS = ProviderConnectionChecks(
 )
 # The owners the HTTP routes read from the context.
 APP.public_state = PUBLIC_STATE
-APP.activity_reads = ACTIVITY_READS
-APP.activity_routes = ACTIVITY_ROUTES
 APP.history = HISTORY
 APP.backup = BACKUP
 APP.privacy = PRIVACY
@@ -938,31 +490,13 @@ APP.provider_resync = PROVIDER_RESYNC
 APP.provider_credential_service = PROVIDER_CREDENTIAL_SERVICE
 APP.provider_connection_checks = PROVIDER_CONNECTION_CHECKS
 APP.wahoo_connection = WAHOO_CONNECTION
-APP.metric_export = METRIC_EXPORT
 APP.garmin_login = GARMIN_LOGIN
 APP.push = PushService(APP.database, APP.key_values, lambda: datetime.now(UTC))
 APP.push_checks = PushChecks(
     APP.push,
     APP.database,
     APP.clock.now,
-    infection_hint=lambda: infection_hint_reader(
-        APP.database(),
-        APP.key_values,
-        lambda: APP.canonical_read,
-        lambda: APP.clock.now().date(),
-    )(),
-    threshold_warnings=lambda: APP.athlete.zones().threshold_warnings(),
-    equipment=lambda: APP.athlete.equipment().read(),
-    records=lambda: APP.performance.training_reports().profiles.records(),
-    threshold_offers=lambda: APP.athlete.second_threshold(
-        APP.performance.curve_records
-    ).offers(),
-    weather_days=lambda: APP.weather.service().state(refresh=False).get("days"),
     server_state=lambda: APP.backup.server_state(),
-    unrated_sessions=lambda day: APP.activity_reads.activity_read().unrated_sessions(
-        day
-    ),
-    cap_for=lambda: APP.run_lthr.cap_resolver(),
     operation=lambda: APP.maintenance.operation(),
 )
 HTTP_API = build_http_api(
@@ -1038,25 +572,9 @@ def main() -> None:
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     try:
         SYNC_JOB_QUEUE.service().resume_interrupted()
-        # The startup writes on this thread come before any worker that can start
-        # the canonical backfill (a finished sync job does): a batch holding the
-        # writer must not fail startup with DatabaseBusyError (#2287).
         SYNC_SCHEDULERS.startup_scheduler().schedule()
         sync_worker = SYNC_WORKERS.create()
         sync_worker.start()
-        CANONICAL_BACKFILL.worker.start()
-        # Start the paced all-time curve build now, so the views opened right
-        # after a start find their session curves warm (#2783).
-        try:
-            PERFORMANCE.all_time_records()
-        except Exception as error:  # noqa: BLE001 - a view starts the build later
-            LOGGER.warning(
-                "All-time curve build not started",
-                extra={
-                    "event": "all_time_build_not_started",
-                    "context": {"error_class": type(error).__name__},
-                },
-            )
         daily_loop = SYNC_SCHEDULERS.daily_loop()
         daily_thread = threading.Thread(target=daily_loop.run, daemon=True)
         daily_thread.start()
@@ -1075,8 +593,6 @@ def main() -> None:
             daily_loop.stop()
         if sync_worker is not None:
             sync_worker.stop()
-        CANONICAL_BACKFILL.worker.stop()
-        METRIC_EXPORT_RUNNER.stop()
         NUTRITION_SERVICES.product_refresh.stop()
         server.server_close()
         DIAGNOSTIC_CAPTURE.close()
@@ -1084,8 +600,6 @@ def main() -> None:
             daily_thread.join(timeout=5)
         if sync_worker is not None:
             sync_worker.join(timeout=5)
-        CANONICAL_BACKFILL.worker.join(timeout=5)
-        METRIC_EXPORT_RUNNER.join(timeout=5)
         NUTRITION_SERVICES.product_refresh.join(timeout=5)
         DIAGNOSTIC_CAPTURE.flush()
 

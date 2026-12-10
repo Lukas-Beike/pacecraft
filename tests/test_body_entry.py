@@ -211,7 +211,7 @@ class BodyEntryServiceTests(unittest.TestCase):
             ChangeHistoryService(
                 self.manager, None, record_services={"body_entry": history}
             ),
-            *(None,) * 6,
+            None,
             record_services={"body_entry": history},
             profile_mutation_coordinator=threading.RLock(),
         )

@@ -144,6 +144,7 @@ from backend.canonical.validation import (
 from backend.canonical.vocabulary import (
     ActivityPurpose,
     Assist,
+    DeviceType,
     Environment,
     LoadModel,
     ProviderId,
@@ -152,7 +153,6 @@ from backend.canonical.vocabulary import (
     Sport,
     Terrain,
 )
-from backend.providers.wahoo_activity_mapping import wahoo_device_type
 
 # Version 5: maps the maximum speed, maximum power and step count.
 # Version 4: a row with manualActivity exactly True is recorded as MANUAL origin.
@@ -216,16 +216,6 @@ _ANAEROBIC_EFFECT_KEYS: Final = ("anaerobicTrainingEffect",)
 _RPE_KEY: Final = "directWorkoutRpe"
 _FEEL_KEY: Final = "directWorkoutFeel"
 _MIN_HR_KEYS: Final = ("minHR",)
-_TRAINING_LOAD_FIELDS: Final = (
-    (_TRAINING_LOAD_KEY,),
-    (_TRAINING_EFFECT_LABEL_KEY,),
-    _AEROBIC_EFFECT_KEYS,
-    _ANAEROBIC_EFFECT_KEYS,
-    # The activity_ratings rows (single-activity summaryDTO).
-    (_RPE_KEY,),
-    (_FEEL_KEY,),
-    _MIN_HR_KEYS,
-)
 # Garmin rates RPE 10..100 and feel 0 (very weak) .. 100 (very strong).
 _RPE_BOUNDS: Final = (10.0, 100.0)
 _FEEL_BOUNDS: Final = (0.0, 100.0)
@@ -507,7 +497,7 @@ def _map_row(
         native_type=type_key[:MAX_NATIVE_TYPE_LENGTH] if type_key else None,
         purpose=_purpose(row, ref, issues),
         device_type=(
-            wahoo_device_type(sport, environment)
+            _wahoo_device_type(sport, environment)
             if recorded_by is RecordingOrigin.WAHOO
             else None
         ),
@@ -521,55 +511,6 @@ def garmin_feel(value: float) -> float:
     (100 -> 1), so both copies of one session carry the same value.
     """
     return 5.0 - value / 25.0
-
-
-def merge_training_load_rows(activities: object, training_loads: object) -> object:
-    """Return the activity rows with the dedicated training-load values merged in.
-
-    A training-load row of the same ``activityId`` (or ``id``) replaces the
-    activity's training load and training-effect label where it carries one.
-    Anything that is not a list of rows is returned unchanged.
-    """
-    if not isinstance(activities, list) or not isinstance(training_loads, list):
-        return activities
-    # Rows of one id combine in order: a later row's value replaces an earlier one.
-    by_id: dict[str, dict[str, object]] = {}
-    for row in training_loads:
-        if isinstance(row, dict) and not _is_absent(
-            identity := row.get("activityId") or row.get("id")
-        ):
-            # An explicit null clears an earlier value: a rating removed on the watch.
-            by_id.setdefault(str(identity), {}).update(row)
-    if not by_id:
-        return activities
-    merged: list[object] = []
-    for activity in activities:
-        load_row = (
-            by_id.get(str(activity.get("activityId") or activity.get("id") or ""))
-            if isinstance(activity, dict)
-            else None
-        )
-        if not isinstance(activity, dict) or load_row is None:
-            merged.append(activity)
-            continue
-        merged.append(_with_load_fields(activity, load_row))
-    return merged
-
-
-def _with_load_fields(
-    activity: dict[str, object], load_row: dict[str, object]
-) -> dict[str, object]:
-    """Replace each field the load row carries, dropping the activity's aliases."""
-    result = dict(activity)
-    for aliases in _TRAINING_LOAD_FIELDS:
-        carried = {
-            key: load_row[key] for key in aliases if load_row.get(key) is not None
-        }
-        if carried:
-            for key in aliases:
-                result.pop(key, None)
-            result.update(carried)
-    return result
 
 
 def _purpose(
@@ -847,3 +788,18 @@ def _provenance(
         retrieved_at=retrieved_at,
         label=GARMIN_LABEL,
     )
+
+
+def _wahoo_device_type(sport: Sport, environment: Environment) -> DeviceType | None:
+    """Return the device type of a Wahoo recording, where it is certain.
+
+    A Wahoo ride that is not indoor or virtual is an ELEMNT bike computer
+    recording; road, mountain and track rides name no environment, so an unknown
+    environment counts. Indoor or app rides and other sports name no device type.
+    """
+    if sport is Sport.RIDE and environment in (
+        Environment.OUTDOOR,
+        Environment.UNKNOWN,
+    ):
+        return DeviceType.BIKE_COMPUTER
+    return None

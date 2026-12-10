@@ -40,10 +40,6 @@ def apply_startup_invariants(
     ``settle_interrupted`` closes the sync state a stopped process left
     running (#2888); the database layer only runs it.
     """
-    db.execute(
-        "INSERT OR IGNORE INTO planning_state(id, revision, updated_at) VALUES (1, 0, ?)",
-        (now,),
-    )
     if key_values.get(db, "profile") is None:
         key_values.set(db, "profile", default_profile_json)
     settle_interrupted(db, now)
@@ -105,12 +101,6 @@ def initialize_application_database(
             "ELSE 0 END",
             (cutoff,),
         ).rowcount
-        artifacts_deleted = db.execute(
-            "DELETE FROM coach_plan_artifacts WHERE status <> 'draft' "
-            "AND created_at < ? AND id NOT IN "
-            "(SELECT artifact_id FROM coach_commands WHERE artifact_id IS NOT NULL)",
-            (cutoff,),
-        ).rowcount
         LOGGER.info(
             "Data retention purge completed",
             extra={
@@ -119,7 +109,6 @@ def initialize_application_database(
                     "retention_days": bounded_retention_days,
                     "snapshots_deleted": snapshots_deleted,
                     "coach_commands_deleted": commands_deleted,
-                    "coach_plan_artifacts_deleted": artifacts_deleted,
                 },
             },
         )

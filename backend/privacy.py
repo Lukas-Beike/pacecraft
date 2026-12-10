@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from backend.activities.route_store import clear_routes
 from backend.athlete.profile import DEFAULT_PROFILE, ProfileService
 from backend.backup.automatic import AutomaticBackups
 from backend.backup.database import EXPORT_TIME_LIMIT_SECONDS, MIN_EXPORT_FREE_BYTES
@@ -20,15 +19,10 @@ from backend.backup.export import (
     PrivacyArchiveExportService,
 )
 from backend.backup.recovery_copies import RecoveryCopies
-from backend.canonical.vocabulary import RemoteEntityKind
-from backend.db import activity_detail_store
 from backend.db.manager import DatabaseManager, secure_deletion
 from backend.db.repositories import KeyValueRepository
 from backend.diagnostics.logs import RecentLogEntriesService
 from backend.errors import AppError
-from backend.planning.adaptive_preview_service import AdaptiveReplanPreviewService
-from backend.planning.competition_service import CompetitionService
-from backend.planning.revision import PlanningRevisionService
 from backend.provider_credentials import (
     GARMIN_TOKENSTORE_DISCONNECTED,
     GARMIN_TOKENSTORE_STATE_KEY,
@@ -39,28 +33,10 @@ from backend.runtime.maintenance import MaintenanceGate
 
 MAX_PRIVACY_EXPORT_BYTES = 100_000_000
 PRIVACY_DELETE_CONFIRMATION_TEXT = "LOKALE DATEN LÖSCHEN"
-GPS_TRACKS_DELETE_CONFIRMATION_TEXT = "GPS-SPUREN LÖSCHEN"
 
 PRIVACY_DELETE_SCOPE = (
-    (
-        "chats",
-        "Coach-Werkzeug- und Aktionsprotokolle",
-        ("coach_commands", "coach_plan_artifacts"),
-    ),
-    ("snapshots", "Trainings-Snapshots", ("snapshots",)),
-    (
-        "library",
-        "Workout-Bibliothek und geplante Einheiten",
-        ("workout_library", "planned_units", "remote_links"),
-    ),
-    (
-        "competitions",
-        "Wettkämpfe und Sync-Vormerkungen",
-        ("competitions", "competition_sync_tombstones", "remote_links"),
-    ),
-    ("plans", "Trainingspläne", ("training_plans", "planning_state")),
-    ("checkins", "Tages-Check-ins", ("athlete_checkins", "remote_links")),
-    ("feedback", "Aktivitätsfeedback", ("activity_feedback",)),
+    ("chats", "Coach-Werkzeug- und Aktionsprotokolle", ("coach_commands",)),
+    ("snapshots", "Provider-Snapshots", ("snapshots",)),
     (
         "nutrition",
         "Ernährungsprotokolle und Kalorientracking",
@@ -69,18 +45,6 @@ PRIVACY_DELETE_SCOPE = (
             "nutrition_sync_dates",
             "nutrition_templates",
             "nutrition_products",
-            "remote_links",
-        ),
-    ),
-    ("adaptive", "Adaptive Plananpassungen", ("plan_adjustments",)),
-    (
-        "calendars",
-        "Kalenderquellen, Kandidaten, lokale Kalenderereignisse und ihre Einordnung",
-        (
-            "public_event_sources",
-            "public_event_candidates",
-            "external_calendar_events",
-            "external_calendar_decisions",
         ),
     ),
     ("sessions", "Anmeldesitzungen", ("sessions",)),
@@ -102,52 +66,16 @@ PRIVACY_DELETE_SCOPE = (
     ),
     (
         "provider_data",
-        "Kanonische Provider-Aktivitäten, Beobachtungen und Provider-Records",
-        # Children first: detail rows reference their set, sets reference
-        # activity_records and analysis rows and records reference sessions.
-        # The schema v15 sleep, zone, status and gear tables and the schema
-        # v17 power curve reference none.
+        "Garmin-Aktivitäten, Beobachtungen, Provider-Records und Körperwert-Verknüpfungen",
         (
             "observations",
-            "power_curve_points",
-            "power_curve_fetches",
-            "sleep_periods",
-            "zone_configurations",
-            "categorical_observations",
-            "gear_activity_links",
-            "gear_items",
-            "activity_stream_channels",
-            "activity_laps",
-            "activity_zone_times",
-            "activity_strength_sets",
-            "activity_detail_sets",
-            "activity_detail_analysis",
-            # Derived curves reference their session: deleted before it (#2821).
-            "session_curves",
-            "activity_records",
-            "activity_sessions",
+            "garmin_activities",
             "provider_records",
+            # The weight and body fat links to Garmin and Wahoo (#3403, #3559).
             "remote_links",
         ),
     ),
 )
-# remote_links is one table listed in five groups: each group reports (and the
-# deletion removes) the links of the entities it owns. Metric-export links point
-# at observations, so they belong to the provider data group.
-_REMOTE_LINK_KINDS_BY_CATEGORY = {
-    "library": (RemoteEntityKind.LIBRARY_WORKOUT, RemoteEntityKind.PLANNED_UNIT),
-    "competitions": (RemoteEntityKind.COMPETITION,),
-    # The diary entries' Garmin food-log links (#4802).
-    "nutrition": (RemoteEntityKind.NUTRITION_ENTRY,),
-    # The check-in days' Garmin illness log links (#4802).
-    "checkins": (RemoteEntityKind.LIFESTYLE_ILLNESS,),
-    "provider_data": (
-        RemoteEntityKind.OBSERVATION,
-        RemoteEntityKind.BODY_COMPOSITION,
-        # The planned bedtime's Garmin sleep times (#4802).
-        RemoteEntityKind.SLEEP_SCHEDULE,
-    ),
-}
 # Not a database table: files beside the database, reported next to the categories.
 RECOVERY_COPIES_CATEGORY = "recovery_copies"
 RECOVERY_COPIES_LABEL = (
@@ -170,7 +98,6 @@ PRIVACY_REMOTE_SCOPE = (
         "Wahoo-Konto und Wahoo-Daten bleiben unverändert; der Zugriff dieser "
         "App wird bei Wahoo widerrufen."
     ),
-    "Externe Kalenderquelle und deren Anbieter bleiben unverändert.",
     "Eine bei OpenAI gespeicherte Konversation bleibt dort; diese App löscht sie nicht.",
 )
 
@@ -181,7 +108,6 @@ class PrivacyDeleteDependencies:
     key_value_repository: KeyValueRepository
     maintenance_gate: MaintenanceGate
     profile_mutation_coordinator: AbstractContextManager[Any]
-    planning_revision_service: PlanningRevisionService
     logger: logging.Logger
     diagnostics_suspended: Callable[[], AbstractContextManager[None]]
     # Re-derives the runtime configuration once stored credentials are wiped.
@@ -213,23 +139,14 @@ class PrivacyDeleteService:
         counts: dict[str, int] = {}
         for category, _label, tables in PRIVACY_DELETE_SCOPE:
             counts[category] = sum(
-                PrivacyDeleteService._table_count(db, category, table)
+                int(
+                    db.execute(f"SELECT COUNT(*) AS count FROM {table}").fetchone()[
+                        "count"
+                    ]
+                )
                 for table in tables
             )
         return counts
-
-    @staticmethod
-    def _table_count(db: Any, category: str, table: str) -> int:
-        if table == "remote_links":
-            kinds = [kind.value for kind in _REMOTE_LINK_KINDS_BY_CATEGORY[category]]
-            row = db.execute(
-                "SELECT COUNT(*) AS count FROM remote_links "
-                f"WHERE entity_kind IN ({', '.join('?' for _ in kinds)})",
-                kinds,
-            ).fetchone()
-        else:
-            row = db.execute(f"SELECT COUNT(*) AS count FROM {table}").fetchone()
-        return int(row["count"])
 
     def preview(self) -> dict[str, Any]:
         dependencies = self._dependencies
@@ -269,43 +186,6 @@ class PrivacyDeleteService:
             "categories": categories,
             "remote_untouched": list(PRIVACY_REMOTE_SCOPE),
         }
-
-    def gps_state(self) -> dict[str, Any]:
-        """The "GPS-Spuren speichern" setting and how many activities hold a track."""
-        with self._dependencies.database_manager.read_snapshot() as db:
-            return {
-                "enabled": activity_detail_store.gps_tracks_enabled(db),
-                "stored_tracks": activity_detail_store.stored_track_count(db),
-                "confirmation_text": GPS_TRACKS_DELETE_CONFIRMATION_TEXT,
-            }
-
-    def set_gps_tracks(self, enabled: Any) -> dict[str, Any]:
-        """Turn the storage of new GPS tracks on or off; stored tracks stay."""
-        if not isinstance(enabled, bool):
-            raise AppError(400, "enabled muss true oder false sein.")
-        dependencies = self._dependencies
-        with (
-            dependencies.database_manager.unit_of_work() as db,
-        ):
-            dependencies.key_value_repository.set(
-                db, activity_detail_store.GPS_TRACKS_KEY, "1" if enabled else "0"
-            )
-        return {"status": "ok", **self.gps_state()}
-
-    def delete_gps_tracks(self, confirm: Any) -> dict[str, Any]:
-        """Delete every stored GPS position and the derived routes after confirmation."""
-        if confirm != GPS_TRACKS_DELETE_CONFIRMATION_TEXT:
-            raise AppError(400, "Zum Löschen muss GPS-SPUREN LÖSCHEN bestätigt werden.")
-        dependencies = self._dependencies
-        with dependencies.maintenance_gate.restore():
-            with (
-                dependencies.database_manager.unit_of_work() as db,
-                secure_deletion(db),
-            ):
-                deleted = activity_detail_store.delete_stored_tracks(db)
-                clear_routes(dependencies.key_value_repository, db)
-            self._reclaim_after_commit()
-        return {"status": "ok", "deleted_tracks": deleted, **self.gps_state()}
 
     def _reclaim_after_commit(self) -> None:
         """Drop the deleted pages from the database file and the WAL.
@@ -419,7 +299,6 @@ class PrivacyDeleteService:
                 secure_deletion(db),
             ):
                 deleted_counts = self._counts(db)
-                gps_tracks_enabled = activity_detail_store.gps_tracks_enabled(db)
                 deleted_tables = dict.fromkeys(
                     table
                     for _category, _label, tables in PRIVACY_DELETE_SCOPE
@@ -435,12 +314,6 @@ class PrivacyDeleteService:
                 dependencies.key_value_repository.set(
                     db, "profile", json.dumps(DEFAULT_PROFILE)
                 )
-                if not gps_tracks_enabled:
-                    # A switched-off setting survives; absent means on (#2137, K-002).
-                    dependencies.key_value_repository.set(
-                        db, activity_detail_store.GPS_TRACKS_KEY, "0"
-                    )
-                dependencies.planning_revision_service.mark_reset_pending()
             self._reclaim_after_commit()
             # After the commit: a failed erase never leaves a half-wiped database.
             recovery_copies_failed, automatic_backups_failed = self._erase_copies(
@@ -472,9 +345,6 @@ def build_privacy(
     *,
     database_manager: Callable[[], DatabaseManager],
     profile_service: Callable[[], ProfileService],
-    competition_service: Callable[[], CompetitionService],
-    adaptive_preview_service: Callable[[], AdaptiveReplanPreviewService],
-    planning_revision_service: PlanningRevisionService,
     local_now: Callable[[], datetime],
     diagnostics_suspended: Callable[[], AbstractContextManager[None]],
     refresh_credentials: Callable[[], Any],
@@ -511,7 +381,6 @@ def build_privacy(
                 key_value_repository=key_values,
                 maintenance_gate=runtime_maintenance.MAINTENANCE_GATE,
                 profile_mutation_coordinator=profile_service().mutation_coordinator,
-                planning_revision_service=planning_revision_service,
                 logger=logger,
                 diagnostics_suspended=diagnostics_suspended,
                 refresh_credentials=refresh_credentials,
@@ -529,8 +398,6 @@ def build_privacy(
             database_manager(),
             key_values,
             profile_service(),
-            competition_service(),
-            adaptive_preview_service(),
             PrivacyArchiveExportConfig(
                 data_dir(),
                 database_path(),

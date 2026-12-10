@@ -5,10 +5,9 @@
 
 The first form reads container logs saved from the Unraid MCP; the second the
 app's own redacted recent entries (`/api/logs`). Prints counts per level and
-event name, the Garmin cleanup count, plan-sync error events and the Coach
-tool failures per allow-listed tool and reason code (else the exception
-type), counts only (#3460), and the failed external requests per service,
-HTTP status and error code (#3475). Exit 0 no
+event name and the Coach tool failures per allow-listed tool and reason code
+(else the exception type), counts only (#3460), and the failed external
+requests per service, HTTP status and error code (#3475). Exit 0 no
 ERROR entry, 1 ERROR entries found, 2 unreadable input.
 """
 
@@ -25,7 +24,6 @@ from prod_client import ProdError, Session, app_url, scratch_path
 
 EVENT = re.compile(r"^[a-z][a-z0-9_.]{0,63}$")
 LEVEL = re.compile(r"\b(ERROR|WARNING|CRITICAL)\b")
-CLEANUP = "garmin_past_workouts_removed"
 # Events counted per key: its label and, per key, the context fields read in
 # order, the first one set counting (#3460, #3475).
 KEYED: dict[str, tuple[str, tuple[tuple[str, ...], ...]]] = {
@@ -72,21 +70,16 @@ def event_name(entry: dict[str, Any]) -> str:
     return name if EVENT.match(name) else "unnamed"
 
 
-def classify(
-    raw: dict[str, Any] | str, since: str | None
-) -> tuple[str, str, int] | None:
-    """Level, event name and Garmin cleanup count of one entry, or None to skip it."""
+def classify(raw: dict[str, Any] | str, since: str | None) -> tuple[str, str] | None:
+    """Level and event name of one entry, or None to skip it."""
     entry = parse(raw) if isinstance(raw, str) else raw
     if entry is None:
         match = LEVEL.search(raw) if isinstance(raw, str) else None
-        return (match[1], "unparsed", 0) if match else None
+        return (match[1], "unparsed") if match else None
     stamp = str(entry.get("timestamp") or "")
     if since and stamp and stamp < since:
         return None
-    name = event_name(entry)
-    count = (entry.get("context") or {}).get("count") if name == CLEANUP else 0
-    level = str(entry.get("level") or "").upper()
-    return level, name, count if isinstance(count, int) else 0
+    return str(entry.get("level") or "").upper(), event_name(entry)
 
 
 def keys(raw: dict[str, Any] | str, name: str) -> tuple[str, ...]:
@@ -112,37 +105,23 @@ def summarize(entries: list[dict[str, Any] | str], since: str | None) -> dict[st
     levels: Counter[str] = Counter()
     events: Counter[tuple[str, str]] = Counter()
     keyed: Counter[tuple[str, ...]] = Counter()
-    cleanup = 0
     for raw in entries:
         found = classify(raw, since)
         if found is None:
             continue
-        level, name, count = found
-        cleanup += count
+        level, name = found
         if name in KEYED:
             keyed[(KEYED[name][0], *keys(raw, name))] += 1
         if level in LEVELS:
             levels[level] += 1
             events[(level, name)] += 1
-    return {
-        "levels": levels,
-        "events": events,
-        "garmin_removed": cleanup,
-        "keyed": keyed,
-    }
+    return {"levels": levels, "events": events, "keyed": keyed}
 
 
 def report(summary: dict[str, Any]) -> list[str]:
     lines = [f"{level} {summary['levels'][level]}" for level in LEVELS]
     for (level, name), count in sorted(summary["events"].items()):
         lines.append(f"  {level} {name} {count}")
-    lines.append(f"garmin past workouts removed: {summary['garmin_removed']}")
-    plan = sum(
-        count
-        for (_level, name), count in summary["events"].items()
-        if "plan" in name and ("error" in name or "fail" in name)
-    )
-    lines.append(f"plan sync error events: {plan}")
     for key, count in sorted(summary["keyed"].items()):
         lines.append(f"{' '.join(key)} {count}")
     return lines

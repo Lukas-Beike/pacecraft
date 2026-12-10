@@ -63,7 +63,7 @@ class NutritionProductHistoryTests(unittest.TestCase):
         undo = HistoryUndoService(
             self.manager,
             ChangeHistoryService(self.manager, unused, record_services=services),
-            *(unused,) * 6,
+            unused,
             record_services=services,
             profile_mutation_coordinator=threading.RLock(),
         )

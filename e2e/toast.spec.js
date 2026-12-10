@@ -15,10 +15,10 @@ async function toastContrast(page) {
 }
 
 test("@responsive error toasts are readable, dismissible and stay above the bottom navigation", async ({ page }) => {
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => !state.loadPromise)).toBe(true);
-  await expect(page.locator("#workoutsPanel")).toHaveClass(/active/);
+  await expect(page.locator("#nutritionPanel")).toHaveClass(/active/);
 
   await page.evaluate(() => toast("Testfehler", true));
   const toastNode = page.locator("#toast");

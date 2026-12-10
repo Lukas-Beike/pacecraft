@@ -4,21 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from backend.db.manager import DatabaseManager
 from backend.errors import AppError
-
-SELECT_PLANNING_REVISION_SQL = "SELECT revision FROM planning_state WHERE id=1"
 
 
 class CoachStructuredToolReplayService:
-    """Resolve call-ID/effect replays against the current durable plan state."""
+    """Resolve call-ID/effect replays against a turn's stored receipts."""
 
-    def __init__(
-        self,
-        database_manager: DatabaseManager,
-        read_only_tools: frozenset[str],
-    ) -> None:
-        self._database_manager = database_manager
+    def __init__(self, read_only_tools: frozenset[str]) -> None:
         self._read_only_tools = read_only_tools
 
     def lookup(
@@ -49,21 +41,4 @@ class CoachStructuredToolReplayService:
                 ),
                 None,
             )
-        if (
-            cached
-            and name == "stage_training_plan"
-            and cached.get("result", {}).get("ok")
-        ):
-            with self._database_manager.unit_of_work() as db:
-                row = db.execute(
-                    "SELECT status, base_revision FROM coach_plan_artifacts WHERE id=?",
-                    (cached["result"].get("artifact_id"),),
-                ).fetchone()
-                revision = db.execute(SELECT_PLANNING_REVISION_SQL).fetchone()[
-                    "revision"
-                ]
-            if not row or (
-                row["status"] == "draft" and row["base_revision"] != revision
-            ):
-                return None
         return cached

@@ -22,7 +22,6 @@ class SessionAuthServiceCacheTests(unittest.TestCase):
             garmin_password="",
             garmin_tokenstore="",
             garmin_fixture_path="",
-            calendar_ical_url="",
             app_password="synthetic-password",
             secure_cookies=False,
             data_retention_days=30,

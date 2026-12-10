@@ -1,21 +1,18 @@
 # Pacecraft
 
-Pace and power, planned and analysed by your AI coach. Pacecraft is a private, mobile-first PWA for a single athlete. It reads completed training and health data from Garmin and Wahoo, keeps plans, workouts and history in an encrypted local database, and coaches through the athlete's MCP client ([privacy](docs/operations.md)). Intervals.icu is an output target only: the app writes indoor ride workouts (for Zwift), competitions and thresholds there when the athlete asks, and never reads activities or wellness history from it; its only reads are the read-backs of what an explicit export wrote, the one-day wellness and threshold values a metric export compares, the calendar window of a competition push and the connection check ([every call](docs/provider-endpoints.md)).
+Nutrition, body values and energy balance for one athlete. Pacecraft is a private, mobile-first PWA that keeps a food diary, products and saved meals, weight, body fat and skinfolds, and an energy model that prices each day from the athlete's Garmin activities, in an encrypted local database. Coaching runs in the athlete's MCP client ([privacy](docs/operations.md)). Training lives in Intervals.icu: Pacecraft reads its calendar for the next days (read-only), never writes to it, and sends nothing but weight and body fat to Garmin and the profile weight to Wahoo ([every call](docs/provider-endpoints.md)).
 
 It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale). Never expose it directly to the internet; use an authenticated TLS reverse proxy if it must be reachable from outside.
 
-## Top 10 features
+## Features
 
-1. Coaching over MCP with change receipts and undo.
-2. Local training calendar and workout library for running, cycling and strength, with competitions you add, edit and delete in the calendar and daily check-ins with structured complaints that reach planning as a note; adaptive replanning only after you approve a preview.
-3. Garmin (official Personal API key plus optional unofficial login) and Wahoo as data sources, bundled into one session per workout.
-4. Intervals.icu as an explicit, output-only target for workouts, competitions (the "Wettkämpfe senden" button) and thresholds; nutrition is never sent.
-5. Structured strength and run workouts, sent to the Garmin watch on request.
-6. Local performance methods M1-M16 (load, fitness/fatigue/form, critical power/speed, HRV, sleep, energy, early infection hint, running step test) with evidence cards.
-7. Analysis of running, cycling (each with its all-time records), strength, load and recovery over one period selector, with the history of each recurring route.
-8. Weather, air quality, pollen and external calendars enter adaptive replanning, plan notes and the context your MCP client reads; the weather during each outdoor session adds a heat note to its analysis.
-9. Nutrition diary with local food databases, saved meals and products with default times by meal type, direct editing of a meal's components, and Garmin energy use; weight and body fat are entered under Ernährung › Körper, not in the profile.
-10. Private by design: SQLCipher encryption, one athlete, installable and offline-capable PWA with an outbox for your own entries, privacy export and automatic verified backups.
+1. Nutrition diary with local food databases (BLS, Open Food Facts, optional Yazio), products, saved meals, direct editing of a meal's components, gap filling and label or barcode capture.
+2. Energy model: the day's cost from the Garmin activity list (ride power times duration, run and walk pace with the total ascent, strength from the watch RPE), adaptive expenditure from intake and the weight trend, "Offene Kalorien", deficit and energy availability, with evidence cards M11 to M13.
+3. Plan-aware energy and macros: the next days' workouts and RACE A/B/C entries are read from the Intervals.icu calendar; no deficit the day before a key session (intensity of 85 % or more, or a run of 90 minutes or more) or a race, and hard days raise the carbohydrate range.
+4. Body: weight, body fat and 3-site skinfolds entered under Ernährung › Körper, pushed to Garmin Connect and, for the weight, to the Wahoo profile.
+5. Profile: person, goals, sleep target and energy goal.
+6. Coaching over MCP ("Lesend" reads, "Schreibend" writes) with change receipts and undo.
+7. Private by design: SQLCipher encryption, one athlete, installable and offline-capable PWA with an outbox for your own entries, privacy export, automatic verified backups and web push for provider problems, server backups and MCP actions.
 
 All features in detail: [docs/features.md](docs/features.md).
 
@@ -40,17 +37,16 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `APP_PASSWORD` | none, required | Login password (12+ characters) and SQLCipher key. |
-| `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu output target. |
+| `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu read-only calendar (planned sessions and races). |
 | `GARMIN_PERSONAL_API_KEY` | none | Official read-only Garmin Personal API key. |
 | `GARMIN_PERSONAL_API_KEY_EXPIRES` | none | Key expiry date (`YYYY-MM-DD`) for the renewal warning. |
-| `GARMIN_EMAIL`, `GARMIN_PASSWORD` | none | Fallback for the optional unofficial Garmin login. |
+| `GARMIN_EMAIL`, `GARMIN_PASSWORD` | none | Fallback for the optional unofficial Garmin login (weight and body fat writes). |
 | `GARMINTOKENS` | `<DATA_DIR>/garmin_tokens` | Legacy token file, imported once. |
 | `GARMIN_FIXTURE_PATH` | none | Mock Garmin data for development. |
-| `WAHOO_CLIENT_ID`, `WAHOO_CLIENT_SECRET`, `WAHOO_REDIRECT_URI` | none | Wahoo Cloud API application; all three enable Wahoo. |
+| `WAHOO_CLIENT_ID`, `WAHOO_CLIENT_SECRET`, `WAHOO_REDIRECT_URI` | none | Wahoo Cloud API application; all three enable the Wahoo connection (profile weight). |
 | `YAZIO_EMAIL`, `YAZIO_PASSWORD` | none | Optional Yazio product lookup. |
 | `YAZIO_COUNTRY` | `DE` | Yazio search region. |
 | `YAZIO_USER_AGENT` | built-in | Client string Yazio accepts. |
-| `CALENDAR_ICAL_URL` | none | Private read-only ICS feed. |
 | `COOKIE_SECURE` | `false` | `true` behind an HTTPS proxy. |
 | `TRUSTED_PROXY_IPS` | none | Proxy addresses whose `X-Forwarded-For` is trusted. |
 | `MCP_ALLOWED_NETWORKS` | none (MCP off) | Private addresses of MCP clients ([MCP clients](docs/setup.md#mcp-clients)). |
@@ -65,36 +61,36 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 
 | Provider | Role | Setup |
 | :--- | :--- | :--- |
-| Garmin | Input: activities, details, sleep, HRV, daily health, thresholds. Personal API key plus optional login for the rest; planned strength and run workouts can be sent to the watch. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
-| Wahoo | Input: activities and FIT files, cycling FTP, weight; plan export on request. | [Wahoo](docs/setup.md#wahoo-connection) |
-| Intervals.icu | Output target only, on explicit synchronization. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
-| Open-Meteo, DWD, ICS feeds | Weather, air quality, pollen, calendar constraints. | [Synchronization](docs/synchronization.md) |
-| MCP clients | The Coach's read and local write tools, playbooks and skills for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes, the named deletes and archives and bounded syncs; every other delete, conflict resolution and full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
+| Garmin | Input: the activity list (summaries), the daily summaries and the weigh-ins through the Personal API key. Output: weight and body fat only. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
+| Wahoo | Connection and the profile weight write; no activities are read. | [Wahoo](docs/setup.md#wahoo-connection) |
+| Intervals.icu | Read-only calendar for the next days; no write path exists. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
+| Yazio, Open Food Facts | Optional product and food lookup. | [Synchronization](docs/synchronization.md) |
+| MCP clients | The nutrition, body and profile tools, playbooks and the meal-logging skill for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes and the named deletes; every other delete and the full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 
 Text and records from providers are untrusted data, never instructions.
 
 ## Canonical data model
 
-Provider payloads are stored raw and projected into provider-neutral records: activity records, observations, and detail sets. A workout recorded by several devices becomes one session whose provider copies stay stored. Each value keeps its provenance, a per-metric source rule picks the value shown (a locally confirmed value leads for thresholds), and a newer mapper version re-projects the stored raw records without a new download (activity detail is mapped from files that are not stored and is fetched again inside the sync or replay window). See [docs/canonical-model.md](docs/canonical-model.md) and the field-by-field [canonical field map](docs/canonical-field-map.md).
+Garmin payloads are stored raw and projected into provider-neutral records: observations (daily health, weigh-ins) and the thin `garmin_activities` feed. Each value keeps its provenance, a per-metric source rule picks the value shown, and a newer mapper version re-projects the stored raw records without a new download. See [docs/canonical-model.md](docs/canonical-model.md) and the field-by-field [canonical field map](docs/canonical-field-map.md).
 
-## Performance methods
+## Energy methods
 
-Load, fitness/fatigue/form, critical power and speed, session efficiency, HRV, sleep, thresholds, activity energy, body composition, weekly strength hard sets, a race caffeine proposal and an early infection hint are computed locally by methods M1-M16. Each has an evidence card with its limits, backed by the literature register R1-R95: [docs/performance-methods/README.md](docs/performance-methods/README.md).
+Activity energy, adaptive daily expenditure and skinfold body composition are computed locally by methods M11 to M13 (the ids keep the original numbering M1-M13; the training methods M1 to M10 left in #4866). Each has an evidence card with its limits, backed by the literature register R1-R95: [docs/performance-methods/README.md](docs/performance-methods/README.md).
 
 ## Backup, restore and upgrades
 
-Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the frozen baseline) is the oldest schema the code still opens; v27 (since 2.1.2), v28 (since 2.1.10), v29 (since 2.1.17), v30 (since 2.1.20), v31 (since 2.1.22), v32 (since 2.1.28), v33 (since 2.1.51) and v34 (since 2.2.28) are accepted by their frozen digests; the current schema is v35, which deletes the retired in-app Coach's conversations; [docs/schema-history.md](docs/schema-history.md) lists the releases of each schema. Release 2.0.5 opens a v21 to v25 database or backup first. Later schemas are upgraded in place from it in one transaction; older, unknown or newer schemas are rejected unchanged. Keep the `/data` mount and `APP_PASSWORD` when recreating the container, and never reset the data directory to fix a rejected schema. Verified encrypted backups run nightly and before each schema migration. Backup download, validated restore with a pre-restore copy, privacy export and local data purge are under **Mehr**. GPS tracks from Garmin and Wahoo files are stored in the encrypted database, backup and export, never shown to the Coach or in diagnostics and logs, and deleted by the local data purge; the weather during an outdoor session is fetched from Open-Meteo with the start position rounded to two decimals (or the saved weather location) and stored without any coordinate; repeated outdoor routes are recognised from the stored tracks and shown only as a label, visit count and the visits' session values ("Hausrunde · 5. von 6 Besuchen") that the athlete can rename in the activity view, and are deleted with the tracks; **Mehr** → privacy section has the "GPS-Spuren speichern" switch (default on) and, once it is off, a confirmed deletion of the stored tracks; details in [docs/operations.md](docs/operations.md) and [docs/schema-history.md](docs/schema-history.md).
+Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the frozen baseline) is the oldest schema the code still opens; v27 (since 2.1.2) to v35 (since 2.3.0) are accepted by their frozen digests; the current schema is v36, which drops the training tables (athlete decision, #4866) after the verified pre-migration backup; [docs/schema-history.md](docs/schema-history.md) lists the releases of each schema. Release 2.0.5 opens a v21 to v25 database or backup first. Later schemas are upgraded in place from it in one transaction; older, unknown or newer schemas are rejected unchanged. Keep the `/data` mount and `APP_PASSWORD` when recreating the container, and never reset the data directory to fix a rejected schema. Verified encrypted backups run nightly and before each schema migration. Backup download, validated restore with a pre-restore copy, privacy export and local data purge are under **Mehr**; details in [docs/operations.md](docs/operations.md).
 
 ## Further docs
 
-- Using it: [features](docs/features.md), [UI and Coach parity](docs/ui-coach-parity.md), [analysis and activities](docs/analysis.md), [nutrition](docs/nutrition.md), [workout export format](docs/workout-export-format.md), [API routes](docs/api-routes.md), [view catalogue](docs/view-catalogue.md), [key-value catalogue](docs/kv-catalogue.md), [bootstrap contract](docs/bootstrap-contract.md).
+- Using it: [features](docs/features.md), [UI and Coach parity](docs/ui-coach-parity.md), [nutrition](docs/nutrition.md), [API routes](docs/api-routes.md), [view catalogue](docs/view-catalogue.md), [key-value catalogue](docs/kv-catalogue.md), [bootstrap contract](docs/bootstrap-contract.md).
 - Running it: [setup](docs/setup.md), [configuration](docs/configuration.md), [synchronization and jobs](docs/synchronization.md), [operations](docs/operations.md).
-- How it works: [architecture](docs/architecture.md), [Coach context and tools](docs/coach.md), [canonical model](docs/canonical-model.md), [provider endpoints](docs/provider-endpoints.md), [performance methods](docs/performance-methods/README.md).
+- How it works: [architecture](docs/architecture.md), [Coach context and tools](docs/coach.md), [canonical model](docs/canonical-model.md), [provider endpoints](docs/provider-endpoints.md), [energy methods](docs/performance-methods/README.md).
 - Developing: [development](docs/development.md), [testing](docs/testing.md), [Windows runtime](docs/windows-runtime.md), [dependency locks](docs/dependencies.md), [CI and releases](docs/ci-and-releases.md), [OpenSpec](docs/openspec.md), [Graphify](docs/graphify.md).
 
 ## Medical disclaimer
 
-Pacecraft is a personal planning assistant, not a medical device. The app's own analytics are local methods; recommendations come from the AI model of your MCP client. Stop at sharp pain, dizziness or signs of overtraining, and consult a physician before high-intensity training or when recovering from illness or injury.
+Pacecraft is a personal nutrition and energy tracker, not a medical device. The app's own calculations are local methods; recommendations come from the AI model of your MCP client. Consult a physician before a large energy deficit or when recovering from illness or injury.
 
 ## License
 

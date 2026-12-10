@@ -426,7 +426,7 @@ class FormatChangedTests(unittest.TestCase):
             )
             # The baseline is read from the repository's quality baseline.
             self.assertIn(
-                "backend/athlete/equipment.py", check_changed.format_baselined()
+                "tests/test_sync_freshness.py", check_changed.format_baselined()
             )
 
     def test_the_flag_formats_before_the_steps_and_names_the_files(self):

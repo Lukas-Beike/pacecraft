@@ -19,22 +19,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CARDS_DIR = ROOT / "docs" / "performance-methods"
 CARD_NAMES = (
-    "m1-session-rpe-load.md",
-    "m2-hrv-resting-hr.md",
-    "m3-sleep-duration-timing.md",
-    "m4-critical-power-speed.md",
-    "m5-smoothed-session-load.md",
-    "m6-local-tss-load.md",
-    "m7-local-fitness-fatigue.md",
-    "m8-local-session-metrics.md",
-    "m9-lt1-output-own-sessions.md",
-    "m10-dfa-alpha1-first-threshold.md",
     "m11-activity-energy.md",
     "m12-adaptive-expenditure.md",
     "m13-body-composition-resting.md",
-    "m14-infection-hint.md",
-    "m15-strength-hard-sets.md",
-    "m16-caffeine.md",
 )
 FRONT_FIELDS = (
     "Card",
@@ -340,26 +327,9 @@ def version_problems(card: str) -> list[str]:
 # A changed number fails until the version is bumped (results change) or the pin
 # is renewed with the same version and a reason in the PR (a refactor).
 METHOD_NUMBER_PINS = {
-    "backend/activities/stream_zones.py": (2, "aa1d0759b6b339be"),
-    "backend/activities/strength_progress.py": (1, "2583027a69f2dd8b"),
     "backend/athlete/body_composition.py": (5, "8d13a81b8c901c9c"),
-    "backend/canonical/dfa_alpha1.py": (4, "ffe4db3d7b4374d8"),
     "backend/nutrition/energy_balance.py": (26, "c00e8b950cd58567"),
-    "backend/performance/activity_energy.py": (8, "29737ead83232fbf"),
-    "backend/performance/canonical_session_analysis.py": (9, "bc0a8ff2471f7144"),
-    "backend/performance/critical_power.py": (3, "7ddfaff976ff585a"),
-    "backend/performance/fitness_fatigue.py": (1, "6c4b32888188ff3f"),
-    "backend/performance/form_drift.py": (1, "974248a978784012"),
-    "backend/performance/local_tss.py": (8, "025459ad16656635"),
-    "backend/performance/morning_battery_service.py": (1, "b52b0cf1b6965a40"),
-    "backend/performance/power_profile.py": (3, "ea4854aa8f5c3b8c"),
-    "backend/performance/session_metrics.py": (5, "57491cb2710b5ca7"),
-    "backend/performance/session_rpe_load.py": (2, "7e3368a32fa787cc"),
-    "backend/performance/smoothed_load.py": (2, "aac35004aec8956b"),
-    "backend/planning/race_caffeine.py": (1, "41140342f062320d"),
-    "backend/planning/race_plan.py": (1, "5c7d87b6d937b018"),
-    "backend/sync/activity_routes.py": (1, "301570f9ec84277f"),
-    "backend/weather/activity_weather_store.py": (2, "50ba7552149ae3ae"),
+    "backend/performance/activity_energy.py": (9, "2f8d9ed9d8373b27"),
 }
 
 
@@ -429,14 +399,10 @@ class PerformanceMethodCardTests(unittest.TestCase):
                     "same version and says why in the PR",
                 )
         self.assertNotEqual(method_numbers("x = 0.5"), method_numbers("x = -0.5"))
-        # The change that motivated it: M5's seed limit back at 251 days.
-        source = (ROOT / "backend/performance/smoothed_load.py").read_text("utf-8")
-        self.assertIn("timedelta(days=258)", source)
+        # A changed number changes the digest (#3894: M5's seed limit).
         self.assertNotEqual(
-            method_numbers(
-                source.replace("timedelta(days=258)", "timedelta(days=251)")
-            ),
-            METHOD_NUMBER_PINS["backend/performance/smoothed_load.py"][1],
+            method_numbers("SEED = timedelta(days=258)"),
+            method_numbers("SEED = timedelta(days=251)"),
         )
 
     def setUp(self) -> None:
@@ -511,7 +477,7 @@ class PerformanceMethodCardTests(unittest.TestCase):
             r"(?m)^- \*\*Card version:\*\* \d+$", "- **Card version:** x", card, count=1
         )
         self.assertIn("invalid card version", card_problems(broken, self.known_ids))
-        broken = card.replace("| Rating scale range | 0 to 10 |", "|  |  |", 1)
+        broken = card.replace("| Cycling gross efficiency | 0.20 |", "|  |  |", 1)
         problems = card_problems(broken, self.known_ids)
         self.assertTrue(any(item.startswith("incomplete") for item in problems))
 
@@ -539,14 +505,18 @@ class PerformanceMethodCardTests(unittest.TestCase):
             with self.subTest(card=name):
                 card = (CARDS_DIR / name).read_text("utf-8")
                 self.assertEqual(version_problems(card), [])
-        card = (CARDS_DIR / "m6-local-tss-load.md").read_text("utf-8")
+        card = (CARDS_DIR / "m11-activity-energy.md").read_text("utf-8")
+        method_id = front_line(card, "Method ID")
+        found = METHOD_ID_VERSION.search(method_id)
+        self.assertIsNotNone(found)
+        assert found is not None
+        version = int(found.group(1))
         self.assertEqual(
             code_method_versions(card_modules(card)),
-            {"backend/performance/local_tss.py": 8},
+            {"backend/performance/activity_energy.py": version},
         )
-        self.assertTrue(
-            version_problems(card.replace("local-tss-load v8", "local-tss-load v9"))
-        )
+        bumped = card.replace(found.group(0), f" v{version + 1}", 1)
+        self.assertTrue(version_problems(bumped))
 
 
 if __name__ == "__main__":

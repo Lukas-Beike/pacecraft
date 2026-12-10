@@ -48,9 +48,8 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
     },
     $: () => shell,
     providerIds: () => ({ garmin: "garmin" }),
-    currentPlanLoadAreas: () => ["plan"],
-    renderCompetitionReadStatus() {},
     updateStatusSources() {},
+    refreshOpenProviderChecks() {},
     finishAppShellLoading() {},
     reloadForUpdateWhenSafe() { updateChecks.push(state.loadPromise); },
     api(requestPath, options) {
@@ -75,23 +74,26 @@ function loader({ asset = "/state-loader.js?v=1", storage = new Map() } = {}) {
   return { context, state, shell, calls, apiOptions, renders, respond, refuse, storage, updateChecks };
 }
 
+const BODY = "/api/body/history";
+
 test("area reads start before the bootstrap response arrives", async () => {
   const { context, calls, respond } = loader();
-  const loading = context.load("/api/bootstrap?local=1", ["performance", "feedback"]);
+  const loading = context.load("/api/bootstrap?local=1", ["body", "profile"]);
   await Promise.resolve();
-  assert.deepEqual(plain(calls), ["/api/performance", "/api/feedback", "/api/bootstrap?local=1"]);
-  respond("/api/performance", { performance: {} });
-  respond("/api/feedback", { checkins: [] });
-  respond("/api/bootstrap?local=1", { state_versions: { performance: 2 } });
+  assert.deepEqual(plain(calls), [BODY, "/api/profile", "/api/bootstrap?local=1"]);
+  respond(BODY, { windows: {} });
+  respond("/api/profile", { profile: { name: "Ada" } });
+  respond("/api/bootstrap?local=1", { state_versions: { body: 2 } });
   await loading;
 });
 
-test("a load without arguments reads the bootstrap and the areas of the open route", async () => {
+test("a load without arguments reads the bootstrap and the start areas", async () => {
   const { context, state, calls, respond } = loader();
   const loading = context.load();
   await Promise.resolve();
-  assert.deepEqual(plain(calls), ["/api/plan", "/api/bootstrap"]);
-  respond("/api/plan", {});
+  assert.deepEqual(plain(calls), [BODY, "/api/profile", "/api/bootstrap"]);
+  respond(BODY, {});
+  respond("/api/profile", {});
   respond("/api/bootstrap", { state_versions: {} });
   await loading;
   assert.equal(typeof state.dataStandAt, "number");
@@ -100,84 +102,25 @@ test("a load without arguments reads the bootstrap and the areas of the open rou
 
 test("the bootstrap read may take 90 seconds, an area read uses the standard timeout", async () => {
   const { context, calls, apiOptions, respond } = loader();
-  const loading = context.load("/api/bootstrap?local=1", ["performance"]);
+  const loading = context.load("/api/bootstrap?local=1", ["body"]);
   await Promise.resolve();
-  respond("/api/performance", { performance: {} });
+  respond(BODY, { windows: {} });
   respond("/api/bootstrap?local=1", { state_versions: {} });
   await loading;
   assert.equal(apiOptions.get("/api/bootstrap?local=1").timeoutMs, 90_000);
-  assert.equal(apiOptions.get("/api/performance")?.timeoutMs, undefined);
+  assert.equal(apiOptions.get(BODY)?.timeoutMs, undefined);
   assert.equal(calls.length, 2);
-});
-
-test("a live area refresh reads only its areas and keeps the known versions", async () => {
-  const { context, state, calls, respond } = loader();
-  state.data = { profile: { weather_location: "Berlin" }, state_versions: { weather: 3 } };
-  const loading = context.load(vm.runInContext("LIVE_AREA_REFRESH", context), ["weather"]);
-  respond("/api/weather", { days: [1] });
-  await loading;
-  assert.deepEqual(plain(calls), ["/api/weather"]);
-  assert.deepEqual(plain(state.data.weather), { days: [1] });
-  assert.deepEqual(plain(state.data.state_versions), { weather: 3 });
-  assert.equal(state.data.profile.weather_location, "Berlin");
 });
 
 test("an area is reported loading only while a request for it is in flight", async () => {
   const { context, respond } = loader();
-  const loading = context.load("/api/bootstrap?local=1", ["plan", "library"]);
-  assert.equal(context.areaLoading("plan"), true);
+  const loading = context.load("/api/bootstrap?local=1", ["body"]);
+  assert.equal(context.areaLoading("body"), true);
   assert.equal(context.areaLoading("profile"), false);
-  respond("/api/plan?local=1", {});
-  respond("/api/library?limit=100", { workouts: [] });
+  respond(BODY, {});
   respond("/api/bootstrap?local=1", {});
   await loading;
-  assert.equal(context.areaLoading("plan"), false);
-});
-
-// #4585: the Offen read is heavy; the calendar renders from the plan alone, and the answer fills its card in place.
-test("the plan renders without waiting for the Offen read, which starts with it", async () => {
-  const { context, calls, renders, respond } = loader();
-  let reads = 0;
-  context.refreshOffen = () => { reads += 1; return new Promise(() => {}); };
-  const loading = context.load("/api/bootstrap?local=1", ["plan"]);
-  respond("/api/bootstrap?local=1", {});
-  respond("/api/plan?local=1", { training_calendar: [{ id: "u1" }] });
-  await loading;
-  assert.equal(reads, 1);
-  assert.equal(renders.length, 1);
-  assert.deepEqual(plain(renders[0].training_calendar), [{ id: "u1" }]);
-  assert.deepEqual(plain(calls), ["/api/plan?local=1", "/api/bootstrap?local=1"]);
-});
-
-test("an Offen answer that arrives before a later render is not taken back by it", async () => {
-  const { context, state, renders, respond } = loader();
-  state.data = { briefing: { items: { old: true } } };
-  context.refreshOffen = () => { state.data.briefing = { items: { fresh: true } }; return Promise.resolve(); };
-  const loading = context.load("/api/bootstrap?local=1", ["plan"]);
-  respond("/api/bootstrap?local=1", {});
-  respond("/api/plan?local=1", { training_calendar: [] });
-  await loading;
-  assert.deepEqual(plain(renders[0].briefing), { items: { fresh: true } });
-});
-
-test("the shown snapshot's card carries over to the loaded render, data from before a privacy deletion does not", async () => {
-  const kept = loader();
-  kept.state.data = { briefing: { items: { snapshot: true } } };
-  kept.state.replaceDataOnLoad = true;
-  kept.context.markStateSnapshotShown(true);
-  const first = kept.context.load("/api/bootstrap?local=1", ["plan"]);
-  kept.respond("/api/bootstrap?local=1", {});
-  kept.respond("/api/plan?local=1", {});
-  await first;
-  assert.deepEqual(plain(kept.renders[0].briefing), { items: { snapshot: true } });
-  const dropped = loader();
-  dropped.state.data = { briefing: { items: { deleted: true } } };
-  dropped.state.replaceDataOnLoad = true;
-  const second = dropped.context.load("/api/bootstrap?local=1", ["plan"]);
-  dropped.respond("/api/bootstrap?local=1", {});
-  dropped.respond("/api/plan?local=1", {});
-  await second;
-  assert.equal(dropped.renders[0].briefing, undefined);
+  assert.equal(context.areaLoading("body"), false);
 });
 
 test("the state snapshot is saved only after a full load and marks an update across assets", () => {
@@ -202,13 +145,13 @@ test("the state snapshot is saved only after a full load and marks an update acr
 test("a completed load schedules one coalesced snapshot save", async () => {
   const { context, state, storage, respond } = loader();
   state.initialStateLoaded = true;
-  const loading = context.load("/api/bootstrap", ["performance"]);
+  const loading = context.load("/api/bootstrap", ["body"]);
   respond("/api/bootstrap", { state_versions: {} });
-  respond("/api/performance", { performance: { ctl: 40 } });
+  respond(BODY, { windows: { "91d": { days: 91 } } });
   await loading;
   assert.equal(storage.size, 0);
   await new Promise((done) => setTimeout(done, vm.runInContext("STATE_SNAPSHOT_SAVE_DELAY_MS", context) + 50));
-  assert.deepEqual(plain(context.readStateSnapshot().data.performance), { ctl: 40 });
+  assert.deepEqual(plain(context.readStateSnapshot().data.body_history), { windows: { "91d": { days: 91 } } });
 });
 
 test("a snapshot of an older key shape is neither shown nor reused for a failed area", () => {
@@ -252,34 +195,30 @@ test("the view cache keeps recent reads for the same assets and is cleared with 
 test("snapshot data never overrides the startup bootstrap or claims its versions", async () => {
   const { context, state, shell, respond } = loader();
   shell.loading = true;
-  const loading = context.load("/api/bootstrap?local=1", ["performance"]);
-  context.render({ planned: [{ id: "stale" }], weather: { days: ["stale"] }, state_versions: { plan: 1 } });
+  const loading = context.load("/api/bootstrap?local=1", ["body"]);
+  context.render({ profile: { name: "stale" }, body_history: { stale: true }, state_versions: { profile: 1 } });
   state.replaceDataOnLoad = true;
-  respond("/api/bootstrap?local=1", { planned: [{ id: "fresh" }], state_versions: { plan: 2, performance: 5 } });
-  respond("/api/performance", { performance: { ctl: 40 } });
+  respond("/api/bootstrap?local=1", { profile: { name: "fresh" }, state_versions: { profile: 2, body: 5 } });
+  respond(BODY, { windows: { fresh: true } });
   await loading;
-  assert.deepEqual(plain(state.data.planned), [{ id: "fresh" }]);
-  assert.equal(state.data.weather, undefined);
-  assert.deepEqual(plain(state.data.state_versions), { plan: 2, performance: 5 });
+  assert.deepEqual(plain(state.data.profile), { name: "fresh" });
+  assert.deepEqual(plain(state.data.body_history), { windows: { fresh: true } });
+  assert.deepEqual(plain(state.data.state_versions), { profile: 2, body: 5 });
   assert.equal(state.replaceDataOnLoad, false);
 });
 
 test("placeholder data is never saved and only a bootstrap load replaces it", async () => {
   const { context, state, storage, respond } = loader();
   state.initialStateLoaded = true;
-  state.data = { planned: [{ id: "deleted" }], profile: { weather_location: "Berlin" } };
+  state.data = { profile: { name: "deleted" }, body_history: { stale: true } };
   state.replaceDataOnLoad = true;
   context.saveStateSnapshot();
   assert.equal(storage.size, 0);
-  const live = context.load(vm.runInContext("LIVE_AREA_REFRESH", context), ["weather"]);
-  respond("/api/weather", { days: [] });
-  await live;
-  assert.equal(state.replaceDataOnLoad, true);
-  const full = context.load("/api/bootstrap", ["performance"]);
-  respond("/api/bootstrap", { planned: [], state_versions: {} });
-  respond("/api/performance", { performance: {} });
+  const full = context.load("/api/bootstrap", ["body"]);
+  respond("/api/bootstrap", { profile: {}, state_versions: {} });
+  respond(BODY, { windows: {} });
   await full;
-  assert.deepEqual(plain(state.data.planned), []);
+  assert.deepEqual(plain(state.data.profile), {});
   assert.equal(state.replaceDataOnLoad, false);
   context.saveStateSnapshot();
   assert.equal(storage.size, 1);
@@ -287,16 +226,16 @@ test("placeholder data is never saved and only a bootstrap load replaces it", as
 
 test("a load that started before a privacy deletion is dropped", async () => {
   const { context, state, respond } = loader();
-  state.data = { planned: [{ id: "deleted" }] };
-  const loading = context.load("/api/bootstrap", ["plan"]);
+  state.data = { profile: { name: "deleted" } };
+  const loading = context.load("/api/bootstrap", ["body"]);
   state.loadSequence += 1;
   state.replaceDataOnLoad = true;
   respond("/api/bootstrap", { state_versions: {} });
-  respond("/api/plan", { planned: [{ id: "deleted" }] });
+  respond(BODY, { windows: { deleted: true } });
   await loading;
   assert.equal(state.replaceDataOnLoad, true);
-  assert.equal(state.loadedAreas.has("plan"), false);
-  assert.deepEqual(plain(state.data.planned), [{ id: "deleted" }]);
+  assert.equal(state.loadedAreas.has("body"), false);
+  assert.deepEqual(plain(state.data.profile), { name: "deleted" });
 });
 
 test("a full storage drops the view cache before the state snapshot", () => {
@@ -316,60 +255,60 @@ test("a full storage drops the view cache before the state snapshot", () => {
   assert.deepEqual(plain(context.readStateSnapshot().data), { messages: [{ id: 1 }] });
 });
 
-test("a load with failed areas stores the loaded areas and keeps the previous failed ones", async () => {
+
+test("a load with a failed area stores the loaded areas and keeps the previous failed one", async () => {
   const { context, state, respond } = loader();
   state.initialStateLoaded = true;
-  state.data = { performance: { ctl: 40 }, library: [{ id: "w1" }] };
+  state.data = { body_history: { windows: { old: true } }, profile: { name: "Ada" } };
   context.saveStateSnapshot();
-  // A start from the snapshot replaces all data; the bootstrap's placeholders stand in for the failed library.
+  // A start from the snapshot replaces all data; the failed body history has no placeholder.
   state.replaceDataOnLoad = true;
-  const placeholders = { state_versions: {}, performance: {}, library: [], checkins: [], weather: {} };
-  const failing = context.load("/api/bootstrap", ["performance", "library"]);
+  const placeholders = { state_versions: {}, profile: { name: "Ada" } };
+  const failing = context.load("/api/bootstrap", ["body", "profile"]);
   respond("/api/bootstrap", placeholders);
-  respond("/api/performance", { performance: { ctl: 41 } });
-  respond("/api/library?limit=100", Promise.reject(new Error("offline")));
+  respond("/api/profile", { profile: { name: "Bea" } });
+  respond(BODY, Promise.reject(new Error("offline")));
   await failing;
-  assert.deepEqual(plain(state.data.library), []);
+  assert.equal(state.data.body_history, undefined);
   context.saveStateSnapshot();
   const stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.performance, stored.library]), [{ ctl: 41 }, [{ id: "w1" }]]);
-  const complete = context.load("/api/bootstrap?local=1", ["performance"]);
+  assert.deepEqual(plain([stored.profile, stored.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
+  const complete = context.load("/api/bootstrap?local=1", ["profile"]);
   respond("/api/bootstrap?local=1", placeholders);
   await complete;
   context.saveStateSnapshot();
-  assert.equal(context.readStateSnapshot().data.performance.ctl, 41);
+  assert.deepEqual(plain(context.readStateSnapshot().data.body_history), { windows: { old: true } });
 });
 
-test("areas still loading keep the shown snapshot instead of the bootstrap placeholders", async () => {
+test("an area still loading keeps the shown snapshot instead of the bootstrap placeholders", async () => {
   const { context, state, respond, renders } = loader();
-  state.data = { performance: { ctl: 40 }, library: [{ id: "w1" }], checkins: [{ id: "c1" }] };
+  state.data = { body_history: { windows: { old: true } }, profile: { name: "Ada" } };
   state.replaceDataOnLoad = true;
   context.markStateSnapshotShown(true);
-  const placeholders = { state_versions: {}, performance: {}, library: [], checkins: [] };
-  const loading = context.load("/api/bootstrap", ["performance", "library", "feedback"]);
+  const placeholders = { state_versions: {}, profile: { name: "Ada" } };
+  const loading = context.load("/api/bootstrap", ["body", "profile"]);
   respond("/api/bootstrap", placeholders);
-  respond("/api/performance", { performance: { ctl: 41 } });
+  respond("/api/profile", { profile: { name: "Bea" } });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(plain([state.data.performance, state.data.library, state.data.checkins]), [{ ctl: 41 }, [{ id: "w1" }], [{ id: "c1" }]]);
-  respond("/api/library?limit=100", { workouts: [{ id: "w2" }] });
-  respond("/api/feedback", { checkins: [] });
+  assert.deepEqual(plain([state.data.profile, state.data.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
+  respond(BODY, { windows: { fresh: true } });
   await loading;
-  assert.deepEqual(plain([state.data.library, state.data.checkins]), [[{ id: "w2" }], []]);
+  assert.deepEqual(plain(state.data.body_history), { windows: { fresh: true } });
   assert.ok(renders.length >= 2);
 });
 
-test("after a privacy deletion, loading areas show placeholders, not the deleted data", async () => {
+test("after a privacy deletion, a loading area shows no data, not the deleted data", async () => {
   const { context, state, respond } = loader();
   context.markStateSnapshotShown(true);
   context.clearStateSnapshot();
-  state.data = { performance: { ctl: 40 }, library: [{ id: "w1" }] };
+  state.data = { body_history: { windows: { deleted: true } }, profile: { name: "Ada" } };
   state.replaceDataOnLoad = true;
-  const loading = context.load("/api/bootstrap", ["performance", "library"]);
-  respond("/api/bootstrap", { state_versions: {}, performance: {}, library: [] });
-  respond("/api/performance", { performance: { ctl: 41 } });
+  const loading = context.load("/api/bootstrap", ["body", "profile"]);
+  respond("/api/bootstrap", { state_versions: {}, profile: {} });
+  respond("/api/profile", { profile: {} });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(plain(state.data.library), []);
-  respond("/api/library?limit=100", { workouts: [] });
+  assert.equal(state.data.body_history, undefined);
+  respond(BODY, { windows: {} });
   await loading;
 });
 
@@ -377,33 +316,31 @@ test("a load reloads the open route view only with its first area render", async
   const { context, state, respond } = loader();
   const reloads = [];
   context.render = (data, { reloadRoute = true } = {}) => { state.data = data; reloads.push(reloadRoute); };
-  const loading = context.load("/api/bootstrap", ["performance", "library", "feedback"]);
+  const loading = context.load("/api/bootstrap", ["body", "profile"]);
   respond("/api/bootstrap", { state_versions: {} });
-  respond("/api/performance", { performance: {} });
-  respond("/api/library?limit=100", { workouts: [] });
-  respond("/api/feedback", { checkins: [] });
+  respond(BODY, { windows: {} });
+  respond("/api/profile", { profile: {} });
   await loading;
-  assert.deepEqual(reloads, [true, false, false]);
+  assert.deepEqual(reloads, [true, false]);
 });
 
-test("a later load without a failed area still stores that area from the shown snapshot", async () => {
+test("a later load without the failed area still stores that area from the shown snapshot", async () => {
   const { context, state, respond } = loader();
-  state.data = { performance: { ctl: 40 }, library: [{ id: "w1" }] };
+  state.data = { body_history: { windows: { old: true } }, profile: { name: "Ada" } };
   state.replaceDataOnLoad = true;
   context.markStateSnapshotShown(true);
-  const placeholders = { state_versions: {}, performance: {}, library: [] };
-  const start = context.load("/api/bootstrap", ["performance", "library"]);
+  const placeholders = { state_versions: {}, profile: { name: "Ada" } };
+  const start = context.load("/api/bootstrap", ["body", "profile"]);
   respond("/api/bootstrap", placeholders);
-  respond("/api/performance", { performance: { ctl: 41 } });
-  respond("/api/library?limit=100", Promise.reject(new Error("offline")));
+  respond("/api/profile", { profile: { name: "Bea" } });
+  respond(BODY, Promise.reject(new Error("offline")));
   await start;
-  const later = context.load("/api/bootstrap?local=1", ["feedback"]);
+  const later = context.load("/api/bootstrap?local=1", ["profile"]);
   respond("/api/bootstrap?local=1", placeholders);
-  respond("/api/feedback", { checkins: [{ id: "c1" }] });
   await later;
   context.saveStateSnapshot();
   const stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.performance, stored.library, stored.checkins]), [{ ctl: 41 }, [{ id: "w1" }], [{ id: "c1" }]]);
+  assert.deepEqual(plain([stored.profile, stored.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
 });
 
 test("loaded state renders as real data, not as a placeholder", async () => {
@@ -411,9 +348,9 @@ test("loaded state renders as real data, not as a placeholder", async () => {
   const flags = [];
   context.render = (data) => { state.data = data; flags.push(state.replaceDataOnLoad); };
   state.replaceDataOnLoad = true;
-  const loading = context.load("/api/bootstrap", ["performance"]);
+  const loading = context.load("/api/bootstrap", ["body"]);
   respond("/api/bootstrap", { state_versions: {} });
-  respond("/api/performance", { performance: {} });
+  respond(BODY, { windows: {} });
   await loading;
   assert.deepEqual(flags, [false]);
 });
@@ -423,69 +360,69 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 test("each area is rendered and stored as soon as it arrives, without waiting for a slower one", async () => {
   const { context, state, renders, storage, respond } = loader();
-  const loading = context.load("/api/bootstrap", ["library", "performance"]);
-  respond("/api/bootstrap", { state_versions: { library: 3, performance: 4 } });
-  respond("/api/library?limit=100", { workouts: [{ id: "w1" }], next_cursor: null });
+  const loading = context.load("/api/bootstrap", ["profile", "body"]);
+  respond("/api/bootstrap", { state_versions: { profile: 3, body: 4 } });
+  respond("/api/profile", { profile: { name: "Ada" } });
   await wait(saveDelay(context));
-  // The delayed performance area is still open: library is shown and stored, versions only for it.
-  assert.deepEqual(plain(state.data.library), [{ id: "w1" }]);
-  assert.equal(state.data.performance, undefined);
-  assert.deepEqual(plain(state.data.state_versions), { library: 3 });
-  assert.deepEqual(plain(context.readStateSnapshot().data.library), [{ id: "w1" }]);
+  // The delayed body history is still open: the profile is shown and stored, versions only for it.
+  assert.deepEqual(plain(state.data.profile), { name: "Ada" });
+  assert.equal(state.data.body_history, undefined);
+  assert.deepEqual(plain(state.data.state_versions), { profile: 3 });
+  assert.deepEqual(plain(context.readStateSnapshot().data.profile), { name: "Ada" });
   assert.equal(storage.has("coach-state-snapshot"), true);
-  respond("/api/performance", { performance: { ctl: 40 } });
+  respond(BODY, { windows: { "91d": {} } });
   await loading;
-  assert.equal(state.data.state_versions.performance, 4);
+  assert.equal(state.data.state_versions.body, 4);
   assert.equal(renders.length, 2);
   await wait(saveDelay(context));
   const stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.library, stored.performance]), [[{ id: "w1" }], { ctl: 40 }]);
+  assert.deepEqual(plain([stored.profile, stored.body_history]), [{ name: "Ada" }, { windows: { "91d": {} } }]);
 });
 
 test("a partial startup is stored when the app is closed right after an area arrived", async () => {
   const { context, state, respond } = loader();
-  const loading = context.load("/api/bootstrap", ["library", "performance"]);
+  const loading = context.load("/api/bootstrap", ["profile", "body"]);
   respond("/api/bootstrap", {});
-  respond("/api/library?limit=100", { workouts: [{ id: "w1" }] });
+  respond("/api/profile", { profile: { name: "Ada" } });
   await wait(0);
   assert.equal(state.initialStateLoaded, false);
   context.saveStateSnapshot();
-  assert.deepEqual(plain(context.readStateSnapshot().data.library), [{ id: "w1" }]);
-  respond("/api/performance", { performance: {} });
+  assert.deepEqual(plain(context.readStateSnapshot().data.profile), { name: "Ada" });
+  respond(BODY, { windows: {} });
   await loading;
 });
 
 test("a failed area keeps its previous snapshot value while the others are stored early", async () => {
   const { context, state, respond } = loader();
   state.initialStateLoaded = true;
-  state.data = { performance: { ctl: 40 }, library: [{ id: "old" }] };
+  state.data = { body_history: { windows: { old: true } }, profile: { name: "Ada" } };
   context.saveStateSnapshot();
   state.replaceDataOnLoad = true;
-  const loading = context.load("/api/bootstrap", ["library", "performance"]);
-  // The bootstrap's placeholders must not replace the pending or failed library.
-  respond("/api/bootstrap", { performance: {}, library: [] });
-  respond("/api/performance", { performance: { ctl: 41 } });
+  const loading = context.load("/api/bootstrap", ["body", "profile"]);
+  // The pending or failed body history has no placeholder in the bootstrap.
+  respond("/api/bootstrap", { profile: { name: "Ada" } });
+  respond("/api/profile", { profile: { name: "Bea" } });
   await wait(0);
   context.saveStateSnapshot();
   let stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.performance, stored.library]), [{ ctl: 41 }, [{ id: "old" }]]);
-  respond("/api/library?limit=100", Promise.reject(new Error("offline")));
+  assert.deepEqual(plain([stored.profile, stored.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
+  respond(BODY, Promise.reject(new Error("offline")));
   await loading;
   context.saveStateSnapshot();
   stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.performance, stored.library]), [{ ctl: 41 }, [{ id: "old" }]]);
+  assert.deepEqual(plain([stored.profile, stored.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
 });
 
 test("area responses of a replaced session or load are neither rendered nor stored", async () => {
   const { context, state, renders, storage, respond } = loader();
-  const loading = context.load("/api/bootstrap", ["library", "performance"]);
+  const loading = context.load("/api/bootstrap", ["profile", "body"]);
   respond("/api/bootstrap", {});
-  respond("/api/library?limit=100", { workouts: [{ id: "w1" }] });
+  respond("/api/profile", { profile: { name: "Ada" } });
   await wait(0);
   assert.equal(renders.length, 1);
   state.sessionGeneration += 1;
   context.clearStateSnapshot();
-  respond("/api/performance", { performance: { ctl: 40 } });
+  respond(BODY, { windows: {} });
   await loading;
   await wait(saveDelay(context));
   assert.equal(renders.length, 1);
@@ -494,11 +431,11 @@ test("area responses of a replaced session or load are neither rendered nor stor
 
 test("a load replaced by a newer one does not render or store its late areas", async () => {
   const { context, state, renders, storage, respond } = loader();
-  const loading = context.load("/api/bootstrap", ["library"]);
+  const loading = context.load("/api/bootstrap", ["body"]);
   respond("/api/bootstrap", {});
   await wait(0);
   state.loadSequence += 1;
-  respond("/api/library?limit=100", { workouts: [{ id: "late" }] });
+  respond(BODY, { windows: { late: true } });
   await loading;
   await wait(saveDelay(context));
   assert.equal(renders.length, 0);
@@ -512,7 +449,7 @@ test("a failed start load still ends the loading screen", async () => {
   context.finishAppShellLoading = () => { finished += 1; };
   context.showStateLoadFailure = () => {};
   context.api = () => Promise.reject(new Error("offline"));
-  await context.load("/api/bootstrap?local=1", ["plan"]);
+  await context.load("/api/bootstrap?local=1", ["body"]);
   assert.equal(finished, 1);
 });
 
@@ -525,7 +462,7 @@ test("the Coach messages an earlier version stored on the device are removed at 
 // Starts the next app version from a snapshot stored by the previous one, as the
 // "Update wird verarbeitet…" start does: the snapshot is not shown and the
 // bootstrap's placeholders replace all data.
-async function updateStart(storedData, libraryResponse) {
+async function updateStart(storedData, bodyResponse) {
   const previous = loader({ asset: "/state-loader.js?v=1" });
   previous.state.initialStateLoaded = true;
   previous.state.data = storedData;
@@ -533,68 +470,55 @@ async function updateStart(storedData, libraryResponse) {
   const updated = loader({ storage: previous.storage, asset: "/state-loader.js?v=2" });
   assert.equal(updated.context.readStateSnapshot().updated, true);
   updated.state.replaceDataOnLoad = true;
-  const loading = updated.context.load("/api/bootstrap", ["performance", "library"]);
-  updated.respond("/api/bootstrap", { state_versions: {}, performance: {}, library: [], checkins: [], weather: {} });
-  updated.respond("/api/performance", { performance: { ctl: 41 } });
-  updated.respond("/api/library?limit=100", libraryResponse);
+  const loading = updated.context.load("/api/bootstrap", ["profile", "body"]);
+  updated.respond("/api/bootstrap", { state_versions: {}, profile: {} });
+  updated.respond("/api/profile", { profile: { name: "Bea" } });
+  updated.respond(BODY, bodyResponse);
   await loading;
   return updated;
 }
 
 test("after an app update a failed area keeps its stored data", async () => {
   const { context } = await updateStart(
-    { performance: { ctl: 40 }, library: [{ id: "w1" }], library_next_cursor: "c1" },
+    { profile: { name: "Ada" }, body_history: { windows: { old: true } } },
     Promise.reject(new Error("offline")),
   );
   context.saveStateSnapshot();
   const snapshot = context.readStateSnapshot();
   assert.equal(snapshot.updated, false);
-  assert.deepEqual(plain([snapshot.data.performance, snapshot.data.library, snapshot.data.library_next_cursor]), [{ ctl: 41 }, [{ id: "w1" }], "c1"]);
+  assert.deepEqual(plain([snapshot.data.profile, snapshot.data.body_history]), [{ name: "Bea" }, { windows: { old: true } }]);
 });
 
 test("after an app update a later load without the failed area keeps its stored data", async () => {
   const { context, respond } = await updateStart(
-    { performance: { ctl: 40 }, library: [{ id: "w1" }] },
+    { profile: { name: "Ada" }, body_history: { windows: { old: true } } },
     Promise.reject(new Error("offline")),
   );
   context.saveStateSnapshot();
-  const later = context.load("/api/bootstrap?local=1", ["feedback"]);
-  respond("/api/bootstrap?local=1", { state_versions: {}, library: [] });
-  respond("/api/feedback", { checkins: [{ id: "c1" }] });
+  const later = context.load("/api/bootstrap?local=1", ["profile"]);
+  respond("/api/bootstrap?local=1", { state_versions: {}, profile: {} });
   await later;
   context.saveStateSnapshot();
   const stored = context.readStateSnapshot().data;
-  assert.deepEqual(plain([stored.library, stored.checkins]), [[{ id: "w1" }], [{ id: "c1" }]]);
-});
-
-test("after an app update a stored area of another shape is dropped, not replaced by a placeholder", async () => {
-  const { context } = await updateStart(
-    { performance: { ctl: 40 }, library: { w1: { id: "w1" } } },
-    Promise.reject(new Error("offline")),
-  );
-  context.saveStateSnapshot();
-  const stored = context.readStateSnapshot().data;
-  assert.equal("library" in stored, false);
-  assert.equal("library_next_cursor" in stored, false);
-  assert.deepEqual(plain(stored.performance), { ctl: 41 });
+  assert.deepEqual(plain([stored.body_history, stored.profile]), [{ windows: { old: true } }, { name: "Bea" }]);
 });
 
 test("a finished load chain checks a held update reload once it is no longer loading", async () => {
   const { context, respond, updateChecks } = loader();
-  const loading = context.load("/api/bootstrap", ["performance"]);
+  const loading = context.load("/api/bootstrap", ["body"]);
   respond("/api/bootstrap", { state_versions: {} });
-  respond("/api/performance", { performance: {} });
+  respond(BODY, { windows: {} });
   await loading;
   assert.deepEqual(updateChecks, [null]);
 });
 
 test("after an app update a loaded area stores its fresh data", async () => {
   const { context } = await updateStart(
-    { performance: { ctl: 40 }, library: [{ id: "w1" }] },
-    { workouts: [{ id: "w2" }], next_cursor: null },
+    { profile: { name: "Ada" }, body_history: { windows: { old: true } } },
+    { windows: { fresh: true } },
   );
   context.saveStateSnapshot();
-  assert.deepEqual(plain(context.readStateSnapshot().data.library), [{ id: "w2" }]);
+  assert.deepEqual(plain(context.readStateSnapshot().data.body_history), { windows: { fresh: true } });
 });
 
 // The real showLogin, logout, api and bootstrapAuth run on top of the loader, so the device
@@ -611,7 +535,6 @@ function deviceSession(request) {
     AppApi: { request },
     sessionStorage: { getItem: () => null, setItem: (key) => sessionWrites.push(key), removeItem() {} },
     $: (selector) => (selector === "#appShell" ? harness.shell : (elements[selector] ??= element())),
-    AppState: { setPlanSegment() {} },
     cancelBootstrapRetry() {},
     disconnectStateEvents() {}, resetNutritionView() {}, clearAnalysisReportCache() {},
     showAccessibleDialog() {}, renderConnectivityStatus() {}, renderMaintenanceStatus() {},
@@ -679,12 +602,12 @@ test("the typed password, the session and the CSRF token never reach device stor
   const device = deviceSession(async (path, options) => {
     sent.push(path);
     if (path === "/api/login") assert.equal(JSON.parse(options.body).password, typedLogin);
-    return { "/api/bootstrap": { state_versions: {} }, "/api/performance": { performance: { ctl: 40 } } }[path] || {};
+    return { "/api/bootstrap": { state_versions: {} }, "/api/body/history": { windows: {} } }[path] || {};
   });
   const { context, state, storage, elements, sessionWrites } = device;
   context.document.cookie = "ic_session=session-secret; ic_csrf=csrf-secret";
   context.loadInitialState = async () => {
-    await context.load("/api/bootstrap", ["performance"]);
+    await context.load("/api/bootstrap", ["body"]);
     state.initialStateLoaded = true;
     context.saveStateSnapshot();
   };

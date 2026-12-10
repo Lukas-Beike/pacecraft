@@ -6,7 +6,7 @@ windows are sync status (``GarminSyncStatus``).
 """
 
 from collections.abc import Iterable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any
 
 from backend.athlete.local_date import iso_date_prefix
@@ -19,8 +19,6 @@ from backend.runtime.ports import ObservationReader
 
 GARMIN_PERFORMANCE_SOURCE = provider_label(ProviderId.GARMIN, SourceView.DAILY_HEALTH)
 
-# The 7-day averaged daily totals and the energy components of one day.
-DAILY_HEALTH_FIELDS = ("steps", "floors", "calories")
 DAILY_EXPENDITURE_FIELDS = ("active_kcal", "resting_kcal", "total_kcal")
 
 # Daily totals by canonical kind and the field of the date-indexed view.
@@ -72,78 +70,11 @@ def hydration_day(values: Mapping[str, Any]) -> dict[str, Any]:
     return {**found, "source": values.get("source")} if found else {}
 
 
-def recent_day_wellness(
-    health_by_date: Mapping[str, Mapping[str, Any]], today: date, days: int = 7
-) -> dict[str, Any]:
-    """Minutes of moderate and vigorous activity over the last ``days`` days up to
-    ``today``, and the newest day's whole-day SpO2 (Garmin's own, never the night
-    values), omitting what no day holds (#4798)."""
-    first = today - timedelta(days=days - 1)
-    window = sorted(
-        (day, values)
-        for text, values in health_by_date.items()
-        if (day := _day(text)) is not None and first <= day <= today
-    )
-    result: dict[str, Any] = {}
-    totals = {
-        key: [n for _, v in window if (n := _as_number(v.get(name))) is not None]
-        for key, name in (
-            ("moderate_min", "intensity_moderate_min"),
-            ("vigorous_min", "intensity_vigorous_min"),
-        )
-    }
-    goal = next(
-        (
-            n
-            for _, v in reversed(window)
-            if (n := _as_number(v.get("intensity_goal_min"))) is not None
-        ),
-        None,
-    )
-    if any(totals.values()):
-        result["intensity_minutes"] = {
-            **{key: round(sum(found)) for key, found in totals.items() if found},
-            **({"goal_min": goal} if goal is not None else {}),
-            "days": days,
-            "source": GARMIN_PERFORMANCE_SOURCE,
-        }
-    for day, values in reversed(window):
-        average = _as_number(values.get("daytime_spo2_pct"))
-        lowest = _as_number(values.get("daytime_spo2_lowest_pct"))
-        if average is not None or lowest is not None:
-            result["daytime_spo2"] = {
-                "date": day.isoformat(),
-                **{
-                    key: number
-                    for key, number in (
-                        ("average_pct", average),
-                        ("lowest_pct", lowest),
-                    )
-                    if number is not None
-                },
-                "source": values.get("source") or GARMIN_PERFORMANCE_SOURCE,
-            }
-            break
-    return result
-
-
 def _day(text: str) -> date | None:
     try:
         return date.fromisoformat(iso_date_prefix(text))
     except ValueError:
         return None
-
-
-def _metric(
-    value: Any, unit: str, source: str | None, note: str = ""
-) -> dict[str, Any]:
-    number = _as_number(value)
-    return {
-        "value": number,
-        "unit": unit,
-        "source": source if number is not None else None,
-        "note": note if number is not None else "",
-    }
 
 
 def read_daily_health_by_date(
@@ -296,75 +227,6 @@ def _mapping_value(value: Any, key: str) -> dict[str, Any]:
         return {}
     nested = value.get(key)
     return nested if isinstance(nested, dict) else {}
-
-
-def _window_values(
-    health_by_date: Mapping[str, Mapping[str, Any]], cutoff: date, end_date: date
-) -> tuple[dict[str, list[float]], dict[str, set[str]]]:
-    """Collect each daily total and its sources for the days in the window."""
-    values: dict[str, list[float]] = {key: [] for key in DAILY_HEALTH_FIELDS}
-    sources: dict[str, set[str]] = {key: set() for key in DAILY_HEALTH_FIELDS}
-    for record_date, health in health_by_date.items():
-        try:
-            current = date.fromisoformat(iso_date_prefix(record_date))
-        except ValueError:
-            continue
-        if not cutoff <= current <= end_date:
-            continue
-        for metric_name, metric_values in values.items():
-            number = _as_number(health.get(metric_name))
-            if number is not None:
-                metric_values.append(float(number))
-                if health.get("source"):
-                    sources[metric_name].add(str(health["source"]))
-    return values, sources
-
-
-def _window_average(metric_name: str, numbers: list[float]) -> float | int | None:
-    """Counts average to whole numbers, energy keeps two decimals."""
-    if not numbers:
-        return None
-    if metric_name in {"steps", "floors"}:
-        return round(sum(numbers) / len(numbers))
-    return round(sum(numbers) / len(numbers), 2)
-
-
-def garmin_daily_health_metrics(
-    status: performance_freshness.GarminSyncStatus,
-    days: int,
-    end_date: date,
-    current_date: date,
-    *,
-    health_by_date: Mapping[str, Mapping[str, Any]],
-) -> dict[str, dict[str, Any]]:
-    """Return daily health totals averaged over the requested window.
-
-    ``health_by_date`` holds the canonical totals of ``read_daily_health_by_date``.
-    Freshness is sync status and is read from ``status``.
-    """
-    values, sources = _window_values(
-        health_by_date, end_date - timedelta(days=days - 1), end_date
-    )
-    units = {
-        "steps": "Schritte/Tag",
-        "floors": "Stockwerke/Tag",
-        "calories": "kcal/Tag",
-    }
-    result: dict[str, dict[str, Any]] = {}
-    for metric_name, numbers in values.items():
-        average = _window_average(metric_name, numbers)
-        result[f"{metric_name}_7d"] = performance_freshness.garmin_metric_freshness(
-            status,
-            "daily_stats",
-            _metric(
-                average,
-                units[metric_name],
-                ", ".join(sorted(sources[metric_name])) or GARMIN_PERFORMANCE_SOURCE,
-                "Durchschnitt der letzten 7 Tage",
-            ),
-            current_date,
-        )
-    return result
 
 
 def _complete_read_windows(

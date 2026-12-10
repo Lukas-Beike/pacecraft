@@ -1,4 +1,4 @@
-"""Map Garmin health sections to canonical observations.
+"""Map Garmin weigh-ins and daily summaries to canonical observations.
 
 ``map_garmin_health`` reads the collected Garmin snapshot: a mapping from section
 name to payload, where a payload is one record (a dict) or a list of records.
@@ -8,166 +8,66 @@ raw value.
 
 Mapped sections and their canonical kinds:
 
-* ``sleep``: SLEEP_DURATION (seconds) and SLEEP_SCORE, and the night values
-  SPO2 (``averageSpO2Value``, aggregation MEAN), SPO2_LOWEST
-  (``lowestSpO2Value``, MINIMUM), RESPIRATION_RATE (``averageRespirationValue``,
-  MEAN) and SLEEPING_HR (``avgHeartRate``, MEAN), each with the ``overnight``
-  window. Fields are read from the record, else from its ``dailySleepDTO``, so the
-  SDK element and the wrapped flat Personal API ``dailySleep`` map alike. Garmin's
-  whole-day pulse-ox and respiration summaries cover another window and never
-  share these night kinds (athlete decision 2026-11-06); the daily summary's
-  pulse ox has its own daytime kinds. A 0 night value means "not measured" and
-  is skipped without an issue.
-* ``hrv``: HRV_RMSSD from the last-night average, with method ``rmssd``,
-  aggregation MEAN and the ``overnight`` window. Garmin reports no device,
-  firmware or sensor with it, so those stay unknown. HRV_WEEKLY_AVERAGE comes
-  from the weekly average; it covers a different window, so it is its own kind
-  and never a stand-in for the last-night value.
-* ``resting_hr``: RESTING_HR.
-* ``manual_stress``: MANUAL_STRESS from ``manualStressLevel``, the level the athlete
-  logged by hand in Garmin Connect, on its ``calendarDate`` (provider-reported; a
-  0 is "not logged", and no scale beyond the validation bounds is assumed) (#4801).
-* ``readiness``: READINESS of the day's morning reading: Garmin re-scores readiness
-  during the day, and only the wake-up reading (else the earliest) is kept.
-* ``max_metrics``: VO2MAX from the generic, cycling and running objects.
-* ``running_threshold``: THRESHOLD_PACE in m/s (Garmin's scaled speed below 1
-  is multiplied by ten before storage; pace rounding belongs to the display),
-  THRESHOLD_HR for running and THRESHOLD_HR for cycling. Its ``power`` object's
-  ``functionalThresholdPower`` is FTP for running: the collector
-  requests the running lactate threshold and ``garmin_metrics`` shows it as running
-  watts. Garmin may derive that power from cycling data; consumers keep their own
-  plausibility window.
-* ``cycling_ftp`` and ``cycling_ftp_history``: FTP for cycling. A record of the
-  biometric range endpoint gives its day in ``from`` and its FTP in ``value``; a
-  bare ``value`` elsewhere is not FTP.
-* ``performance_history``: the app's accumulated Garmin values, each row on the
-  day its value was measured (athlete decision 2026-10-26). FTP, VO2MAX,
-  thresholds, readiness and race predictions keep their kinds and units (the
-  threshold pace in seconds per kilometre becomes m/s), so a day a dedicated
-  section also reports shares that observation. The max heart rate keys include
-  an activity-derived fallback rather than a Garmin value and are not mapped,
-  and neither is its weight copy: only the weight section's weigh-ins are weights.
-* ``heart_rate_zones``: MAX_HR for each sport category (cycling, running or
-  generic). Every object under a record is read for ``maxHeartRateUsed``,
-  ``maxHeartRate`` or ``maxHR``, with the legacy category terms and the legacy
-  80 to 260 bpm window. Values above the canonical 250 bpm bound are reported
-  OUT_OF_RANGE, so 251 to 260 bpm are not mapped.
-* ``weight``, ``weigh_ins`` or ``weighIns`` (the first truthy one wins, as in the
-  legacy ``or`` chain): WEIGHT in kilograms and BODY_FAT in percent. Nested records
-  are searched with the legacy reader's depth, visit and list limits; each item of
-  a reading or daily-summary list gets its own visit budget. The range answer's
-  ``totalAverage``, ``previousDateWeight`` and ``nextDateWeight`` are no weigh-ins.
-  A weigh-in that yields a WEIGHT also yields the present, non-zero ``bodyWater`` (%),
-  ``boneMass`` and ``muscleMass`` (kg, in the weight's unit), ``visceralFat`` and
-  ``physiqueRating`` (Garmin's ratings), ``metabolicAge`` (years) and ``bmi`` (kg/m2)
-  as BODY_WATER, BONE_MASS, MUSCLE_MASS, VISCERAL_FAT, PHYSIQUE_RATING, METABOLIC_AGE
-  and BMI, on the weight's day and instant, with source record ids
-  ``<kind>:<day>:<index>`` (#4799).
+* ``weight``: WEIGHT (kg) and BODY_FAT (%) of each weigh-in, in any of the shapes
+  of ``garmin_weight_walk``. A weigh-in that yields a WEIGHT also yields the
+  present, non-zero ``bodyWater`` (%), ``boneMass`` and ``muscleMass`` (kg, in the
+  weight's unit), ``visceralFat`` and ``physiqueRating`` (Garmin's ratings),
+  ``metabolicAge`` (years) and ``bmi`` (kg/m2) as BODY_WATER, BONE_MASS,
+  MUSCLE_MASS, VISCERAL_FAT, PHYSIQUE_RATING, METABOLIC_AGE and BMI, on the
+  weight's day and instant, with source record ids ``<kind>:<day>:<index>`` (#4799).
 * ``daily_stats``: STEPS, FLOORS, DAILY_ENERGY_TOTAL, DAILY_ENERGY_ACTIVE and
   DAILY_ENERGY_RESTING (kcal, a provider total, never estimated when absent), with
   the aliases of ``backend.providers.garmin_fields``, and STRESS, Garmin's daily mean
-  physiological stress on its 0 to 100 scale from ``averageStressLevel`` (the range
-  endpoint's ``stress.avgLevel`` when no flat value is present). Its hydration
-  (HYDRATION_INTAKE, HYDRATION_GOAL, SWEAT_LOSS, HYDRATION_ACTIVITY_INTAKE in ml),
-  intensity-minute (INTENSITY_MINUTES_MODERATE, _VIGOROUS, _GOAL in min) and whole-day
-  pulse-ox blocks (DAYTIME_SPO2 mean and DAYTIME_SPO2_LOWEST, window ``daytime``) map
-  from the SDK's flat names or the range endpoint's nested ones (#4798); they are
-  never the night SPO2 kinds. A 0 or null is "not measured". ``jetLag`` is not mapped.
-* ``body_battery``: BODY_BATTERY_CHARGED and BODY_BATTERY_DRAINED as daily totals,
-  and each ``[timestamp, level]`` of ``bodyBatteryValuesArray`` as a BODY_BATTERY
-  sample dated by its own instant in the athlete's zone.
-* ``race_predictions``: RACE_PREDICTION_5K, _10K, _HALF and _FULL in seconds for
-  running. A top-level key names the slot (``5k``, ``time10K``, ``halfMarathon``,
-  ``marathon``; "half" before "marathon" and 10k before 5k), or a record pairs a
-  distance (``raceDistance``, ``distanceName``, ``raceType`` or ``distance``) with
-  a time. A time is a number, ``mm:ss`` or ``h:mm:ss`` text, or an object with a
-  time alias; numbers above 100000 are milliseconds, as the legacy reader reads
-  them. Containers are searched to a bounded depth (8) and list length (100).
-* ``personal_records``: PERSONAL_RECORD_1K, _5K, _10K, _HALF and _FULL in seconds
-  for running, from ``value`` by the ``typeId`` the pinned SDK documents (1, 3, 4,
-  5, 6). Each record is dated by its own ``prStartTimeLocalFormatted`` (else the
-  ``prStartTimeLocal`` epoch); one without a day is MISSING, an unreadable day
-  INVALID_TYPE. Records without a running ``activityType`` (another sport, or none
-  for steps and goals) and the running mile (2) and longest run (7) are skipped;
-  any other or non-integer running type is UNKNOWN_VALUE. The source record id is
-  ``personal_records:<day>:<kind>``.
-* ``endurance_score``: ENDURANCE_SCORE from ``overallScore``, after unwrapping the
-  ``enduranceScoreDTO`` or ``enduranceScoreDTOList`` wrappers. The per-sport
-  ``groupMap`` has no score of its own and is not read.
+  physiological stress on its 0 to 100 scale. Its hydration (HYDRATION_INTAKE,
+  HYDRATION_GOAL, SWEAT_LOSS, HYDRATION_ACTIVITY_INTAKE in ml), intensity-minute
+  (INTENSITY_MINUTES_MODERATE, _VIGOROUS, _GOAL in min) and whole-day pulse-ox
+  blocks (DAYTIME_SPO2 mean and DAYTIME_SPO2_LOWEST, window ``daytime``) map from
+  the SDK's flat names or the range endpoint's nested ones (#4798). A 0 or null is
+  "not measured". ``jetLag`` is not mapped.
 
-Time rule: most observations are dated by ``calendarDate``, the field the collector
-guarantees on dated records. ``daily_stats`` uses the collector's chain
-calendarDate, summaryDate, date. ``running_threshold`` has no date; the collector
-requests it as the latest value on the sync day, so its observation day is the
-athlete-zone date of ``retrieved_at``. Undated ``heart_rate_zones`` and
-``race_predictions`` records use the same sync day. The latest ``cycling_ftp``
-value also uses the sync day when it has no date; dated FTP history still
-requires a provider date and is never backdated from an undated current value.
+Every other section is ignored without an issue (#4866).
 
-Weight and body fat follow the retired legacy weight reader for record shapes. A record's day is the first present of calendarDate,
-summaryDate, date, timestampGMT or timestamp. Epoch milliseconds are read as a UTC
-date, as the legacy reader does. A record with no date of its own inherits its
-nearest dated ancestor's day. A present but unreadable ISO date is not inherited: a record under it with no
-readable date of its own is reported as invalid, which differs from the legacy
-reader that keeps the unreadable text as a day key. An epoch that cannot be
-converted is inherited, as the legacy reader does. When the record carries a
-timestamp
-(timestampGMT, timestamp, measurementDate or date), ``observed_at`` holds it as an
-aware datetime (UTC when naive), so consumers can choose the latest value per day.
+Time rule: observations are dated by ``calendarDate``; ``daily_stats`` uses the
+collector's chain calendarDate, summaryDate, date. A weigh-in's day is the first
+present of calendarDate, summaryDate, date, timestampGMT or timestamp. Epoch
+milliseconds are read as a UTC date. A record with no date of its own inherits its
+nearest dated ancestor's day. A present but unreadable ISO date is not inherited: a
+record under it with no readable date of its own is reported as invalid. When the
+record carries a timestamp (timestampGMT, timestamp, measurementDate or date),
+``observed_at`` holds it as an aware datetime (UTC when naive), so consumers can
+choose the latest value per day.
 
 Alias precedence: the first present, non-empty name in each field's tuple wins.
-The tuples follow the readers they replaced (``recovery_context``, the deleted
-``planning_recovery`` snapshot reader, and the retired ingest parsers of the
-performance history, #2081).
 
 Weight units: ``gram``/``grams``/``g`` are divided by 1000, ``kilogram``/
 ``kilograms``/``kg`` are kept, and any unit containing ``lb`` or ``pound`` is
-converted from pounds. A record with no declared unit uses the legacy magnitude
-guess: values above 300 are grams. A declared unit is never reinterpreted, and an
+converted from pounds. A record with no declared unit uses the magnitude guess:
+values above 300 are grams. A declared unit is never reinterpreted, and an
 unknown or non-text unit is reported as UNKNOWN_VALUE. Weight must lie in 30 to
-300 kg and body fat in 2 to 70 percent, the legacy bounds. Body fat units follow
-the legacy reader: ``fraction`` and ``ratio`` are multiplied by 100, ``percent``,
-``%`` or no unit are used as they are, and any other unit is UNKNOWN_VALUE.
-Body fat percent is rounded to two decimals, as the legacy reader rounds; kilograms are kept as converted.
+300 kg and body fat in 2 to 70 percent. Body fat units: ``fraction`` and ``ratio``
+are multiplied by 100, ``percent``, ``%`` or no unit are used as they are, and any
+other unit is UNKNOWN_VALUE. Body fat percent is rounded to two decimals;
+kilograms are kept as converted.
 
-* ``daily_training_status``, ``training_load_balance``, ``training_status``,
-  ``weekly_training_status``, ``running_tolerance``, ``training_readiness_history``
-  and the endurance ``groupMap``: Garmin's training load, load balance, tolerance,
-  readiness history and endurance group values (see ``garmin_training_mapping``).
-
-Ignored without an issue: sections with no canonical kind in this wave
-(``activities``, ``gear``) and unknown keys.
-
-Source kinds: sensor values (sleep duration, HRV, resting heart rate, scale weight
-and body fat, steps and floors) are DEVICE_MEASURED. A weigh-in whose
-``sourceType`` is ``MANUAL`` was typed in by the athlete: PROVIDER_REPORTED,
-recorded by MANUAL. Garmin's calculations (sleep
-score, readiness, VO2max, thresholds, FTP, daily energy, race predictions and the
-endurance score) are PROVIDER_REPORTED. The source record id is
-``<section>:<calendarDate>``, with ``:<object>`` appended for nested objects, for
-example ``max_metrics:2026-10-10:cycling``. Weight records use ``weight:<day>:<record
-index>`` and body-fat records use ``body_fat:<day>:<record index>``, because one day can
-hold several weigh-ins and a weigh-in and its body-fat value must not share an id.
-Heart-rate zone maxima use ``heart_rate_zones:<day>:<record index>:<object index>``,
-with the record index omitted for a single object. Race predictions use
-``race_predictions:<day>:<kind>``, for example ``race_predictions:2026-10-10:race_prediction_5k``.
+Source kinds: scale weight and body fat, steps and floors are DEVICE_MEASURED. A
+weigh-in whose ``sourceType`` is ``MANUAL`` was typed in by the athlete:
+PROVIDER_REPORTED, recorded by MANUAL. Garmin's calculations (daily energy) are
+PROVIDER_REPORTED. The source record id is ``<section>:<calendarDate>``. Weight
+records use ``weight:<day>:<record index>`` and body-fat records use
+``body_fat:<day>:<record index>``, because one day can hold several weigh-ins and
+a weigh-in and its body-fat value must not share an id.
 
 Plausibility: a value must lie inside ``METRIC_BOUNDS``. Zero is rejected for every
-metric except the sleep score, steps, floors, active energy, stress and Body
-Battery, where Garmin's 0 is
-a measured value kept as reported, as the legacy readers keep it. Other zero
-measurements, such as a zero
-sleep duration, are still rejected; the parity tests name the remaining
-differences from the legacy readers.
+metric except steps, floors, active energy and stress, where Garmin's 0 is a
+measured value kept as reported.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, tzinfo
-from operator import itemgetter
 from typing import Final
 
 from backend.canonical.local_time import local_date
@@ -185,7 +85,6 @@ from backend.canonical.records import (
     Observation,
     Provenance,
 )
-from backend.canonical.sleep_bounds import utc_timestamp
 from backend.canonical.validation import METRIC_BOUNDS
 from backend.canonical.vocabulary import (
     MetricKind,
@@ -201,45 +100,21 @@ from backend.providers.garmin_fields import (
     GARMIN_DATE_ALIASES,
     GARMIN_DAYTIME_SPO2_ALIASES,
     GARMIN_DAYTIME_SPO2_LOWEST_ALIASES,
-    GARMIN_ENDURANCE_SCORE_ALIASES,
-    GARMIN_ENDURANCE_WRAPPER_KEYS,
     GARMIN_FLOORS_ALIASES,
-    GARMIN_FTP_ALIASES,
-    GARMIN_FTP_RANGE_DAY,
-    GARMIN_FTP_RANGE_VALUE,
-    GARMIN_HRV_LAST_NIGHT_ALIASES,
-    GARMIN_HRV_WEEKLY_ALIASES,
     GARMIN_HYDRATION_ACTIVITY_ALIASES,
     GARMIN_HYDRATION_GOAL_ALIASES,
     GARMIN_HYDRATION_INTAKE_ALIASES,
     GARMIN_INTENSITY_GOAL_ALIASES,
     GARMIN_MODERATE_MINUTES_ALIASES,
-    GARMIN_RACE_DISTANCE_ALIASES,
-    GARMIN_RACE_TIME_ALIASES,
-    GARMIN_READINESS_ALIASES,
-    GARMIN_RESTING_HR_ALIASES,
     GARMIN_RESTING_KCAL_ALIASES,
-    GARMIN_SLEEP_DURATION_ALIASES,
-    GARMIN_SLEEP_SCORE_ALIASES,
     GARMIN_STEPS_ALIASES,
     GARMIN_SWEAT_LOSS_ALIASES,
     GARMIN_TOTAL_KCAL_ALIASES,
     GARMIN_VIGOROUS_MINUTES_ALIASES,
-    GARMIN_VO2MAX_ALIASES,
     GARMIN_WEIGHT_UNIT_ALIASES,
     GARMIN_WELLNESS_END_MINUTE,
-    colon_time_parts,
     flatten_daily_summary,
     wellness_end_minute,
-)
-from backend.providers.garmin_training_mapping import (
-    TRAINING_SECTIONS,
-    TrainingValue,
-    endurance_group_values,
-    morning_readiness,
-    readiness_day,
-    training_values,
-    unresolved_device_record,
 )
 from backend.providers.garmin_weight_walk import (
     BODY_FAT_SKIP_KEYS,
@@ -294,11 +169,9 @@ MAPPER_VERSION: Final = 31
 GARMIN_LABEL: Final = "Garmin Connect"
 
 _DATE_FIELD: Final = "calendarDate"
-_MAX_METRICS: Final = "max_metrics"
 _DAY_TEXT_LENGTH: Final = 10  # "YYYY-MM-DD"
 _DEVICE: Final = SourceKind.DEVICE_MEASURED
 _PROVIDER: Final = SourceKind.PROVIDER_REPORTED
-_READINESS: Final = "readiness"
 _WEIGHT_SOURCE_TYPE: Final = "sourceType"
 _MANUAL_WEIGH_IN: Final = "MANUAL"
 _GRAMS_PER_KILOGRAM: Final = 1000.0
@@ -332,39 +205,14 @@ _WALK_TIMESTAMP_KEYS: Final = ("timestampGMT", "timestamp", "measurementDate", "
 _EPOCH_MS_THRESHOLD: Final = 100_000_000_000
 _TEXT_DATE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TEXT_DATETIME: Final = re.compile(r"\d{4}-\d{2}-\d{2}[T ].+")
-_RUNNING_THRESHOLD: Final = "running_threshold"
-_HEART_RATE_ZONES: Final = "heart_rate_zones"
-_MAX_HR_KEYS: Final = ("maxHeartRateUsed", "maxHeartRate", "maxHR")
-_MAX_HR_FLOOR: Final = 80.0
-_HEART_RATE_SPORT_KEYS: Final = ("sport", "sportType", "activityType")
-# Zone-set categories whose max HR holds for every sport; any other category
-# that is not cycling or running (a swim set) is not a generic value.
-_GENERIC_HEART_RATE_CATEGORIES: Final = frozenset({"default", "generic", "all"})
-_HEART_RATE_LIST_LIMIT: Final = 100
 # The legacy daily-stats reader's walk limits.
 _DAILY_STATS_VISIT_LIMIT: Final = 2000
 _DAILY_STATS_LIST_LIMIT: Final = 500
 _LATEST_WEIGHT_KEYS: Final = frozenset({"latestWeight"})
-_BODY_BATTERY: Final = "body_battery"
-_BODY_BATTERY_SAMPLE_KEYS: Final = (
-    "bodyBatteryValuesArray",
-    "body_battery_values_array",
-)
 _STRESS_ALIASES: Final = ("averageStressLevel",)
-# Garmin's last-night HRV is the mean RMSSD of the overnight recording; the
-# device, firmware and sensor are not reported with it, so they stay unknown.
-_HRV_CONTEXT: Final = MeasurementContext(window="overnight")
-_NIGHT_CONTEXT: Final = _HRV_CONTEXT
 _DAYTIME_CONTEXT: Final = MeasurementContext(window="daytime")
-# Night values whose 0 means "not measured" (pulse ox off, no recording).
 _UNSET_WHEN_ZERO: Final = frozenset(
     {
-        MetricKind.SPO2,
-        MetricKind.SPO2_LOWEST,
-        MetricKind.RESPIRATION_RATE,
-        MetricKind.SLEEPING_HR,
-        # A hand-logged stress level of 0 is "not logged" (#4801).
-        MetricKind.MANUAL_STRESS,
         # The day summary's hydration, intensity-minute and daytime pulse-ox
         # blocks (#4798) report 0 when nothing was measured.
         MetricKind.HYDRATION_INTAKE,
@@ -379,126 +227,14 @@ _UNSET_WHEN_ZERO: Final = frozenset(
     }
 )
 _DAILY_STATS: Final = "daily_stats"
-_ENDURANCE_SCORE: Final = "endurance_score"
-_RACE_PREDICTIONS: Final = "race_predictions"
-_PERSONAL_RECORDS: Final = "personal_records"
-# Running record types as the pinned garminconnect 0.3.21 documents them in
-# ``get_personal_record``: 1 = 1 km, 2 = 1 mile, 3 = 5 km, 4 = 10 km, 5 = half
-# marathon, 6 = marathon, 7 = longest run (#2806). The mile and the longest run
-# have no canonical kind; another running type is unknown.
-_PERSONAL_RECORD_KINDS: Final[Mapping[int, MetricKind]] = {
-    1: MetricKind.PERSONAL_RECORD_1K,
-    3: MetricKind.PERSONAL_RECORD_5K,
-    4: MetricKind.PERSONAL_RECORD_10K,
-    5: MetricKind.PERSONAL_RECORD_HALF,
-    6: MetricKind.PERSONAL_RECORD_FULL,
-}
-_UNMAPPED_RUNNING_RECORDS: Final = frozenset({2, 7})
-_PERSONAL_RECORD_DAY_KEYS: Final = ("prStartTimeLocalFormatted", "prStartTimeLocal")
-_PERFORMANCE_HISTORY: Final = "performance_history"
-_HISTORY_DATE: Final = "date"
-_HISTORY_METRICS: Final = "metrics"
-_HISTORY_PACE: Final = "run_threshold_pace_seconds_per_km"
-_METRES_PER_KM: Final = 1000.0
-# Legacy performance-history keys and the kind, sport and source kind each holds.
-# The history's ``weight_kg`` copy is not mapped: the weight section holds the
-# weigh-ins, and the copy outlives a reading Garmin no longer returns (#3718).
-_HISTORY_KINDS: Final[Mapping[str, tuple[MetricKind, Sport | None, SourceKind]]] = {
-    "cycling_ftp_watts": (MetricKind.FTP, Sport.RIDE, SourceKind.PROVIDER_REPORTED),
-    "cycling_vo2max_ml_kg_min": (
-        MetricKind.VO2MAX,
-        Sport.RIDE,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "running_vo2max_ml_kg_min": (
-        MetricKind.VO2MAX,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "run_threshold_watts": (
-        MetricKind.FTP,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    _HISTORY_PACE: (MetricKind.THRESHOLD_PACE, Sport.RUN, SourceKind.PROVIDER_REPORTED),
-    "run_threshold_hr_bpm": (
-        MetricKind.THRESHOLD_HR,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "bike_threshold_hr_bpm": (
-        MetricKind.THRESHOLD_HR,
-        Sport.RIDE,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "readiness": (MetricKind.READINESS, None, SourceKind.PROVIDER_REPORTED),
-    "run_5k_seconds": (
-        MetricKind.RACE_PREDICTION_5K,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "run_10k_seconds": (
-        MetricKind.RACE_PREDICTION_10K,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "run_half_marathon_seconds": (
-        MetricKind.RACE_PREDICTION_HALF,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-    "run_marathon_seconds": (
-        MetricKind.RACE_PREDICTION_FULL,
-        Sport.RUN,
-        SourceKind.PROVIDER_REPORTED,
-    ),
-}
-# Sections dated by the collector's own fallback chain rather than calendarDate only.
-_SECTION_DATE_KEYS: Final[Mapping[str, tuple[str, ...]]] = {
-    _DAILY_STATS: GARMIN_DATE_ALIASES,
-    _BODY_BATTERY: (_DATE_FIELD, "date"),
-}
 # Counts that are real measurements at zero, such as a rest day without steps.
 _ZERO_ALLOWED: Final = frozenset(
     {
-        MetricKind.SLEEP_SCORE,
         MetricKind.STEPS,
         MetricKind.FLOORS,
         MetricKind.DAILY_ENERGY_ACTIVE,
         MetricKind.STRESS,
-        MetricKind.BODY_BATTERY,
-        MetricKind.BODY_BATTERY_CHARGED,
-        MetricKind.BODY_BATTERY_DRAINED,
-        # Training loads, balance targets and tolerance: today's readers keep 0.
-        MetricKind.ACUTE_LOAD,
-        MetricKind.CHRONIC_LOAD,
-        MetricKind.ACUTE_CHRONIC_RATIO,
-        MetricKind.LOAD_BALANCE_AEROBIC_LOW,
-        MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MIN,
-        MetricKind.LOAD_BALANCE_AEROBIC_LOW_TARGET_MAX,
-        MetricKind.LOAD_BALANCE_AEROBIC_HIGH,
-        MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MIN,
-        MetricKind.LOAD_BALANCE_AEROBIC_HIGH_TARGET_MAX,
-        MetricKind.LOAD_BALANCE_ANAEROBIC,
-        MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MIN,
-        MetricKind.LOAD_BALANCE_ANAEROBIC_TARGET_MAX,
-        MetricKind.RUNNING_TOLERANCE,
     }
-)
-# Race slots in the legacy reader's precedence: "half" before "marathon", 10k before 5k.
-_RACE_SLOTS: Final = (
-    (("halfmarathon", "half"), MetricKind.RACE_PREDICTION_HALF),
-    (("marathon",), MetricKind.RACE_PREDICTION_FULL),
-    (("10k", "10km", "10000m"), MetricKind.RACE_PREDICTION_10K),
-    (("5k", "5km", "5000m"), MetricKind.RACE_PREDICTION_5K),
-)
-_MILLISECONDS_ABOVE: Final = 100_000.0
-# Nested race-prediction containers: the legacy reader's list limit, bounded depth.
-_RACE_LIST_LIMIT: Final = 100
-_RACE_DEPTH_LIMIT: Final = 8
-# The legacy reader pairs a distance with a time, but not with a bare "value".
-_RACE_PAIR_TIME_KEYS: Final = tuple(
-    key for key in GARMIN_RACE_TIME_ALIASES if key != "value"
 )
 
 
@@ -537,16 +273,6 @@ class _Group:
     fields: tuple[_Field, ...]
 
 
-# A biometric range record of the FTP history: its day is ``from``, its FTP
-# ``value``.
-_FTP_RANGE_GROUPS: Final = (
-    _Group(
-        None,
-        (_Field((GARMIN_FTP_RANGE_VALUE,), MetricKind.FTP, _PROVIDER, Sport.RIDE),),
-    ),
-)
-
-
 @dataclass(frozen=True, slots=True)
 class _Entry:
     """Where one record's observations come from."""
@@ -557,130 +283,10 @@ class _Entry:
     observed_at: datetime | None = None
 
 
-_VO2MAX_NAMES: Final = GARMIN_VO2MAX_ALIASES
 _MEAN: Final = ObservationAggregation.MEAN
 _MINIMUM: Final = ObservationAggregation.MINIMUM
 
 _GROUPED_SECTIONS: Final[Mapping[str, tuple[_Group, ...]]] = {
-    "sleep": (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_SLEEP_DURATION_ALIASES,
-                    MetricKind.SLEEP_DURATION,
-                    _DEVICE,
-                ),
-                _Field(
-                    GARMIN_SLEEP_SCORE_ALIASES,
-                    MetricKind.SLEEP_SCORE,
-                    _PROVIDER,
-                ),
-                *(
-                    _Field(
-                        (name,),
-                        kind,
-                        _DEVICE,
-                        aggregation=aggregation,
-                        context=_NIGHT_CONTEXT,
-                    )
-                    for name, kind, aggregation in (
-                        ("averageSpO2Value", MetricKind.SPO2, _MEAN),
-                        ("lowestSpO2Value", MetricKind.SPO2_LOWEST, _MINIMUM),
-                        (
-                            "averageRespirationValue",
-                            MetricKind.RESPIRATION_RATE,
-                            _MEAN,
-                        ),
-                        ("avgHeartRate", MetricKind.SLEEPING_HR, _MEAN),
-                    )
-                ),
-            ),
-        ),
-    ),
-    "hrv": (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_HRV_LAST_NIGHT_ALIASES,
-                    MetricKind.HRV_RMSSD,
-                    _DEVICE,
-                    method="rmssd",
-                    aggregation=ObservationAggregation.MEAN,
-                    context=_HRV_CONTEXT,
-                ),
-                _Field(
-                    GARMIN_HRV_WEEKLY_ALIASES,
-                    MetricKind.HRV_WEEKLY_AVERAGE,
-                    _PROVIDER,
-                ),
-            ),
-        ),
-    ),
-    "resting_hr": (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_RESTING_HR_ALIASES,
-                    MetricKind.RESTING_HR,
-                    _DEVICE,
-                ),
-            ),
-        ),
-    ),
-    "manual_stress": (
-        _Group(
-            None,
-            (_Field(("manualStressLevel",), MetricKind.MANUAL_STRESS, _PROVIDER),),
-        ),
-    ),
-    "readiness": (
-        _Group(
-            None, (_Field(GARMIN_READINESS_ALIASES, MetricKind.READINESS, _PROVIDER),)
-        ),
-    ),
-    "max_metrics": (
-        _Group(
-            "generic",
-            (_Field(_VO2MAX_NAMES, MetricKind.VO2MAX, _PROVIDER),),
-        ),
-        _Group(
-            "cycling",
-            (_Field(_VO2MAX_NAMES, MetricKind.VO2MAX, _PROVIDER, Sport.RIDE),),
-        ),
-        _Group(
-            "running",
-            (_Field(_VO2MAX_NAMES, MetricKind.VO2MAX, _PROVIDER, Sport.RUN),),
-        ),
-    ),
-    "cycling_ftp": (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_FTP_ALIASES,
-                    MetricKind.FTP,
-                    _PROVIDER,
-                    Sport.RIDE,
-                ),
-            ),
-        ),
-    ),
-    "cycling_ftp_history": (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_FTP_ALIASES,
-                    MetricKind.FTP,
-                    _PROVIDER,
-                    Sport.RIDE,
-                ),
-            ),
-        ),
-    ),
     _DAILY_STATS: (
         _Group(
             None,
@@ -772,89 +378,12 @@ _GROUPED_SECTIONS: Final[Mapping[str, tuple[_Group, ...]]] = {
             ),
         ),
     ),
-    _BODY_BATTERY: (
-        _Group(
-            None,
-            (
-                _Field(
-                    ("charged",),
-                    MetricKind.BODY_BATTERY_CHARGED,
-                    _PROVIDER,
-                    aggregation=ObservationAggregation.TOTAL,
-                ),
-                _Field(
-                    ("drained",),
-                    MetricKind.BODY_BATTERY_DRAINED,
-                    _PROVIDER,
-                    aggregation=ObservationAggregation.TOTAL,
-                ),
-            ),
-        ),
-    ),
-    _ENDURANCE_SCORE: (
-        _Group(
-            None,
-            (
-                _Field(
-                    GARMIN_ENDURANCE_SCORE_ALIASES,
-                    MetricKind.ENDURANCE_SCORE,
-                    _PROVIDER,
-                ),
-            ),
-        ),
-    ),
 }
 
-_THRESHOLD_GROUPS: Final = (
-    _Group(
-        "speed_and_heart_rate",
-        (
-            _Field(("speed",), MetricKind.THRESHOLD_PACE, _PROVIDER, Sport.RUN),
-            _Field(("heartRate",), MetricKind.THRESHOLD_HR, _PROVIDER, Sport.RUN),
-            _Field(
-                ("heartRateCycling",), MetricKind.THRESHOLD_HR, _PROVIDER, Sport.RIDE
-            ),
-        ),
-    ),
-    _Group(
-        "power",
-        (
-            _Field(
-                ("functionalThresholdPower",),
-                MetricKind.FTP,
-                _PROVIDER,
-                Sport.RUN,
-            ),
-        ),
-    ),
-)
 
-_SECTION_ORDER: Final = (
-    "sleep",
-    "hrv",
-    "resting_hr",
-    "manual_stress",
-    "readiness",
-    "max_metrics",
-    _RUNNING_THRESHOLD,
-    "cycling_ftp",
-    "cycling_ftp_history",
-    _HEART_RATE_ZONES,
-    _WEIGHT,
-    _DAILY_STATS,
-    _RACE_PREDICTIONS,
-    _PERSONAL_RECORDS,
-    _ENDURANCE_SCORE,
-    "body_battery",
-    *TRAINING_SECTIONS,
-    # Last: ingest keeps the first value of a natural key, so a dedicated
-    # section's value of the same day wins over the accumulated history.
-    _PERFORMANCE_HISTORY,
-)
+_SECTION_ORDER: Final = (_WEIGHT, _DAILY_STATS)
 # Public name for the canonical plan, which keeps one raw record per section.
 GARMIN_HEALTH_SECTION_NAMES: Final = _SECTION_ORDER
-# Its values only fill keys no dedicated section has written (canonical_plans).
-GARMIN_PERFORMANCE_HISTORY_SECTION: Final = _PERFORMANCE_HISTORY
 
 
 def _named_value(
@@ -872,11 +401,6 @@ def _first_value(record: Mapping[str, object], names: tuple[str, ...]) -> object
     """Return the first present, non-empty alias, or None when none is present."""
     named = _named_value(record, names)
     return None if named is None else named[1]
-
-
-def _object_day(item: object) -> date | None:
-    """The ``calendarDate`` an object carries itself, or None."""
-    return _parse_day(item.get(_DATE_FIELD)) if isinstance(item, Mapping) else None
 
 
 def _parse_day(text: object) -> date | None:
@@ -1048,14 +572,11 @@ def _with_wellness_end(
 def _field_value(field: _Field, number: float | None) -> float | None:
     """Return a grouped field's value as stored, or None when it is unset.
 
-    Garmin's scaled threshold speed below 1 is multiplied by ten (0 and negative
-    speeds stay out of range), whole fields are rounded, and a 0 night value
-    means "not measured".
+    Whole fields are rounded, and a 0 in a block that reports 0 for "not
+    measured" is unset.
     """
     if number is None or (number == 0 and field.kind in _UNSET_WHEN_ZERO):
         return None
-    if field.kind == MetricKind.THRESHOLD_PACE and number < 1:
-        number *= 10
     return float(round(number)) if field.whole else number
 
 
@@ -1065,116 +586,6 @@ def _within_bounds(kind: MetricKind, number: float) -> bool:
         # Garmin's 0 is a measured value here; the legacy readers keep it.
         return lower <= number <= upper
     return 0 < number and lower <= number <= upper
-
-
-def _race_kind(key: object) -> MetricKind | None:
-    """Race-prediction kind named by a key or distance text, as the legacy reader."""
-    normalized = alnum_key(key)
-    return next(
-        (kind for terms, kind in _RACE_SLOTS if any(t in normalized for t in terms)),
-        None,
-    )
-
-
-def _race_fields(record: Mapping[str, object]) -> dict[MetricKind, tuple[str, object]]:
-    """Race kind to (field, value) in the legacy reader's depth-first order.
-
-    A record's distance/time pair comes first, then its named keys; nested containers
-    such as ``{"racePredictions": [...]}`` are searched in place, bounded like the
-    legacy reader. The first readable time found for a kind wins, as the legacy
-    reader skips unreadable candidates; a kind without one keeps its first
-    unreadable candidate so the issue is reported.
-    """
-    found: dict[MetricKind, tuple[str, object]] = {}
-    unreadable: dict[MetricKind, tuple[str, object]] = {}
-    _collect_race_fields(record, found, unreadable, depth=0)
-    return {**{k: v for k, v in unreadable.items() if k not in found}, **found}
-
-
-def _collect_race_fields(
-    record: Mapping[str, object],
-    found: dict[MetricKind, tuple[str, object]],
-    unreadable: dict[MetricKind, tuple[str, object]],
-    *,
-    depth: int,
-) -> None:
-    distance = _first_value(record, GARMIN_RACE_DISTANCE_ALIASES)
-    time = _named_value(record, _RACE_PAIR_TIME_KEYS)
-    kind = _race_kind(distance) if isinstance(distance, str) else None
-    if kind is not None and time is not None:
-        _claim_race(kind, time, found, unreadable)
-    for key, value in record.items():
-        kind = _race_kind(key)
-        if kind is not None:
-            _claim_race(kind, (key, value), found, unreadable)
-        if depth < _RACE_DEPTH_LIMIT:
-            for child in _race_children(value):
-                _collect_race_fields(child, found, unreadable, depth=depth + 1)
-
-
-def _claim_race(
-    kind: MetricKind,
-    candidate: tuple[str, object],
-    found: dict[MetricKind, tuple[str, object]],
-    unreadable: dict[MetricKind, tuple[str, object]],
-) -> None:
-    if kind in found:
-        return
-    if _race_seconds(candidate[1]) is not None:
-        found[kind] = candidate
-    else:
-        unreadable.setdefault(kind, candidate)
-
-
-def _race_children(value: object) -> list[Mapping[str, object]]:
-    """Nested prediction records: a mapping, or the mappings of a bounded list."""
-    if isinstance(value, Mapping):
-        return [value]
-    if isinstance(value, list):
-        return [item for item in value[:_RACE_LIST_LIMIT] if isinstance(item, Mapping)]
-    return []
-
-
-def _colon_seconds(text: str) -> float | None:
-    """Seconds of ``mm:ss`` or ``h:mm:ss`` text, or None for any other text."""
-    parts = colon_time_parts(text)
-    if parts is None:
-        return None
-    seconds = 0.0
-    for part in parts:
-        seconds = seconds * 60 + part
-    return seconds
-
-
-def _race_seconds(value: object) -> float | None:
-    """Race time in seconds; numbers above 100000 are milliseconds, as legacy reads."""
-    if isinstance(value, Mapping):
-        value = _first_value(value, GARMIN_RACE_TIME_ALIASES)
-    if isinstance(value, str) and ":" in value:
-        return _colon_seconds(value)
-    number = coerce_number(value)
-    if number is None:
-        return None
-    if number > _MILLISECONDS_ABOVE:
-        number /= 1000
-    return round(number, 2)
-
-
-def _endurance_records(payload: object) -> object:
-    """Unwrap Garmin's endurance-score DTO wrappers, as the legacy history reader."""
-    while isinstance(payload, Mapping):
-        nested = next(
-            (
-                payload[key]
-                for key in GARMIN_ENDURANCE_WRAPPER_KEYS
-                if isinstance(payload.get(key), Mapping | list)
-            ),
-            None,
-        )
-        if nested is None:
-            return payload
-        payload = nested
-    return payload
 
 
 def _daily_stats_records(payload: object) -> object:
@@ -1212,37 +623,6 @@ def _dated_descendants(record: Mapping[str, object]) -> list[Mapping[str, object
         elif isinstance(item, list):
             stack.extend(reversed(item[:_DAILY_STATS_LIST_LIMIT]))
     return found
-
-
-def _heart_rate_nodes(value: object) -> Iterator[Mapping[str, object]]:
-    """Mappings under one record, the record first, in the legacy reader's order.
-
-    Lists are read up to the legacy item limit. The walk keeps an explicit stack, so
-    a deeply nested payload cannot exhaust the recursion limit.
-    """
-    stack: list[object] = [value]
-    while stack:
-        item = stack.pop()
-        if isinstance(item, Mapping):
-            yield item
-            stack.extend(reversed(list(item.values())))
-        elif isinstance(item, list):
-            stack.extend(reversed(item[:_HEART_RATE_LIST_LIMIT]))
-
-
-def _heart_rate_sport(value: object) -> Sport | None:
-    """Sport of a heart-rate zone object, by the legacy reader's category terms."""
-    key = alnum_key(value)
-    if any(term in key for term in ("cycling", "cycl", "bike", "ride")):
-        return Sport.RIDE
-    if any(term in key for term in ("running", "run")):
-        return Sport.RUN
-    return None
-
-
-def _top_level_items(payload: object) -> object:
-    """A list payload within the legacy item limit; any other payload as it is."""
-    return payload[:_HEART_RATE_LIST_LIMIT] if isinstance(payload, list) else payload
 
 
 class _WeightWalk:
@@ -1449,99 +829,19 @@ class _HealthMapping:
     def _map_section(self, name: str, payload: object) -> None:
         if payload is None:
             return
-        if name in TRAINING_SECTIONS:
-            if unresolved_device_record(name, payload):
-                self.issue(None, name, IssueReason.UNKNOWN_VALUE)
-            self._emit_training(name, training_values(name, payload))
-        elif name == _RUNNING_THRESHOLD:
-            self._map_running_threshold(payload)
-        elif name == _HEART_RATE_ZONES:
-            self._map_heart_rate_zones(payload)
-        elif name == _RACE_PREDICTIONS:
-            self._map_race_predictions(payload)
-        elif name == _PERSONAL_RECORDS:
-            self._map_personal_records(payload)
-        elif name == _PERFORMANCE_HISTORY:
-            self._map_performance_history(payload)
-        elif name == _ENDURANCE_SCORE:
-            groups = _GROUPED_SECTIONS[name]
-            self._map_grouped(name, _endurance_records(payload), groups)
-            self._emit_training(name, endurance_group_values(payload))
-        elif name == _DAILY_STATS:
-            groups = _GROUPED_SECTIONS[name]
-            self._map_grouped(name, _daily_stats_records(payload), groups)
-        elif name == _BODY_BATTERY:
-            self._map_grouped(name, payload, _GROUPED_SECTIONS[name])
-            self._map_body_battery_levels(payload)
-        elif name == _MAX_METRICS:
-            self._map_max_metrics(payload)
-        elif name == _READINESS:
-            self._map_readiness(payload)
-        else:
-            self._map_grouped(name, payload, _GROUPED_SECTIONS[name])
-
-    def _map_max_metrics(self, payload: object) -> None:
-        """Date each maxmet sport object by its own day, else by its row's (#2345).
-
-        Garmin's daily range leaves the row undated and dates each object
-        (``generic.calendarDate``; ``cycling`` is null on days without a value),
-        so the cycling and running readings of one row keep their own days.
-        """
-        for ref, record, index in self._records(_MAX_METRICS, payload):
-            row_day = _parse_day(record.get(_DATE_FIELD))
-            for group in _GROUPED_SECTIONS[_MAX_METRICS]:
-                item = None if group.key is None else record.get(group.key)
-                if item is None:
-                    continue
-                day = _object_day(item) or row_day
-                if day is None:
-                    self.issue(ref, _DATE_FIELD, IssueReason.MISSING)
-                else:
-                    self._map_group(_MAX_METRICS, record, group, ref, day, index=index)
-
-    def _map_readiness(self, payload: object) -> None:
-        """Map each day's morning reading on the day the choice gave it (#2884).
-
-        The choice dates a reading by ``readiness_day`` (``calendarDate`` first, a
-        timestamp-shaped one by its day), so the reading it keeps is never dropped
-        afterwards; a reading without a readable day is reported as before.
-        """
-        rows = morning_readiness(self._records(_READINESS, payload), itemgetter(1))
-        for ref, record, index in rows:
-            day = readiness_day(record)
-            if day is None:
-                # An unreadable ``calendarDate`` keeps its own reason.
-                reason = (
-                    IssueReason.MISSING
-                    if record.get(_DATE_FIELD) in (None, "")
-                    else IssueReason.INVALID_TYPE
-                )
-                self.issue(ref, _DATE_FIELD, reason)
-                continue
-            for group in _GROUPED_SECTIONS[_READINESS]:
-                self._map_group(_READINESS, record, group, ref, day, index=index)
+        groups = _GROUPED_SECTIONS[name]
+        self._map_grouped(name, _daily_stats_records(payload), groups)
 
     def _map_grouped(
         self, name: str, payload: object, groups: tuple[_Group, ...]
     ) -> None:
-        section_date_keys = _SECTION_DATE_KEYS.get(name, (_DATE_FIELD,))
-        rows = self._records(name, payload)
-        for ref, record, index in rows:
-            date_keys, record_groups = section_date_keys, groups
-            if name == _DAILY_STATS:
-                record = flatten_daily_summary(record)
-            elif name == "cycling_ftp_history" and _is_range_record(record):
-                date_keys, record_groups = (GARMIN_FTP_RANGE_DAY,), _FTP_RANGE_GROUPS
-            day = self._record_day(
-                record,
-                ref,
-                fallback=self._sync_day if name == "cycling_ftp" else None,
-                date_keys=date_keys,
-                datetime_dates=name in ("cycling_ftp", "cycling_ftp_history"),
-            )
+        for ref, record, index in self._records(name, payload):
+            record = flatten_daily_summary(record)
+            # The collector's own date chain: calendarDate, summaryDate, date.
+            day = self._record_day(record, ref, date_keys=GARMIN_DATE_ALIASES)
             if day is not None:
                 record = _with_wellness_end(name, record, day, self._zone)
-                for group in record_groups:
+                for group in groups:
                     self._map_group(name, record, group, ref, day, index=index)
 
     def _map_weight(self, sections: Mapping[str, object]) -> None:
@@ -1564,216 +864,6 @@ class _HealthMapping:
             return None
         return payload
 
-    def _emit_training(self, name: str, values: list[TrainingValue]) -> None:
-        """Emit provider training values, one record id per section, day and kind."""
-        for value in values:
-            number = coerce_number(value.raw)
-            if number is None:
-                self.issue(name, value.field, IssueReason.INVALID_NUMBER)
-                continue
-            entry = _entry(name, name, value.day, value.key)
-            self.emit(entry, value.kind, number, value.field, _PROVIDER, value.sport)
-
-    def _map_body_battery_levels(self, payload: object) -> None:
-        """Map each timed level of ``bodyBatteryValuesArray`` as one sample.
-
-        A sample is ``[timestamp, level]`` and is dated by its own instant in the
-        athlete's zone. Unreadable samples are skipped with one issue per record.
-        """
-        # The grouped Body Battery mapping already reported malformed elements.
-        for ref, record, index in self._records(_BODY_BATTERY, payload, report=False):
-            samples = _first_value(record, _BODY_BATTERY_SAMPLE_KEYS)
-            if not isinstance(samples, list):
-                if samples is not None:
-                    self.issue(
-                        ref, _BODY_BATTERY_SAMPLE_KEYS[0], IssueReason.INVALID_TYPE
-                    )
-                continue
-            invalid = False
-            for sample in samples:
-                if not self._emit_body_battery_sample(sample, ref, index):
-                    invalid = True
-            if invalid:
-                self.issue(
-                    ref, _BODY_BATTERY_SAMPLE_KEYS[0], IssueReason.INVALID_NUMBER
-                )
-
-    def _emit_body_battery_sample(
-        self, sample: object, ref: str, index: int | None
-    ) -> bool:
-        """Emit one ``[timestamp, level]`` sample; False when it is unreadable."""
-        if not isinstance(sample, list | tuple) or len(sample) < 2:
-            return False
-        observed_at = utc_timestamp(sample[0])
-        level = None if observed_at is None else coerce_number(sample[1])
-        if observed_at is None or level is None:
-            return False
-        try:
-            day = local_date(observed_at, self._zone)
-        except OverflowError:
-            return False
-        entry = _entry(_BODY_BATTERY, ref, day, "level", observed_at, index=index)
-        self.emit(
-            entry,
-            MetricKind.BODY_BATTERY,
-            float(round(level)),
-            _BODY_BATTERY_SAMPLE_KEYS[0],
-            _PROVIDER,
-            aggregation=ObservationAggregation.SAMPLE,
-        )
-        return True
-
-    def _map_running_threshold(self, payload: object) -> None:
-        for ref, record, index in self._records(_RUNNING_THRESHOLD, payload):
-            day = self._record_day(record, ref, fallback=self._sync_day)
-            if day is not None:
-                for group in _THRESHOLD_GROUPS:
-                    self._map_group(
-                        _RUNNING_THRESHOLD, record, group, ref, day, index=index
-                    )
-
-    def _map_performance_history(self, payload: object) -> None:
-        for ref, record, index in self._records(_PERFORMANCE_HISTORY, payload):
-            try:
-                day = date.fromisoformat(str(record.get(_HISTORY_DATE)))
-            except ValueError:
-                self.issue(ref, _HISTORY_DATE, IssueReason.INVALID_TYPE)
-                continue
-            metrics = record.get(_HISTORY_METRICS)
-            if not isinstance(metrics, Mapping):
-                self.issue(ref, _HISTORY_METRICS, IssueReason.INVALID_TYPE)
-                continue
-            for key in _HISTORY_KINDS:
-                if (value := metrics.get(key)) is not None:
-                    self._emit_history_value(key, value, ref, day, index)
-
-    def _emit_history_value(
-        self, key: str, value: object, ref: str, day: date, index: int | None
-    ) -> None:
-        kind, sport, source_kind = _HISTORY_KINDS[key]
-        number = coerce_number(value)
-        if number is None or number <= 0:
-            self.issue(ref, key, IssueReason.INVALID_NUMBER)
-            return
-        if key == _HISTORY_PACE:
-            number = _METRES_PER_KM / number
-        entry = _entry(_PERFORMANCE_HISTORY, ref, day, key, index=index)
-        self.emit(entry, kind, number, key, source_kind, sport)
-
-    def _map_race_predictions(self, payload: object) -> None:
-        for ref, record, index in self._records(
-            _RACE_PREDICTIONS, _top_level_items(payload)
-        ):
-            day = self._record_day(record, ref, fallback=self._sync_day)
-            if day is None:
-                continue
-            for kind, (field, value) in _race_fields(record).items():
-                self._emit_race(kind, field, value, ref, day, index)
-
-    def _map_personal_records(self, payload: object) -> None:
-        """Running records over the race distances, each on its own local day."""
-        for ref, record, _index in self._records(
-            _PERSONAL_RECORDS, _top_level_items(payload)
-        ):
-            kind = self._personal_record_kind(record, ref)
-            if kind is None:
-                continue
-            named = _named_value(record, _PERSONAL_RECORD_DAY_KEYS)
-            day = None if named is None else _raw_day(named[1])
-            if not isinstance(day, date):
-                field, reason = (
-                    (_PERSONAL_RECORD_DAY_KEYS[0], IssueReason.MISSING)
-                    if named is None
-                    else (named[0], IssueReason.INVALID_TYPE)
-                )
-                self.issue(ref, field, reason)
-                continue
-            seconds = self._number(record, ("value",), ref)
-            if seconds is not None:
-                # One current record per type: its day and kind identify it.
-                entry = _entry(_PERSONAL_RECORDS, ref, day, kind.value)
-                self.emit(entry, kind, round(seconds, 2), "value", _PROVIDER, Sport.RUN)
-
-    def _personal_record_kind(
-        self, record: Mapping[str, object], ref: str
-    ) -> MetricKind | None:
-        """The kind of a running record; a record of another sport or of none
-        (steps, goals) is skipped without an issue, an undocumented or
-        non-integer running type is UNKNOWN_VALUE."""
-        sport = record.get("activityType")
-        if not isinstance(sport, str) or _heart_rate_sport(sport) is not Sport.RUN:
-            return None
-        type_id = coerce_number(record.get("typeId"))
-        whole = type_id is not None and float(type_id).is_integer()
-        number = int(type_id) if whole and type_id is not None else None
-        if number in _UNMAPPED_RUNNING_RECORDS:
-            return None
-        kind = _PERSONAL_RECORD_KINDS.get(number) if number is not None else None
-        if kind is None:
-            self.issue(ref, "typeId", IssueReason.UNKNOWN_VALUE)
-        return kind
-
-    def _emit_race(
-        self,
-        kind: MetricKind,
-        field: str,
-        value: object,
-        ref: str,
-        day: date,
-        index: int | None,
-    ) -> None:
-        seconds = _race_seconds(value)
-        if seconds is None:
-            self.issue(ref, field, IssueReason.INVALID_NUMBER)
-            return
-        entry = _entry(_RACE_PREDICTIONS, ref, day, kind.value, index=index)
-        self.emit(entry, kind, seconds, field, _PROVIDER, Sport.RUN)
-
-    def _map_heart_rate_zones(self, payload: object) -> None:
-        for ref, record, index in self._records(
-            _HEART_RATE_ZONES, _top_level_items(payload)
-        ):
-            day = self._record_day(record, ref, fallback=self._sync_day)
-            if day is None:
-                continue
-            for ordinal, node in enumerate(_heart_rate_nodes(record)):
-                self._map_max_hr(node, ref, day, index=index, ordinal=ordinal)
-
-    def _map_max_hr(
-        self,
-        node: Mapping[str, object],
-        ref: str,
-        day: date,
-        *,
-        index: int | None,
-        ordinal: int,
-    ) -> None:
-        number = self._number(node, _MAX_HR_KEYS, ref)
-        if number is None:
-            return
-        value = round(number, 2)
-        if value < _MAX_HR_FLOOR:
-            self.issue(ref, _MAX_HR_KEYS[0], IssueReason.OUT_OF_RANGE)
-            return
-        entry = _entry(_HEART_RATE_ZONES, ref, day, str(ordinal), index=index)
-        category = _first_value(node, _HEART_RATE_SPORT_KEYS)
-        sport = _heart_rate_sport(category)
-        if (
-            sport is None
-            and isinstance(category, str)
-            and alnum_key(category) not in _GENERIC_HEART_RATE_CATEGORIES
-            and alnum_key(category)
-        ):
-            return
-        self.emit(
-            entry,
-            MetricKind.MAX_HR,
-            value,
-            _MAX_HR_KEYS[0],
-            _PROVIDER,
-            sport,
-        )
-
     def _map_group(
         self,
         name: str,
@@ -1792,9 +882,7 @@ class _HealthMapping:
             return
         entry = _entry(name, ref, day, group.key, index=index)
         for field in group.fields:
-            number = _field_value(
-                field, self._group_number(name, group, record, source, field, ref)
-            )
+            number = _field_value(field, self._number(source, field.names, ref))
             if number is not None:
                 self.emit(
                     entry,
@@ -1807,32 +895,6 @@ class _HealthMapping:
                     aggregation=field.aggregation,
                     context=field.context,
                 )
-
-    def _group_number(
-        self,
-        name: str,
-        group: _Group,
-        record: Mapping[str, object],
-        source: Mapping[str, object],
-        field: _Field,
-        ref: str,
-    ) -> float | None:
-        number = self._number(source, field.names, ref)
-        if number is not None or group.key is not None or name != "sleep":
-            return number
-        nested = record.get("dailySleepDTO")
-        if not isinstance(nested, Mapping):
-            return None
-        number = self._number(nested, field.names, ref)
-        if number is not None or field.kind != MetricKind.SLEEP_SCORE:
-            return number
-        scores = nested.get("sleepScores")
-        overall = scores.get("overall") if isinstance(scores, Mapping) else None
-        return (
-            self._number(overall, ("value",), ref)
-            if isinstance(overall, Mapping)
-            else None
-        )
 
     def _records(
         self, name: str, payload: object, *, report: bool = True
@@ -1861,24 +923,13 @@ class _HealthMapping:
         record: Mapping[str, object],
         ref: str,
         *,
-        fallback: date | None,
         date_keys: tuple[str, ...] = (_DATE_FIELD,),
-        datetime_dates: bool = False,
     ) -> date | None:
         named = _named_value(record, date_keys)
-        nested_sleep = record.get("dailySleepDTO")
-        if named is None and isinstance(nested_sleep, Mapping):
-            named = _named_value(nested_sleep, date_keys)
         if named is None:
-            if fallback is None:
-                self.issue(ref, date_keys[0], IssueReason.MISSING)
-            return fallback
-        raw = named[1]
-        day = (
-            _iso_day(raw)
-            if datetime_dates and isinstance(raw, str)
-            else _parse_day(raw)
-        )
+            self.issue(ref, date_keys[0], IssueReason.MISSING)
+            return None
+        day = _parse_day(named[1])
         if day is None:
             self.issue(ref, named[0], IssueReason.INVALID_TYPE)
         return day
@@ -1967,8 +1018,3 @@ def map_garmin_health(
     return MappingResult(
         records=tuple(mapping.observations), issues=tuple(mapping.issues)
     )
-
-
-def _is_range_record(record: Mapping[str, object]) -> bool:
-    """Return True for an FTP history record of the biometric range endpoint."""
-    return record.get(GARMIN_FTP_RANGE_DAY) not in (None, "")

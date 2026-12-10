@@ -65,78 +65,7 @@ function countRequests(page, pattern) {
   };
 }
 
-// Steps the calendar's week view to the week that holds dateKey.
-async function showCalendarDay(page, dateKey) {
-  for (let step = 0; step < 60; step += 1) {
-    if (await page.locator(`.planned-day[data-date="${dateKey}"]`).count()) return;
-    const shown = await page.locator(".planned-week").getAttribute("data-week-key");
-    await page.locator(`.planned-week-step[data-week-step="${dateKey < shown ? -1 : 1}"]`).click();
-  }
-  throw new Error(`calendar day ${dateKey} is outside the shown weeks`);
-}
-
-// Steps the week view to the first calendar entry that matches: a name part, a planned
-// or recorded workout profile, or a unit after today still pending for a provider.
-async function showCalendarEntry(page, match) {
-  const wanted = typeof match === "string" ? { name: match } : match;
-  const dateKey = await page.evaluate((criteria) => {
-    const today = timezoneDateKey(state.data?.profile?.timezone, new Date());
-    const entry = (state.data?.training_calendar || state.data?.planned || []).find((item) => item && plannedEventDate(item)
-      && (!criteria.name || String(item.name || "").includes(criteria.name))
-      && (!criteria.profile || (criteria.profile === "planned" ? Boolean(item.workout_profile) && !item.is_completed_activity : JSON.stringify(item).includes('"source":"recorded"')))
-      && (!criteria.pending || (item.push_pending?.[criteria.pending] && plannedEventDate(item) > today)));
-    return entry ? plannedEventDate(entry) : "";
-  }, wanted);
-  if (!dateKey) throw new Error(`no calendar entry matches ${JSON.stringify(wanted)}`);
-  await showCalendarDay(page, dateKey);
-}
-
-// Puts synthetic completed sessions on today's calendar day and renders the week (#2258).
-async function renderCalendarSessions(page, sessions) {
-  await page.evaluate(async (items) => {
-    await AppRouter.navigate("plan/overview", { historyMode: "replace" });
-    const today = timezoneDateKey(state.data?.profile?.timezone, new Date());
-    // The calendar places a completed session by its local start, so it moves to today at its own time.
-    state.data.training_calendar = items.map((item) => ({ ...item, date: today, is_completed_activity: true, started_at_local: `${today}T${String(item.started_at_local || "").slice(11) || "08:00:00"}` }));
-    renderPlanned(state.data.training_calendar);
-  }, sessions);
-}
-
-// Opens a card's details dialog ("Alle Details") and returns it. A dialog still open from an earlier call is closed
-// first, and its history entry is gone before the next one opens.
-async function openCardDetails(page, card) {
-  const opened = page.locator("dialog.activity-detail-dialog[open]");
-  if (await opened.count()) {
-    await page.keyboard.press("Escape");
-    await expect(opened).toHaveCount(0);
-    await page.waitForFunction(() => !history.state?.activityDetail);
-  }
-  await card.getByRole("button", { name: "Alle Details" }).click();
-  await expect(opened).toBeVisible();
-  return opened;
-}
-
-// Opens a completed session's card and its details dialog; returns the dialog.
-async function openSessionDetails(page, name) {
-  const card = page.locator(".planned-entry.is-completed").filter({ hasText: name }).first();
-  await card.evaluate((element) => { element.open = true; });
-  return openCardDetails(page, card);
-}
-
-// Opens or closes a calendar card through its summary, as a person would. Wide screens
-// open the first unit from today on (else the last) as the detail pane by default (#2994).
-async function setEntryOpen(entry, open) {
-  if (await entry.evaluate((element) => element.open) !== open) await entry.locator(":scope > summary").click();
-  await (open ? expect(entry).toHaveAttribute("open", "") : expect(entry).not.toHaveAttribute("open", ""));
-}
-
 module.exports = {
-  setEntryOpen,
-  renderCalendarSessions,
-  openSessionDetails,
-  openCardDetails,
-  showCalendarDay,
-  showCalendarEntry,
   contrastRatio,
   rectOf,
   isFullyAbove,

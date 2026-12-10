@@ -1,14 +1,13 @@
 # Backend ownership
 
-Domain owners: `coach/` (Coach), `planning/` (plans/seasons), `sync/` (sync/jobs),
+Domain owners: `coach/` (MCP tools/context/write gate), `sync/` (sync/jobs),
 `providers/` (transport), `db/` (persistence), `http_api/` (HTTP/route assembly),
-`backup/` (backup/export), `athlete/` (profile/check-ins/local time/body
+`backup/` (backup/export), `athlete/` (profile/local time/body
 records: current weight and body fat, `body_records.py`),
-`activities/` (feedback/reads/workout text), `calendar/` (external calendars),
-`diagnostics/` (safe diagnostics), `history/` (changes/undo), `nutrition/`,
-`performance/` (derived/readiness), `runtime/` (lifecycle/maintenance),
-`weather/` (weather/cache), `push/` (Web Push notifications), `app/`
-(application context and composition),
+`activities/` (Garmin activity list), `diagnostics/` (safe diagnostics),
+`history/` (changes/undo), `nutrition/` (diary/energy model),
+`performance/` (activity energy/body history), `runtime/` (lifecycle/maintenance),
+`push/` (Web Push), `app/` (application context and composition),
 and `canonical/` (stdlib-only vocabulary/records).
 Cross-cutting owners: `config.py`, `privacy.py`, `change_history.py`,
 `observability.py`, `errors.py`, `pagination.py`, `provider_credentials.py`. Extend a cohesive owner first.
@@ -19,8 +18,8 @@ authorization or persistence policy. Assembly modules wire explicit dependencies
 Never import or indirectly reach `server.py` globals.
 
 For Coach changes trace schema, authorization, dispatcher, durable effect, receipt,
-and HTTP/UI refresh. Preserve local authority, source/freshness labels, explicit
-remote writes, adaptive preview/apply, session/CSRF, and maintenance boundaries.
+and HTTP/UI refresh. Preserve local authority, source/freshness labels, session/CSRF
+and maintenance boundaries. No Intervals.icu write path exists.
 Use temporary storage and mocked providers; never weaken SQLCipher startup.
 
 Validate focused tests, architecture guards, syntax, and CI-equivalent Ruff/mypy

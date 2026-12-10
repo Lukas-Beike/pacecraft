@@ -13,7 +13,6 @@ from backend.sync.jobs import (
     ALLOWED_JOB_TRANSITIONS,
     BACKFILL_CONTINUATION_SQL,
     JOB_TYPES,
-    PROVIDERS,
     SYNC_JOB_MAX_ATTEMPTS,
     UNSUPPORTED_JOB_FIELDS_ERROR,
     JobValidationError,
@@ -41,26 +40,13 @@ PROVIDER_REJECTIONS = {
     "refresh": "Unsupported job type.",
     "historical_backfill": "Historischer Backfill ist nur für Garmin zulässig.",
     "wellness_backfill": "Der Wellness-Backfill ist nur für Garmin zulässig.",
-    "stream_backfill": "Der Stream-Backfill ist nur für Garmin und Wahoo zulässig.",
-    "activity_details": "Ungültiger Aktivitätsdetailauftrag.",
-    "competition_push": "Dieser Job ist nur für Intervals.icu zulässig.",
-    "plan_push": "Plan-Push-Jobs sind nur für Intervals.icu, Wahoo und Garmin zulässig.",
-}
-# Payloads valid for the Intervals.icu-only types, so only the provider check can fail.
-PROBE_PAYLOADS = {
-    "activity_details": {"activity_id": "activity-1"},
 }
 
 
 def _probe_message(provider, job_type):
     """Return the validator's rejection text for a probe job, or None if accepted."""
     try:
-        normalize_sync_job_request(
-            provider,
-            job_type,
-            PROBE_PAYLOADS.get(job_type),
-            all_sync_days=-1,
-        )
+        normalize_sync_job_request(provider, job_type, None, all_sync_days=-1)
     except JobValidationError as exc:
         return str(exc)
     return None
@@ -75,20 +61,30 @@ def _refresh_message(provider, payload):
 
 
 class SyncJobContractTests(unittest.TestCase):
-    def test_nutrition_sync_is_an_unsupported_job_type_for_every_provider(self):
+    def test_only_garmin_is_a_sync_provider_and_nutrition_is_no_job_type(self):
         # Athlete decision (#4031): nutrition is never sent to Intervals.icu, so
-        # no nutrition job can be queued for any provider.
+        # no nutrition job can be queued. Wahoo and Intervals.icu are no sync
+        # providers (#4866).
         self.assertNotIn("nutrition_sync", JOB_TYPES)
-        for provider in ("intervals", "garmin", "wahoo"):
-            for payload in ({"date": "2026-09-24"}, {"pending_limit": 3}, {}):
-                with (
-                    self.subTest(provider=provider, payload=payload),
-                    self.assertRaises(JobValidationError) as raised,
-                ):
-                    normalize_sync_job_request(
-                        provider, "nutrition_sync", payload, all_sync_days=30
-                    )
-                self.assertEqual(str(raised.exception), "Unsupported job type.")
+        self.assertEqual(
+            frozenset(DEFAULT_PROVIDER_REGISTRY.ids()), frozenset({"garmin"})
+        )
+        for payload in ({"date": "2026-09-24"}, {"pending_limit": 3}, {}):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(JobValidationError) as raised,
+            ):
+                normalize_sync_job_request(
+                    "garmin", "nutrition_sync", payload, all_sync_days=30
+                )
+            self.assertEqual(str(raised.exception), "Unsupported job type.")
+        for provider in ("intervals", "wahoo", "weather", "calendar"):
+            with (
+                self.subTest(provider=provider),
+                self.assertRaises(JobValidationError) as raised,
+            ):
+                normalize_sync_job_request(provider, "refresh", {}, all_sync_days=30)
+            self.assertEqual(str(raised.exception), "Unsupported provider.")
 
     def test_request_contract_normalizes_provider_and_type(self):
         result = validate_job_request(" Garmin ", " REFRESH ", {"days": 30})
@@ -159,12 +155,12 @@ class SyncJobContractTests(unittest.TestCase):
             return {
                 "id": key,
                 "item_key": key,
-                "operation": "plan_push",
+                "operation": "read",
                 "status": status,
                 "error_detail": detail,
             }
 
-        job = {"id": "job-3", "provider": "garmin", "type": "plan_push"}
+        job = {"id": "job-3", "provider": "garmin", "type": "refresh"}
         result = job_dto(
             job,
             [
@@ -204,7 +200,7 @@ class SyncJobContractTests(unittest.TestCase):
         result = job_dto(
             {
                 "id": "job-2",
-                "provider": "weather",
+                "provider": "garmin",
                 "type": "refresh",
                 "payload": "not-json",
             },
@@ -305,21 +301,17 @@ class SyncJobRequestNormalizationTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            self.normalize("weather", "refresh", {"force": False, "reason": " "}),
-            {
-                "provider": "weather",
-                "type": "refresh",
-                "payload": {"force": False, "reason": "job"},
-            },
+            self.normalize("garmin", "refresh", {"reason": " "}),
+            {"provider": "garmin", "type": "refresh", "payload": {"reason": "job"}},
         )
         self.assertEqual(
-            self.normalize("calendar", "refresh", {"reason": "x" * 100})["payload"][
+            self.normalize("garmin", "refresh", {"reason": "x" * 100})["payload"][
                 "reason"
             ],
             "x" * 80,
         )
-        self.assertEqual(self.normalize("calendar", "refresh")["payload"], {})
-        self.assert_invalid("weather", "refresh", {"days": 7}, "Felder")
+        self.assertEqual(self.normalize("garmin", "refresh")["payload"], {})
+        self.assert_invalid("garmin", "refresh", {"force": True}, "Felder")
         self.assert_invalid(
             "garmin", "refresh", {"end_date": "not-a-date"}, "Backfill-Enddatum"
         )
@@ -351,17 +343,12 @@ class SyncJobRequestNormalizationTests(unittest.TestCase):
                 enforce_period_limit=True,
             )["payload"]["days"]
 
-        for provider, accepted, rejected in (
-            ("garmin", 90, 91),
-            ("wahoo", 90, 91),
+        self.assertEqual(enforced("garmin", 90), 90)
+        self.assertEqual(enforced("garmin", -1), -1)
+        with self.assertRaisesRegex(
+            JobValidationError, "Synchronisationszeitraum ist zu groß"
         ):
-            with self.subTest(provider=provider):
-                self.assertEqual(enforced(provider, accepted), accepted)
-                self.assertEqual(enforced(provider, -1), -1)
-                with self.assertRaisesRegex(
-                    JobValidationError, "Synchronisationszeitraum ist zu groß"
-                ):
-                    enforced(provider, rejected)
+            enforced("garmin", 91)
         # Without enforcement, persisted jobs queued under older limits still run.
         self.assertEqual(
             self.normalize("garmin", "refresh", {"days": 91})["payload"], {"days": 91}
@@ -375,19 +362,17 @@ class SyncJobRequestNormalizationTests(unittest.TestCase):
             "Der Job enthält nicht unterstützte Felder",
         )
         self.assertEqual(
-            self.normalize("calendar", "refresh", {"reason": None})["payload"],
+            self.normalize("garmin", "refresh", {"reason": None})["payload"],
             {},
         )
 
     def test_empty_chunk_counter_is_accepted_only_for_historical_jobs(self):
         payload = {"days": 90, "end_date": "2026-06-03", "empty_chunks": "1"}
-        for provider in ("garmin", "garmin"):
-            with self.subTest(provider=provider):
-                self.assertEqual(
-                    self.normalize(provider, "historical_backfill", payload)["payload"],
-                    {"days": 90, "end_date": "2026-06-03", "empty_chunks": 1},
-                )
-                self.assert_invalid(provider, "refresh", {"empty_chunks": 1}, "Felder")
+        self.assertEqual(
+            self.normalize("garmin", "historical_backfill", payload)["payload"],
+            {"days": 90, "end_date": "2026-06-03", "empty_chunks": 1},
+        )
+        self.assert_invalid("garmin", "refresh", {"empty_chunks": 1}, "Felder")
         for invalid in (-1, 101, "x", None):
             with self.subTest(value=invalid):
                 self.assert_invalid(
@@ -397,186 +382,31 @@ class SyncJobRequestNormalizationTests(unittest.TestCase):
                     "Backfill-Leerzähler",
                 )
 
-    def test_boolean_fields_require_actual_booleans(self):
-        for value in (True, False):
-            with self.subTest(value=value):
-                self.assertIs(
-                    self.normalize("weather", "refresh", {"force": value})["payload"][
-                        "force"
-                    ],
-                    value,
+    def test_unknown_flags_are_unsupported_refresh_fields(self):
+        for field in ("force", "automatic", "one_off"):
+            with self.subTest(field=field):
+                self.assert_invalid(
+                    "garmin", "refresh", {field: True}, UNSUPPORTED_JOB_FIELDS_ERROR
                 )
-        self.assert_invalid(
-            "weather", "refresh", {"force": 1}, "force muss ein Boolean"
-        )
-        self.assert_invalid(
-            "weather", "refresh", {"force": "true"}, "force muss ein Boolean"
-        )
-        self.assert_invalid(
-            "garmin", "refresh", {"automatic": True}, UNSUPPORTED_JOB_FIELDS_ERROR
-        )
-        self.assert_invalid(
-            "garmin", "refresh", {"one_off": True}, UNSUPPORTED_JOB_FIELDS_ERROR
-        )
 
-    def test_historical_backfill_is_limited_to_activity_providers(self):
-        for provider in ("garmin", "garmin"):
-            with self.subTest(provider=provider):
-                result = self.normalize(provider, "historical_backfill", {"days": -1})
-                self.assertEqual(result["provider"], provider)
-        for provider in ("calendar", "weather"):
+    def test_historical_backfill_is_limited_to_garmin(self):
+        result = self.normalize("garmin", "historical_backfill", {"days": -1})
+        self.assertEqual(result["provider"], "garmin")
+        for provider in ("calendar", "weather", "wahoo", "intervals"):
             with self.subTest(provider=provider):
                 self.assert_invalid(
-                    provider,
-                    "historical_backfill",
-                    {},
-                    "Historischer Backfill ist nur",
+                    provider, "historical_backfill", {}, "Unsupported provider"
                 )
 
-    def test_competition_push_preserves_a_bounded_approval_manifest(self):
-        entry = {"type": "competition", "id": "race-1", "sha256": "a" * 64}
-        self.assertEqual(
-            self.normalize(
-                "intervals",
-                "competition_push",
-                {"reason": "approved", "approval_manifest": [entry]},
-            )["payload"],
-            {"reason": "approved", "approval_manifest": [entry]},
-        )
-        self.assert_invalid(
-            "intervals",
-            "competition_push",
-            {"approval_manifest": [{**entry, "sha256": "invalid"}]},
-            "Freigabevorschau ist ungültig",
-        )
-        self.assert_invalid(
-            "intervals",
-            "competition_push",
-            {"reason": "manual"},
-            "benötigt eine bestätigte Vorschau",
-        )
-
-    def test_plan_push_normalizes_entries_reason_and_repair(self):
-        entry = {
-            "library_workout_id": self.workout_id,
-            "expected_payload_hash": self.payload_hash.upper(),
-        }
-        result = self.normalize(
-            "intervals",
-            "plan_push",
-            {"entries": [entry], "reason": "  reviewed  ", "repair": True},
-        )
-        self.assertEqual(
-            result,
-            {
-                "provider": "intervals",
-                "type": "plan_push",
-                "payload": {
-                    "entries": [
-                        {
-                            "library_workout_id": self.workout_id,
-                            "expected_payload_hash": self.payload_hash,
-                        }
-                    ],
-                    "reason": "reviewed",
-                    "repair": True,
-                },
-            },
-        )
-        without_repair = self.normalize(
-            "intervals", "plan_push", {"entries": [entry], "repair": False}
-        )
-        self.assertEqual(without_repair["payload"]["reason"], "job")
-        self.assertNotIn("repair", without_repair["payload"])
-
-    def test_plan_push_rejects_provider_fields_count_uuid_hash_and_booleans(self):
-        self.assert_invalid("weather", "plan_push", {}, "nur für Intervals.icu")
-        self.assert_invalid(
-            "intervals", "plan_push", {"entries": [], "unknown": True}, "Felder"
-        )
-        self.assert_invalid("intervals", "plan_push", {"entries": []}, "1 bis 28")
-        entries = [
-            {
-                "library_workout_id": self.workout_id,
-                "expected_payload_hash": self.payload_hash,
-            }
-        ]
-        self.assertEqual(
-            len(
-                self.normalize("intervals", "plan_push", {"entries": entries * 28})[
-                    "payload"
-                ]["entries"]
-            ),
-            28,
-        )
-        self.assert_invalid(
-            "intervals", "plan_push", {"entries": entries * 29}, "1 bis 28"
-        )
-        self.assert_invalid(
-            "intervals", "plan_push", {"entries": [None]}, "lokale UUID"
-        )
-        self.assert_invalid(
-            "intervals",
-            "plan_push",
-            {
-                "entries": [
-                    {
-                        "library_workout_id": "not-a-uuid",
-                        "expected_payload_hash": self.payload_hash,
-                    }
-                ]
-            },
-            "lokale UUID",
-        )
-        self.assert_invalid(
-            "intervals",
-            "plan_push",
-            {
-                "entries": [
-                    {
-                        "library_workout_id": self.workout_id,
-                        "expected_payload_hash": "g" * 64,
-                    }
-                ]
-            },
-            "aktuellen Payload-Hash",
-        )
-        self.assert_invalid(
-            "intervals",
-            "plan_push",
-            {
-                "entries": [
-                    {
-                        "library_workout_id": self.workout_id,
-                        "expected_payload_hash": self.payload_hash[:-1],
-                    }
-                ]
-            },
-            "aktuellen Payload-Hash",
-        )
-        legacy_entry = {
-            "library_workout_id": "a-" * 18,
-            "expected_payload_hash": self.payload_hash,
-            "credential": "fake",
-        }
-        normalized = self.normalize(
-            "intervals", "plan_push", {"entries": [legacy_entry]}
-        )
-        self.assertEqual(
-            normalized["payload"]["entries"],
-            [
-                {
-                    "library_workout_id": legacy_entry["library_workout_id"],
-                    "expected_payload_hash": self.payload_hash,
-                }
-            ],
-        )
-        self.assert_invalid(
-            "intervals",
-            "plan_push",
-            {"entries": entries, "repair": 1},
-            "repair muss ein Boolean",
-        )
+    def test_retired_write_job_types_are_no_longer_accepted(self):
+        # A plan or competition push of an earlier release is only read back from
+        # the stored queue; no request can create one (#4866).
+        for job_type in ("plan_push", "competition_push", "stream_backfill"):
+            with self.subTest(job_type=job_type):
+                self.assertNotIn(job_type, JOB_TYPES)
+                self.assert_invalid(
+                    "garmin", job_type, {"entries": []}, "Unsupported job type"
+                )
 
 
 class SyncJobStoreTests(unittest.TestCase):
@@ -787,7 +617,7 @@ class SyncJobStoreTests(unittest.TestCase):
     ):
         return self.store.enqueue(
             {
-                "provider": "intervals",
+                "provider": "garmin",
                 "type": "historical_backfill",
                 "payload": {"days": 90, "end_date": end_date},
             },
@@ -799,7 +629,7 @@ class SyncJobStoreTests(unittest.TestCase):
     def test_claim_orders_backfill_jobs_after_other_queued_jobs(self):
         backfill = self._enqueue_backfill()
         self.current_now = "2026-09-20T12:00:05+00:00"
-        refresh, _ = self.enqueue("weather", "refresh", {"force": True})
+        refresh, _ = self.enqueue("garmin", "refresh", {"days": 3})
         self.current_now = "2026-09-20T12:00:10+00:00"
 
         self.assertEqual(self.store.claim()["id"], refresh["id"])
@@ -824,9 +654,7 @@ class SyncJobStoreTests(unittest.TestCase):
             held_providers=lambda: tuple(resetting),
         )
         garmin, _ = self.enqueue("garmin", "refresh")
-        weather, _ = self.enqueue("weather", "refresh", {"force": True})
 
-        self.assertEqual(store.claim()["id"], weather["id"])
         self.assertIsNone(store.claim())
         held = store.state(garmin["id"])
         self.assertEqual(held["status"], "queued")
@@ -962,11 +790,35 @@ class SyncJobStoreTests(unittest.TestCase):
                     (item_status, job_id, item_key.replace("_", "-")),
                 )
 
+    def _insert_retired_push(self, job_id):
+        """Store a running plan push that a release before #4866 left behind."""
+        stamp = self.now
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "INSERT INTO sync_jobs(id, provider, type, status, payload, "
+                "requested_by, attempts, progress_total, progress_completed, "
+                "created_at, updated_at) "
+                "VALUES (?, 'intervals', 'plan_push', 'running', '{}', 'test', 1, 3, 1, ?, ?)",
+                (job_id, stamp, stamp),
+            )
+            for key, status in (
+                ("done", "completed"),
+                ("uncertain", "running"),
+                ("other", "queued"),
+            ):
+                db.execute(
+                    "INSERT INTO sync_job_items(id, job_id, item_key, operation, "
+                    "payload_hash, status, attempts, created_at, updated_at) "
+                    "VALUES (?, ?, ?, 'push', 'hash', ?, 1, ?, ?)",
+                    (f"{job_id}-{key}", job_id, key, status, stamp, stamp),
+                )
+        return {"id": job_id}
+
     def test_failure_and_requeue_never_overwrite_completed_items(self):
         job, _ = self.enqueue(
-            "intervals",
-            "plan_push",
-            {"entries": []},
+            "garmin",
+            "refresh",
+            {},
             [
                 {"item_key": "done", "operation": "push"},
                 {"item_key": "retry", "operation": "push"},
@@ -1001,7 +853,7 @@ class SyncJobStoreTests(unittest.TestCase):
         operations = [
             {"item_key": f"item-{index}", "operation": "push"} for index in range(12)
         ]
-        job, _ = self.enqueue("intervals", "plan_push", {"entries": []}, operations)
+        job, _ = self.enqueue("garmin", "refresh", {}, operations)
         keys = [item["item_key"] for item in self.store.state(job["id"])["items"]]
         self.assertEqual(keys, [f"item-{index}" for index in range(12)])
         self.store.claim()
@@ -1017,7 +869,7 @@ class SyncJobStoreTests(unittest.TestCase):
         operations = [
             {"item_key": f"item-{index}", "operation": "push"} for index in range(11)
         ]
-        job, _ = self.enqueue("intervals", "plan_push", {"entries": []}, operations)
+        job, _ = self.enqueue("garmin", "refresh", {}, operations)
         self.store.claim()
         results = [{"status": "synced"} for _ in range(11)]
         results[10] = {"status": "error", "error": "bad"}
@@ -1028,9 +880,9 @@ class SyncJobStoreTests(unittest.TestCase):
         self.assertEqual(items[2]["status"], "completed")
 
         short_job, _ = self.enqueue(
-            "intervals",
-            "plan_push",
-            {"entries": []},
+            "garmin",
+            "refresh",
+            {},
             [
                 {"item_key": "a", "operation": "push"},
                 {"item_key": "b", "operation": "push"},
@@ -1045,14 +897,14 @@ class SyncJobStoreTests(unittest.TestCase):
         self.assertEqual(snapshot["status"], "failed")
 
     def test_one_stored_item_keeps_a_failure_among_several_results(self):
-        # The generic job path stores one item for a whole Garmin push batch.
+        # The generic job path stores one item for a whole batch of results.
         for results, expected in (
             ([{"status": "error", "error": "bad"}, {"status": "synced"}], "failed"),
             ([{"status": "synced"}, {"status": "error", "error": "bad"}], "failed"),
             ([{"status": "synced"}, {"status": "synced"}], "completed"),
         ):
             with self.subTest(expected=expected, first=results[0]["status"]):
-                job, _ = self.enqueue("garmin", "plan_push", {"entries": []})
+                job, _ = self.enqueue("garmin", "refresh")
                 self.store.claim()
                 snapshot = self.store.update_from_result(
                     job["id"], {"results": results}, "completed", str
@@ -1103,22 +955,10 @@ class SyncJobStoreTests(unittest.TestCase):
             with self.subTest(settle=name):
                 self._clear_jobs()
                 settle = getattr(self.store, name)
-                pushed, _ = self.enqueue(
-                    "intervals",
-                    "plan_push",
-                    {"entries": []},
-                    [
-                        {"item_key": "done", "operation": "push"},
-                        {"item_key": "uncertain", "operation": "push"},
-                        {"item_key": "other", "operation": "push"},
-                    ],
-                )
+                # A push job of an earlier release; no request can queue one now.
+                pushed = self._insert_retired_push("retired-push")
                 refresh, _ = self.enqueue("garmin", "refresh")
-                self.assertEqual(self.store.claim()["id"], pushed["id"])
                 self.assertEqual(self.store.claim()["id"], refresh["id"])
-                self._set_item_statuses(
-                    pushed["id"], "running", done="completed", uncertain="running"
-                )
 
                 self.assertEqual(settle(), expected)
 
@@ -1142,7 +982,7 @@ class SyncJobStoreTests(unittest.TestCase):
 
     def test_requeue_unowned_running_leaves_other_states_and_reports_zero(self):
         queued, _ = self.enqueue()
-        done, _ = self.enqueue("weather")
+        done, _ = self.enqueue("garmin", "historical_backfill")
         self._set_item_statuses(done["id"], "completed", item_0="completed")
 
         self.assertEqual(self.store.requeue_unowned_running(), 0)
@@ -1231,7 +1071,7 @@ class SyncJobStoreTests(unittest.TestCase):
     def test_backfill_continuation_keeps_its_cursor_while_a_chunk_runs(self):
         running, created = self.store.enqueue(
             {
-                "provider": "intervals",
+                "provider": "garmin",
                 "type": "historical_backfill",
                 "payload": {"days": 30},
             },
@@ -1243,7 +1083,7 @@ class SyncJobStoreTests(unittest.TestCase):
         self.assertEqual(self.store.claim()["id"], running["id"])
         following, created = self.store.enqueue(
             {
-                "provider": "intervals",
+                "provider": "garmin",
                 "type": "historical_backfill",
                 "payload": {"days": 30, "end_date": "2025-12-01"},
             },
@@ -1333,9 +1173,9 @@ class SyncJobStoreTests(unittest.TestCase):
 
     def test_result_mapping_aggregates_and_redacts_item_failures(self):
         job, _ = self.enqueue(
-            "intervals",
-            "plan_push",
-            {"entries": []},
+            "garmin",
+            "refresh",
+            {},
             [
                 {"item_key": "workout-a", "operation": "push"},
                 {"item_key": "workout-b", "operation": "push"},
@@ -1448,14 +1288,7 @@ class SyncJobStoreTests(unittest.TestCase):
         # A revoked MCP credential's queued jobs (#4402); a running one may
         # already write and is left as it is.
         queued, _ = self.enqueue(
-            "intervals",
-            "plan_push",
-            {
-                "entries": [
-                    {"library_workout_id": "u1", "expected_payload_hash": "a" * 64}
-                ]
-            },
-            [{"item_key": "u1", "operation": "plan_push"}],
+            "garmin", "refresh", {}, [{"item_key": "u1", "operation": "read"}]
         )
         running, _ = self.enqueue()
         with self.manager.unit_of_work() as db:
@@ -1477,7 +1310,7 @@ class SyncJobStoreTests(unittest.TestCase):
 
     def test_a_cancelled_running_job_fails_when_it_returns_to_the_queue(self):
         job, _ = self.enqueue()
-        other, _ = self.enqueue("wahoo")
+        other, _ = self.enqueue("garmin", "historical_backfill")
         claimed = self.store.claim()
         self.assertEqual(claimed["id"], job["id"])
         self.assertEqual(
@@ -1530,7 +1363,6 @@ class RegistryValidatorParityTests(unittest.TestCase):
     """Registry answers must match what the live validators accept and reject."""
 
     def test_provider_allowlist_is_derived_from_the_default_registry(self):
-        self.assertEqual(PROVIDERS, frozenset(DEFAULT_PROVIDER_REGISTRY.ids()))
         for provider in DEFAULT_PROVIDER_REGISTRY.ids():
             with self.subTest(provider=provider):
                 if DEFAULT_PROVIDER_REGISTRY.supports_job(provider, "refresh"):

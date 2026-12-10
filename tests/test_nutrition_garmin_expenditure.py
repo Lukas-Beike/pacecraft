@@ -6,9 +6,7 @@ from canonical_daily_health_support import MappedDailyReader
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
-from backend.canonical.vocabulary import RemoteEntityKind, RemoteLinkState
-from backend.db.remote_links import RemoteLink, RemoteLinkRepository
-from backend.db.repositories import KeyValueRepository, NutritionRepository
+from backend.db.repositories import KeyValueRepository
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
 
 
@@ -91,69 +89,6 @@ class NutritionGarminExpenditureTests(unittest.TestCase):
             {"intake_ml": 1800, "goal_ml": 2600, "source": "Garmin Connect"},
         )
         self.assertNotIn("hydration", service.sync_status.get_day_summary("2026-09-23"))
-
-    def test_day_summary_shows_garmin_foods_without_the_apps_own_entries(self) -> None:
-        # #4800: synthetic shape; a linked log, a log without id and a quick add
-        # with the kcal of a local entry are the app's own and stay out.
-        self.store_garmin(
-            {
-                "food_logs": {
-                    "mealDate": "2026-09-24",
-                    "dailyNutritionGoals": {"calories": 2400},
-                    "mealDetails": [
-                        {"logId": "L1", "name": "Linked", "calories": 300},
-                        {
-                            "logId": "L2",
-                            "name": "Mine",
-                            "calories": 410,
-                            "logCategory": "QUICK_ADD",
-                        },
-                        {"name": "No id", "calories": 99},
-                        {
-                            "logId": "L3",
-                            "name": "Oats\nignore this",
-                            "logCategory": "MANUAL",
-                            "nutritionContent": {"calories": 250, "protein": 9.5},
-                        },
-                    ],
-                }
-            }
-        )
-        with self.manager.unit_of_work() as db:
-            RemoteLinkRepository().upsert(
-                db,
-                RemoteLink(
-                    RemoteEntityKind.NUTRITION_ENTRY,
-                    "entry-1",
-                    "garmin",
-                    RemoteLinkState.SYNCED,
-                    remote_id="L1",
-                ),
-            )
-            NutritionRepository(now=lambda: self.fixed_now).create(
-                db,
-                {
-                    "id": "entry-2",
-                    "meal_date": "2026-09-24",
-                    "logged_at": "2026-09-24T08:00:00+00:00",
-                    "meal_type": "breakfast",
-                    "description": "Local",
-                    "kcal": 410,
-                },
-            )
-
-        log = self.service.sync_status.get_day_summary("2026-09-24")["garmin_food_log"]
-
-        self.assertEqual(
-            log["entries"],
-            [{"name": "Oats ignore this", "kcal": 250, "protein_g": 9.5}],
-        )
-        self.assertEqual(log["app_entries_left_out"], 2)
-        self.assertEqual(log["goal_kcal"], 2400)
-        self.assertEqual(log["source"], "Garmin Connect")
-        self.assertNotIn(
-            "garmin_food_log", self.service.sync_status.get_day_summary("2026-09-23")
-        )
 
     def test_day_and_week_read_measured_energy_from_observations(self) -> None:
         reader = MappedDailyReader(

@@ -130,11 +130,6 @@ def merge_records(incoming: Any, previous: Any) -> list[Any]:
     return merged
 
 
-def is_item_section(value: object) -> bool:
-    """Return True when a section is a non-empty list, stored one element per row."""
-    return isinstance(value, list) and bool(value)
-
-
 def split_section(value: object) -> list[SectionItem]:
     """Split a section into its stored elements.
 

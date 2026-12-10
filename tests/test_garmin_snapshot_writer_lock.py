@@ -8,14 +8,12 @@ built directly because its server.py wiring is not importable here. Collaborator
 are inert mocks, and no Garmin, OpenAI or database access happens.
 """
 
-import threading
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 
 from support import garmin_services
 
-from backend.performance.morning_battery_service import MorningBatteryExecutionGate
 from backend.sync import garmin_service
 from backend.sync.garmin_service import GarminSyncCoordination, shared_garmin_sync_lock
 
@@ -26,12 +24,6 @@ class _NoopGate:
     @contextmanager
     def operation(self) -> Iterator[None]:
         yield
-
-
-def _morning_gate(wait_seconds: int = 0) -> MorningBatteryExecutionGate:
-    return MorningBatteryExecutionGate(
-        shared_garmin_sync_lock(), _NoopGate(), _NoopGate(), wait_seconds
-    )
 
 
 class GarminSnapshotWriterLockTests(unittest.TestCase):
@@ -78,59 +70,6 @@ class GarminSnapshotWriterLockTests(unittest.TestCase):
         self.assertTrue(coordination.acquire(timeout=0))
         coordination.release()
         self.assertFalse(self.lock.locked())
-
-    def test_morning_gate_uses_the_same_lock_as_sync_coordination(self) -> None:
-        coordination = GarminSyncCoordination()
-        gate = _morning_gate()
-
-        with gate.shared_lock() as acquired:
-            self.assertTrue(acquired)
-            self.assertTrue(coordination.running())
-        self.assertFalse(coordination.running())
-
-    def test_morning_gate_yields_not_acquired_while_sync_holds_the_lock(self) -> None:
-        gate = _morning_gate()
-
-        self.assertTrue(self.lock.acquire(timeout=WAIT_SECONDS))
-        try:
-            with gate.shared_lock() as acquired:
-                self.assertFalse(acquired)
-            # A not-acquired gate must not release a lock it does not own.
-            self.assertTrue(self.lock.locked())
-        finally:
-            self.lock.release()
-
-    def test_sync_held_on_another_thread_is_seen_by_morning_gate(self) -> None:
-        coordination = GarminSyncCoordination()
-        gate = _morning_gate()
-        holding = threading.Event()
-        release = threading.Event()
-        acquired_by_worker: list[bool] = []
-
-        def hold_like_a_sync_run() -> None:
-            acquired = self.lock.acquire(timeout=WAIT_SECONDS)
-            acquired_by_worker.append(acquired)
-            holding.set()
-            if not acquired:
-                return
-            try:
-                release.wait(WAIT_SECONDS)
-            finally:
-                self.lock.release()
-
-        worker = threading.Thread(target=hold_like_a_sync_run)
-        worker.start()
-        try:
-            self.assertTrue(holding.wait(WAIT_SECONDS))
-            self.assertEqual(acquired_by_worker, [True])
-            self.assertTrue(coordination.running())
-            with gate.shared_lock() as acquired:
-                self.assertFalse(acquired)
-        finally:
-            release.set()
-            worker.join(WAIT_SECONDS)
-        self.assertFalse(worker.is_alive())
-        self.assertFalse(coordination.running())
 
 
 if __name__ == "__main__":

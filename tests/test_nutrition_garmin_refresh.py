@@ -7,12 +7,8 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
-from performance_day_support import garmin_body_from_payload
-
 from backend.canonical.vocabulary import MetricKind
 from backend.errors import AppError
-from backend.performance.body import body_history
-from backend.performance.freshness import GarminSyncStatus
 from backend.providers.garmin import merge_weight_snapshots
 from backend.providers.garmin_health_mapping import map_garmin_health
 from backend.sync.garmin_service import (
@@ -101,50 +97,6 @@ class GarminNutritionRefreshTests(unittest.TestCase):
         self.assertIn({"date": start.isoformat(), "weight": 70.0}, rows)
         self.assertIn(((start + timedelta(days=509)).isoformat(), 75.09), walked)
         self.assertNotIn((start.isoformat(), 70.0), walked)
-
-    def test_large_daily_weight_summaries_project_latest_weight_and_body_fat(
-        self,
-    ) -> None:
-        start = date(2025, 1, 1)
-        today = start + timedelta(days=599)
-        summaries = [
-            {
-                "summaryDate": (start + timedelta(days=day)).isoformat(),
-                "latestWeight": {"weight": 72000, "bodyFat": 17.0},
-            }
-            for day in range(600)
-        ]
-        correction = {
-            "summaryDate": today.isoformat(),
-            "latestWeight": {"weight": 73200, "bodyFat": 18.5},
-        }
-
-        merged = merge_weight_snapshots(
-            [{"dailyWeightSummaries": [correction]}],
-            [{"dailyWeightSummaries": summaries}],
-        )
-        garmin = {"weight": merged}
-        projection = body_history(
-            GarminSyncStatus.from_state(garmin),
-            today,
-            canonical=garmin_body_from_payload(garmin, today),
-            garmin_ftp={},
-        )
-        metrics = projection["windows"]["28d"]["metrics"]
-        weight_point = next(
-            row
-            for row in metrics["weight_kg"][0]["points"]
-            if row["date"] == today.isoformat()
-        )
-        body_fat_point = next(
-            row
-            for row in metrics["body_fat_pct"][0]["points"]
-            if row["date"] == today.isoformat()
-        )
-
-        self.assertEqual(len(merged[0]["dailyWeightSummaries"]), 601)
-        self.assertEqual(weight_point["value"], 73.2)
-        self.assertEqual(body_fat_point["value"], 18.5)
 
     def test_weight_snapshot_merge_collects_all_alias_sections(self) -> None:
         sections = {

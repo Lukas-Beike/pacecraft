@@ -1,15 +1,7 @@
 """Focused contracts for structured provider refresh commands.
 
-Refresh-command tests should inject/patch the queue and Intervals services here.
-The previous orchestration lived in ``server._start_structured_provider_refresh``,
-``server._run_structured_intervals_refresh``,
-``server._retry_structured_intervals_refresh`` and
-``server._queue_structured_performance_refresh``; these helpers had no direct
-test patches. Existing integration tests patch
-``backend.sync.intervals.IntervalsSyncService.sync`` and read queued state via
-``server.SYNC_JOB_QUEUE.service()``. New unit tests replace those composition
-lookups with injected service doubles. The Coach caller appends a queued
-result's ``sync_job_id`` to its turn-local list.
+Refresh-command tests inject the queue and the Garmin service as doubles. The
+Coach caller appends a queued result's ``sync_job_id`` to its turn-local list.
 """
 
 import threading
@@ -17,21 +9,18 @@ import unittest
 from datetime import date
 from unittest.mock import Mock
 
-from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.errors import AppError
 from backend.sync.commands import (
     GarminSynchronousRefresh,
     ProviderRefreshCommandService,
-    WahooSynchronousRefresh,
 )
-from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
 from backend.sync.wiring import SyncWindow, coach_synchronous_refreshes
 
 
 class ProviderRefreshCommandServiceTests(unittest.TestCase):
     def setUp(self):
         self.queue = Mock()
-        self.intervals = Mock()
         self.queue.enqueue.return_value = {"id": "job-123"}
         self.service = ProviderRefreshCommandService(self.queue, {})
 
@@ -47,7 +36,6 @@ class ProviderRefreshCommandServiceTests(unittest.TestCase):
             "garmin", "refresh", {"days": 7}, requested_by="coach"
         )
         self.assertEqual(arguments["_wait_for_completion"], False)
-        self.intervals.sync.assert_not_called()
 
     def test_rejects_invalid_or_oversized_sync_windows_before_provider_call(self):
         for arguments in (
@@ -57,29 +45,24 @@ class ProviderRefreshCommandServiceTests(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments):
                 with self.assertRaises(AppError) as error:
-                    self.service.start("intervals", arguments)
+                    self.service.start("garmin", arguments)
                 self.assertEqual(error.exception.reason, "invalid_refresh_request")
-        self.intervals.sync.assert_not_called()
 
-    def test_sync_refresh_for_other_provider_is_rejected(self):
+    def test_a_waiting_refresh_needs_a_registered_synchronous_refresh(self):
         with self.assertRaises(AppError) as error:
             self.service.start("garmin", {"_wait_for_completion": True})
 
         self.assertEqual(error.exception.status, 400)
         self.assertEqual(error.exception.reason, "invalid_refresh_request")
-        self.intervals.sync.assert_not_called()
 
 
 class GarminSynchronousRefreshTests(unittest.TestCase):
     def setUp(self):
         self.garmin = Mock()
-        self.battery = Mock()
         self.garmin.automatic_sync_window.return_value = (3, None)
         self.garmin.sync.return_value = {"status": "ok"}
         self.garmin.awaited_run_status.return_value = None
-        self.refresh = GarminSynchronousRefresh(
-            self.garmin, self.battery, all_sync_days=-1
-        )
+        self.refresh = GarminSynchronousRefresh(self.garmin, all_sync_days=-1)
 
     def test_uses_scheduled_catch_up_window_without_requested_days(self):
         cancel_event = threading.Event()
@@ -108,7 +91,6 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
             cancel_event=cancel_event,
             include_recovery=True,
         )
-        self.battery.refresh.assert_called_once_with(cancel_event=cancel_event)
 
     def test_all_history_sentinel_uses_scheduled_catch_up_window(self):
         result = self.refresh.refresh("garmin", {"days": -1}, None)
@@ -169,7 +151,6 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
         self.assertFalse(self.garmin.sync.call_args_list[1].kwargs["wait_for_existing"])
         self.assertTrue(result["partial"])
         self.garmin.awaited_run_status.assert_called_once_with(30, None, None)
-        self.battery.refresh.assert_called_once_with(cancel_event=None)
 
     def test_awaited_run_covering_the_window_is_not_repeated(self):
         self.garmin.awaited_run_status.return_value = "ok"
@@ -186,7 +167,6 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
             30, None, "2026-10-10T06:00:00+00:00"
         )
         self.assertFalse(result["partial"])
-        self.battery.refresh.assert_called_once_with(cancel_event=None)
 
     def test_awaited_run_with_failed_collection_is_reported_partial(self):
         self.garmin.awaited_run_status.return_value = "partial"
@@ -196,7 +176,6 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
 
         self.garmin.sync.assert_called_once()
         self.assertTrue(result["partial"])
-        self.battery.refresh.assert_called_once_with(cancel_event=None)
 
     def test_busy_rerun_after_waiting_keeps_awaited_data_as_partial(self):
         self.garmin.sync.side_effect = [
@@ -208,25 +187,14 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
 
         self.assertTrue(result["partial"])
         self.assertIsNone(result["activity_days"])
-        self.battery.refresh.assert_called_once_with(cancel_event=None)
 
-    def test_failed_body_battery_refresh_makes_the_result_partial(self):
-        self.battery.refresh.return_value = False
-
-        result = self.refresh.refresh("garmin", {"days": 30}, None)
-
-        self.assertTrue(result["partial"])
-        self.assertEqual(result["status"], "completed")
-        self.assertEqual(result["activity_days"], 30)
-
-    def test_partial_sync_is_reported_and_still_refreshes_body_battery(self):
+    def test_partial_sync_is_reported_as_partial(self):
         self.garmin.sync.return_value = {"status": "partial"}
 
         result = self.refresh.refresh("garmin", {}, None)
 
         self.assertTrue(result["partial"])
         self.assertEqual(result["status"], "completed")
-        self.battery.refresh.assert_called_once_with(cancel_event=None)
 
     def test_busy_sync_uses_existing_provider_busy_error(self):
         self.garmin.sync.return_value = {"status": "already_running"}
@@ -238,9 +206,8 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
         self.assertEqual(error.exception.reason, "provider_busy")
         self.assertIn("Garmin", str(error.exception))
         self.assertNotIn("garmin-", str(error.exception))
-        self.battery.refresh.assert_not_called()
 
-    def test_unrecognized_sync_status_fails_without_body_battery_refresh(self):
+    def test_unrecognized_sync_status_fails(self):
         self.garmin.sync.return_value = {"status": "cancelled"}
 
         with self.assertRaises(AppError) as error:
@@ -248,15 +215,12 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
 
         self.assertEqual(error.exception.status, 503)
         self.assertEqual(error.exception.reason, "provider_refresh_failed")
-        self.battery.refresh.assert_not_called()
 
-    def test_sync_failure_propagates_without_body_battery_refresh(self):
+    def test_sync_failure_propagates(self):
         self.garmin.sync.side_effect = AppError(503, "Garmin down")
 
         with self.assertRaises(AppError):
             self.refresh.refresh("garmin", {}, None)
-
-        self.battery.refresh.assert_not_called()
 
     def test_command_service_waits_through_registered_garmin_refresh(self):
         queue = Mock()
@@ -312,33 +276,15 @@ class GarminSynchronousRefreshTests(unittest.TestCase):
 class CoachSynchronousRefreshWiringTests(unittest.TestCase):
     """The production inline refreshes (replaces the runtime binding checks)."""
 
-    def _refreshes(self, state: Mock) -> dict:
+    def test_garmin_is_the_one_provider_with_an_inline_refresh(self) -> None:
         ctx = Mock()
-        ctx.sync_persistence.state_repository.return_value = state
-        return coach_synchronous_refreshes(
-            ctx, SyncWindow({WAHOO_ID: 84}, -1, 90, date(2020, 1, 1))
+        refreshes = coach_synchronous_refreshes(
+            ctx, SyncWindow({GARMIN_ID: 84}, -1, 90, date(2020, 1, 1))
         )
 
-    def test_every_waiting_provider_has_an_inline_refresh(self) -> None:
-        waiting = {
-            descriptor.provider_id
-            for descriptor in DEFAULT_PROVIDER_REGISTRY.all()
-            if descriptor.coach_waits_for_completion
-        }
-        refreshes = self._refreshes(Mock())
-
-        self.assertEqual({GARMIN_ID, WAHOO_ID}, set(refreshes))
-        self.assertLessEqual(waiting, set(refreshes))
+        self.assertEqual([GARMIN_ID], list(refreshes))
         self.assertIsInstance(refreshes[GARMIN_ID], GarminSynchronousRefresh)
-        self.assertIsInstance(refreshes[WAHOO_ID], WahooSynchronousRefresh)
-
-    def test_wahoo_reads_its_stored_sync_period(self) -> None:
-        state = Mock()
-        state.sync_period.return_value = 30
-        refresh = self._refreshes(state)[WAHOO_ID]
-
-        self.assertEqual(30, refresh._stored_days())
-        state.sync_period.assert_called_once_with(WAHOO_ID, {WAHOO_ID: 84}, -1)
+        ctx.garmin.sync_service.assert_called_once_with()
 
 
 if __name__ == "__main__":

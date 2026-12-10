@@ -9,14 +9,12 @@ import threading
 import time
 import unittest
 from dataclasses import replace
-from datetime import timedelta
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import Mock, call, patch
-from urllib.parse import urlencode
 
 import snapshot_seed
 from server_test_support import (
@@ -24,19 +22,16 @@ from server_test_support import (
     create_test_session,
     server,
 )
-from support import dispatch_route, store_garmin_activities
+from support import dispatch_route
 
 from backend.errors import AppError, public_error_contract
 from backend.http_api import auth as http_auth
 from backend.http_api import response_transport, responses
-from backend.http_api import server as http_server_module
 from backend.http_api.handler import create_request_handler
 from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.route_table import PUBLIC_API_ROUTES, Access, RouteTable
 from backend.providers import http as provider_http
-from backend.providers import weather as weather_provider
-from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
@@ -113,7 +108,7 @@ class ServerHttpTests(ServerTestCase):
                     statuses[method, path] = connection.getresponse().status
                     connection.close()
         self.assertEqual(401, statuses["GET", "/api/bootstrap"])
-        self.assertEqual(401, statuses["GET", f"/api/activities/{SAMPLE_ID}"])
+        self.assertEqual(401, statuses["GET", "/api/nutrition/day"])
         self.assertEqual(
             [],
             [
@@ -239,7 +234,7 @@ class ServerHttpTests(ServerTestCase):
             next(
                 r
                 for r in server.HTTP_API.route_table.routes
-                if (r.method, r.path) == ("POST", "/api/weather/sync")
+                if (r.method, r.path) == ("POST", "/api/garmin/sync")
             ),
             handle=refuse,
         )
@@ -373,18 +368,6 @@ class ServerHttpTests(ServerTestCase):
             first.dependencies.response_transport, server.HTTP_API.response_transport
         )
         self.assertIsNot(first.static_asset_service, second.static_asset_service)
-
-    def test_local_public_state_does_not_fetch_weather(self):
-        server.ATHLETE_DATA.profile().save({"weather_location": "Berlin"})
-        with patch.object(
-            weather_provider.WeatherClient,
-            "fetch",
-            side_effect=AssertionError("weather must stay local"),
-        ):
-            configured = server.PUBLIC_STATE.bootstrap_service().read()["configured"]
-            weather = server.PUBLIC_STATE.weather_state_service().state(local_only=True)
-        self.assertTrue(configured["weather"])
-        self.assertTrue(weather["loading"])
 
     def test_session_cookies_secure_flag_is_configurable_without_changing_csrf_visibility(
         self,
@@ -562,134 +545,6 @@ class ServerHttpTests(ServerTestCase):
         auth.logout_user(Handler(f"ic_session={token}"))
         self.assertIsNone(auth.authenticated_session(Handler(f"ic_session={token}")))
 
-    def test_public_state_exposes_daily_planning_context(self):
-        today = server.ATHLETE_CLOCK.now().date().isoformat()
-        snapshot_seed.save_snapshot(
-            server.SYNC_PERSISTENCE.state_repository(),
-            {
-                "synced_at": "now",
-                "athlete": {},
-                "recent_activities": [],
-                "recent_wellness": [],
-                "upcoming_calendar": [
-                    {"name": "Locker", "start_date_local": f"{today}T08:00:00"}
-                ],
-            },
-        )
-        server.ATHLETE_DATA.checkin().save({"checkin_date": today, "motivation": 8})
-        state = server.PUBLIC_STATE.plan_state_service().read(local_only=True)
-        self.assertEqual(state["daily_planning_context"][0]["date"], today)
-        self.assertEqual(state["daily_planning_context"][0]["checkin"]["motivation"], 8)
-
-    def test_coach_and_http_library_views_include_the_same_active_templates(self):
-        with server.database_manager().unit_of_work() as db:
-            db.executemany(
-                "INSERT INTO workout_library(id, local_id, payload, updated_at) "
-                "VALUES (?, ?, ?, ?)",
-                [
-                    (
-                        f"archived-{index:03d}",
-                        f"archived-{index:03d}",
-                        json.dumps(
-                            {
-                                "id": f"archived-{index:03d}",
-                                "type": "Ride",
-                                "name": f"000 archived {index:03d}",
-                                "archived": True,
-                            }
-                        ),
-                        "synthetic-now",
-                    )
-                    for index in range(100)
-                ]
-                + [
-                    (
-                        "active-after-limit",
-                        "active-after-limit",
-                        json.dumps(
-                            {
-                                "id": "active-after-limit",
-                                "type": "Ride",
-                                "name": "zzz active",
-                            }
-                        ),
-                        "synthetic-now",
-                    )
-                ],
-            )
-
-        coach_entries = server.PLANNING_DATA.workout_library().list(limit=100)
-        http_entries = server.HTTP_API.library_page_service().page(limit=100)[
-            "workouts"
-        ]
-        self.assertEqual(
-            [entry["id"] for entry in coach_entries],
-            [entry["id"] for entry in http_entries],
-        )
-        self.assertEqual(
-            [entry["id"] for entry in coach_entries], ["active-after-limit"]
-        )
-
-    def test_library_http_pagination_reaches_every_active_template_beyond_1000(self):
-        records = [
-            {"id": f"template-{i:04}", "name": f"Synthetic {i:04}", "type": "Ride"}
-            for i in range(1001)
-        ]
-        records += [
-            {"id": "archived", "name": "Archived", "archived": True},
-            {"id": "dated", "name": "Dated", "date": "2026-09-09"},
-        ]
-        with server.database_manager().unit_of_work() as db:
-            db.executemany(
-                "INSERT INTO workout_library(id,local_id,payload,updated_at) VALUES (?,?,?,?)",
-                [
-                    (item["id"], item["id"], json.dumps(item), runtime_clock.utc_now())
-                    for item in records
-                ],
-            )
-        token = create_test_session(server)
-        # This temporary SQLite fixture exercises pagination and real session
-        # authentication; secure startup has separate SQLCipher integration tests.
-        startup = patch.object(
-            server.app_config, "security_configuration_error", return_value=None
-        )
-        startup.start()
-        self.addCleanup(startup.stop)
-        httpd = http_server_module.CoachHTTPServer(
-            ("127.0.0.1", 0), server.HTTP_API.request_handler_class()
-        )
-        worker = threading.Thread(target=httpd.serve_forever, daemon=True)
-        worker.start()
-        connection = http.client.HTTPConnection(
-            "127.0.0.1", httpd.server_port, timeout=5
-        )
-        ids, cursor = [], None
-        try:
-            for _ in range(12):
-                query = {"limit": 100}
-                if cursor:
-                    query["cursor"] = cursor
-                connection.request(
-                    "GET",
-                    "/api/library?" + urlencode(query),
-                    headers={"Cookie": f"ic_session={token}"},
-                )
-                response = connection.getresponse()
-                self.assertEqual(response.status, 200)
-                page = json.loads(response.read())
-                self.assertLessEqual(len(page["workouts"]), 100)
-                ids.extend(item["id"] for item in page["workouts"])
-                cursor = page["next_cursor"]
-                if not cursor:
-                    break
-        finally:
-            connection.close()
-            httpd.shutdown()
-            worker.join(5)
-            httpd.server_close()
-        self.assertIsNone(cursor)
-        self.assertEqual(ids, [f"template-{i:04}" for i in range(1001)])
-
     def test_bootstrap_is_bounded_and_excludes_history_collections(self):
         today = server.ATHLETE_CLOCK.now().date()
         snapshot_seed.save_snapshot(
@@ -715,21 +570,7 @@ class ServerHttpTests(ServerTestCase):
             [
                 "state_versions",
                 "app",
-                "library",
-                "activities",
-                "planned",
-                "calendar",
-                "planning_compliance",
-                "weather",
                 "profile",
-                "competitions",
-                "checkins",
-                "local_feedback",
-                "activity_feedback",
-                "planning",
-                "external_calendar",
-                "daily_planning_context",
-                "performance",
                 "garmin",
                 "diagnostic_capture",
                 "intervals",
@@ -739,16 +580,12 @@ class ServerHttpTests(ServerTestCase):
                 "garmin_sync",
                 "provider_resync",
                 "sync",
-                "library_sync",
                 "sync_settings",
                 "configured",
                 "wahoo",
                 "credentials",
-                "threshold_warnings",
             ],
         )
-        self.assertEqual(bootstrap["activities"], [])
-        self.assertIn("activities", bootstrap["state_versions"])
         self.assertIn("garmin", bootstrap["state_versions"])
         self.assertLess(len(json.dumps(bootstrap, ensure_ascii=False)), 21_000)
 
@@ -766,8 +603,7 @@ class ServerHttpTests(ServerTestCase):
             ),
         ):
             bootstrap = server.PUBLIC_STATE.bootstrap_service().read()
-        self.assertEqual(bootstrap["provider_labels"]["intervals"], "Intervals.icu")
-        self.assertEqual(bootstrap["provider_labels"]["garmin"], "Garmin")
+        self.assertEqual(bootstrap["provider_labels"], {"garmin": "Garmin"})
         self.assertEqual(
             bootstrap["provider_ids"],
             {"intervals": "intervals", "garmin": "garmin", "wahoo": "wahoo"},
@@ -925,23 +761,6 @@ class ServerHttpTests(ServerTestCase):
             list(truncated)
         self.assertEqual(incomplete.exception.status, 400)
 
-    def test_body_battery_only_error_does_not_degrade_garmin_public_state(self):
-        server.key_value_service().set(
-            "last_garmin_error",
-            json.dumps(
-                [
-                    {
-                        "source": "body_battery",
-                        "message": "optional request unavailable",
-                    },
-                ]
-            ),
-        )
-
-        self.assertIsNone(
-            server.GARMIN_ASSEMBLY.projection_service().public_state()["last_error"]
-        )
-
     def test_provider_authentication_errors_do_not_use_the_session_status(self):
         provider_error = AppError(
             401,
@@ -1014,40 +833,6 @@ class ServerHttpTests(ServerTestCase):
                 server.HTTP_API.route_table.match(method, "/api/transcribe")
             )
 
-    def test_public_state_exposes_completed_and_planned_activity_tabs(self):
-        server.PLANNING_DATA.planned_unit().create(
-            {
-                "date": (
-                    server.ATHLETE_CLOCK.now().date() + timedelta(days=1)
-                ).isoformat(),
-                "sport": "Ride",
-                "name": "Intervalle",
-                "description": "- 30m Z2",
-                "duration_minutes": 30,
-            }
-        )
-        store_garmin_activities(
-            server,
-            [
-                {
-                    "activityId": "run-1",
-                    "activityName": "Morgenlauf",
-                    "activityType": {"typeKey": "running"},
-                    "startTimeLocal": "2026-08-25 07:00:00",
-                }
-            ],
-        )
-        state = server.PUBLIC_STATE.bootstrap_service().read()
-        state["activities"] = server.ACTIVITY_READS.activity_read().page(
-            today=server.ATHLETE_CLOCK.now().date()
-        )["activities"]
-        self.assertEqual(state["app"]["name"], "Pacecraft")
-        self.assertEqual(state["app"]["version"], server.APP_VERSION)
-        self.assertEqual(state["activities"][0]["name"], "Morgenlauf")
-        self.assertEqual(state["planned"][0]["name"], "Intervalle")
-        # #3914: the calendar range is fixed in the client; the start data has none.
-        self.assertNotIn("calendar_display", state)
-
     def test_json_response_ignores_client_disconnect(self):
         handler = object.__new__(server.HTTP_API.request_handler_class())
         handler.request_id = "request-1"
@@ -1094,59 +879,6 @@ class ServerHttpTests(ServerTestCase):
         )
         self.assertEqual(context["error_type"], "ConnectionResetError")
         self.assertGreaterEqual(context["response_duration_ms"], 0)
-
-    def test_intervals_public_state_follows_the_output_stamps(self):
-        config = replace(server.CONFIG_HOLDER.value, intervals_api_key="test-key")
-        keys = (
-            "intervals_last_output_ok_at",
-            "intervals_last_output_failed_at",
-            "last_library_push_at",
-            "last_library_sync_error",
-        )
-
-        def clear():
-            for key in keys:
-                server.key_value_service().set(key, "")
-            with server.database_manager().unit_of_work() as db:
-                db.execute("DELETE FROM sync_jobs WHERE requested_by = 'test'")
-
-        def read_state(**stamps):
-            for key, value in stamps.items():
-                server.key_value_service().set(f"intervals_last_output_{key}_at", value)
-            with patch.object(server.CONFIG_HOLDER, "value", config):
-                return server.PUBLIC_STATE.bootstrap_service().read()["intervals"]
-
-        clear()
-        self.addCleanup(clear)
-        # A failed job of the retired ingest says nothing about the output.
-        with server.database_manager().unit_of_work() as db:
-            db.execute(
-                "INSERT INTO sync_jobs(id, provider, type, status, payload, "
-                "requested_by, finished_at, created_at, updated_at) "
-                "VALUES ('old-ingest', 'intervals', 'refresh', 'failed', '{}', "
-                "'test', '2026-09-05T08:00:00+00:00', '2026-09-05T08:00:00+00:00', "
-                "'2026-09-05T08:00:00+00:00')"
-            )
-        self.assertEqual(read_state()["state"], "configured")
-        # A plan export stamps the card; a success from months ago stays connected.
-        state = read_state(ok="2026-01-01T08:00:00+00:00")
-        self.assertEqual(state["state"], "connected")
-        self.assertEqual(state["last_used_at"], "2026-01-01T08:00:00+00:00")
-        self.assertIsNone(state["library_sync"]["last_sync_at"])
-        self.assertEqual(
-            read_state(failed="2026-09-02T08:00:00+00:00")["state"], "error"
-        )
-        self.assertEqual(
-            read_state(ok="2026-09-03T08:00:00+00:00")["state"], "connected"
-        )
-        # An old library error text never outranks a later success.
-        server.key_value_service().set("last_library_sync_error", "alt")
-        self.assertEqual(read_state()["state"], "connected")
-        # An unreadable stamp is ignored instead of breaking the bootstrap.
-        server.key_value_service().set("last_library_sync_error", "")
-        self.assertEqual(
-            read_state(ok="kaputt", failed="kaputt")["state"], "configured"
-        )
 
     def test_readiness_handler_composition_preserves_status_and_json_contract(self):
         ready = {
@@ -1271,80 +1003,6 @@ class ServerHttpTests(ServerTestCase):
         rate_limit.assert_called_once_with(
             http_auth.RATE_LIMITER, "api:203.0.113.7", 180, 60
         )
-
-    def test_activity_pagination_has_stable_cursor_without_duplicates(self):
-        today = server.ATHLETE_CLOCK.now().date()
-        store_garmin_activities(
-            server,
-            [
-                {
-                    "activityId": f"activity-{index}",
-                    "activityName": f"Activity {index}",
-                    "activityType": {"typeKey": "cycling"},
-                    "startTimeLocal": f"{today.isoformat()} 08:0{index}:00",
-                }
-                for index in range(5)
-            ]
-            + [
-                {
-                    "activityId": "old",
-                    "activityName": "Old",
-                    "activityType": {"typeKey": "cycling"},
-                    "startTimeLocal": "2000-01-01 08:00:00",
-                }
-            ],
-        )
-        service = server.ACTIVITY_READS.activity_read()
-        first = service.page(limit=2, days=1, today=today)
-        second = service.page(first["next_cursor"], 2, 1, today=today)
-        third = service.page(second["next_cursor"], 2, 1, today=today)
-        ids = [
-            item["record_ids"]["garmin"]
-            for page in (first, second, third)
-            for item in page["activities"]
-        ]
-        self.assertEqual(
-            ids, ["activity-4", "activity-3", "activity-2", "activity-1", "activity-0"]
-        )
-        self.assertIsNone(third["next_cursor"])
-
-    def test_intervals_public_state_adopts_an_export_from_before_the_stamps(self):
-        config = replace(server.CONFIG_HOLDER.value, intervals_api_key="test-key")
-        stamps = ("intervals_last_output_ok_at", "intervals_last_output_failed_at")
-
-        def clear():
-            for key in stamps:
-                server.key_value_service().set(key, "")
-            with server.database_manager().unit_of_work() as db:
-                db.execute("DELETE FROM remote_links WHERE provider = 'intervals'")
-
-        def link(local_id, synced_at):
-            with server.database_manager().unit_of_work() as db:
-                db.execute(
-                    "INSERT INTO remote_links(entity_kind, local_id, provider, "
-                    "remote_id, sync_state, last_synced_at) "
-                    "VALUES ('planned_unit', ?, 'intervals', ?, 'synced', ?)",
-                    (local_id, local_id, synced_at),
-                )
-
-        def read_state():
-            with patch.object(server.CONFIG_HOLDER, "value", config):
-                return server.PUBLIC_STATE.bootstrap_service().read()["intervals"]
-
-        clear()
-        self.addCleanup(clear)
-        link("stamp-old", "2026-10-02T08:00:00+00:00")
-        link("stamp-new", "2026-10-03T08:00:00+00:00")
-        self.assertEqual(read_state()["state"], "configured")
-        # The startup adopts the newest export once; a later failure still wins.
-        server.SYNC_PERSISTENCE.state_repository().adopt_intervals_export_time()
-        state = read_state()
-        self.assertEqual(state["state"], "connected")
-        self.assertEqual(state["last_used_at"], "2026-10-03T08:00:00+00:00")
-        server.key_value_service().set(
-            "intervals_last_output_failed_at", "2026-10-04T08:00:00+00:00"
-        )
-        self.assertEqual(read_state()["state"], "error")
 
 
 if __name__ == "__main__":

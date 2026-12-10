@@ -27,36 +27,28 @@ class SyncCommandPostRouteTests(unittest.TestCase):
         handler.read_json.assert_not_called()
         handler.send_json.assert_not_called()
 
-    def test_bodyless_command_preserves_status_and_payload(self) -> None:
-        endpoint = Mock()
-        endpoint.execute.return_value = (202, {"id": "job-3"})
+    def test_a_retired_command_is_not_a_route(self) -> None:
+        factory = Mock()
         handler = Mock()
 
-        handled = dispatch_route(
-            SyncCommandPostRoute(lambda: endpoint),
-            handler,
-            "/api/weather/sync",
-            method="POST",
+        for path in ("/api/weather/sync", "/api/intervals/competitions/send"):
+            with self.subTest(path=path):
+                self.assertFalse(
+                    dispatch_route(
+                        SyncCommandPostRoute(factory), handler, path, method="POST"
+                    )
+                )
+        factory.assert_not_called()
+        handler.read_json.assert_not_called()
+
+    def test_every_sync_route_is_a_csrf_session_route(self) -> None:
+        routes = SyncCommandPostRoute(Mock()).routes()
+
+        self.assertEqual(
+            {"/api/sync/jobs", "/api/garmin/sync", "/api/garmin/full-resync"},
+            {route.path for route in routes},
         )
-
-        self.assertTrue(handled)
-        handler.read_json.assert_not_called()
-        endpoint.execute.assert_called_once_with("/api/weather/sync", None)
-        handler.send_json.assert_called_once_with(202, {"id": "job-3"})
-
-    def test_competition_send_is_a_csrf_session_route_without_a_body(self) -> None:
-        endpoint = Mock()
-        endpoint.send_competitions.return_value = (202, {"id": "job-5"})
-        handler = Mock()
-        post_route = SyncCommandPostRoute(lambda: endpoint)
-        path = "/api/intervals/competitions/send"
-        route = next(r for r in post_route.routes() if r.path == path)
-
-        dispatch_route(post_route, handler, path, method="POST")
-
-        self.assertEqual(Access.SESSION_CSRF, route.access)
-        handler.read_json.assert_not_called()
-        handler.send_json.assert_called_once_with(202, {"id": "job-5"})
+        self.assertEqual({Access.SESSION_CSRF}, {route.access for route in routes})
 
     def test_body_command_reads_json_before_constructing_endpoint(self) -> None:
         order: list[str] = []

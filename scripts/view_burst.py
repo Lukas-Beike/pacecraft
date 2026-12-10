@@ -4,10 +4,10 @@ Logs in once with the public fixture password, then runs ``--rounds`` rounds of
 the view reads of #2966: first one after another, then all at once. It
 prints per read and per burst the median, minimum and maximum, so a second run
 can be compared against the spread instead of a single number. Without
-``--right-after-start`` it first waits until the diagnostics report the
-all-time curve build ``ready`` and no section ``running`` (steady state): a
-backfill stage still running would be measured with the change (#3172). One login only: every login is
-a write that empties the summary memo.
+``--right-after-start`` it first waits until no diagnostics section reports
+``running`` (steady state): a backfill stage still running would be measured
+with the change (#3172). One login only: every login is a write that empties
+the summary memo.
 
 Only a loopback fixture is measured (default ``http://127.0.0.1:8091``, the
 demo container); start it with ``scripts/demo-container.ps1`` and the
@@ -18,8 +18,7 @@ production profile ``-HeavyHistory 850 -HeavyWalks 2950 -HeavyYears 6``.
     python scripts/view_burst.py --routes-file routes.txt --clients 4
 
 A routes file names one API path per line (``#`` starts a comment), so no
-bare ``/api/...`` argument meets Git Bash's path conversion;
-``{activity_id}`` is filled with the newest fixture session. Every client
+bare ``/api/...`` argument meets Git Bash's path conversion. Every client
 logs in before the measurement starts, never during it (#3078).
 """
 
@@ -44,12 +43,12 @@ FIXTURE_PASSWORD = (
 )
 READS = (
     "/api/bootstrap",
-    "/api/analysis/training-records",
-    "/api/performance",
-    "/api/analysis/power-profiles",
-    "/api/activities?limit=100",
-    "/api/plan",
-    "/api/library?limit=100",
+    "/api/body/history?days=365",
+    "/api/body/energy",
+    "/api/nutrition/week?days=365",
+    "/api/nutrition/templates",
+    "/api/profile",
+    "/api/sync/status",
     "/api/logs?limit=250",
 )
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
@@ -112,25 +111,22 @@ def wait_until_ready(
     clock: Callable[[], float],
     pause: Callable[[float], None] = time.sleep,
 ) -> float:
-    """Start the all-time build if needed and wait for ``ready`` while no
-    diagnostics section reports ``running`` (the backfill stages); returns the wait."""
+    """Wait while any diagnostics section reports ``running`` (the backfill
+    stages); returns the wait."""
     started = clock()
-    client.get("/api/analysis/power-profiles")  # the first all-time read starts it
     shown: list[str] = []
     while True:
         diagnostics = client.get("/api/diagnostics")
-        status = (diagnostics.get("curve_build") or {}).get("status")
         running = sorted(
             name
             for name, section in diagnostics.items()
             if isinstance(section, dict) and section.get("status") == "running"
         )
-        if status == "ready" and not running:
+        if not running:
             return clock() - started
-        if status == "failed" or clock() - started > limit_s:
+        if clock() - started > limit_s:
             raise SystemExit(
-                f"not steady after {limit_s:.0f} s: curve build {status}, "
-                f"running {', '.join(running) or 'nothing'}"
+                f"not steady after {limit_s:.0f} s: running {', '.join(running)}"
             )
         if running and running != shown:
             print(f"waiting for {', '.join(running)}", file=sys.stderr)
@@ -138,8 +134,8 @@ def wait_until_ready(
         pause(5)
 
 
-def read_routes(path: str | None, client: Client) -> tuple[str, ...]:
-    """The default view reads, or the routes file with ``{activity_id}`` filled."""
+def read_routes(path: str | None) -> tuple[str, ...]:
+    """The default view reads, or the routes of the routes file."""
     if path is None:
         return READS
     # Only a file below the working directory: the path is a CLI argument.
@@ -155,12 +151,6 @@ def read_routes(path: str | None, client: Client) -> tuple[str, ...]:
         raise SystemExit("the routes file needs one /api/ path per line")
     if len(set(routes)) != len(routes):
         raise SystemExit("the routes file lists a path twice")
-    if any("{activity_id}" in route for route in routes):
-        newest = client.get("/api/activities?limit=1").get("activities") or []
-        if not newest:
-            raise SystemExit("{activity_id} needs a session in the fixture")
-        session = urllib.parse.quote(str(newest[0]["id"]), safe="")
-        routes = [route.replace("{activity_id}", session) for route in routes]
     return tuple(routes)
 
 
@@ -206,7 +196,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--right-after-start",
         action="store_true",
-        help="measure at once instead of waiting for the curve build",
+        help="measure at once instead of waiting for the backfill stages",
     )
     parser.add_argument("--ready-timeout", type=float, default=900.0)
     parser.add_argument("--routes-file", help="one /api/ path per line")
@@ -219,7 +209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for client in clients:  # every login, a write, before any measurement
         client.login(FIXTURE_PASSWORD)
     client = clients[0]
-    reads = read_routes(args.routes_file, client)
+    reads = read_routes(args.routes_file)
     waited = (
         None
         if args.right_after_start

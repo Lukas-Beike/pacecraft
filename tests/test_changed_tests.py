@@ -270,14 +270,14 @@ class SelectModulesTests(unittest.TestCase):
         )
 
     def test_canonical_and_store_changes_select_focused_modules(self):
-        for path in (
-            "backend/db/activity_detail_store.py",
-            "backend/canonical/activity_detail.py",
+        for path, module in (
+            ("backend/db/garmin_activity_store.py", "test_energy_inputs"),
+            ("backend/nutrition/training_calendar.py", "test_training_calendar"),
         ):
             with self.subTest(path=path):
                 modules, _reason = changed_tests.select_modules([path])
                 self.assertIsNotNone(modules)
-                self.assertIn("test_activity_detail_store", modules)
+                self.assertIn(module, modules)
 
     def test_a_diagnostics_producer_change_selects_the_prod_leaf_check(self):
         # #4557: test_prod_checks reaches the producers only through
@@ -308,15 +308,15 @@ class SelectModulesTests(unittest.TestCase):
         self.assertLess(len(modules), 20)
 
     def test_a_daily_health_kind_change_selects_the_tests_counting_its_reads(self):
-        # #3592: both modules count one read per daily-health kind; the services
+        # #3592: these modules count one read per daily-health kind; the services
         # they build import the module, so the import closure selects them.
         modules, _reason = changed_tests.select_modules(
             ["backend/performance/daily_health.py"]
         )
         self.assertIsNotNone(modules)
         for module in (
-            "test_performance_canonical_parity",
-            "test_planning_canonical_recovery",
+            "test_performance_daily_health",
+            "test_energy_balance",
         ):
             with self.subTest(module=module):
                 self.assertIn(module, modules)

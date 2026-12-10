@@ -6,7 +6,6 @@ import unittest
 from itertools import product
 from typing import Any
 
-from backend.activities.identity import activity_kind
 from backend.canonical.sports import (
     classify_environment_text,
     classify_sport_text,
@@ -251,7 +250,6 @@ class LegacyActivityFamilyTests(unittest.TestCase):
                     expected,
                     legacy_activity_family(classify_sport_text(text)),
                 )
-                self.assertEqual(expected, activity_kind({"type": text}))
 
 
 class OutdoorEnduranceTests(unittest.TestCase):

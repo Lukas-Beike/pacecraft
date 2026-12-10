@@ -21,10 +21,6 @@ class PrivacyDeletePostRoutes:
     def routes(self) -> list[Route]:
         return [
             Route("POST", "/api/privacy/delete", Access.SESSION_CSRF, self._delete),
-            Route("POST", "/api/privacy/gps", Access.SESSION_CSRF, self._gps),
-            Route(
-                "POST", "/api/privacy/gps/delete", Access.SESSION_CSRF, self._delete_gps
-            ),
         ]
 
     def _delete(self, handler: Any, _request: RouteRequest) -> None:
@@ -49,42 +45,4 @@ class PrivacyDeletePostRoutes:
         payload = handler.read_json()
         handler.send_json(
             200, self._privacy_delete_service().delete(payload.get("confirm"))
-        )
-
-    def _gps(self, handler: Any, _request: RouteRequest) -> None:
-        """Turn GPS-track storage on or off (`enabled`).
-
-        Request: JSON body `{"enabled": boolean}`, required. Tracks already stored
-        stay.
-
-        Response: 200 with `status` (`"ok"`), `enabled`, `stored_tracks` and
-        `confirmation_text`, as in `GET /api/privacy/gps`.
-
-        Errors: 400 "enabled muss true oder false sein." when `enabled` is not a
-        boolean.
-        """
-        payload = handler.read_json()
-        handler.send_json(
-            200, self._privacy_delete_service().set_gps_tracks(payload.get("enabled"))
-        )
-
-    def _delete_gps(self, handler: Any, _request: RouteRequest) -> None:
-        """Delete every stored GPS track and the routes derived from them after the typed confirmation (`confirm`).
-
-        Request: JSON body `{"confirm": "GPS-SPUREN LÖSCHEN"}`, required and
-        compared exactly.
-
-        Response: 200 with `status` (`"ok"`), `deleted_tracks` (number deleted),
-        `enabled`, `stored_tracks` and `confirmation_text`. The deletion runs
-        under the maintenance gate.
-
-        Errors: 400 "Zum Löschen muss GPS-SPUREN LÖSCHEN bestätigt werden."; 409
-        "Eine Datenbankwiederherstellung läuft bereits." while another restore or
-        deletion runs; 409 `maintenance_drain_timeout` as for
-        `POST /api/privacy/delete`.
-        """
-        payload = handler.read_json()
-        handler.send_json(
-            200,
-            self._privacy_delete_service().delete_gps_tracks(payload.get("confirm")),
         )

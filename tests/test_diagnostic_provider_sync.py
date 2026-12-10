@@ -6,7 +6,6 @@ import json
 import sqlite3
 import unittest
 
-from backend.diagnostics.plan_sync import summarize_plan_sync
 from backend.diagnostics.provider_sync import summarize_provider_sync
 
 
@@ -93,21 +92,6 @@ class ProviderSyncDiagnosticsTests(unittest.TestCase):
         self.assertEqual(
             {"last_sync_at": None, "last_plan_sync_at": None},
             summarize_provider_sync(db)["wahoo"],
-        )
-
-    def test_plan_sync_lists_the_plan_push_jobs_of_every_provider(self) -> None:
-        db = _database()
-        self.addCleanup(db.close)
-        _job(db, "g1", "garmin", "plan_push", "completed", "t5", created_at="t1")
-        _job(db, "i1", "intervals", "plan_push", "completed", "t6", created_at="t2")
-        _job(db, "w1", "wahoo", "plan_push", "completed", "t7", created_at="t3")
-        _job(db, "x1", "garmin", "refresh", "completed", "t8", created_at="t4")
-
-        report = summarize_plan_sync(db)
-
-        self.assertEqual(
-            [("w1", "wahoo"), ("i1", "intervals"), ("g1", "garmin")],
-            [(job["id"], job["provider"]) for job in report["recent_jobs"]],
         )
 
 

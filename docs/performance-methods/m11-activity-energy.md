@@ -1,8 +1,8 @@
 # M11 — Own activity energy, net of resting metabolism
 
 - **Card:** M11
-- **Card version:** 8
-- **Method ID:** activity-energy v8 (#3100, #3187, #3255, #3611, #3617, #3530, #3552, #3618)
+- **Card version:** 9
+- **Method ID:** activity-energy v9 (#3100, #3187, #3255, #3611, #3617, #3530, #3552, #3618, #4866)
 - **Status:** methods implemented (`backend/performance/activity_energy.py`); daily wiring, adaptive TDEE and display follow (#3100, #3099)
 - **Classification:** model estimate
 - **Literature checked:** 2026-11-15
@@ -24,15 +24,15 @@ only for comparison and never feed these terms.
 All session terms are **net** of the resting rate, so they add to RMR without
 counting it twice. 1 kcal = 4184 J.
 
-1. **Running:** `net = m × Σ d_s × C_r(i_s)` with mass `m` (kg), segment run
-   `d_s` (m) and the Minetti cost `C_r(i)` (J/kg/m) at the segment's gradient
-   `i_s`, clamped to ±0.45. Segments merge samples until the run reaches
-   200 m, the span grade-adjusted pace (M8) uses with the same polynomial,
-   so altitude noise does not become a steep gradient; a shorter last
-   stretch counts as flat. On the flat
-   `C_r(0) = 3.6 J/kg/m` (0.86 kcal/kg/km). Running power is never read as
-   energy.
-2. **Cycling with power:** `gross = W / 4.184 / GE` (W in kJ, GE = 0.20),
+1. **Running:** `net = m × d × C_r(i)` with mass `m` (kg), the activity's
+   distance `d` (m) and the Minetti cost `C_r(i)` (J/kg/m) at one coarse
+   gradient `i = ascent / d`, clamped to ±0.45: the Garmin activity list
+   carries the total ascent but no altitude stream, so the whole distance
+   runs at the mean uphill grade and the descent counts as flat (athlete
+   decision F1, #4866). On the flat `C_r(0) = 3.6 J/kg/m` (0.86 kcal/kg/km).
+   Running power is never read as energy.
+2. **Cycling with power:** `W = average power × duration` (athlete decision
+   F1, #4866), `gross = W / 4.184 / GE` (W in kJ, GE = 0.20),
    `net = gross − RMR × duration`.
 3. **Endurance without power:** the athlete's own flex-HR line
    `net kcal/min = a + b × HR + c × elapsed min`, fitted by least squares
@@ -42,11 +42,12 @@ counting it twice. 1 kcal = 4184 J.
    heart rate, Keytel's equation without VO2max is the fallback, net of RMR.
 4. **Strength:** `net = (MET − 1) × RMR/min × duration` with the Compendium
    2024 MET 3.5 (general) to 6.0 (vigorous), i.e. the MET corrected to the
-   measured resting rate instead of 1 MET = 3.5 ml/kg/min. The session RPE
-   (the athlete's own rating first, else the provider's) sets the MET: 3.5
-   up to RPE 5, then 0.5 more per RPE point, 6.0 at RPE 10; without an RPE
-   3.5 (athlete decision, #3530). A rating added later re-prices the
-   session on the next read, and the diary's energy card names the RPE and MET. Heart rate is not
+   measured resting rate instead of 1 MET = 3.5 ml/kg/min. The watch's
+   session RPE (Garmin `directWorkoutRpe` 10..100, divided by 10; athlete
+   decision F1, #4866) sets the MET: 3.5 up to RPE 5, then 0.5 more per RPE
+   point, 6.0 at RPE 10; without an RPE 3.5 (athlete decision, #3530). A
+   rating added on the watch later re-prices the session after the next
+   Garmin refresh, and the diary's energy card names the RPE and MET. Heart rate is not
    used for strength. The duration is the session's elapsed time, else its
    moving time: the MET covers the rests between sets, which a watch's moving
    time leaves out (#3530).
@@ -99,8 +100,10 @@ TDEE carries the individual offset.
 
 ## Protocol and data window
 
-Per completed session from its canonical summary and stored streams (distance,
-altitude, power, heart rate); per day from Garmin steps and floors. The flex-HR
+Per completed session from its summary in the Garmin activity list (the thin
+`garmin_activities` feed, #4866: distance, total ascent, average power and
+heart rate, steps, watch RPE); no streams. Rides recorded only on Wahoo are not
+counted (athlete decision F1). Per day from Garmin steps and floors. The flex-HR
 line is refitted on the power sessions of the read span: the 12 weekly
 windows and the 27 days before the first, about 15 weeks (#3618).
 
@@ -122,7 +125,9 @@ both.
 ## Bias and transferability
 
 Laboratory treadmill and ergometer values transfer imperfectly to outdoor
-terrain, wind and stops. GPS altitude is noisy; the 200 m grade span (`GRADE_SPAN_M`) limits it.
+terrain, wind and stops. The one coarse grade prices a hilly run's climbs at
+its mean grade and its descents as flat, so a run with steep and flat parts
+reads low and a run down a long descent reads high.
 Gross efficiency varies with work rate (lower below about 100 W). The flex-HR
 line is calibrated on power-derived cost, not calorimetry (weak evidence).
 NEAT counts only the walking of steps and floors; standing, housework,
@@ -133,8 +138,8 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 
 ## Deviations from the studied procedure
 
-- Minetti's polynomial is applied per GPS segment of field runs, not on a
-  treadmill at constant speed.
+- Minetti's polynomial is applied at one mean grade over a whole field run,
+  not on a treadmill at constant speed and grade.
 - GE is one constant instead of a per-work-rate value.
 - Flex-HR uses power-derived net cost as its reference instead of calorimetry.
 - Floors use an efficiency of 0.25 taken from Minetti's statement that steep
@@ -145,10 +150,13 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 - Digestion counts the logged kcal that an entry's known macros do not cover at
   10 % (`TEF_UNCOVERED`), not 0, and the day's Verdauung then reads
   "geschätzt" (#3617).
-- Running needs distance and altitude streams; without altitude the grade is 0.
+- Running needs the distance; without a total ascent the grade is 0.
   A run, walk or hike without any distance is unknown, not 0 kcal; its
   recorded steps still leave everyday (#3617).
-- Cycling needs the session's work (kJ) or a power stream.
+- Cycling needs the average power; without it the heart-rate methods
+  (item 3) price the ride.
+- Garmin's own activity calories never price a session; they are only the
+  "Garmin" comparison row.
 - Flex-HR needs 20 power sessions over at least two heart-rate levels, else
   Keytel; Keytel needs weight, age and sex, else no value.
 - NEAT needs the day's steps; without a measured or height-based step length
@@ -165,7 +173,7 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 | Walking cost polynomial | 280.5, −58.7, −76.8, 51.9, 19.6, 2.5 J/kg/m, scaled by 2.01 / 2.5 | source | R44, Fig. 2; scaled to the R74 level |
 | Level walking cost | 0.1 mL O2/kg/m × 20.1 J/mL = 2.01 J/kg/m | source | R74 horizontal term, R75 energy equivalent; athlete decision #3187 item 7 |
 | Gradient clamp | ±0.45 | source | R44 measured range |
-| Grade segment length | 200 m | product assumption | limits GPS altitude noise; the M8 grade span |
+| Running grade | total ascent ÷ distance over the whole distance | product assumption | athlete decision F1, #4866: the activity list has no altitude stream |
 | Cycling gross efficiency | 0.20 | source | R42 (19.8 % measured), varies per R41, R43 |
 | Strength MET general / vigorous | 3.5 / 6.0 | source | R64 codes 02054 / 02050 |
 | Strength MET by session RPE | 3.5 up to RPE 5, +0.5 per point, 6.0 at RPE 10 | product assumption | athlete decision, #3530; linear between the two Compendium classes |
@@ -209,10 +217,10 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 | Constant | Value | Module | Code comment |
 | --- | --- | --- | --- |
 | `METHOD_ID` | `'activity-energy'` | `backend/performance/activity_energy.py` |  |
-| `METHOD_VERSION` | `8` | `backend/performance/activity_energy.py` | Bump when a formula or constant below changes the estimate. |
+| `METHOD_VERSION` | `9` | `backend/performance/activity_energy.py` | Bump when a formula or constant below changes the estimate. |
 | `J_PER_KCAL` | `4184.0` | `backend/performance/activity_energy.py` | Joules per kilocalorie (thermochemical calorie). |
 | `GRAVITY` | `9.81` | `backend/performance/activity_energy.py` | Standard gravity, m/s^2, for the vertical work of floors. |
-| `MINETTI_WALKING` | `(280.5, -58.7, -76.8, 51.9, 19.6, 2.5)` | `backend/performance/activity_energy.py` | Minetti et al. 2002: the running fit (MINETTI_RUNNING, its gradient range and the 200 m grade span come from grade_adjustment, #3187), and the same fit for walking. |
+| `MINETTI_WALKING` | `(280.5, -58.7, -76.8, 51.9, 19.6, 2.5)` | `backend/performance/activity_energy.py` | Minetti et al. 2002: the running fit (MINETTI_RUNNING and its gradient range come from grade_adjustment, #3187), and the same fit for walking. |
 | `ACSM_WALKING_O2_ML_PER_KG_M` | `0.1` | `backend/performance/activity_energy.py` | Level walking, net of rest, from the ACSM walking equation (ACSM's Guidelines for Exercise Testing and Prescription, metabolic equations; VO2 = 0.1 x S + 1.8 x S x G + 3.5, S in m/min): its horizontal term 0.1 mL O2/kg/m at the conventional 20.1 J per mL O2 (Schmidt-Nielsen 1984). Athlete decision on #3187 item 7: neither Minetti's measured minimum (1.64, at optimal speed) nor the fit's intercept (2.5). |
 | `J_PER_ML_O2` | `20.1` | `backend/performance/activity_energy.py` |  |
 | `CYCLING_GROSS_EFFICIENCY` | `0.2` | `backend/performance/activity_energy.py` | Gross efficiency of cycling (mechanical / metabolic energy): 19.8 % measured in 17 trained men by Moseley & Jeukendrup 2001 (R42); it varies with work rate and training (R41, R43), and the one calibration factor absorbs an individual offset (weak evidence). |

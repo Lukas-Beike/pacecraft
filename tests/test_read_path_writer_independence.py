@@ -15,14 +15,12 @@ import traceback
 import unittest
 import zipfile
 from collections.abc import Callable
-from datetime import date
 from typing import Any
 
 from server_test_support import ServerTestCase, server
 
 from backend.db.manager import background_writer
 from backend.errors import AppError
-from backend.performance.freshness import NO_GARMIN_SYNC_STATUS
 
 WAIT_SECONDS = 15
 
@@ -76,13 +74,10 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
         self.assertEqual(actual["state_versions"], expected["state_versions"])
         self.assertEqual(actual["profile"], expected["profile"])
 
-    def test_performance_is_not_blocked_by_a_held_writer(
-        self,
-    ) -> None:
-        service = server.PUBLIC_STATE.performance_state_service
-        expected = service().performance_state()
+    def test_the_body_history_is_not_blocked_by_a_held_writer(self) -> None:
+        expected = server.ATHLETE_DATA.body_history(None)
         self.hold_writer()
-        actual = self.call_while_held(lambda: service().performance_state())
+        actual = self.call_while_held(lambda: server.ATHLETE_DATA.body_history(None))
         self.assertEqual(actual, expected)
 
     def read_calls(self) -> dict[str, Callable[[], object]]:
@@ -91,8 +86,6 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
         diary = server.NUTRITION_SERVICES.diary_service
         library = server.NUTRITION_SERVICES.meal_library_service
         day = "2026-01-05"
-        today = date(2026, 1, 5)
-        reports = server.PERFORMANCE.training_reports()
 
         def outcome(call: Callable[[], object]) -> object:
             # A missing record is a normal answer for these reads; a hidden write
@@ -138,14 +131,6 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
 
         return {
             "profile": lambda: server.ATHLETE_DATA.profile().get(),
-            "competitions": lambda: server.PLANNING_DATA.competition().list(limit=100),
-            "feedback": lambda: public.feedback_state_service().feedback_state(),
-            "plan_local": lambda: public.plan_state_service().read_public(
-                local_only=True
-            ),
-            "weather_local": lambda: public.weather_state_service().state(
-                local_only=True
-            ),
             "nutrition_day": lambda: diary().sync_status.get_day_summary(day),
             "nutrition_range": lambda: diary().get_range_summary(day, day),
             "nutrition_week": lambda: diary().sync_status.get_week_summary(),
@@ -161,31 +146,10 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
             "sync_browser_state": lambda: (
                 public.sync_public_state_service().browser_state()
             ),
-            "activities_page": lambda: server.ACTIVITY_READS.activity_read().page(
-                limit=50, today=today
-            ),
-            "activities_recent": lambda: server.ACTIVITY_READS.activity_read().recent(
-                today=today
-            ),
-            "activity_detail": lambda: outcome(
-                lambda: server.ACTIVITY_READS.activity_read().detail(
-                    "missing-activity",
-                    garmin_status=NO_GARMIN_SYNC_STATUS,
-                    profile={},
-                    today=today,
-                )
-            ),
-            "library_page": lambda: server.HTTP_API.library_page_service().page(
-                limit=20
-            ),
             "change_history": lambda: server.HISTORY.change_history_service().list(),
-            "season": lambda: reports.season.season("UTC"),
-            "derived_impact": lambda: reports.derived.impact("UTC"),
             "readiness": lambda: server.HTTP_API.readiness_service().state(),
             "privacy_preview": lambda: server.PRIVACY.delete_service().preview(),
-            "privacy_export": lambda: archive_files(
-                "profile.json", "athlete_checkins.jsonl"
-            ),
+            "privacy_export": lambda: archive_files("profile.json"),
             "diagnostic_report": lambda: without_process_measurements(
                 server.DIAGNOSTICS.report_service().report()
             ),
@@ -198,8 +162,7 @@ class ReadPathWriterIndependenceTests(ServerTestCase):
     def test_other_moved_reads_are_not_blocked_and_stay_read_only(self) -> None:
         # Real rows, so a lazy write on a populated table would surface too.
         profile = server.ATHLETE_DATA.profile()
-        profile.save({**profile.get(), "weather_location": "Berlin"})
-        server.ATHLETE_DATA.checkin().save({"checkin_date": "2026-01-05"})
+        profile.save({**profile.get(), "name": "Ada"})
         calls = self.read_calls()
         expected = {name: call() for name, call in calls.items()}
         self.hold_writer()

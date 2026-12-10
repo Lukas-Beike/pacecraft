@@ -5,21 +5,13 @@ function render(data, { reloadRoute = true } = {}) {
   if (reloadRoute && AppRouter.baseRoute() === "nutrition") { if (state.route === "nutrition/products") void reloadNutritionProducts({ background: true }); else void loadNutrition(); }
   renderAppVersion(data.app);
   renderStatus(data);
-  renderPlanned(data.training_calendar || data.planned || []);
-  renderLibrary(data.library || []);
-  renderPlans();
-  renderProfile(data.profile);
-  renderCompetitions(data.competitions);
-  renderGarmin(data.garmin);
-  renderExternalCalendar(data);
-  renderPerformance(data.performance);
+  renderProfile(data.profile || {});
+  renderGarmin(data.garmin || {});
+  renderBodyAnalysis(data.body_history);
   renderDiagnosticCapture(data.diagnostic_capture);
   renderSettings(data);
 }
 
-// Path key for an area-only refresh: it reads live provider-backed areas such as
-// weather without recomputing the whole bootstrap a second time.
-const LIVE_AREA_REFRESH = "live-areas";
 // The last rendered state on this device, so every app start shows data at once
 // while the fresh state loads. It survives app restarts and updates and is
 // cleared by showLogin on logout, 401 and an unauthenticated start, and by a
@@ -31,8 +23,8 @@ try { localStorage.removeItem("coach-chat-cache"); } catch { }
 const VIEW_CACHE_LIMIT = 24;
 const STATE_SNAPSHOT_SAVE_DELAY_MS = 1000;
 // Bump when the key shape of a stored area changes, so a snapshot of the older
-// shape is not shown or reused for a failed area (2: neutral activity keys, #1413).
-const STATE_SNAPSHOT_CONTRACT = 2;
+// shape is not shown or reused for a failed area (3: no training areas, body history).
+const STATE_SNAPSHOT_CONTRACT = 3;
 const STATE_SNAPSHOT_ASSET = Array.from(document.scripts || [], (script) => script.src).join(" ") || document.currentScript?.src || "";
 let stateSnapshotSaveTimer = null;
 // Changes when the device data is cleared, so a view read that started before
@@ -40,16 +32,11 @@ let stateSnapshotSaveTimer = null;
 let viewCacheEpoch = 0;
 // A load with failed areas still stores the loaded areas and keeps the previous
 // snapshot's values for the failed ones, so a slow area does not hold back the
-// next start. The bootstrap sends placeholders for these keys, so each failed
-// area takes exactly its own keys from the previous snapshot. The profile
-// comes with the bootstrap itself; training_calendar only with /api/plan, so the
-// calendar renders the bootstrap's planned list until the plan area arrives.
+// next start. Each failed area takes exactly its own keys from the previous snapshot.
+// The profile comes with the bootstrap itself; the body history only with /api/body/history.
 let stateSnapshotFailedAreas = [];
 const AREA_SNAPSHOT_KEYS = {
-  plan: ["plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning"],
-  weather: ["weather"],
-  library: ["library", "library_next_cursor"],
-  feedback: ["checkins", "local_feedback", "activity_feedback"],
+  body: ["body_history"],
 };
 // Set once loaded (not placeholder) data is rendered, so areas arriving during
 // startup are stored before the whole start has finished; reset with the device data.
@@ -63,7 +50,7 @@ function markStateSnapshotShown(shown) {
 }
 
 function areaSnapshotKeys(area) {
-  return area === "performance" ? ["performance", providerIds().garmin, "activities"] : AREA_SNAPSHOT_KEYS[area] || [];
+  return AREA_SNAPSHOT_KEYS[area] || [];
 }
 
 // Also the snapshot of the previous app version: after an update a failed area
@@ -174,15 +161,9 @@ function rememberViewCache(path, value, epoch) {
   }
 }
 
-function loadStateRequests(areas, query) {
+function loadStateRequests(areas) {
   const requests = [];
-  if (areas.has("plan")) requests.push(["plan", api(`/api/plan${query}`)]);
-  // The Offen list is read beside the plan, outside the areas: a failed read never fails the load (#4585).
-  if (areas.has("plan")) void globalThis.refreshOffen?.();
-  if (areas.has("weather") && !areas.has("plan")) requests.push(["weather", api(`/api/weather${query}`)]);
-  if (areas.has("library")) requests.push(["library", api("/api/library?limit=100")]);
-  if (areas.has("performance")) requests.push(["performance", api("/api/performance")]);
-  if (areas.has("feedback")) requests.push(["feedback", api("/api/feedback")]);
+  if (areas.has("body")) requests.push(["body", api("/api/body/history")]);
   if (areas.has("profile")) requests.push(["profile", api("/api/profile")]);
   // One settled promise per area, so each area is applied as soon as it arrives.
   return requests.map(async ([area, request]) => {
@@ -193,12 +174,8 @@ function loadStateRequests(areas, query) {
 
 function applyLoadedArea(payload, area, result, error, bootstrap) {
   if (error) return { applied: false, error: `${area}: ${error.message}` };
-  if (area === "plan") Object.assign(payload, result);
-  if (area === "weather") Object.assign(payload, { weather: result });
-  if (area === "library") Object.assign(payload, { library: result.workouts || [], library_next_cursor: result.next_cursor });
-  if (area === "performance") Object.assign(payload, result);
-  if (area === "feedback") Object.assign(payload, result);
-  if (area === "profile") Object.assign(payload, { profile: result.profile || bootstrap.profile, competitions: result.competitions || bootstrap.competitions, first_threshold_estimate: result.first_threshold_estimate ?? null, lt2_estimates: result.lt2_estimates ?? null, threshold_offers: result.threshold_offers ?? [] });
+  if (area === "body") Object.assign(payload, { body_history: result });
+  if (area === "profile") Object.assign(payload, { profile: result.profile || bootstrap.profile });
   state.loadedAreas.add(area);
   return { applied: true, area };
 }
@@ -214,48 +191,26 @@ function mergeLoadedResults(payload, results, bootstrap) {
   return { failures, appliedAreas };
 }
 
-function applyLoadedStateVersions(payload, appliedAreas, bootstrap, liveVersions) {
+function applyLoadedStateVersions(payload, appliedAreas, bootstrap) {
   payload.state_versions = { ...state.data?.state_versions };
   for (const area of appliedAreas) {
-    const versionKeys = { feedback: ["checkins", "activity_feedback"], performance: ["performance", providerIds().garmin, "activities"].filter(Boolean) }[area] || [area];
-    for (const key of versionKeys) {
-      // A live load has no bootstrap; it read at least the versions requested before it started.
-      const version = bootstrap.state_versions?.[key] ?? liveVersions?.[key];
-      if (version !== undefined) payload.state_versions[key] = version;
-    }
+    const version = bootstrap.state_versions?.[area];
+    if (version !== undefined) payload.state_versions[area] = version;
   }
 }
 
 // Areas the bootstrap does not cover keep their loaded values, unless the current
 // data is only a placeholder (a startup snapshot or data from before a privacy
 // deletion) that the next bootstrap must replace.
-function bootstrapPayload(bootstrap, liveAreasOnly) {
-  const existing = state.replaceDataOnLoad && !liveAreasOnly ? {} : state.data || {};
+function bootstrapPayload(bootstrap) {
+  const existing = state.replaceDataOnLoad ? {} : state.data || {};
   const payload = { ...existing, ...bootstrap };
-  ["library", "library_next_cursor", "plans", "planned", "training_calendar", "planning_view", "planning_compliance", "weather", "parallel_cycling", "daily_planning_context", "planning", "performance", providerIds().garmin, "checkins", "local_feedback", "activity_feedback"].filter(Boolean).forEach((key) => {
-    if (existing[key] !== undefined) payload[key] = existing[key];
-  });
-  if (Array.isArray(bootstrap.competitions)) payload.competitions = withLoadedRaceResults(bootstrap.competitions, existing.competitions);
+  if (existing.body_history !== undefined) payload.body_history = existing.body_history;
   return payload;
 }
 
-// The bootstrap carries raw competitions; keep the race results the last profile
-// read added to the same event on the same date until the next profile read.
-function withLoadedRaceResults(competitions, loaded) {
-  if (!Array.isArray(loaded)) return competitions;
-  const results = new Map(loaded.filter((item) => item?.result).map((item) => [String(item.id), item]));
-  return competitions.map((item) => {
-    const previous = results.get(String(item?.id));
-    return previous && !item.result && previous.event_date === item.event_date ? { ...item, result: previous.result } : item;
-  });
-}
-
-function renderLoadedState(payload, liveAreasOnly, options) {
-  // The Offen answer (#4585) is read on its own and written to the shown data when it arrives, so a payload
-  // built before that must not take it back; the card then stays and only updates in place. Data left from
-  // before a privacy deletion is not carried; the shown device snapshot is.
-  if (state.data?.briefing !== undefined && (!state.replaceDataOnLoad || stateSnapshotShown)) payload.briefing = state.data.briefing;
-  if (!liveAreasOnly) state.replaceDataOnLoad = false;
+function renderLoadedState(payload, options) {
+  state.replaceDataOnLoad = false;
   render(payload, options);
 }
 
@@ -271,96 +226,74 @@ function withShownSnapshotAreas(payload, pendingAreas) {
 }
 
 // Renders the merged areas and stores them; failed areas keep their stored values.
-function renderCompletedState(payload, liveAreasOnly, failedAreas, options) {
+function renderCompletedState(payload, failedAreas, options) {
   // The shown data is as old as its oldest area: a failed area keeps the earlier time.
-  if (!failedAreas.length && !liveAreasOnly) state.dataStandAt = Date.now();
-  renderLoadedState(withShownSnapshotAreas(payload, failedAreas), liveAreasOnly, options);
-  if (!liveAreasOnly) {
-    stateSnapshotFailedAreas = failedAreas;
-    stateSnapshotReady = true;
-    if (!failedAreas.length) stateSnapshotShown = false;
-  }
+  if (!failedAreas.length) state.dataStandAt = Date.now();
+  renderLoadedState(withShownSnapshotAreas(payload, failedAreas), options);
+  stateSnapshotFailedAreas = failedAreas;
+  stateSnapshotReady = true;
+  if (!failedAreas.length) stateSnapshotShown = false;
   scheduleStateSnapshotSave();
 }
 
 // A failed sign-in is handled by the login flow, not the status card.
-function showStateLoadFailure(error, requestedAreas = [], bootstrapRead = true) {
+function showStateLoadFailure(error) {
   if (error?.status === 401 || /Authentication/.test(error.message)) return;
-  updateStatusSources({ loading: null, load_failure: { level: "critical", title: "Trainingsdaten konnten nicht geladen werden", detail: error.message, stand: true } });
-  if (!bootstrapRead && (!requestedAreas || requestedAreas.includes("profile"))) renderCompetitionReadStatus("error");
-}
-
-function stateLoadRequest(path, requestedAreas) {
-  const liveAreasOnly = path === LIVE_AREA_REFRESH;
-  const areas = new Set(requestedAreas || ["plan", "library", "performance", "feedback", "profile"]);
-  return {
-    liveAreasOnly,
-    // A version requested after this point is read by the follow-up load, not this one.
-    liveVersions: liveAreasOnly ? { ...state.requestedStateVersions } : null,
-    query: path.includes("local=1") ? "?local=1" : "",
-    areas,
-  };
+  updateStatusSources({ loading: null, load_failure: { level: "critical", title: "Daten konnten nicht geladen werden", detail: error.message, stand: true } });
 }
 
 // Each area is rendered and stored as soon as it arrives, not when the slowest one does.
 async function renderAreasAsTheyArrive(domainData, areas, load) {
-  const { current, payload, bootstrap, liveVersions, liveAreasOnly } = load;
+  const { current, payload, bootstrap } = load;
   const failures = [];
   // Areas without loaded data yet, still pending or failed, keep their stored values;
   // a failed area stays so until a later load brings its data.
-  const unsettled = new Set(liveAreasOnly ? areas : [...areas, ...stateSnapshotFailedAreas]);
-  if (areas.has("plan")) unsettled.delete("weather");
+  const unsettled = new Set([...areas, ...stateSnapshotFailedAreas]);
   let rendered = false;
   await Promise.all(domainData.map(async (request) => {
     const result = await request;
-    if (current() && result[0] === "profile") renderCompetitionReadStatus(result[2] ? "error" : "ready");
     if (!current()) return;
     const outcome = mergeLoadedResults(payload, [result], bootstrap);
     failures.push(...outcome.failures);
     if (!outcome.appliedAreas.length) return;
     outcome.appliedAreas.forEach((area) => unsettled.delete(area));
-    applyLoadedStateVersions(payload, outcome.appliedAreas, bootstrap, liveVersions);
-    renderCompletedState(payload, liveAreasOnly, [...unsettled], { reloadRoute: !rendered });
+    applyLoadedStateVersions(payload, outcome.appliedAreas, bootstrap);
+    renderCompletedState(payload, [...unsettled], { reloadRoute: !rendered });
     rendered = true;
   }));
   return { failures, unsettled, rendered };
 }
 
 async function loadState(path = "/api/bootstrap", requestedAreas = null) {
-  let bootstrapRead = false;
   const requestSequence = ++state.loadSequence;
   const sessionGeneration = state.sessionGeneration;
   const initialLoad = $("#appShell").classList.contains("is-loading");
   try {
-    const { liveAreasOnly, liveVersions, query, areas } = stateLoadRequest(path, requestedAreas);
+    const areas = new Set(requestedAreas || ["body", "profile"]);
     // The area reads do not depend on the bootstrap, so they run alongside it.
-    if (areas.has("profile")) renderCompetitionReadStatus("loading");
-    const domainData = loadStateRequests(areas, query);
-    // Startup syncs and the one-time canonical backfill can keep the server busy for longer than the default timeout.
-    const bootstrap = liveAreasOnly ? {} : await api(path, { timeoutMs: 90_000 });
+    const domainData = loadStateRequests(areas);
+    // Startup syncs can keep the server busy for longer than the default timeout.
+    const bootstrap = await api(path, { timeoutMs: 90_000 });
     if (sessionGeneration !== state.sessionGeneration) return;
-    bootstrapRead = true;
-    const payload = bootstrapPayload(bootstrap, liveAreasOnly);
+    const payload = bootstrapPayload(bootstrap);
     if (initialLoad && requestSequence === state.loadSequence) {
-      renderLoadedState(payload, liveAreasOnly);
+      renderLoadedState(payload);
       // A stored snapshot may already have revealed the shell.
       if ($("#appShell").classList.contains("is-loading")) finishAppShellLoading();
       // Anbindungen may already be shown after a start or re-login, before any route change read it.
       refreshOpenProviderChecks();
     }
     const current = () => sessionGeneration === state.sessionGeneration && requestSequence === state.loadSequence;
-    const { failures, unsettled, rendered } = await renderAreasAsTheyArrive(domainData, areas, {
-      current, payload, bootstrap, liveVersions, liveAreasOnly,
-    });
+    const { failures, unsettled, rendered } = await renderAreasAsTheyArrive(domainData, areas, { current, payload, bootstrap });
     if (!current()) return;
-    if (!rendered) renderCompletedState(payload, liveAreasOnly, [...unsettled]);
-    else if (!liveAreasOnly) {
+    if (!rendered) renderCompletedState(payload, [...unsettled]);
+    else {
       stateSnapshotFailedAreas = [...unsettled];
       scheduleStateSnapshotSave();
     }
     if (failures.length) throw new Error(failures.join("; "));
   } catch (error) {
-    if (sessionGeneration === state.sessionGeneration) showStateLoadFailure(error, requestedAreas, bootstrapRead);
+    if (sessionGeneration === state.sessionGeneration) showStateLoadFailure(error);
   } finally {
     if (sessionGeneration === state.sessionGeneration) finishStateLoad();
   }
@@ -376,7 +309,7 @@ function areaLoading(area) {
 
 function load(path = "/api/bootstrap", requestedAreas = null) {
   const areas = state.pendingLoads.get(path) || new Set();
-  (requestedAreas || currentPlanLoadAreas()).forEach((area) => areas.add(area));
+  (requestedAreas || ["profile", "body"]).forEach((area) => areas.add(area));
   state.pendingLoads.set(path, areas);
   if (state.loadPromise) return state.loadPromise;
   const generation = state.sessionGeneration;
@@ -403,19 +336,13 @@ function load(path = "/api/bootstrap", requestedAreas = null) {
 async function loadInitialState() {
   const sessionGeneration = state.sessionGeneration;
   state.initialStateLoaded = false;
-  const route = AppRouter.routeFromHash();
-  AppState.setPlanSegment(AppRouter.planSegmentFromRoute(route));
-  // The calendar and library load with the start, so opening them shows data at once.
-  await load("/api/bootstrap?local=1", ["performance", "feedback", "profile", "plan", "library"]);
+  // The profile and the body history load with the start, so opening them shows data at once.
+  await load("/api/bootstrap?local=1", ["profile", "body"]);
   if (sessionGeneration !== state.sessionGeneration) return;
   // An update start whose fresh data failed shows the stored data and retries.
   if (!state.data && showStateSnapshot(readStateSnapshot())) { retryBootstrapAuth(); return; }
   state.initialStateLoaded = true;
   scheduleStateSnapshotSave();
   void syncPushSubscription();
-  // Refresh stale weather in the background; the local bootstrap is already current.
-  if (state.data?.profile?.weather_location) {
-    void load(LIVE_AREA_REFRESH, AppRouter.baseRoute() === "plan" ? ["plan"] : ["weather"]);
-  }
   connectStateEvents();
 }
