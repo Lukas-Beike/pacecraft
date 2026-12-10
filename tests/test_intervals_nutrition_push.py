@@ -9,6 +9,7 @@ import json
 import unittest
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
@@ -349,6 +350,15 @@ class IntervalsNutritionPushTests(unittest.TestCase):
             {DAY: 0, OTHER: 300},
             {day: fields["kcalConsumed"] for day, fields in self.client.puts},
         )
+
+    def test_an_unreadable_replaced_diary_is_logged_and_never_stops_a_restore(self):
+        with (
+            patch.object(self.manager, "reader", side_effect=OSError("secret")),
+            self.assertLogs("intervals_coach", "WARNING") as logged,
+        ):
+            self.assertEqual([], self.push.days_before_restore())
+        self.assertIn("OSError", str(logged.records[0].context))
+        self.assertNotIn("secret", str(logged.records[0].__dict__))
 
     def test_a_restore_marks_nothing_without_an_intervals_connection(self):
         self.diary.log_meal(meal())

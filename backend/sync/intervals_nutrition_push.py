@@ -344,7 +344,14 @@ class IntervalsNutritionPush:
         try:
             with self._database().reader() as db:
                 return sorted(self._recent_days(db))
-        except Exception:  # noqa: BLE001 - never stops a restore
+        except Exception as error:  # noqa: BLE001 - never stops a restore
+            _LOGGER.warning(
+                "Intervals nutrition days before restore unreadable",
+                extra={
+                    "event": "intervals_nutrition_push_error",
+                    "context": {"error_type": type(error).__name__},
+                },
+            )
             return []
 
     def resend_after_restore(self, replaced_days: Iterable[str] = ()) -> None:
