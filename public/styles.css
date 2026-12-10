@@ -1170,14 +1170,6 @@ textarea,
 .energy-fit-point { position: absolute; top: 7px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--fit-color); }
 .energy-fit-learned { position: absolute; top: 7px; width: 12px; height: 12px; margin-left: -6px; box-sizing: border-box; border: 2px solid var(--fit-color); border-radius: 50%; background: var(--surface); }
 .energy-fit-link { position: absolute; top: 12px; height: 2px; background: var(--fit-color); opacity: .45; }
-/* On the phone the lane takes the full width under its name and value; beside them it shrinks to nothing at a large text size. */
-@media (max-width: 559px) {
-  .energy-fit-axis { margin-inline: 0; }
-  .energy-fit-tick:first-child { transform: none; }
-  .energy-fit-tick:last-child { transform: translateX(-100%); }
-  .energy-fit-row { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
-  .energy-fit-row > .energy-fit-lane { grid-column: 1 / -1; grid-row: 2; }
-}
 .energy-fit-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 10px; color: var(--muted); font-size: .74rem; }
 .energy-fit-legend i { display: inline-block; width: 10px; height: 10px; box-sizing: border-box; margin-right: 5px; border-radius: 50%; vertical-align: -1px; }
 .energy-fit-legend .is-full { background: var(--muted); }

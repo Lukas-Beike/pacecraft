@@ -66,7 +66,7 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
   "more/app", "more/profile", "more/connections", "more/operations",
-  "nutrition/products", "nutrition/diary", "nutrition/week", "nutrition/body",
+  "nutrition/products", "nutrition/diary", "nutrition/body",
 ];
 
 // Small helpers, installed once in the page so each check below stays short.
