@@ -20,16 +20,12 @@
   <div class="shell" id="appShell" hidden>
     <a class="skip-link" href="#main">Zum Inhalt springen</a>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
-      <symbol id="icon-nutrition" viewBox="0 0 24 24"><path d="M5 3v6m3-6v6M5 6h3M6.5 9v12M17 3v18M17 3c-4 3-4 8 0 8"/></symbol>
+      <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
       <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
       <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4L4 9M4 5v4h4M4 13a8 8 0 0 0 14.5 4L20 15m0 4v-4h-4"/></symbol>
       <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
       <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10 11v6M14 11v6"/></symbol>
     </svg>
-    <aside class="desktop-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#nutrition/diary" aria-current="page" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
-    </aside>
     <header class="topbar">
       <h1 class="sr-only">Pacecraft</h1>
       <div class="topbar-actions">
@@ -40,7 +36,7 @@
       <section id="statusStrip" class="status-strip" aria-label="Hinweise" hidden></section>
 
       <section id="nutritionPanel" class="panel active" aria-label="Ernährung">
-        <div class="section-heading"><div><h2>Ernährung</h2></div><div class="view-refresh"><button type="button" class="icon-button" id="nutritionRefreshButton" aria-label="Ernährung aktualisieren: Tagebuch"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="nutritionRefreshStatus" aria-live="polite"></output></div></div>
+        <div class="section-heading"><div><h2>Ernährung</h2></div><div class="heading-actions"><div class="view-refresh"><button type="button" class="icon-button" id="nutritionRefreshButton" aria-label="Ernährung aktualisieren: Tagebuch"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="nutritionRefreshStatus" aria-live="polite"></output></div><button type="button" class="icon-button" id="moreMenuButton" aria-label="Mehr" aria-haspopup="dialog" aria-keyshortcuts="Alt+2"><svg aria-hidden="true"><use href="#icon-more"></use></svg></button></div></div>
         <nav class="plan-segment-nav" aria-label="Ernährungsbereiche">
           <a href="#nutrition/diary" data-nutrition-segment="diary">Tagebuch</a>
           <a href="#nutrition/week" data-nutrition-segment="week">Verlauf</a>
@@ -94,6 +90,7 @@
       <div class="more-area">
         <div class="section-heading">
           <div><h2>Mehr</h2></div>
+          <a class="secondary-button" id="moreBackLink" href="#nutrition/diary" aria-keyshortcuts="Alt+1">← Ernährung</a>
         </div>
         <nav class="more-segment-nav" aria-label="Mehr-Bereiche">
           <a href="#more/profile" data-more-segment="profile" aria-current="page">Profil</a>
@@ -383,15 +380,21 @@
       </section>
       </div>
     </main>
-
-    <nav class="bottom-nav" aria-label="Hauptnavigation">
-      <a class="nav-item active" href="#nutrition/diary" aria-current="page" aria-controls="nutritionPanel" aria-label="Ernährung" data-panel="nutritionPanel" data-route="nutrition" aria-keyshortcuts="Alt+1"><svg class="nav-icon" aria-hidden="true"><use href="#icon-nutrition"></use></svg><span>Ernährung</span></a>
-      <a class="nav-item" href="#more" aria-controls="settingsPanel" aria-label="Mehr" data-panel="settingsPanel" data-route="more" aria-keyshortcuts="Alt+2"><svg class="nav-icon" aria-hidden="true"><use href="#icon-more"></use></svg><span>Mehr</span></a>
-    </nav>
   </div>
 
   <output id="toast" class="toast" aria-live="polite"></output>
   <div id="authLoading" class="auth-loading" aria-live="polite">App wird gepr&uuml;ft&hellip;</div>
+  <dialog id="moreMenuDialog" class="sheet" aria-labelledby="moreMenuTitle">
+    <div class="sheet-body">
+      <h2 id="moreMenuTitle">Mehr</h2>
+      <nav aria-labelledby="moreMenuTitle">
+        <a href="#more/profile" data-more-menu-link="profile">Profil<svg aria-hidden="true"><use href="#icon-chevron"></use></svg></a>
+        <a href="#more/connections" data-more-menu-link="connections">Anbindungen<svg aria-hidden="true"><use href="#icon-chevron"></use></svg></a>
+        <a href="#more/app" data-more-menu-link="app">App<svg aria-hidden="true"><use href="#icon-chevron"></use></svg></a>
+        <a href="#more/operations" data-more-menu-link="operations">Betrieb &amp; Diagnose<svg aria-hidden="true"><use href="#icon-chevron"></use></svg></a>
+      </nav>
+    </div>
+  </dialog>
   <dialog id="loginDialog" aria-labelledby="loginTitle">
     <form id="loginForm" method="dialog">
       <p class="login-brand">Pacecraft</p>

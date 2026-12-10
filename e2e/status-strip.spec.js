@@ -113,7 +113,7 @@ test.describe("connection banner acknowledgement", () => {
   });
 });
 
-test("@responsive a toast never covers the navigation", async ({ page }) => {
+test("@responsive a toast sits at the bottom edge of the screen", async ({ page }) => {
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await page.waitForFunction(() => state.initialStateLoaded);
@@ -121,14 +121,7 @@ test("@responsive a toast never covers the navigation", async ({ page }) => {
   const toast = page.locator("#toast.show");
   await expect(toast).toBeVisible();
   const toastBox = await toast.boundingBox();
-  const bottomNav = page.locator(".bottom-nav");
-  if (await bottomNav.isVisible()) {
-    expect(toastBox.y + toastBox.height).toBeLessThanOrEqual((await bottomNav.boundingBox()).y);
-  } else {
-    const nav = await page.locator(".desktop-nav").boundingBox();
-    expect(toastBox.x).toBeGreaterThanOrEqual(nav.x + nav.width);
-    expect(page.viewportSize().height - (toastBox.y + toastBox.height)).toBeLessThan(40);
-  }
+  expect(page.viewportSize().height - (toastBox.y + toastBox.height)).toBeLessThan(40);
 });
 
 test("@responsive a low screen keeps the strip to one line", async ({ page }) => {

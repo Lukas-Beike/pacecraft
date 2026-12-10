@@ -12,8 +12,8 @@ const GROUPS = {
   "Ernährung": ["diary", "week", "body", "products"].map((segment) => [`Ernährung ${segment}`, `nutrition/${segment}`]),
   Mehr: ["app", "profile", "connections", "operations"].map((segment) => [`Mehr ${segment}`, `more/${segment}`]),
 };
-// The active view plus the shell around it: sidebar, topbar, status strip and bottom navigation with the active item.
-const SCOPES = [".panel.active", ".desktop-nav", ".topbar", "#statusStrip", ".bottom-nav"];
+// The active view plus the shell around it: topbar and status strip.
+const SCOPES = [".panel.active", ".topbar", "#statusStrip"];
 // Content that a collapsible loads or renders when it opens; the scan waits for it.
 const READY = {};
 // Nodes axe reports as "incomplete" because it has no text to measure or cannot sample their backdrop. Each entry
@@ -55,13 +55,13 @@ async function finishAnimations(page) {
 
 // The dark page background is a flat colour under two soft radial glows (at most 15 % alpha) that axe cannot flatten
 // and reports every text on as undecided. The scan measures against the flat colour instead; the light theme has no glow.
-// The sticky save bar and the bottom navigation stay in the flow: a line of text that straddles their edge, at the
+// The sticky save bar stays in the flow: a line of text that straddles its edge, at the
 // scroll position the scan has, makes its backdrop undecidable, and a few pixels of layout decide that (#3930).
-// Their own contrast is measured at their place in the page.
+// Its own contrast is measured at its place in the page.
 async function flattenPageGlow(page) {
   await page.evaluate(() => {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync("body { background-image: none !important; } .save-bar, .bottom-nav { position: static !important; } .bottom-nav { transform: none !important; margin-inline: auto; }");
+    sheet.replaceSync("body { background-image: none !important; } .save-bar { position: static !important; }");
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   });
 }
@@ -172,7 +172,7 @@ async function expectTouchTargets(page, view) {
       const first = typeof element.className === "string" ? element.className.trim().split(/\s+/)[0] : "";
       return element.tagName.toLowerCase() + (element.id ? "#" + element.id : "") + (first ? "." + first : "");
     };
-    for (const element of document.querySelectorAll(".panel.active :is(button, a[href], select, summary, input:not([type=hidden], [type=checkbox], [type=radio], [type=range]), [role=button]), .bottom-nav a")) {
+    for (const element of document.querySelectorAll(".panel.active :is(button, a[href], select, summary, input:not([type=hidden], [type=checkbox], [type=radio], [type=range]), [role=button])")) {
       if (!element.getClientRects().length || getComputedStyle(element).display === "inline" || element.closest("[hidden], .sr-only") || element.matches(".threshold-info")) continue;
       const box = element.getBoundingClientRect();
       if (box.width < 1 || box.height < 1) continue;
@@ -299,6 +299,18 @@ test.describe("colour contrast sweep", () => {
         }
       });
     }
+  }
+
+  // #4881: the open Mehr menu is a dialog outside the panels, so it is scanned on its own.
+  for (const theme of THEMES) {
+    test(`@responsive the Mehr menu meets AA contrast in the ${theme} theme`, async ({ page }) => {
+      await page.goto("/");
+      await page.waitForFunction(() => state.initialStateLoaded);
+      await applyTheme(page, theme);
+      await page.locator("#moreMenuButton").click();
+      await expect(page.locator("#moreMenuDialog")).toBeVisible();
+      await expectContrast(page, "Mehr menu", theme, ["#moreMenuDialog"]);
+    });
   }
 
   // #2708: the value labels' own contrast, measured from computed colours, whatever their length.

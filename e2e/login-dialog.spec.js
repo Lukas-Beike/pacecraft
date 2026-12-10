@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { openMoreSection } = require("./helpers/navigation");
 
 // Routes miss requests that pass through the service worker's fetch listener; this spec
 // does not test the worker, so it is blocked and every route applies (#3842).
@@ -30,7 +31,7 @@ test.describe("login dialog", () => {
     await expect(loginDialog).toBeHidden();
     await expect(page.locator("#appShell")).toBeVisible();
 
-    await page.getByRole("link", { name: "Mehr", exact: true }).click();
+    await openMoreSection(page, "Profil");
     await expect(page.locator("#profilePanel")).toHaveClass(/active/);
     // Logout lives in the Betrieb & Diagnose segment, not in the default settings view.
     await page.locator('a[data-more-segment="operations"]:visible').first().click();

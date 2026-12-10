@@ -14,14 +14,18 @@ The client SHALL provide nutrition and more navigation (Ernährung, Mehr) with s
 - **THEN** the matching panel and segment render once, inactive panels stay hidden, and navigation exposes the current page.
 
 #### Scenario: Keyboard shortcuts for the main views
-- **WHEN** the athlete presses Alt+1 to Alt+4 while no text field has focus and no dialog or popover menu is open
-- **THEN** Ernährung or Mehr opens as if its navigation item were selected; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the navigation items name their key in `aria-keyshortcuts` (Alt+1, Alt+2), and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+- **WHEN** the athlete presses Alt+1 or Alt+2 while no text field has focus and no dialog or popover menu is open
+- **THEN** Alt+1 opens Ernährung and Alt+2 opens the Mehr menu sheet; with Ctrl or AltGr, while typing or behind a dialog or menu nothing changes; the Mehr button and the back link of Mehr name their key in `aria-keyshortcuts` (Alt+2, Alt+1), and Mehr › App lists the keys in a collapsed "Tastenkürzel" section on screens at least 768 px wide.
+
+#### Scenario: Mehr menu
+- **WHEN** the athlete activates the Mehr button in the Ernährung header
+- **THEN** a modal bottom sheet titled "Mehr" lists Profil, Anbindungen, App and Betrieb & Diagnose as full-width links to their `#more/...` routes; focus stays inside it, Esc or a tap on the scrim closes it and focus returns to the button, and the Mehr page offers a back link "← Ernährung".
 
 #### Scenario: Unsaved profile form
 - **WHEN** navigation would leave a dirty profile panel
 - **THEN** the athlete can cancel discarding edits and remain on that route; ordinary navigation does not silently drop the dirty form.
 
-Evidence: `public/navigation.js::AppRouter.navigate`, `public/shared.js::restoreRouteScroll`, `public/views.js::renderPlanSegments`; `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`, `e2e/navigation.spec.js::@responsive Alt+1 to Alt+4 switch the main views outside text fields and are listed in App`, `e2e/coach.spec.js::login, main views, dialog and profile form state`, `e2e/settings-hub.spec.js::@responsive sports are toggle chips of at least 44 px and need no hint`, `e2e/contracts.spec.js::plan overview deep link focuses and reveals today after loading`; `tests/navigation-state.test.cjs::old links to the Coach still land somewhere useful (#4404)`.
+Evidence: `public/navigation.js::AppRouter.navigate`, `public/shared.js::restoreRouteScroll`, `public/views.js::renderPlanSegments`; `e2e/navigation.spec.js::@responsive each hash navigation renders its target once`, `e2e/navigation.spec.js::@responsive Alt+1 opens Ernährung and Alt+2 the Mehr menu outside text fields, both are listed in App`, `e2e/navigation.spec.js::@responsive the Mehr menu is a modal sheet that traps the focus and closes on Esc and a tap on the scrim`, `e2e/coach.spec.js::login, main views, dialog and profile form state`, `e2e/settings-hub.spec.js::@responsive sports are toggle chips of at least 44 px and need no hint`, `e2e/contracts.spec.js::plan overview deep link focuses and reveals today after loading`; `tests/navigation-state.test.cjs::old links to the Coach still land somewhere useful (#4404)`.
 
 ### Requirement: Responsive controls remain named and keyboard reachable
 The client SHALL use semantic labels, focusable controls and scroll regions, current-route indications, and responsive layouts for the supported mobile, tablet, and desktop views. Icon actions SHALL retain accessible names and the existing touch target sizing.
@@ -32,7 +36,7 @@ The client SHALL use semantic labels, focusable controls and scroll regions, cur
 
 #### Scenario: Large text size
 - **WHEN** the text size grows up to 200 %
-- **THEN** navigation labels that no longer fit collapse to named icons and the status strip wraps, so neither clips text nor leaves the viewport.
+- **THEN** the Mehr menu and the status strip wrap their text, so neither clips text nor leaves the viewport.
 
 #### Scenario: Dialog opens and closes
 - **WHEN** an accessible application dialog opens and later closes
@@ -157,7 +161,7 @@ The client SHALL show at most one status strip above every screen: the most seve
 Evidence: `public/status-strip.js::statusStripItems`, `public/status-strip.js::renderStatusStrip`, `public/shared.js::renderStatus`, `public/sync-status.js::renderProviderAttention`, `public/settings.js::thresholdStatusItem`; `e2e/status-strip.spec.js::@responsive due equipment is one notice of the strip that opens Mehr › Ausrüstung`, `tests/analysis-presentation.test.cjs::the equipment notice names exceeded targets first and never archived items or items without a target`, `e2e/status-strip.spec.js::@responsive offline, a sync error and the missing Intervals.icu key show one strip`, `tests/status-strip.test.cjs::the strip ranks notices by the athlete's order and shows only one as text`, `tests/status-strip.test.cjs::the loading notice stands alone`.
 
 ### Requirement: Mehr groups settings under one title with text status and a structured profile
-The client SHALL show the settings areas under the fixed title "Mehr" as one swipeable row whose active area is filled, open on Profil, and show every provider connection as one collapsible card that states its status as a text chip (Verbunden, Nicht eingerichtet, Fehler or Nicht geprüft). The profile SHALL be collapsible sections with a one-line summary each and a save bar that stays above the navigation and shows the unsaved state.
+The client SHALL show the settings areas under the fixed title "Mehr" as one swipeable row whose active area is filled, open on Profil, and show every provider connection as one collapsible card that states its status as a text chip (Verbunden, Nicht eingerichtet, Fehler or Nicht geprüft). The profile SHALL be collapsible sections with a one-line summary each and a save bar that stays in view at the bottom and shows the unsaved state.
 
 #### Scenario: Status without colour
 - **WHEN** the athlete opens Anbindungen
@@ -270,13 +274,13 @@ Evidence: `public/navigation.js::AppRouter.routeFromHash`; `public/navigation.js
 
 ### Requirement: Layout breakpoints and input adaptations
 
-The shell SHALL use the bottom navigation below 768 px width, a 72 px rail with icons from 768 px and a 216 px labelled rail from 1100 px. On coarse pointers form controls SHALL be at least 16 px. Under reduced motion animations and transitions SHALL be cut to 0.01 ms.
+The shell SHALL have no bottom bar and no side rail at any width: the Mehr button in the Ernährung header is the one navigation entry. On coarse pointers form controls SHALL be at least 16 px. Under reduced motion animations and transitions SHALL be cut to 0.01 ms.
 
 #### Scenario: On-screen keyboard
 - **WHEN** an on-screen keyboard shrinks the visible viewport on a touch-first device
-- **THEN** the layout stays as it is: below 768 px the bottom navigation with its four items stays, and no field docks above the keyboard
+- **THEN** the layout stays as it is: no bar sits at the bottom edge, and no field docks above the keyboard
 
-Evidence: `public/styles.css` (width media queries, `hover: none` and `pointer: coarse` rules, `prefers-reduced-motion` rule); `public/shared.js::updateMobileViewportLayout`. Tests: `e2e/css-cascade.spec.js::visibility, chart variants and reduced motion override component styles`; `e2e/light-theme-controls.spec.js::@responsive inputs are at least 16px under coarse pointer and dialog actions share a font size`; `e2e/navigation.spec.js::@responsive the navigation shows fitting labels and no panel outline after reload`.
+Evidence: `public/styles.css` (width media queries, `hover: none` and `pointer: coarse` rules, `prefers-reduced-motion` rule); `public/shared.js::updateMobileViewportLayout`. Tests: `e2e/css-cascade.spec.js::visibility, chart variants and reduced motion override component styles`; `e2e/light-theme-controls.spec.js::@responsive inputs are at least 16px under coarse pointer and dialog actions share a font size`; `e2e/navigation.spec.js::@responsive the Ernährung header holds the Mehr button, no bar or rail exists and no panel has an outline after reload`.
 
 ### Requirement: Service-worker fetch rules
 
@@ -358,7 +362,7 @@ A status toast SHALL be a polite `status` shown for 3 seconds. An error toast SH
 - **WHEN** a request is aborted because the session ended
 - **THEN** no toast appears
 
-Evidence: `public/shared.js::toast`; `public/shared.js::sessionEndedError`. Tests: `tests/frontend-failure-paths.test.cjs::the session-ended abort is German, marked, and never toasted`; `e2e/status-strip.spec.js::@responsive a toast never covers the navigation`.
+Evidence: `public/shared.js::toast`; `public/shared.js::sessionEndedError`. Tests: `tests/frontend-failure-paths.test.cjs::the session-ended abort is German, marked, and never toasted`; `e2e/status-strip.spec.js::@responsive a toast sits at the bottom edge of the screen`.
 
 ### Requirement: Display formats
 

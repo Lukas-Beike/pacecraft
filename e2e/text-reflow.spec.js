@@ -7,7 +7,7 @@ const routes = [
   ["nutrition/products", (page) => page.locator("#nutritionProductsPanel")],
 ];
 
-test("@responsive navigation and banners keep their text inside at 200 % text size", async ({ page }) => {
+test("@responsive the Mehr menu and banners keep their text inside at 200 % text size", async ({ page }) => {
   await page.goto("/#nutrition/diary");
   await page.waitForFunction(() => state.initialStateLoaded);
   // Banner content and measurement share one evaluate so a sync poll cannot hide a banner in between.
@@ -23,9 +23,10 @@ test("@responsive navigation and banners keep their text inside at 200 % text si
     document.querySelector("#statusStrip").dataset.expanded = "true";
     renderStatusStrip();
     const banners = [document.querySelector("#statusStrip")];
-    const nav = [".bottom-nav", ".desktop-nav"].map((selector) => document.querySelector(selector)).filter((element) => element.getClientRects().length);
-    const problems = nav.length === 1 ? [] : [`${nav.length} navigation bars visible`];
-    for (const container of [...nav, ...banners]) {
+    const sheet = document.querySelector("#moreMenuDialog");
+    sheet.showModal();
+    const problems = sheet.getClientRects().length ? [] : ["the Mehr menu is not shown"];
+    for (const container of [sheet, ...banners]) {
       const box = container.getBoundingClientRect();
       if (!box.width) problems.push(`${container.id || container.className} not rendered`);
       if (box.left < 0 || box.right > document.documentElement.clientWidth + 1) problems.push(`${container.id || container.className} leaves the viewport`);
@@ -38,10 +39,11 @@ test("@responsive navigation and banners keep their text inside at 200 % text si
         if (element.scrollWidth > element.clientWidth + 1 || inner.left < box.left - 1 || inner.right > box.right + 1) problems.push(`${container.id || container.className} > ${element.tagName.toLowerCase()}.${element.className} "${element.textContent.trim().slice(0, 30)}"`);
       }
     }
+    sheet.close();
     return problems;
   });
   expect(await measure()).toEqual([]);
-  // Phone projects also cover the 560-767 px band, where the bottom bar uses its larger label size.
+  // Phone projects also cover the 560-767 px band.
   if (page.viewportSize().width < 560) {
     await page.setViewportSize({ width: 600, height: 900 });
     expect(await measure(), "600 px").toEqual([]);

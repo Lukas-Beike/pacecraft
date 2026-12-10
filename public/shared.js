@@ -186,12 +186,12 @@ function discardUnsavedChanges() {
 
 function renderStatus(data) {
   const error = data.sync?.last_error;
-  const activePanel = document.querySelector(".nav-item.active")?.dataset.panel || "nutritionPanel";
-  // The Mehr tab shows its problems on the cards themselves.
+  const onMore = AppRouter.baseRoute() === "more";
+  // The Mehr views show their problems on the cards themselves.
   updateStatusSources({
     loading: null,
     load_failure: null,
-    sync_error: error && activePanel !== "settingsPanel" ? { level: "critical", title: "Synchronisierung benötigt Aufmerksamkeit", detail: error } : null,
+    sync_error: error && !onMore ? { level: "critical", title: "Synchronisierung benötigt Aufmerksamkeit", detail: error } : null,
   });
 }
 

@@ -49,9 +49,6 @@ test("@responsive the profile has two closed summarised sections and a save bar 
   const bar = page.locator(".save-bar");
   await expect(bar).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#profileDirtyIndicator")).toHaveText("Ungespeichert");
-  const barBox = await bar.boundingBox();
-  const nav = page.locator(".bottom-nav");
-  if (await nav.isVisible()) expect(barBox.y + barBox.height).toBeLessThanOrEqual((await nav.boundingBox()).y);
   for (const textarea of await page.locator("#profileForm textarea:visible").all()) {
     expect(await textarea.evaluate((node) => getComputedStyle(node).resize)).toBe("none");
   }

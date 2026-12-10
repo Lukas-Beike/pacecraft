@@ -33,23 +33,18 @@ const NAV_VIEWS = (() => {
     "more/profile": profile,
   });
 })();
-const NAV_LINK_ROUTES = Object.freeze({
-  nutrition: "nutrition",
-  more: "more",
-});
 const DEFAULT_NAV_ROUTE = "nutrition/diary";
 const MORE_SEGMENTS = Object.freeze(["profile", "connections", "app", "operations"]);
 
 globalThis.AppNavigation = Object.freeze({
   routes: NAV_ROUTES,
   views: NAV_VIEWS,
-  linkRoutes: NAV_LINK_ROUTES,
   defaultRoute: DEFAULT_NAV_ROUTE,
   moreSegments: MORE_SEGMENTS,
 });
 
 globalThis.AppRouter = (() => {
-  const { routes, linkRoutes, moreSegments } = AppNavigation;
+  const { routes, moreSegments } = AppNavigation;
   const defaultRoute = () => AppNavigation.defaultRoute;
   let handlers = {};
   let configured = false;
@@ -82,16 +77,10 @@ globalThis.AppRouter = (() => {
     return moreSegments.includes(segment) ? segment : moreSegments[0];
   }
 
-  function activatePanel(panelRoute, navigationRoute) {
-    document.querySelectorAll(".nav-item, .panel").forEach((node) => node.classList.remove("active"));
-    const navigation = document.querySelector(`.nav-item[data-route="${navigationRoute}"]`);
+  function activatePanel(panelRoute) {
     const panel = document.querySelector(`#${routes[panelRoute]}`);
-    if (!navigation || !panel) return null;
-    document.querySelectorAll(".nav-item").forEach((item) => item.removeAttribute("aria-current"));
-    document.querySelectorAll(`.nav-item[data-route="${navigationRoute}"]`).forEach((item) => {
-      item.classList.add("active");
-      item.setAttribute("aria-current", "page");
-    });
+    if (!panel) return null;
+    document.querySelectorAll(".panel").forEach((node) => node.classList.remove("active"));
     panel.classList.add("active");
     return panel;
   }
@@ -108,14 +97,12 @@ globalThis.AppRouter = (() => {
     const state = AppState.state;
     const panelRoute = routes[route] ? route : defaultRoute();
     const mainRoute = baseRoute(panelRoute);
-    const navigationRoute = linkRoutes[mainRoute] || mainRoute;
-    // "Mehr" is one nav item for several panels, so the current route names the panel.
-    const currentPanel = routes[state.route] || document.querySelector(".nav-item.active")?.dataset.panel || "nutritionPanel";
+    const currentPanel = routes[state.route] || document.querySelector(".panel.active")?.id || "nutritionPanel";
     if (currentPanel !== routes[panelRoute] && handlers.hasUnsavedChanges()) {
       if (!(await handlers.confirmDiscardChanges())) return false;
       handlers.discardUnsavedChanges();
     }
-    const panel = activatePanel(panelRoute, navigationRoute);
+    const panel = activatePanel(panelRoute);
     if (!panel) return false;
     // A message belongs to the screen it was shown on; its undo does not follow to another one. One
     // shown a moment ago belongs to this very route change (a result that then opens its screen).
