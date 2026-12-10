@@ -26,7 +26,9 @@ in `requirements-graphify.in` and run the Graphify command above on Windows.
 The pip updater excludes `requirements-graphify.*` (`exclude-paths`) and never
 touches that pair: it runs Python 3.15 and `graphifyy` requires `<3.15`, so
 resolving the pair failed every pip run (#4570). After a change here read one
-"Check for updates" log: no `dependency_file_not_resolvable`. The
+"Check for updates" log: no `dependency_file_not_resolvable`. A Dependabot
+alert for another package in that lock is fixed by hand on Windows: run the
+Graphify command with `--upgrade-package <name>`. The
 lock contract test accepts the options in any order, as pip-tools releases
 differ, but requires exactly the options shown.
 
