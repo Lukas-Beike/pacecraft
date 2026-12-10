@@ -729,8 +729,8 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertFalse(removed & set(server.COACH_TOOL_CAPABILITIES))
 
     def test_no_coach_tool_sends_nutrition_to_intervals(self):
-        # Athlete decision (#4031): nutrition is never sent to Intervals.icu, so
-        # a request to transfer it has no tool to call.
+        # Athlete decisions (#4031, #4867): no tool sends nutrition to
+        # Intervals.icu; the day's totals follow a diary change by themselves.
         for tools in (server.COACH_DIALOGUE_TOOLS, server.COACH_STRUCTURED_TOOLS):
             names = {tool["name"] for tool in tools}
             self.assertNotIn("sync_nutrition", names)

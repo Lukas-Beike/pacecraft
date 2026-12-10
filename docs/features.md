@@ -15,7 +15,7 @@ Pacecraft covers nutrition, body values and the energy balance (Pacecraft-lite, 
 - **Session cost from the Garmin activity list** (athlete decision F1): a ride from average power times duration, a run or walk from pace and the activity's total ascent, strength from the watch RPE; Garmin's activity calories feed no term, and a ride recorded only on Wahoo is not counted.
 - **Planned sessions from Intervals.icu** (F2, F4): the calendar of today to today plus 8 days is read read-only; workouts become planned units and RACE A/B/C entries competition days. A key session is a planned workout of at least 85 % intensity or a run of at least 90 minutes; a hard day has one, a completed activity with at least 10 minutes in heart-rate zones 4 and 5, or such a run. The day before a key session or a race takes no deficit, and a hard day raises the carbohydrate range.
 - **Guards**: a non-blocking note for energy availability below 30 kcal/kg fat-free mass and for a weight falling faster than 1 % a week.
-- **No Intervals.icu write**: no code path writes to Intervals.icu; a test asserts it. Without an API key the planned part of the day is unknown.
+- **One Intervals.icu write** (#4867): after a diary change the day's kcal, carbohydrates, protein and fat go to that day's wellness record (a day emptied is written as zeros; the last 7 days once); no meal and no other field; a test allows exactly that. Without an API key the planned part of the day is unknown and nothing is sent.
 
 ## Body and profile
 - **Körper**: weight, body fat and 3-site skinfolds with history charts, dated entries, Garmin's scale values (body water, muscle mass and more, read-only) and the energy rows that use them.
@@ -25,7 +25,7 @@ Pacecraft covers nutrition, body values and the energy balance (Pacecraft-lite, 
 ## Providers
 - **Garmin**: the official read-only Personal API key serves the activity list summaries, the daily summaries (steps, floors, energy, hydration, intensity minutes) and the weigh-ins; the unofficial login (with MFA) adds the body writes. Either transport works alone; both write each activity and day once. The card warns 14 days before the entered key expiry and when the key was rejected, and "Verbindung prüfen" checks key and login.
 - **Wahoo**: OAuth connection and the profile weight write only; no activity is read.
-- **Intervals.icu**: API key and athlete id for the read-only calendar window; "Verbindung prüfen" reads the athlete once.
+- **Intervals.icu**: API key and athlete id for the calendar window and the nutrition totals; "Verbindung prüfen" reads the athlete once.
 - **Sync**: Garmin refreshes at startup, after its change check and on demand, with bounded history backfill, retry holds and a full resync only from the app ([synchronization](synchronization.md)).
 
 ## Coaching over MCP

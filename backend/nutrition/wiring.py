@@ -65,6 +65,7 @@ from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.open_food_facts import OpenFoodFactsClient
 from backend.providers.yazio import YazioClient
 from backend.runtime import clock as runtime_clock
+from backend.sync.intervals_nutrition_push import IntervalsNutritionPush
 from backend.sync.state import last_sync_key
 
 
@@ -115,12 +116,16 @@ class PlannedCalendar:
     )
 
 
+def intervals_configured(ctx: AppContext) -> bool:
+    config = ctx.config()
+    return bool(config.intervals_api_key and config.intervals_athlete_id)
+
+
 def intervals_calendar(ctx: AppContext) -> IntervalsCalendar:
     """The cached read-only Intervals.icu calendar of the configured athlete."""
 
     def configured() -> bool:
-        config = ctx.config()
-        return bool(config.intervals_api_key and config.intervals_athlete_id)
+        return intervals_configured(ctx)
 
     def fetch(oldest: str, newest: str) -> object:
         client = ctx.provider_transport.intervals_client()
@@ -171,6 +176,8 @@ class NutritionServices:
     # Removes products not used for a chosen number of days, as one run (#3444).
     product_cleanup: Callable[[], ProductCleanupService]
     diary_service: Callable[[], NutritionDiaryService]
+    # Sends a diary day's totals to the Intervals.icu wellness record (#4867).
+    intervals_push: Callable[[], IntervalsNutritionPush]
     # Counts of the adaptive expenditure basis for the diagnostics (#3100).
     energy_basis: Callable[[Any], dict[str, Any]]
     # Garmin day steps of the last week and today's state, counts only (#4457).
@@ -287,6 +294,14 @@ def build_nutrition(
             template_repository=templates,
         )
 
+    def intervals_push() -> IntervalsNutritionPush:
+        return IntervalsNutritionPush(
+            ctx.database,
+            ctx.provider_transport.intervals_client,
+            lambda: intervals_configured(ctx),
+            ctx.clock.now,
+        )
+
     def diary_service() -> NutritionDiaryService:
         # Meals carry no session link any more (#4866): no activity summaries.
         return NutritionDiaryService(
@@ -297,6 +312,7 @@ def build_nutrition(
             meal_library=meal_library_service(),
             observation_reader=lambda: ctx.canonical_read,
             own_day_totals=own_day_totals,
+            on_change=intervals_push().changed,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -452,6 +468,7 @@ def build_nutrition(
             ctx.database(), lambda: ctx.clock.now().date(), utc_now
         ),
         diary_service=diary_service,
+        intervals_push=intervals_push,
         energy_basis=lambda db: (
             energy_basis(db, energy_sources(), ctx.clock.now().date())
             # Rounded values of the source that prices the diary goal (#4542).

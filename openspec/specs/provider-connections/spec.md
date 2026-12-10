@@ -465,11 +465,19 @@ Each credential field SHALL state its source ("In der App gespeichert", "Server-
 
 Evidence: `public/provider-connections.js::credentialSourceView`; `public/provider-connections.js::submitGarminLogin`; `public/provider-connections.js::submitGarminMfa`; `public/sync-actions.js::fullResync`; `public/sync-actions.js::waitForFullResync`; `public/sync-actions.js::syncGarmin`; `public/wahoo-connection.js::takeWahooReturnOutcome`. Tests: `tests/provider-connections.test.cjs::a discarded pending login returns from the MFA step to the login form`; `tests/wahoo-connection.test.cjs::a slow resync is polled, not reported as a failure, even when a single poll fails`; `e2e/wahoo-connection.spec.js::the OAuth return outcome is announced once and removed from the address`.
 
-### Requirement: No Intervals.icu write path
-The system SHALL refuse every non-GET request to Intervals.icu before it leaves the process, through the client and through the API, with 409 `training_writes_stopped` and the message "Pacecraft sendet kein Training an Intervals.icu."; no code path creates, updates or deletes an Intervals.icu workout, event, wellness record or setting, and a metric export does not exist (athlete decision, 2026-12-09, #4866).
+### Requirement: One Intervals.icu write, a day's nutrition totals
+The system SHALL refuse every non-GET request to Intervals.icu before it leaves the process with 409 `training_writes_stopped` ("Pacecraft sendet kein Training an Intervals.icu."), except `put_nutrition_totals`, which sends the four nutrition fields of one ISO day to its wellness record (athlete decisions, 2026-12-09, #4866 and #4867).
 
 #### Scenario: Write attempt
-- **WHEN** code calls `post`, `put` or `delete` on the Intervals.icu client
+- **WHEN** code calls `post`, `put` or `delete` on the Intervals.icu client, or `put_nutrition_totals` with another field, a missing field, a non-number or a day that is not an ISO date
 - **THEN** the call raises the refusal and the underlying request is never made.
 
-Evidence: `backend/providers/intervals_client.py:TRAINING_WRITES_STOPPED`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`.
+#### Scenario: The one write
+- **WHEN** `put_nutrition_totals` is called with `kcalConsumed`, `carbohydrates`, `protein` and `fatTotal`
+- **THEN** exactly one `PUT /athlete/{id}/wellness/{date}` is sent with those four fields and the day as id, and no other wellness field, event, workout or setting is ever written.
+
+#### Scenario: A diary change
+- **WHEN** a diary entry is saved, changed, deleted or restored by an undo
+- **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day becomes zeros), a failure keeps the day pending for the next housekeeping pass, and the last 7 days with entries are sent once; nothing is sent without an API key and athlete id.
+
+Evidence: `backend/providers/intervals.py:IntervalsApiClient.put_nutrition_totals`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`; `tests/test_intervals_client.py:test_the_only_intervals_write_is_one_days_nutrition_totals`; `tests/test_intervals_nutrition_push.py`.

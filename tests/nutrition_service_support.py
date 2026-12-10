@@ -19,6 +19,7 @@ def build_nutrition_services(
     food_database: Any = None,
     observation_reader: Any = None,
     own_day_totals: Any = None,
+    on_change: Any = None,
 ) -> tuple[NutritionDiaryService, NutritionMealLibraryService]:
     food_database = food_database or FoodDatabaseService()
     product_repository = NutritionProductRepository()
@@ -41,5 +42,6 @@ def build_nutrition_services(
         # reader serves what the Garmin snapshot writer stored.
         observation_reader=observation_reader or CanonicalTableReader,
         own_day_totals=own_day_totals,
+        on_change=on_change,
     )
     return diary, meal_library

@@ -11,7 +11,11 @@ from server_test_support import server
 from backend.errors import AppError
 from backend.nutrition.wiring import intervals_calendar
 from backend.providers import http as provider_http
-from backend.providers.intervals import TRAINING_WRITES_STOPPED
+from backend.providers.intervals import (
+    NUTRITION_WELLNESS_FIELDS,
+    TRAINING_WRITES_STOPPED,
+    IntervalsApiClient,
+)
 from backend.providers.intervals_client import IntervalsClient
 
 
@@ -89,7 +93,7 @@ class IntervalsClientTests(unittest.TestCase):
         self.assertEqual(
             "Pacecraft sendet kein Training an Intervals.icu.", TRAINING_WRITES_STOPPED
         )
-        # Only reads remain on the client.
+        # Only reads and the one named write remain on the client.
         for name in ("get_or_create_workout_folder", "push_workout", "sync_events"):
             self.assertFalse(hasattr(client, name), name)
         # The energy model's calendar read sends GET requests only (#4866).
@@ -108,6 +112,71 @@ class IntervalsClientTests(unittest.TestCase):
         self.assertEqual(
             [("GET", url)], [call.args[:2] for call in request.call_args_list]
         )
+
+    def test_the_only_intervals_write_is_one_days_nutrition_totals(self) -> None:
+        # #4867: the single named exception to the no-write rule. One endpoint,
+        # the wellness record of an ISO day, and exactly four fields; nothing
+        # else is ever sent, and the allowlist is the constant the client checks.
+        config = type(
+            "ConfigStub",
+            (),
+            {"intervals_api_key": "key", "intervals_athlete_id": "a/1"},
+        )()
+        request = Mock(return_value={})
+        client = IntervalsClient(config, request=request)
+        totals = {
+            "kcalConsumed": 2400,
+            "carbohydrates": 310.5,
+            "protein": 150.0,
+            "fatTotal": 70.2,
+        }
+        self.assertEqual(
+            {"kcalConsumed", "carbohydrates", "protein", "fatTotal"},
+            NUTRITION_WELLNESS_FIELDS,
+        )
+        client.put_nutrition_totals("2026-12-09", totals)
+        args, kwargs = request.call_args
+        self.assertEqual(
+            (
+                "PUT",
+                "https://intervals.icu/api/v1/athlete/a%2F1/wellness/2026-12-09",
+                {"id": "2026-12-09", **totals},
+            ),
+            args[:3],
+        )
+        self.assertEqual("intervals", kwargs["service"])
+        request.reset_mock()
+        refused = (
+            ("2026-12-09", {**totals, "weight": 80.0}),  # another wellness field
+            ("2026-12-09", {"kcalConsumed": 2400}),  # a field missing
+            ("2026-12-09", {**totals, "protein": "150"}),  # not a number
+            ("2026-12-09", {**totals, "protein": True}),
+            ("2026-12-09/../events", totals),  # another endpoint
+            ("yesterday", totals),
+            ("2026-12-09", {"name": "Meal"}),  # a single meal's text
+        )
+        for day, fields in refused:
+            with self.assertRaises(AppError) as error:
+                client.put_nutrition_totals(day, fields)
+            self.assertEqual("training_writes_stopped", error.exception.reason)
+        request.assert_not_called()
+        # Every other write method stays refused, and nothing else can write.
+        for call in (
+            lambda: client.post("/athlete/a/wellness/2026-12-09", totals),
+            lambda: client.put("/athlete/a/wellness/2026-12-09", totals),
+            lambda: client.delete("/athlete/a/wellness/2026-12-09"),
+        ):
+            with self.assertRaises(AppError):
+                call()
+        request.assert_not_called()
+        writers = {
+            name
+            for owner in (IntervalsClient, IntervalsApiClient)
+            for name in dir(owner)
+            if name.split("_")[0]
+            in {"put", "post", "delete", "patch", "push", "update"}
+        }
+        self.assertEqual({"put", "post", "delete", "put_nutrition_totals"}, writers)
 
 
 if __name__ == "__main__":

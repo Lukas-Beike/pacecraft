@@ -223,6 +223,7 @@ class DiagnosticReportServiceTests(unittest.TestCase):
                 "garmin_change_check",
                 "garmin_body_push",
                 "wahoo_weight_push",
+                "intervals_nutrition_push",
                 "mcp",
                 "recovery_copies",
                 "backup",
@@ -303,14 +304,19 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         ]
         # The training counts left with #4866: the diary and the change
         # history, the stored payload sizes, the Garmin body push, the Wahoo
-        # weight push and the Garmin call buckets.
-        self.assertEqual(len(self.db.queries), 16)
+        # weight push, the Intervals.icu nutrition push (#4867: the freshness
+        # mark, its counts and the backfill key, plus its links) and the
+        # Garmin call buckets.
+        self.assertEqual(len(self.db.queries), 20)
         self.assertEqual(
             [query.rsplit("FROM ", 1)[1] for query in count_queries],
             [
+                "kv WHERE key = ?",
                 "change_history",
                 "nutrition_logs",
                 "kv WHERE key IN (?, ?, ?)",
+                "kv WHERE key = ?",
+                "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
                 "kv WHERE substr(key, 1, ?) = ? AND key >= ?",

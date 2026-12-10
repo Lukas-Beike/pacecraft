@@ -52,6 +52,7 @@ from backend.sync.garmin_call_counts import summarize_calls
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_summary_keys import summarize_summary_keys
 from backend.sync.garmin_wellness_history import summarize_daily_calories
+from backend.sync.intervals_nutrition_push import summarize_nutrition_push
 from backend.sync.wahoo_weight_push import summarize_weight_push
 
 LOGGER = logging.getLogger("intervals_coach")
@@ -384,6 +385,11 @@ class DiagnosticReportService:
                 # The entered body days mirrored to Garmin, counts only (#3403).
                 "garmin_body_push": section(
                     "garmin_body_push", lambda: summarize_body_push(db)
+                ),
+                # The diary days sent to Intervals.icu wellness, counts only (#4867).
+                "intervals_nutrition_push": section(
+                    "intervals_nutrition_push",
+                    lambda: summarize_nutrition_push(db),
                 ),
                 # MCP use, budgets and skill version, counts only (#4401).
                 "mcp": section("mcp", lambda: _mcp_summary(deps, db)),

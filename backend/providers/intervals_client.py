@@ -1,8 +1,9 @@
-"""The read-only Intervals.icu client (#4866).
+"""The Intervals.icu client (#4866, #4867).
 
 Pacecraft sends no training to Intervals.icu: every write method refuses before
 a request leaves (``IntervalsApiClient``), so only reads (the connection check
-and the calendar read) reach the service.
+and the calendar read) and the one named write, a day's nutrition totals,
+reach the service.
 """
 
 from __future__ import annotations
@@ -79,6 +80,13 @@ class IntervalsClient:
 
     def delete(self, path: str, params: dict[str, Any] | None = None) -> Any:
         return self._api.delete(path, params)
+
+    def put_nutrition_totals(self, day: str, fields: dict[str, Any]) -> Any:
+        """The one Intervals.icu write (#4867): a day's nutrition totals."""
+        with self._operation():
+            return self._api.put_nutrition_totals(
+                self.config.intervals_athlete_id, day, fields
+            )
 
     def local_today(self):
         return self._get_now().date()

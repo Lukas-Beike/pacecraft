@@ -196,6 +196,8 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         ctx.push_checks.check.side_effect = lambda: calls.append("push")
         retry = ctx.wahoo.weight_push_service.return_value.retry_pending
         retry.side_effect = lambda: calls.append("wahoo weight")
+        intervals = ctx.nutrition.intervals_push.return_value.retry_pending
+        intervals.side_effect = lambda: calls.append("intervals nutrition")
         with (
             patch.object(scheduler_wiring.scheduler, "DailySyncLoop") as loop,
             patch.object(scheduler_wiring.scheduler, "DailySyncScheduler"),
@@ -207,9 +209,12 @@ class SyncSchedulerBuilderTests(unittest.TestCase):
         # The nightly backup (#3760) runs first behind the gate, without the
         # writer; the push checks (#3914) are background writes that take the
         # gate themselves. A pending Wahoo weight waits for the next Garmin
-        # refresh, never for the 5-minute housekeeping (#3559, #4866).
-        self.assertEqual(["nightly backup", "prune", "push"], calls)
-        self.assertEqual(ctx.maintenance.operation.call_count, 1)
+        # refresh, never for the 5-minute housekeeping (#3559, #4866). The
+        # Intervals.icu nutrition totals retry last, under their own gate (#4867).
+        self.assertEqual(
+            ["nightly backup", "prune", "push", "intervals nutrition"], calls
+        )
+        self.assertEqual(ctx.maintenance.operation.call_count, 2)
         self.assertEqual(writer.call_count, 1)
 
 

@@ -15,6 +15,7 @@ def _database() -> sqlite3.Connection:
     db.executescript(
         """
         CREATE TABLE provider_refresh_history (provider, area, status, finished_at);
+        CREATE TABLE kv (key, value, updated_at);
         CREATE TABLE sync_jobs (id, provider, type, status, payload,
             requested_by, attempts, available_at, started_at, finished_at,
             error_class, created_at, updated_at);
@@ -62,8 +63,11 @@ class ProviderSyncDiagnosticsTests(unittest.TestCase):
         _job(db, "g1", "garmin", "plan_push", "completed", "2026-11-05T10:00:00Z")
         _job(db, "g2", "garmin", "plan_push", "failed", "2026-11-09T10:00:00Z")
         _job(db, "i1", "intervals", "plan_push", "completed", "2026-11-02T10:00:00Z")
-        _job(
-            db, "i2", "intervals", "nutrition_sync", "completed", "2026-11-06T10:00:00Z"
+        # Intervals.icu reports the nutrition push's last clean tick (#4867), not
+        # its old jobs.
+        db.execute(
+            "INSERT INTO kv VALUES ('intervals_nutrition_push_ok_at', "
+            "'2026-11-06T10:00:00Z', 't')"
         )
         _job(db, "w1", "wahoo", "refresh", "completed", "2026-11-09T11:00:00Z")
 
