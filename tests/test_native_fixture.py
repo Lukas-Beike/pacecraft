@@ -80,8 +80,10 @@ class NativeFixtureTests(unittest.TestCase):
                 args("--spec", bad)
         chosen = args("--spec", "e2e/toast.spec.js", "--spec", "e2e/toast.spec.js")
         self.assertEqual(chosen.spec, ["e2e/toast.spec.js"])
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            args("--changed", "--base", "--upload-pack=x")
+        refused = io.StringIO()
+        with redirect_stderr(refused), self.assertRaises(SystemExit):
+            args("--changed", "--base=--upload-pack=x")
+        self.assertIn("not a git ref", refused.getvalue())
 
     def test_changed_lists_only_changed_existing_specs(self):
         def run(argv, **_):
