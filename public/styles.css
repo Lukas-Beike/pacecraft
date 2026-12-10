@@ -1113,10 +1113,12 @@ textarea,
 .energy-fit { container-type: inline-size; }
 @container (max-width: 16rem) {
   .energy-fit-axis { margin: 0 0 8px; }
-  .energy-fit-tick:first-child { transform: none; }
-  .energy-fit-tick:last-child { transform: translateX(-100%); }
-  .energy-fit-row { grid-template-columns: minmax(0, 1fr) minmax(0, auto); row-gap: 4px; }
-  .energy-fit-lane { grid-column: 1 / -1; grid-row: 2; }
+  .energy-fit-tick[data-edge="start"] { transform: none; }
+  .energy-fit-tick[data-edge="end"] { transform: translateX(-100%); }
+  .energy-fit-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+  .energy-fit-name { flex: 1 1 auto; }
+  .energy-fit-value { margin-left: auto; }
+  .energy-fit-lane { order: 1; flex: 0 0 100%; }
 }
 .energy-fit [data-color="1"] { --fit-color: var(--chart-series-1); }
 .energy-fit [data-color="2"] { --fit-color: var(--chart-series-2); }

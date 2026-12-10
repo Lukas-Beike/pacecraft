@@ -360,7 +360,8 @@ for (const theme of ["light", "dark"]) {
       return [...element.querySelectorAll(".energy-fit-row")].flatMap((row) => {
         const lane = row.querySelector(".energy-fit-lane").getBoundingClientRect();
         const value = row.querySelector(".energy-fit-value").getBoundingClientRect();
-        return [...(lane.width < 120 ? [`lane ${lane.width}`] : []), ...(value.right > box.right + 1 || value.left < box.left - 1 ? [`value ${value.left}-${value.right}`] : [])];
+        const name = row.querySelector(".energy-fit-name").getBoundingClientRect();
+        return [...(name.width < 100 ? [`name ${name.width}`] : []), ...(lane.width < 120 ? [`lane ${lane.width}`] : []), ...(value.right > box.right + 1 || value.left < box.left - 1 ? [`value ${value.left}-${value.right}`] : [])];
       });
     });
     expect(large).toEqual([]);
