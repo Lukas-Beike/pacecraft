@@ -69,7 +69,9 @@ python scripts/run_browser_tests.py --project all --keep-going
   app fails without a server. CI refuses the switch, and without it a missing
   `E2E_APP_PASSWORD` still stops the run at once (#3026).
 - No image or fixture runs locally (#4539); CI's `Browser checks` run the
-  selection. A host with Docker passes `--build` (#3106): it builds a missing or
+  selection. Reproduce a failure from CI's list (`gh run view <id> --log-failed`),
+  each spec on a fresh unseeded fixture: `scripts/native_fixture.py`.
+  A host with Docker passes `--build` (#3106): it builds a missing or
   stale image; without it, a stale image stops the run before any fixture starts.
 - "The Docker engine does not answer" (#3304): Docker Desktop is stopped or
   stuck "starting" (its `docker-desktop` WSL distro stopped), and every Docker
@@ -95,7 +97,5 @@ python scripts/run_browser_tests.py --project all --keep-going
   `python scripts/run_browser_tests.py --cleanup-stale`, removes the containers
   of runs whose lock nobody holds. Live runs and runs without a lock file on
   this host are never touched (#2721).
-- Long runs: the complete selection takes about 24 min with `--jobs 1` and
-  15 min with `--jobs 2` (#2149); one project with `--jobs 2` took 15-19 min on
-  a loaded host (#2515). Start such a run with the long-run rule of
-  [validation](../pacecraft-validation/SKILL.md).
+- Long runs (24 min with `--jobs 1`, 15 min with `--jobs 2`, #2149): start
+  with the long-run rule of [validation](../pacecraft-validation/SKILL.md).

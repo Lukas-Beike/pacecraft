@@ -51,15 +51,27 @@ node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route nutrition/di
   --out <png in the temp directory> --width 390 --height 700 --scale 2
 ```
 
-To reproduce a browser failure on that host, start the fixture as above (a fresh
-`coach-fixture-data` per run; `FIXTURE_TODAY=YYYY-MM-DD` pins the athlete's day) and
-run the spec with Playwright against it, with the fixture's fake password and a
-state file outside the checkout; `E2E_TODAY` pins the browser clock to the same day:
+To reproduce a browser failure on that host, take the failing specs from the CI run
+first (`gh run view <id> --log-failed`, or the browser-run summaries), then run
+only those, each against its own fresh unseeded fixture as CI does (a logout or
+privacy spec ends the shared session; the demo seed changes what a spec counts):
 
 ```text
-E2E_BASE_URL=http://127.0.0.1:8095 E2E_APP_PASSWORD=e2e-fixture-password-1234 \
-  E2E_AUTH_STATE_PATH=<scratch>/auth.json npx playwright test --project=desktop e2e/<spec>
+python scripts/native_fixture.py --python <venv>/bin/python --project desktop \
+  --spec e2e/<spec> [--today YYYY-MM-DD]
+python scripts/native_fixture.py --python <venv>/bin/python --changed
 ```
+
+`--changed` selects the specs the diff against `origin/develop` changes; `--today`
+pins the athlete's day and, in specs built on `e2e/helpers/today.js`, the browser
+clock (any other spec runs on the real day: a pinned fixture day alone makes the
+nutrition, saved-meals and skinfolds specs fail on a clean `develop`); `--seed`
+opts into the demo data.
+The helper starts each fixture itself, prints its PID and stops only that PID.
+Stop a fixture you started by hand the same way (`kill <pid>`), never with
+`pkill -f`, which also ends the fixtures of other lanes on the shared host. Locally
+run only the changed or failing specs and compare them with `develop` through the
+same command; the full suite is CI's.
 
 ## Changed-Test Selection
 Local runs can skip modules a change cannot affect. `--changed` compares the
