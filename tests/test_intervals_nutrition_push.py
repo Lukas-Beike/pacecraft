@@ -15,7 +15,7 @@ from support import temp_database
 
 from backend.canonical.vocabulary import RemoteLinkState
 from backend.coach.mcp_snapshots import McpSnapshotStore, capture, changed_rows
-from backend.db.remote_links import RemoteLinkRepository
+from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.diagnostics.provider_sync import summarize_provider_sync
 from backend.errors import AppError
@@ -287,6 +287,49 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
         sent = {day: fields["kcalConsumed"] for day, fields in self.client.puts[1:]}
         self.assertEqual({DAY: 0, OTHER: 300}, sent)
+
+    def test_a_restore_resends_the_last_seven_days_of_the_restored_diary(self):
+        old = "2026-12-01"
+        self.diary.log_meal(meal(DAY))
+        self.diary.log_meal(meal(OTHER, kcal=300))
+        self.push.retry_pending()
+        # The restored backup says a since-emptied day and an old day are synced.
+        stale = RemoteLinkRepository()
+        for day in ("2026-12-05", old):
+            with self.manager.unit_of_work() as db:
+                stale.upsert(
+                    db,
+                    RemoteLink(
+                        KIND,
+                        day,
+                        INTERVALS,
+                        RemoteLinkState.SYNCED,
+                        remote_id=day,
+                        baseline_hash="700|1.0|2.0|3.0",
+                    ),
+                )
+        self.client.puts.clear()
+
+        self.push.resend_after_restore()
+        self.push.retry_pending()
+
+        sent = {day: fields for day, fields in self.client.puts}
+        self.assertEqual(3, len(self.client.puts))
+        self.assertEqual(
+            {DAY: 600, OTHER: 300, "2026-12-05": 0},
+            {day: fields["kcalConsumed"] for day, fields in sent.items()},
+        )
+        for fields in sent.values():
+            self.assertEqual(
+                {"kcalConsumed", "carbohydrates", "protein", "fatTotal"}, set(fields)
+            )
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+        self.assertEqual(0, self.counts()["pending_days"])
+        self.assertEqual("700|1.0|2.0|3.0", self.link(old).baseline_hash)
+        # Settled: the next tick sends nothing more.
+        self.client.puts.clear()
+        self.push.retry_pending()
+        self.assertEqual([], self.client.puts)
 
     def test_the_counts_hold_numbers_only(self):
         self.diary.log_meal(meal())

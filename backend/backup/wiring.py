@@ -116,6 +116,9 @@ def build_backup(ctx: AppContext) -> BackupServices:
                 diagnostics_suspended=lambda: ctx.diagnostic_capture.suspended(),
                 logger=ctx.logger,
                 refresh_credentials=ctx.refresh_config,
+                resend_nutrition=lambda: (
+                    ctx.nutrition.intervals_push().resend_after_restore()
+                ),
             )
         )
 

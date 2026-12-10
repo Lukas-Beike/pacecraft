@@ -45,6 +45,8 @@ class RestoreDependencies:
     logger: logging.Logger
     # Re-derives the runtime configuration from the restored stored credentials.
     refresh_credentials: Callable[[], Any] | None = None
+    # Marks the restored diary's last days for a resend to Intervals.icu (#4876).
+    resend_nutrition: Callable[[], Any] | None = None
 
 
 class DatabaseRestoreService:
@@ -157,6 +159,8 @@ class DatabaseRestoreService:
             # No worker runs a restored open in-app turn any more (#4404).
             with dependencies.database_manager().unit_of_work() as db:
                 coach_store.end_open_turns(db, datetime.now(UTC).isoformat())
+            if dependencies.resend_nutrition is not None:
+                dependencies.resend_nutrition()
         finally:
             dependencies.sync_wake.set()
 

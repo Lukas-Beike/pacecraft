@@ -201,6 +201,10 @@ class BackupBuilderTests(unittest.TestCase):
         ctx.diagnostic_capture.suspended.assert_called_once_with()
         self.assertIs(dependencies.refresh_credentials, ctx.refresh_config)
         self.assertIs(dependencies.redact, ctx.redactor.redact_text)
+        ctx.nutrition.intervals_push.assert_not_called()
+        assert dependencies.resend_nutrition is not None
+        dependencies.resend_nutrition()
+        ctx.nutrition.intervals_push.return_value.resend_after_restore.assert_called_once_with()
 
     def test_restore_validation_gets_the_cipher_schema_and_startup_invariants(
         self,

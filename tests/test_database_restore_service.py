@@ -108,6 +108,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 diagnostics_suspended=self.diagnostics_suspended,
                 logger=self.logger,
                 refresh_credentials=lambda: self.calls.append("credentials-refresh"),
+                resend_nutrition=lambda: self.calls.append("nutrition-resend"),
             )
         )
 
@@ -142,6 +143,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 "diagnostics-discard",
                 "credentials-refresh",
                 "sync-resume",
+                "nutrition-resend",
                 "sync-wake",
             ],
         )
