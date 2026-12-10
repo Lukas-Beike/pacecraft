@@ -84,7 +84,7 @@ async function fullResync(source) {
   })) return;
   const stateKey = `${source}Full`;
   state.localSync[stateKey] = true;
-  renderFullResyncControls(source);
+  renderFullResyncControls();
   try {
     const started = await api(`/api/${source}/full-resync`, { method: "POST", body: JSON.stringify({ confirm: "FULL_RESYNC" }) });
     if (started.status === "already_running") toast(`${providerLabel} läuft bereits`);
@@ -114,7 +114,7 @@ function settleFullResync(source) {
   if (resync) resync.running = false;
   // The regular sync buttons are disabled while the flag is set; redraw them too.
   renderSettings(state.data || {});
-  renderFullResyncControls(source);
+  renderFullResyncControls();
 }
 
 async function trackFullResync(source, operationId) {
@@ -138,7 +138,7 @@ async function waitForFullResync(source) {
       const { outcome, ...current } = resync;
       if (state.data?.provider_resync) state.data.provider_resync[source] = current;
       if (!resync.running) return resync;
-      renderFullResyncControls(source);
+      renderFullResyncControls();
     } catch {
       failures += 1;
       if (failures >= FULL_RESYNC_POLL_FAILURES) throw new Error("Der Resync-Status ist nicht erreichbar. Er läuft auf dem Server weiter.");

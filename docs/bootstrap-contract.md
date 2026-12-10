@@ -36,7 +36,7 @@ when its marker changes. Each marker is built from local durable state
 | `profile` | object | `birth_year`, `body_fat_pct`, `coaching_style`, `energy_goal`, `energy_goal_kcal`, `goals`, `height_cm`, `learned_everyday_checked`, `name`, `preferred_source_body`, `sex`, `sleep_target_hours`, `timezone`, `weight_kg` |
 | `provider_freshness` | list |  |
 | `provider_ids` | object | `garmin`, `intervals`, `wahoo` |
-| `provider_labels` | object | `garmin` |
+| `provider_labels` | object | `garmin`, `intervals`, `wahoo` |
 | `provider_resync` | object | `garmin` |
 | `state_versions` | object | `garmin`, `performance`, `profile` |
 | `sync` | object | `body_push`, `finished_at`, `jobs`, `last_error`, `message`, `operation_id`, `phase`, `progress`, `running`, `started_at`, `status` |

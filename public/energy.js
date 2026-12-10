@@ -1,6 +1,3 @@
-// The athlete's own weigh-ins (#3252): the dialog lists them to fill a day that has one.
-let weightRead = null;
-
 function bodyEditButton(label, open) {
   const button = messageActionButton("edit", label);
   button.addEventListener("click", () => void open());
@@ -28,8 +25,6 @@ function energyGoalRow() {
   return h("tr", { id: "energyGoalRow", dataset: { metric: "energy_goal" } }, h("th", { scope: "row" }, "Energieziel"),
     h("td", null, energyGoalText(state.data?.profile)), h("td", null, bodyEditButton("Energieziel festlegen", openEnergyGoalDialog)));
 }
-
-let energyGoalDialogBound = false;
 
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
@@ -123,6 +118,13 @@ let energyGeneration = 0;
 let energyReadDay = null;
 
 let energyReadPeriod = null;
+
+// A reset also drops the read in flight, so its answer from before a skinfold save is not shown (Gitar, #3180).
+function resetEnergy() {
+  energyRead = null;
+  energyRequest = null;
+  energyGeneration += 1;
+}
 
 function energyDay() {
   return document.querySelector("#nutritionDate")?.value || "";

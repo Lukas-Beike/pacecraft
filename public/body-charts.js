@@ -1097,6 +1097,9 @@ function bindBodyFatDialog() {
   document.querySelector("#bodyFatDialogCancel").addEventListener("click", () => document.querySelector("#bodyFatDialog").close());
 }
 
+// The athlete's own weigh-ins (#3252): the dialog lists them to fill a day that has one.
+let weightRead = null;
+
 function fillWeightDialog() {
   // While editing a queued entry the typed value stays and Löschen stays hidden (review on #3817).
   if (weightOutboxEdit) return;
@@ -1402,6 +1405,8 @@ function updateEnergyGoalDialog() {
   document.querySelector("#energyGoalDialogWeek").textContent = goal !== "hold" && kcal > 0 ? `≈ ${week} kg Körpergewicht pro Woche` : "";
 }
 
+let energyGoalDialogBound = false;
+
 function bindEnergyGoalDialog() {
   const form = document.querySelector("#energyGoalDialogForm");
   if (energyGoalDialogBound || !form) return;
@@ -1445,13 +1450,6 @@ async function saveEnergyGoal(patch, button) {
     document.querySelector("#energyGoalDialogStatus").textContent = error.message;
     setSaving(button, false);
   }
-}
-
-// A reset also drops the read in flight, so its answer from before a skinfold save is not shown (Gitar, #3180).
-function resetEnergy() {
-  energyRead = null;
-  energyRequest = null;
-  energyGeneration += 1;
 }
 
 // Verlauf shows the deficit card of the selected period (#3606, #3704), then the scale above
