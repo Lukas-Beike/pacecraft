@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
+import socket
 import sqlite3
 import tempfile
 import time
@@ -467,3 +469,109 @@ def payload_digest(value: Any) -> str:
     """SHA-256 of a payload as canonical JSON, to pin a whole payload by value."""
     text = json.dumps(value, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+class RealNetworkCall(BaseException):
+    """A test reached for the network. A BaseException, so the app's own
+    `except Exception` cannot swallow it and hide the call (#4877)."""
+
+
+def _local_host(host: Any) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if host is None or host in ("", "localhost", socket.gethostname()):
+        return True
+    try:
+        return ipaddress.ip_address(str(host).split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+# Hosts a guard refused. A refusal in a worker thread only prints there, so the
+# server test case checks this list after each test (#4877).
+VIOLATIONS: list[str] = []
+# Documentation addresses (RFC 5737, RFC 3849): the app probes its own route with
+# a connected UDP socket toward them, which sends nothing.
+_ROUTE_PROBES = (
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("2001:db8::/32"),
+)
+
+
+def _route_probe(host: Any) -> bool:
+    try:
+        address = ipaddress.ip_address(str(host).split("%")[0])
+    except ValueError:
+        return False
+    return any(
+        address in net for net in _ROUTE_PROBES if net.version == address.version
+    )
+
+
+def _refuse(host: Any) -> None:
+    VIOLATIONS.append(repr(host))
+    raise RealNetworkCall(
+        f"A test made a real network call to {host!r}. Tests use loopback fixtures "
+        "or mock the provider; patch the call in the test."
+    )
+
+
+def _guarded_connect(original):
+    def connect(self, address, *args):
+        # A connected UDP socket sends nothing, so only the route probe is let by.
+        host = address[0] if self.family != socket.AF_UNIX else None
+        allowed = host is None or _local_host(host)
+        if self.type == socket.SOCK_DGRAM:
+            allowed = allowed or _route_probe(host)
+        if not allowed:
+            _refuse(host)
+        return original(self, address, *args)
+
+    connect._network_guard = True
+    return connect
+
+
+def _guarded_send(address_at):
+    def guard(original):
+        def send(self, data, *args):
+            address = args[address_at] if len(args) > address_at else None
+            outbound = address is not None and self.family != socket.AF_UNIX
+            if outbound and not _local_host(address[0]):
+                _refuse(address[0])
+            return original(self, data, *args)
+
+        return send
+
+    return guard
+
+
+def _guarded_lookup(original):
+    def lookup(host, *args, **kwargs):
+        if not _local_host(host):
+            _refuse(host)
+        return original(host, *args, **kwargs)
+
+    return lookup
+
+
+def block_real_network() -> None:
+    """Fail every socket connection or name lookup that leaves this host. Loopback
+    and Unix sockets (the local fixtures) keep working; a test that patches
+    `socket` itself replaces these functions for its own duration. Idempotent."""
+    if getattr(socket.socket.connect, "_network_guard", False):
+        return
+    # Started and never stopped: the guard lasts for the whole test process.
+    for target, name, guard in (
+        (socket.socket, "connect", _guarded_connect),
+        (socket.socket, "connect_ex", _guarded_connect),
+        (socket.socket, "sendto", _guarded_send(-1)),
+        (socket.socket, "sendmsg", _guarded_send(2)),
+        (socket, "getaddrinfo", _guarded_lookup),
+        (socket, "gethostbyname", _guarded_lookup),
+        (socket, "gethostbyname_ex", _guarded_lookup),
+        (socket, "gethostbyaddr", _guarded_lookup),
+    ):
+        patch.object(target, name, guard(getattr(target, name))).start()
+
+
+block_real_network()
