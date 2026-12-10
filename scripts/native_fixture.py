@@ -28,6 +28,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from collections.abc import Iterable
 from datetime import date
 from pathlib import Path
 
@@ -188,7 +189,18 @@ def start_fixture(
     raise FixtureStartError(tail)
 
 
-def run_spec(name: str, spec: Path, args: argparse.Namespace) -> int:
+def pick(value: str, options: Iterable[str]) -> str:
+    """The option equal to `value`: what reaches a command is the checkout's own
+    string, never the argument that selected it."""
+    for option in options:
+        if option == value:
+            return option
+    raise ValueError(value)
+
+
+def run_spec(requested: str, spec: Path, args: argparse.Namespace) -> int:
+    name = pick(requested, known_specs())
+    project = pick(args.project, PROJECTS)
     today = pinned_day(spec, args.today)
     with tempfile.TemporaryDirectory(prefix="native-fixture-") as scratch_name:
         scratch = Path(scratch_name)
@@ -207,7 +219,7 @@ def run_spec(name: str, spec: Path, args: argparse.Namespace) -> int:
                     "test",
                     re.escape(name) + "$",
                     "--project",
-                    args.project,
+                    project,
                     "--workers=1",
                     "--pass-with-no-tests",  # a spec with no @responsive test on mobile
                     "--output",
