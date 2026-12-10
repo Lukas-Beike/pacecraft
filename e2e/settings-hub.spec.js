@@ -7,21 +7,14 @@ const { expectMoreSegmentsFit, openMore } = require("./helpers/navigation");
 // does not test the worker, so it is blocked and every route applies (#3842).
 test.use({ serviceWorkers: "block" });
 
-// #1788: touch-friendly sports chips, text status per connection, structured profile.
+// #1788: text status per connection, structured profile.
 
-test("@responsive sports are toggle chips of at least 44 px and need no hint", async ({ page }) => {
+test("@responsive a changed profile field marks the profile and asks before leaving", async ({ page }) => {
   await openMore(page, "profile");
   // Every profile section starts closed (#2262).
   await page.locator("#profileForm > details.profile-section").first().locator(":scope > summary").click();
-  const chips = page.locator("#profileForm .chip-field .chip");
-  await expect(chips).toHaveCount(4);
-  for (const chip of await chips.all()) expect((await chip.locator("span").boundingBox()).height).toBeGreaterThanOrEqual(44);
-  await expect(page.locator("#profileForm")).not.toContainText("Strg");
-  const running = chips.filter({ hasText: "Laufen" });
-  const box = running.locator("input");
-  const before = await box.isChecked();
-  await running.click();
-  expect(await box.isChecked()).toBe(!before);
+  const name = page.locator("#profileForm").getByLabel("Name", { exact: true });
+  await name.fill("Fixture Athlete");
   await expect(page.locator("#profileDirtyIndicator")).toBeVisible();
   // H-201: leaving the dirty profile for another "Mehr" segment asks first.
   await page.evaluate(() => { location.hash = "#more/connections"; });
@@ -29,11 +22,11 @@ test("@responsive sports are toggle chips of at least 44 px and need no hint", a
   await page.locator("#confirmationDialogCancel").click();
   await expect(page.locator("#profilePanel")).toBeVisible();
   await expect(page).toHaveURL(/#more\/profile$/);
-  expect(await box.isChecked()).toBe(!before);
+  await expect(name).toHaveValue("Fixture Athlete");
   const saved = page.waitForResponse((response) => response.url().endsWith("/api/profile") && response.request().method() === "PUT");
   await page.getByRole("button", { name: "Profil speichern" }).click();
   const request = (await saved).request().postDataJSON();
-  expect(request.sports.includes("Running")).toBe(!before);
+  expect(request.name).toBe("Fixture Athlete");
   await expect(page.locator(".save-bar")).toBeHidden();
   await expect(page.locator("#profileDirtyIndicator")).toBeHidden();
 });

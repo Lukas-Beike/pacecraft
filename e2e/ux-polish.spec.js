@@ -44,7 +44,7 @@ test.describe("with demo data", () => {
 test("body charts space their ticks evenly; a single series does not repeat its title @responsive", async ({ page }) => {
   await page.goto("/#nutrition/body");
   await expect(page.locator("#appShell")).toBeVisible();
-  const weekly = page.locator("#bodyAnalysisCharts .analysis-chart-card:has(svg[data-wide-plot], svg)").first();
+  const weekly = page.locator("#bodyAnalysisCharts .analysis-chart-card:has(svg[role='group'])").first();
   await expect(weekly.locator(".analysis-tick-mark").first()).toBeAttached();
   const positions = await weekly.locator(".analysis-date-tick").evaluateAll((labels) => labels.map((label) => Number(label.getAttribute("x"))));
   expect(positions.length).toBeGreaterThanOrEqual(3);

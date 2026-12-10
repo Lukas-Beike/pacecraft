@@ -13,7 +13,7 @@ test("@responsive the change history loads when opened and undoes its newest ent
   const section = page.locator("#changeHistorySection");
   await section.locator("summary").click();
   const entry = page.locator("#changeHistoryList .change-history-item").first();
-  await expect(entry).toContainText("Gewicht");
+  await expect(entry).toContainText("Körperwert");
   await expect(entry.getByRole("button", { name: "Rückgängig" })).toBeVisible();
   expect(historyRequests).toHaveLength(1);
   await expect(page.locator("#diagnosticsButton")).toBeAttached();
