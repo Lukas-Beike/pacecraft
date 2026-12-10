@@ -1,12 +1,12 @@
 """Periodic push checks over durable local state (#3914).
 
 The daily loop calls ``check`` every few minutes. Each check derives its events
-from state that already exists (provider refresh history, competitions, the
-infection hint) and claims them through ``PushService``, which sends each event
-key once. Reads and claims run inside the maintenance operation; the network
-calls to the push services run outside it, so they never hold up a restore.
-Nothing is sent at night: an event found then waits for the morning, because the
-state it comes from is still there.
+from state that already exists (provider refresh history, the server state, the
+day's MCP removals) and claims them through ``PushService``, which sends each
+event key once. Reads and claims run inside the maintenance operation; the
+network calls to the push services run outside it, so they never hold up a
+restore. Nothing is sent at night: an event found then waits for the morning,
+because the state it comes from is still there.
 """
 
 from __future__ import annotations
@@ -14,28 +14,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, nullcontext
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from typing import Any, Final
 
 from backend.canonical.vocabulary import ProviderId
-from backend.performance.threshold_staleness import REASON_STALE, STALE_AFTER_DAYS
 from backend.push.events import (
     MCP_DIGEST_HOUR,
     MCP_STATE_KEY,
-    MISSING_FEEDBACK_HOUR,
-    checkin_event,
-    maintenance_event,
     mcp_digest_event,
-    missing_feedback_event,
-    morning_data_event,
-    morning_plan_event,
-    new_activity_event,
-    new_sessions,
-    personal_best_event,
-    planned_units,
     server_event,
-    threshold_offer_events,
-    weather_event,
 )
 from backend.push.service import Notification, PushService
 from backend.sync.retry_hold import ATHLETE_ACTION_ERROR_CODES
@@ -47,11 +34,8 @@ DAY_START_HOUR: Final = 7
 DAY_END_HOUR: Final = 22
 # Consecutive failed refreshes that count as a repeated sync failure.
 REPEATED_FAILURES: Final = 3
-UPCOMING_DAYS: Final = 3
 _PROVIDERS: Final = tuple(provider.value for provider in ProviderId)
 _HISTORY_ROWS: Final = 20
-# The seeding marker of the threshold offers (#4135).
-OFFERS_SEEDED: Final = "threshold_offers"
 
 
 class PushChecks:
@@ -63,29 +47,13 @@ class PushChecks:
         database: Callable[[], Any],
         local_now: Callable[[], datetime],
         *,
-        infection_hint: Callable[[], Any] = lambda: None,
-        threshold_warnings: Callable[[], Any] = lambda: None,
-        equipment: Callable[[], Any] = lambda: None,
-        records: Callable[[], Any] = lambda: None,
-        threshold_offers: Callable[[], Any] = lambda: None,
-        weather_days: Callable[[], Any] = lambda: None,
         server_state: Callable[[], Any] = lambda: None,
-        unrated_sessions: Callable[[date], Any] = lambda day: (),
-        cap_for: Callable[[], Any] = lambda: None,
         operation: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> None:
         self._push = push
         self._database = database
         self._local_now = local_now
-        self._infection_hint = infection_hint
-        self._threshold_warnings = threshold_warnings
-        self._equipment = equipment
-        self._records = records
-        self._threshold_offers = threshold_offers
-        self._weather_days = weather_days
         self._server_state = server_state
-        self._unrated_sessions = unrated_sessions
-        self._cap_for = cap_for
         self._operation = operation
 
     def check(self) -> int:
@@ -123,82 +91,15 @@ class PushChecks:
             return []
         today = local.date()
         with self._database().reader() as db:
-            recent = new_sessions(db, since, today)
-            units = planned_units(db, today, today + timedelta(days=1))
             # The day's MCP deletes and archives, once, in the evening (#4432).
             digest = (
                 mcp_digest_event(self._push.stored(db, MCP_STATE_KEY, {}), today)
                 if local.hour >= MCP_DIGEST_HOUR
                 else None
             )
-            found = [
-                *provider_problems(db, since),
-                *upcoming_competitions(db, today),
-                morning_data_event(db, today),
-                checkin_event(db, today),
-                digest,
-                new_activity_event(recent),
-            ]
-        if self._source(self._infection_hint):
-            found.append(infection_hint_event(today))
-        # The subscription day as the athlete counts days, like the staleness hint.
-        subscribed_on = (
-            since.astimezone(local.tzinfo).date() if local.tzinfo else since.date()
-        )
-        found.append(
-            step_test_event(self._source(self._threshold_warnings), subscribed_on)
-        )
-        found += self._derived_events(local, subscribed_on, units, bool(recent))
+            found = [*provider_problems(db, since), digest]
+        found.append(server_event(self._source(self._server_state), today))
         return [event for event in found if event is not None]
-
-    def _derived_events(
-        self,
-        local: datetime,
-        subscribed_on: date,
-        units: list[tuple[str, dict[str, Any]]],
-        news: bool,
-    ) -> list[Notification | None]:
-        """The events of the other owners; one failing source skips only itself."""
-        today = local.date()
-        # The cap and threshold HR lookup; without one a cap is left out of the line.
-        cap_for = self._source(self._cap_for)
-        found = [
-            morning_plan_event(
-                units,
-                today,
-                lambda unit: self._source(cap_for, unit) if cap_for else None,
-            ),
-            weather_event(units, self._source(self._weather_days), local),
-            maintenance_event(self._source(self._equipment)),
-            server_event(self._source(self._server_state), today),
-        ]
-        # A record needs a session; the records are read only while one is recent.
-        if news:
-            found.append(
-                personal_best_event(self._source(self._records), subscribed_on, today)
-            )
-        found += self._threshold_events(subscribed_on)
-        if local.hour >= MISSING_FEEDBACK_HOUR:
-            found.append(
-                missing_feedback_event(
-                    self._source(self._unrated_sessions, today), today
-                )
-            )
-        return found
-
-    def _threshold_events(self, subscribed_on: date) -> list[Notification]:
-        """The open offers are announced from the second read on; the first only seeds."""
-        offers = self._source(self._threshold_offers)
-        if not isinstance(offers, list):
-            return []
-        keys = [
-            f"threshold_offer:{offer['key']}"
-            for offer in offers
-            if isinstance(offer, dict) and isinstance(offer.get("key"), str)
-        ]
-        if self._push.seed(OFFERS_SEEDED, keys):
-            return []
-        return threshold_offer_events(offers, subscribed_on)
 
     @staticmethod
     def _source(read: Callable[..., Any], *args: Any) -> Any:
@@ -284,76 +185,3 @@ def _streak(rows: Iterable[Any]) -> list[Any]:
             break
         streak.append(row)
     return streak
-
-
-def upcoming_competitions(db: Any, today: date) -> list[Notification]:
-    """A competition within the next three days, once per competition and date."""
-    rows = db.execute(
-        "SELECT id, event_date FROM competitions WHERE event_date BETWEEN ? AND ?",
-        (today.isoformat(), (today + timedelta(days=UPCOMING_DAYS)).isoformat()),
-    ).fetchall()
-    events = []
-    for row in rows:
-        try:
-            days = (date.fromisoformat(str(row["event_date"])[:10]) - today).days
-        except ValueError:
-            continue
-        events.append(
-            Notification(
-                "upcoming",
-                f"competition:{row['id']}:{row['event_date']}",
-                "Wettkampf steht bevor",
-                _countdown(days),
-                "#plan/season",
-            )
-        )
-    return events
-
-
-def _countdown(days: int) -> str:
-    if days == 0:
-        return "Heute ist Wettkampftag."
-    if days == 1:
-        return "Morgen ist ein Wettkampf."
-    return f"In {days} Tagen ist ein Wettkampf."
-
-
-def step_test_event(warnings: Any, since: date) -> Notification | None:
-    """A step test is due: a threshold turned stale (over 8 weeks) since the subscription.
-
-    Athlete decision 2026-11-22: once when the existing staleness hint newly
-    appears. A value already stale when the device subscribed is not announced.
-    Each stale value is its own key: the notification goes out while any is new,
-    and a newer value that turns stale later is new again.
-    """
-    items = warnings.get("items") if isinstance(warnings, dict) else None
-    keys = []
-    for item in items if isinstance(items, list) else []:
-        try:
-            dated_on = date.fromisoformat(str(item.get("dated_on")))
-        except ValueError:
-            continue
-        stale_from = dated_on + timedelta(days=STALE_AFTER_DAYS + 1)
-        if item.get("reason") == REASON_STALE and stale_from > since:
-            keys.append(f"{item.get('metric')}:{item.get('sport')}:{dated_on}")
-    if not keys:
-        return None
-    first, *rest = sorted(f"step_test:{key}" for key in keys)
-    return Notification(
-        "upcoming",
-        first,
-        "Stufentest fällig",
-        "Ein Schwellenwert ist älter als acht Wochen.",
-        "#more/profile",
-        covers=tuple(rest),
-    )
-
-
-def infection_hint_event(today: date) -> Notification:
-    return Notification(
-        "upcoming",
-        f"infection:{today.isoformat()}",
-        "Hinweis zu deiner Nacht",
-        "Bitte bestätige kurz, wie es dir geht.",
-        "#plan/overview",
-    )

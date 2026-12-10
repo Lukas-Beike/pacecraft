@@ -10,7 +10,7 @@ from typing import Any, TypeVar, cast
 
 from backend.canonical.vocabulary import GARMIN_ID, INTERVALS_ID, WAHOO_ID
 from backend.errors import AppError
-from backend.sync.provider_table import DEFAULT_PROVIDER_DESCRIPTORS
+from backend.sync.provider_table import CONNECTION_LABELS, DEFAULT_PROVIDER_DESCRIPTORS
 
 RESYNC_RUNNING_REASON = "provider_resync_running"
 
@@ -77,8 +77,11 @@ class ProviderResyncGate:
 
 
 _PROVIDER_LABELS = {
-    descriptor.provider_id: descriptor.label
-    for descriptor in DEFAULT_PROVIDER_DESCRIPTORS
+    **CONNECTION_LABELS,
+    **{
+        descriptor.provider_id: descriptor.label
+        for descriptor in DEFAULT_PROVIDER_DESCRIPTORS
+    },
 }
 INTERVALS_RESYNC_GATE = ProviderResyncGate(_PROVIDER_LABELS[INTERVALS_ID])
 GARMIN_RESYNC_GATE = ProviderResyncGate(_PROVIDER_LABELS[GARMIN_ID])
@@ -130,4 +133,3 @@ def _operation_guard(provider: str) -> Callable[[_Function], _Function]:
 
 
 intervals_operation = _operation_guard(INTERVALS_ID)
-garmin_operation = _operation_guard(GARMIN_ID)

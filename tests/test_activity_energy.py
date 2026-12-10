@@ -30,40 +30,6 @@ class RunningAndWalkingCostTests(unittest.TestCase):
             energy.running_net_kcal(70.0, [(10_000.0, 0.0)]), 602.294, places=2
         )
 
-    def test_segments_merge_to_the_200_m_span_and_keep_the_tail(self) -> None:
-        # The grade is taken over 200 m, as in grade-adjusted pace (#3187 item 12):
-        # 0-200 m climbs 20 m (+10 %), 200-400 m climbs 20 m (+10 %), the last
-        # 50 m are kept as flat instead of dropped.
-        distance = [0.0, 100.0, 200.0, None, 300.0, 400.0, 450.0]
-        altitude = [0.0, 10.0, 20.0, 50.0, 30.0, 40.0, 45.0]
-        self.assertEqual(
-            energy.graded_segments(distance, altitude),
-            [(200.0, 0.1), (200.0, 0.1), (50.0, 0.0)],
-        )
-
-    def test_a_run_without_altitude_counts_as_flat(self) -> None:
-        # A treadmill run: no altitude stream, so every segment is grade 0.
-        distance = [0.0, 100.0, 200.0, 300.0, 400.0]
-        segments = energy.graded_segments(distance, [])
-        self.assertEqual(segments, [(200.0, 0.0)] * 2)
-        # 70 kg x 400 m x 3.6 J/kg/m = 100,800 J = 24.092 kcal.
-        self.assertAlmostEqual(
-            energy.running_net_kcal(70.0, segments), 24.092, places=3
-        )
-        # A late fix at 500 m: the leading gap is flat at 500 m, not a climb from 0.
-        self.assertEqual(
-            energy.graded_segments(distance, [None, None, 500.0, 500.0, 500.0]),
-            [(200.0, 0.0)] * 2,
-        )
-        # Missing samples repeat the last altitude instead of dropping distance:
-        # 0-200 m stays at 10 m, 200-400 m rises 2 m (+1 %).
-        self.assertEqual(
-            energy.graded_segments(distance, [10.0, None, None, 12.0, 12.0]),
-            [(200.0, 0.0), (200.0, 0.01)],
-        )
-        # A run shorter than the span keeps its distance, as flat.
-        self.assertEqual(energy.graded_segments([0.0, 150.0], []), [(150.0, 0.0)])
-
 
 class CyclingStrengthAndHeartRateTests(unittest.TestCase):
     def test_one_hour_at_200_w(self) -> None:

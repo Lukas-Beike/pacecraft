@@ -1,7 +1,7 @@
 {
   "name": "Pacecraft",
   "short_name": "Pacecraft",
-  "description": "Deine privaten Trainingsdaten, Planung und Ernährung",
+  "description": "Deine private Ernährung, Körperwerte und Energiebilanz",
   "id": "/",
   "start_url": "/",
   "scope": "/",

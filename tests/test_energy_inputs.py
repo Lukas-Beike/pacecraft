@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import math
+import sqlite3
+import tempfile
 import unittest
 from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+from support import load_provider_fixture
 
 from backend.athlete import body_records
 from backend.athlete.body_composition import Sex
 from backend.athlete.body_records import skinfold_body_fats, weight_trend
 from backend.athlete.skinfolds import SkinfoldMeasurement
-from backend.canonical.vocabulary import ProviderId, StreamChannel
+from backend.canonical.vocabulary import ProviderId
+from backend.db import garmin_activity_store
+from backend.db.repositories import KeyValueRepository
+from backend.db.schema import initialize_schema
 from backend.nutrition import energy_inputs
 from backend.nutrition.energy_balance import (
     DayInputs,
@@ -31,6 +39,9 @@ from backend.nutrition.energy_inputs import (
     read_energy_inputs,
 )
 from backend.nutrition.energy_view import fit_start, read_energy_view, read_fit_inputs
+from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
+
+BERLIN = ZoneInfo("Europe/Berlin")
 
 DAY1, DAY2, DAY3 = date(2026, 10, 1), date(2026, 10, 2), date(2026, 10, 3)
 DAY4 = date(2026, 10, 4)
@@ -49,7 +60,8 @@ SESSIONS = [
      # Canonical run cadence counts one leg: 85 strides/min = 170 steps/min.
      "moving_duration_s": 3000, "distance_m": 10_000, "avg_cadence": 85},
     {"id": "ride", "sport": "ride", "started_at_local": "2026-10-02T07:00:00",
-     "moving_duration_s": 3600, "work_kj": 720, "avg_hr": 140},
+     # 200 W x 3,600 s = 720 kJ of work (athlete F1, #4866).
+     "moving_duration_s": 3600, "avg_power": 200, "avg_hr": 140},
     {"id": "gym", "sport": "strength", "started_at_local": "2026-10-03T18:00:00",
      "moving_duration_s": 3600},
     {"id": "swim", "sport": "swim", "started_at_local": "2026-10-03T07:00:00",
@@ -59,7 +71,6 @@ SESSIONS = [
 
 def sources(
     resting: tuple[float, str] | None = (1680.0, "katch_mcardle"),
-    streams: dict[str, Any] | None = None,
     profile: dict[str, str] | None = None,
     sessions: list[dict[str, Any]] | None = None,
     health: dict[str, dict[str, Any]] | None = None,
@@ -69,7 +80,6 @@ def sources(
         daily_health=lambda _db, _s, _e: HEALTH if health is None else health,
         weights=lambda _db, _s, _e: {DAY1: 70.0},
         sessions=lambda _db, _s, _e: SESSIONS if sessions is None else sessions,
-        streams=lambda _db, key: (streams or {}).get(key, {}),
         resting=lambda _db, _day: resting,
         body_fat=lambda _db, _s, _e: {DAY1: 12.0},
         profile=lambda: profile or {"height_cm": "180"},
@@ -132,24 +142,20 @@ class EnergyInputsReaderTests(unittest.TestCase):
         # 2.5 x 1,680 x 1,163 / 86,400 = 56.535 kcal.
         self.assertAlmostEqual(56.535, costs[0].kcal or 0.0, places=2)
 
-    def test_a_strength_sessions_rpe_sets_its_met_local_first(self) -> None:
-        # #3530: the local session RPE comes before the provider's and sets the
-        # MET; RPE 8 is MET 5: 4 x 1,680 kcal/day x 2,700 s / 86,400 s = 210.
+    def test_a_strength_sessions_watch_rpe_sets_its_met(self) -> None:
+        # #3530, athlete F1 (#4866): the watch RPE sets the MET; RPE 8 is MET 5:
+        # 4 x 1,680 kcal/day x 2,700 s / 86,400 s = 210.
         gym = {"id": "legs", "sport": "strength", "started_at_local": "2026-10-03T18:00:00",
-               "elapsed_duration_s": 2700, "rpe": 5}  # fmt: skip
-        rated = replace(
-            sources(sessions=[gym]),
-            feedback=lambda keys: [{"activity_id": k, "session_rpe": 8} for k in keys],
-        )
-        _inputs, costs = read_energy_inputs(None, rated, DAY1, DAY3)
+               "elapsed_duration_s": 2700, "workout_rpe": 8.0}  # fmt: skip
+        _inputs, costs = read_energy_inputs(None, sources(sessions=[gym]), DAY1, DAY3)
         self.assertEqual((8, 5.0), (costs[0].rpe, costs[0].met))
         self.assertAlmostEqual(210.0, costs[0].kcal or 0.0, places=2)
-        # Without local feedback the provider's RPE 5 keeps the general MET
-        # (131.25 kcal); without any RPE, too.
+        # RPE 5 keeps the general MET 3.5 (131.25 kcal); without any RPE, too.
+        gym["workout_rpe"] = 5.0
         _inputs, costs = read_energy_inputs(None, sources(sessions=[gym]), DAY1, DAY3)
         self.assertEqual((5, 3.5), (costs[0].rpe, costs[0].met))
         self.assertAlmostEqual(131.25, costs[0].kcal or 0.0, places=2)
-        del gym["rpe"]
+        del gym["workout_rpe"]
         _inputs, costs = read_energy_inputs(None, sources(sessions=[gym]), DAY1, DAY3)
         self.assertEqual((None, 3.5), (costs[0].rpe, costs[0].met))
 
@@ -298,7 +304,7 @@ class EnergyInputsReaderTests(unittest.TestCase):
             # False wrist steps on a ride; its 300 m climb is no floor.
             (
                 "ride",
-                {"sport": "ride", "steps": 800, "work_kj": 500,
+                {"sport": "ride", "steps": 800, "avg_power": 139,
                  "elevation_gain_m": 300},
                 800.0,
                 250.801,
@@ -421,16 +427,49 @@ class EnergyInputsReaderTests(unittest.TestCase):
             with self.subTest(end=end):
                 self.assertEqual(whole, inputs.days[DAY1])
 
-    def test_run_grade_comes_from_the_streams(self) -> None:
-        streams = {
-            "run": {
-                StreamChannel.DISTANCE_M: [0.0, 200.0],
-                StreamChannel.ALTITUDE_M: [0.0, 20.0],
-            }
-        }
-        _, costs = read_energy_inputs(None, sources(streams=streams), DAY1, DAY1)
+    def test_run_grade_is_its_total_ascent_over_its_distance(self) -> None:
+        # Athlete F1 (#4866): the activity list's total ascent as one grade.
+        hill = {"id": "hill", "sport": "run", "started_at_local": "2026-10-01T07:00:00",
+                "moving_duration_s": 120, "distance_m": 200, "elevation_gain_m": 20}  # fmt: skip
+        _, costs = read_energy_inputs(None, sources(sessions=[hill]), DAY1, DAY1)
         # 200 m at +10 %: 70 x 200 x 5.968214 / 4,184 = 19.970 kcal.
         self.assertAlmostEqual(costs[0].kcal or 0.0, 19.970, places=3)
+        # Without an ascent it is flat: 70 x 200 x 3.6 / 4,184 = 12.046 kcal.
+        del hill["elevation_gain_m"]
+        _, costs = read_energy_inputs(None, sources(sessions=[hill]), DAY1, DAY1)
+        self.assertAlmostEqual(costs[0].kcal or 0.0, 12.046, places=3)
+
+    def test_the_garmin_list_prices_a_ride_a_hilly_run_and_strength(self) -> None:
+        # Athlete F1 (#4866): recorded Personal API list rows through the thin
+        # feed's writer and reader. The ride's 200 W x 3,600 s are 720 kJ: 790.421
+        # kcal net (M11 example). The run's 500 m over 10,000 m are a 5 % grade:
+        # Minetti 3.6 + 0.975 + 0.11575 - 0.0054125 - 0.00019 + 0.0000486 =
+        # 4.6851961 J/kg/m x 70 kg x 10,000 m / 4,184 = 783.852 kcal. The
+        # strength session's watch RPE 8 is MET 5: 4 x 1,680 x 2,700 / 86,400 =
+        # 210 kcal. Garmin's own calories (760, 820, 260) price nothing.
+        with tempfile.TemporaryDirectory() as folder:
+            db = sqlite3.connect(Path(folder) / "feed.db")
+            db.row_factory = sqlite3.Row
+            initialize_schema(db)
+            GarminSnapshotWriter(KeyValueRepository(lambda: "now"), lambda: BERLIN).write(
+                db,
+                {"synced_at": "2026-10-08T06:00:00",
+                 "activities": load_provider_fixture("garmin/personal/activities.json")},
+            )  # fmt: skip
+            feed = garmin_activity_store.read_sessions(
+                db, date(2026, 10, 6), date(2026, 10, 7)
+            )
+            db.close()
+        _, costs = read_energy_inputs(
+            None, sources(sessions=feed), date(2026, 10, 6), date(2026, 10, 7)
+        )
+        self.assertEqual(
+            [("ride", "power"), ("run", "minetti"), ("strength", "met")],
+            [(c.sport, c.method) for c in costs],
+        )
+        for cost, kcal in zip(costs, (790.421, 783.852, 210.0), strict=True):
+            self.assertAlmostEqual(cost.kcal or 0.0, kcal, places=2)
+        self.assertEqual((8.0, 5.0), (costs[2].rpe, costs[2].met))
 
     def test_keytel_prices_hr_sessions_with_age_and_sex(self) -> None:
         profile = {"height_cm": "180", "birth_year": "1996", "sex": "male"}
@@ -775,68 +814,6 @@ class StoreAdapterTests(unittest.TestCase):
              "narrow_complete_day_pct": {"unstable": None, "stable": 0}},
             energy_inputs.underlog_counts(steady, energy_windows(steady, end, weeks=8)),
         )  # fmt: skip
-
-    def test_grade_segments_are_kept_by_the_streams_identity_not_the_commit(
-        self,
-    ) -> None:
-        reads: list[str] = []
-        identity = {"a1": ("garmin", "g1", "h1")}
-
-        def streams(_db: Any, activity_id: str) -> dict[Any, Any]:
-            reads.append(activity_id)
-            return {
-                StreamChannel.DISTANCE_M: [0.0, 100.0, 200.0],
-                StreamChannel.ALTITUDE_M: [0.0, 5.0, 10.0],
-            }
-
-        kept = replace(
-            sources(),
-            streams=streams,
-            stream_key=lambda _db, activity_id: ("grade-test", identity[activity_id]),
-        )
-        energy_inputs.GRADE_SEGMENTS.put(("grade-test", ("stale",)), [(1.0, 0.0)])
-        first = energy_inputs._graded(kept, None, {"id": "a1"})
-        # Any number of calls with the same identity read the streams once.
-        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
-        self.assertEqual(energy_inputs._graded(kept, None, {"id": "a1"}), first)
-        self.assertEqual(reads, ["a1"])
-        self.assertTrue(first)
-        # A changed stream set (another content hash) is read again.
-        identity["a1"] = ("garmin", "g1", "h2")
-        energy_inputs._graded(kept, None, {"id": "a1"})
-        self.assertEqual(reads, ["a1", "a1"])
-        # Without a key nothing is kept; the caller gets its own list.
-        plain = replace(kept, stream_key=lambda _db, _id: None)
-        energy_inputs._graded(plain, None, {"id": "a1"})
-        energy_inputs._graded(plain, None, {"id": "a1"})
-        self.assertEqual(len(reads), 4)
-        mutated = energy_inputs._graded(kept, None, {"id": "a1"})
-        mutated.clear()
-        self.assertTrue(energy_inputs._graded(kept, None, {"id": "a1"}))
-
-    def test_the_grade_cache_is_bounded_and_drops_the_least_recently_used(self) -> None:
-        cache = energy_inputs.GradeSegmentCache()
-        for index in range(cache.SIZE):
-            cache.put(index, [(float(index), 0.0)])
-        self.assertEqual(cache.get(0), ((0.0, 0.0),))  # 0 is now the newest
-        cache.put("new", [])
-        self.assertIsNone(cache.get(1))
-        self.assertEqual(cache.get(0), ((0.0, 0.0),))
-        self.assertEqual(cache.get("new"), ())
-
-    def test_session_streams_read_only_the_distance_and_altitude(self) -> None:
-        with patch.object(
-            energy_inputs,
-            "stream_channels_for_session",
-            return_value={StreamChannel.DISTANCE_M: (1.0,)},
-        ) as read:
-            self.assertEqual(
-                energy_inputs.session_streams("db", "a1"),
-                {StreamChannel.DISTANCE_M: (1.0,)},
-            )
-        read.assert_called_once_with(
-            "db", "a1", (StreamChannel.DISTANCE_M, StreamChannel.ALTITUDE_M)
-        )
 
 
 FOLDS = {"chest": 10.0, "abdomen": 20.0, "thigh": 15.0}

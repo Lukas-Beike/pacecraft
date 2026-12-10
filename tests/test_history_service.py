@@ -7,7 +7,7 @@ import sqlite3
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from support import temp_database
 
@@ -220,28 +220,22 @@ class ChangeHistoryServiceTests(unittest.TestCase):
     def test_page_names_the_record_of_an_update_a_delete_and_an_unnamed_type(self):
         now = datetime.now(UTC)
         with self.database_manager.unit_of_work() as db:
-            db.execute(
-                "INSERT INTO competitions (id, name, event_date, sport, priority, "
-                "distance, target, course_profile, notes, created_at, updated_at) "
-                "VALUES ('c1', 'Fixture Race', '2026-11-20', 'Run', 'A', '', '', "
-                "'', '', 'x', 'x')"
-            )
             for row_id, kind, entity, action, minutes, fields in (
                 (
                     "u",
-                    "competition",
-                    "c1",
+                    "nutrition_template",
+                    "t1",
                     "update",
                     3,
-                    {"priority": {"before": "B", "after": "A"}},
+                    {"name": {"before": "Haferbrei", "after": "Porridge"}},
                 ),
                 (
                     "d",
-                    "competition",
+                    "nutrition_template",
                     "gone",
                     "delete",
                     2,
-                    {"name": {"before": "Old Race", "after": None}},
+                    {"name": {"before": "Old Template", "after": None}},
                 ),
                 ("m", "metric_export", "garmin:1", "update", 1, {}),
             ):
@@ -261,9 +255,9 @@ class ChangeHistoryServiceTests(unittest.TestCase):
 
         lines = {row["id"]: row["line"] for row in self.service.page()["changes"]}
 
-        self.assertEqual(lines["u"], "Fixture Race, Fr 20.11.: Priorität B → A")
-        self.assertEqual(lines["d"], "Old Race: gelöscht")
+        self.assertEqual(lines["d"], "Old Template: gelöscht")
         self.assertEqual(lines["m"], "Export zum Anbieter: geändert")
+        self.assertIn("Porridge", lines["u"])
 
     def test_list_leaves_expired_rows_when_the_read_fails(self):
         expired_at = (datetime.now(UTC) - timedelta(days=181)).isoformat()
@@ -307,54 +301,36 @@ class ChangeHistoryServiceTests(unittest.TestCase):
             change_history.audit_projection("profile", DEFAULT_PROFILE),
         )
 
-    def test_current_reads_all_local_record_types_and_missing_rows(self):
+    def test_current_reads_the_profile_and_the_record_services_only(self):
+        record = Mock()
+        record.current.return_value = ({"id": "n1"}, {"description": "Haferbrei"})
+        service = ChangeHistoryService(
+            self.database_manager,
+            self.profile_repository,
+            record_services={"nutrition_entry": record},
+        )
         with self.database_manager.unit_of_work() as db:
-            db.execute(
-                "INSERT INTO workout_library(id, local_id, payload, updated_at) "
-                "VALUES ('w1', 'w1', ?, 'now')",
-                (json.dumps({"id": "w1", "name": "Local workout"}),),
+            self.assertEqual(
+                service.current(db, "nutrition_entry", "n1"),
+                ({"id": "n1"}, {"description": "Haferbrei"}),
             )
-            db.execute(
-                "INSERT INTO planned_units(id, local_id, payload, created_at, updated_at) "
-                "VALUES ('p1', 'p1', ?, 'now', 'now')",
-                (json.dumps({"id": "p1", "name": "Local plan"}),),
-            )
-            db.execute(
-                "INSERT INTO competitions "
-                "(id, name, event_date, sport, priority, distance, target, course_profile, notes, created_at, updated_at) "
-                "VALUES ('c1', 'Local race', '2026-10-01', 'Run', 'A', '', '', '', '', 'now', 'now')"
-            )
-            db.execute(
-                "INSERT INTO training_plans "
-                "(id, name, goal, start_date, end_date, status, created_at, updated_at) "
-                "VALUES ('t1', 'Local plan', '', '2026-09-01', '2026-10-01', 'active', 'now', 'now')"
-            )
-            cases = (
-                ("workout_library", "w1", "Local workout"),
-                ("planned_unit", "p1", "Local plan"),
-                ("competition", "c1", "Local race"),
-                ("training_plan", "t1", "Local plan"),
-            )
-            for entity_type, entity_id, expected_name in cases:
-                value, projection = self.service.current(db, entity_type, entity_id)
-                current_name = (
-                    json.loads(value["payload"])["name"]
-                    if entity_type in {"workout_library", "planned_unit"}
-                    else value["name"]
-                )
-                self.assertEqual(current_name, expected_name)
-                self.assertEqual(
-                    projection, change_history.audit_projection(entity_type, value)
-                )
-                self.assertEqual(
-                    self.service.current(db, entity_type, "missing"), (None, None)
-                )
+            record.current.assert_called_once_with(db, "n1")
 
-            with self.assertRaises(AppError) as raised:
-                self.service.current(db, "unknown", "id")
-
-        self.assertEqual(raised.exception.status, 400)
-        self.assertEqual(raised.exception.message, "Unbekannte lokale Änderung.")
+            # A retired training record's change stays listed and is never undone.
+            for entity_type in (
+                "workout_library",
+                "planned_unit",
+                "competition",
+                "training_plan",
+                "unknown",
+            ):
+                with self.subTest(entity_type=entity_type):
+                    with self.assertRaises(AppError) as raised:
+                        service.current(db, entity_type, "id")
+                    self.assertEqual(raised.exception.status, 400)
+                    self.assertEqual(
+                        raised.exception.message, "Unbekannte lokale Änderung."
+                    )
 
     def test_target_preserves_action_diff_and_error_semantics(self):
         create = {"action": "create", "diff": json.dumps({"fields": {}})}

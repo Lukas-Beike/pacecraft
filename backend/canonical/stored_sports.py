@@ -44,23 +44,6 @@ DEFAULT_WORKOUT_SPORT: Final = StoredSport(Sport.RIDE, Environment.UNKNOWN)
 # Legacy default token of blank workout sport text.
 DEFAULT_WORKOUT_SPORT_TOKEN: Final = "Ride"
 
-# Every token accepted by the legacy equipment sport validator.
-LEGACY_EQUIPMENT_TOKENS: Final[Mapping[str, tuple[Sport, Environment]]] = {
-    "Ride": (Sport.RIDE, Environment.UNKNOWN),
-    "VirtualRide": (Sport.RIDE, Environment.VIRTUAL),
-    "Run": (Sport.RUN, Environment.UNKNOWN),
-    "Swim": (Sport.SWIM, Environment.UNKNOWN),
-    "WeightTraining": (Sport.STRENGTH, Environment.UNKNOWN),
-    "Other": (Sport.OTHER, Environment.UNKNOWN),
-}
-
-# Every legacy competition token the competition sport aliases resolve to.
-LEGACY_COMPETITION_TOKENS: Final[Mapping[str, tuple[Sport, Environment]]] = {
-    "Ride": (Sport.RIDE, Environment.UNKNOWN),
-    "VirtualRide": (Sport.RIDE, Environment.VIRTUAL),
-    "Run": (Sport.RUN, Environment.UNKNOWN),
-    "WeightTraining": (Sport.STRENGTH, Environment.UNKNOWN),
-}
 
 # Free-text competition spellings (casefolded, separators collapsed to one space).
 LEGACY_COMPETITION_ALIASES: Final[Mapping[str, str]] = {
@@ -212,11 +195,6 @@ PRIMARY_WORKOUT_TOKENS: Final[Mapping[tuple[Sport, Environment], str]] = {
     (Sport.OTHER, Environment.UNKNOWN): "Other",
 }
 
-# Canonical sports a competition or a piece of equipment can be stored with.
-COMPETITION_SPORTS: Final = frozenset({Sport.RIDE, Sport.RUN, Sport.STRENGTH})
-EQUIPMENT_SPORTS: Final = frozenset(
-    {Sport.RIDE, Sport.RUN, Sport.SWIM, Sport.STRENGTH, Sport.OTHER}
-)
 
 _WORKOUT_TOKENS_BY_FOLD: Final[Mapping[str, str]] = {
     token.casefold(): token for token in WORKOUT_SPORT_TOKENS
@@ -235,19 +213,6 @@ def parse_environment(value: Any) -> Environment | None:
     if not isinstance(value, str):
         return None
     return _ENVIRONMENTS_BY_VALUE.get(value.strip().casefold())
-
-
-def activity_type_environment(environment: Environment) -> Environment:
-    """Return the environment an activity type can tell apart.
-
-    Activity types only distinguish virtual from unspecified, so indoor counts as
-    virtual and outdoor as unspecified when stored sports are compared.
-    """
-    if environment is Environment.INDOOR:
-        return Environment.VIRTUAL
-    if environment is Environment.OUTDOOR:
-        return Environment.UNKNOWN
-    return environment
 
 
 def _canonical_sport(value: Any) -> Sport | None:
@@ -336,41 +301,3 @@ def workout_sport_from_record(record: Mapping[str, Any]) -> StoredSport:
         raw, record.get("environment"), record.get("sport_detail")
     )
     return resolved if resolved is not None else legacy_workout_sport(raw)
-
-
-def legacy_competition_token(value: Any) -> str | None:
-    """Return the legacy competition token that free text resolves to, if any."""
-    raw = str(value or "").strip().casefold()
-    return LEGACY_COMPETITION_ALIASES.get(raw) or LEGACY_COMPETITION_ALIASES.get(
-        _SEPARATORS.sub(" ", raw)
-    )
-
-
-def resolve_competition_sport(
-    value: Any, environment: Any = None
-) -> StoredSport | None:
-    """Return the supported canonical competition sport, or None if unsupported."""
-    canonical = _canonical_sport(value)
-    if canonical in COMPETITION_SPORTS:
-        assert canonical is not None
-        return StoredSport(
-            canonical, parse_environment(environment) or Environment.UNKNOWN
-        )
-    token = legacy_competition_token(value)
-    if token is None:
-        return None
-    sport, token_environment = LEGACY_COMPETITION_TOKENS[token]
-    return StoredSport(sport, token_environment)
-
-
-def resolve_equipment_sport(value: Any, environment: Any = None) -> StoredSport | None:
-    """Return the canonical equipment sport of a canonical value or legacy token."""
-    canonical = _canonical_sport(value)
-    explicit = parse_environment(environment)
-    if canonical in EQUIPMENT_SPORTS:
-        assert canonical is not None
-        return StoredSport(canonical, explicit or Environment.UNKNOWN)
-    entry = LEGACY_EQUIPMENT_TOKENS.get(value) if isinstance(value, str) else None
-    if entry is None:
-        return None
-    return StoredSport(entry[0], explicit or entry[1])

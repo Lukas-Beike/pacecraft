@@ -2,17 +2,15 @@
 
 With a Personal API key the automatic Garmin refresh no longer runs every hour.
 The daily loop asks this check instead: every 10 minutes by day and every 30
-minutes at night (athlete-local time) it reads the newest activity ids and,
-until last night is stored, today's sleep entry, and compares them read-only
-with the local database. Only a new activity or a newly published night makes
+minutes at night (athlete-local time) it reads the newest activity ids and
+compares them read-only with the local database. Only a new activity makes
 the existing refresh due. A full refresh is still guaranteed once per local
-day from noon, for the data only the SDK serves, repeated at most hourly.
+day from noon, repeated at most hourly.
 
-An unchanged check queues nothing. By day it also reads today's summary and
-Body Battery and writes them only when Garmin changed them; the diagnostics
-split those reads and name how fresh today's summary is (#4471). A change that a later
-successful refresh still did not store is held back for an hour, so data the
-refresh does not keep queues at most an hourly refresh, as before. Throttling
+An unchanged check queues nothing. By day it also reads today's summary and writes it only when Garmin changed
+it; the diagnostics split those reads and name how fresh today's summary is
+(#4471). A change that a later refresh still did not store is held back for an hour, so data the refresh
+does not keep queues at most an hourly refresh, as before. Throttling
 and errors back off in memory; a ``Retry-After`` wait is never undercut. A
 rejected key or endpoint makes the refresh due at the backoff pace, so its
 failure surfaces and the retry hold can stop the schedule. The cadence state
@@ -29,10 +27,8 @@ from datetime import date, datetime, timedelta
 from datetime import time as day_time
 from typing import Any
 
-from backend.performance.morning_battery_service import MORNING_SLEEP_WAIT_UNTIL_HOUR
 from backend.providers.garmin import fetch_daytime_values
 from backend.providers.garmin_fields import wellness_end_minute
-from backend.providers.garmin_morning import has_night
 from backend.providers.garmin_personal import GarminPersonalClient
 
 NIGHT_START_HOUR = 23
@@ -41,8 +37,9 @@ DAY_CHECK_SECONDS = 10 * 60
 NIGHT_CHECK_SECONDS = 30 * 60
 # Repeated failures double the cadence up to this factor.
 MAX_BACKOFF_FACTOR = 8
-# The full refresh of a local day is due from this hour without a change.
-DAILY_REFRESH_HOUR = MORNING_SLEEP_WAIT_UNTIL_HOUR
+# The full refresh of a local day is due from this hour without a change:
+# Garmin has usually published the night by noon.
+DAILY_REFRESH_HOUR = 12
 # A change a successful refresh did not store returns after this wait.
 HOLD_SECONDS = 60 * 60
 # Stored activities compared with the newest page: today and yesterday.
@@ -69,7 +66,6 @@ class GarminChangeCheck:
         *,
         personal: Callable[[], GarminPersonalClient | None],
         known_activity_ids: Callable[[int], Iterable[str]],
-        stored_sleep: Callable[[date], Any],
         last_refresh: Callable[[], datetime | None],
         local_now: Callable[[], datetime],
         logger: logging.Logger,
@@ -79,7 +75,6 @@ class GarminChangeCheck:
         self._store_daytime = store_daytime
         self._personal = personal
         self._known_activity_ids = known_activity_ids
-        self._stored_sleep = stored_sleep
         self._last_refresh = last_refresh
         self._local_now = local_now
         self._logger = logger
@@ -173,19 +168,6 @@ class GarminChangeCheck:
             "last_due_at": _iso(self._last_due_at),
         }
 
-    def morning_due(self) -> bool:
-        """Whether the daily loop runs the morning reading now.
-
-        Without a key the reading keeps its own polling. With one it waits for
-        the night the check found stored, or for noon's final attempt.
-        """
-        if not self.active():
-            return True
-        local = self._local_now()
-        return local.hour >= MORNING_SLEEP_WAIT_UNTIL_HOUR or has_night(
-            self._stored_sleep(local.date()), local.date()
-        )
-
     def refresh_due(self, marker_due: Callable[[], bool]) -> bool:
         """Whether a change or the daily guarantee makes the refresh due.
 
@@ -211,11 +193,10 @@ class GarminChangeCheck:
             delay: float = check_seconds(local)
             # Local reads stay outside the remote error handling, so a
             # maintenance or busy database is never counted as a Garmin failure.
-            stored_night = has_night(self._stored_sleep(today), today)
             self.counts["checks"] += 1
             self._last_check_at = local
             try:
-                newest, night = self._read(today, stored_night=stored_night)
+                newest = self._read(today)
             except Exception as error:  # noqa: BLE001 - a failed check must not stop the loop
                 self._next_check_at = now + self._failed(delay, error)
                 # A rejected key or endpoint queues the refresh at the backoff
@@ -223,8 +204,6 @@ class GarminChangeCheck:
                 return getattr(error, "status", None) in {401, 403}
             self._next_check_at = now + delay
             changes = set(newest) - set(self._known_activity_ids(ACTIVITY_DAYS))
-            if night:
-                changes.add(f"night:{today.isoformat()}")
             changes = self._settle(changes, now)
             if not changes:
                 return self._refresh_daytime(local, now)
@@ -232,11 +211,7 @@ class GarminChangeCheck:
             self._awaiting = (frozenset(changes), local)
             self.counts["changes"] += 1
             self._last_due_at = local
-            self._log(
-                "garmin_change_found",
-                activities=sum(not key.startswith("night:") for key in changes),
-                nights=sum(key.startswith("night:") for key in changes),
-            )
+            self._log("garmin_change_found", activities=len(changes))
             return True
 
     def during_refresh(self) -> None:
@@ -284,20 +259,17 @@ class GarminChangeCheck:
         last = self._last_local(local)
         return last is not None and last.date() == local.date()
 
-    def _read(self, today: date, *, stored_night: bool) -> tuple[list[str], bool]:
-        """The newest activity ids and whether Garmin has a night we lack."""
+    def _read(self, today: date) -> list[str]:
+        """The newest activity ids."""
         client = self._personal()
         if client is None:
-            return [], False
-        newest = client.newest_activity_ids(
+            return []
+        return client.newest_activity_ids(
             (today - timedelta(days=1)).isoformat(), today.isoformat()
         )
-        day = today.isoformat()
-        night = not stored_night and has_night(client.get_sleep_daily(day, day), today)
-        return newest, night
 
     def _refresh_daytime(self, local: datetime, now: float) -> bool:
-        """By day, store today's summary and Body Battery where Garmin changed them.
+        """By day, store today's summary where Garmin changed it.
 
         A change makes the full refresh due, which reads them too; at night
         they barely move, so only the day cadence reads them. The backoff

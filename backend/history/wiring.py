@@ -33,48 +33,27 @@ def build_history(ctx: AppContext) -> HistoryServices:
         athlete, nutrition = ctx.athlete, ctx.nutrition
         return {
             "nutrition_entry": nutrition.diary_service(),
-            "checkin": athlete.checkin(),
             "nutrition_template": nutrition.meal_library_service(),
             "nutrition_product": nutrition.product_catalog_service(),
             "nutrition_product_cleanup": nutrition.product_cleanup(),
             # The Coach's food gap fill is recorded and undone there.
             "food_database_entry": nutrition.food_mirror(),
-            **athlete.equipment_history(),
             # An undone body entry reaches Garmin and, for a weight, Wahoo with
             # their next refresh (#3640).
             "body_entry": athlete.body_entry_history(restored),
-            # A dated LT1 edit puts the day's previous LT1 back (#4522).
-            "first_threshold": athlete.first_thresholds(),
-            # A confirmed caffeine line of a race plan (#4676).
-            "race_caffeine": ctx.planning.race_caffeine(),
         }
 
     def change_history_service() -> ChangeHistoryService:
-        athlete = ctx.athlete
         return ChangeHistoryService(
-            ctx.database(),
-            profiles,
-            zone_service=athlete.zones(),
-            feedback_service=athlete.activity_feedback(),
-            session_corrections=athlete.session_corrections(),
-            record_services=record_services(),
+            ctx.database(), profiles, record_services=record_services()
         )
 
     def undo_service() -> HistoryUndoService:
-        athlete, planning = ctx.athlete, ctx.planning
-        profile = athlete.profile()
+        profile = ctx.athlete.profile()
         return HistoryUndoService(
             ctx.database(),
             change_history_service(),
             profile,
-            planning.workout_library(),
-            planning.competition(),
-            planning.planned_unit(),
-            planning.training_plan(),
-            ctx.planning_revision,
-            zone_service=athlete.zones(),
-            feedback_service=athlete.activity_feedback(),
-            session_corrections=athlete.session_corrections(),
             record_services=record_services(),
             profile_mutation_coordinator=profile.mutation_coordinator,
         )

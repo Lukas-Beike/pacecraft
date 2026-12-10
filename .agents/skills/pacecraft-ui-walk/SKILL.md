@@ -1,6 +1,6 @@
 ---
 name: pacecraft-ui-walk
-description: Base skill. Headless read-only walk through the running app at phone and desktop width with the secret-file login, screenshots, load times, calendar week/month/paging, per-step checks of each sub-function (charts, panels, selects) and the served service-worker cache name. Use in the post-release check or after a restart.
+description: Base skill. Headless read-only walk through the running app at phone and desktop width with the secret-file login, screenshots, load times, per-step checks of each sub-function (charts, panels, selects) and the served service-worker cache name. Use in the post-release check or after a restart.
 ---
 
 # UI walk
@@ -26,11 +26,9 @@ lists the step kinds (#3913).
 unreadable one stops with exit 2 and names the file it expected (#3346).
 
 At 412 px and 1280 px it logs in through the login dialog with the password
-read from the file, opens Coach, Kalender, Analyse, Ernährung and Mehr, opens
-one calendar unit (the detail pane at desktop width), switches to the month and
-pages it, pages the week, and logs out with the CSRF token. One line per view
+read from the file, opens Ernährung and Mehr, and logs out with the CSRF token. One line per view
 with its time until ready and error count (console errors, page errors,
-5xx responses), the calendar steps done, and the service-worker cache name and
+5xx responses), and the service-worker cache name and
 asset-version count. A view is ready once its active panel shows no visible
 loading marker and no request it started has been open for 300 ms (the state
 event stream excepted); after 15 s an `info <view> not ready` line names the
@@ -40,34 +38,23 @@ walk measured another way; keep the load times in the session notes, not in
 the repository.
 
 Each view also runs its sub-function steps (`STEPS` in `scripts/ui_walk.mjs`,
-#3009): a calendar unit (week and month, completed and planned), "Details",
-chart, zone bar, running dynamics, the equipment select and fuelling, the
-Analyse tabs, Ernährung Verlauf and Körper, Mehr Ausrüstung and the changelog,
-and the Coach history. A step opens its controls, then waits for its element and
+#3009): Ernährung Verlauf, Körper and Produkte, Mehr changelog
+and the change history. A step opens its controls, then waits for its element and
 checks it is not empty (chart: drawn marks; numbers: a digit; options: a select
 with two or more; text: any; labelled: a name, also an icon's), and times it. One line per step
 at both widths: `ok|FAIL <width> <step> <ms> ms`; `info ... skipped` when the
-data does not exist (no planned unit, no recorded running dynamics); a missing
+data does not exist (no skinfold measurement, no saved meal); a missing
 or empty element where data exists is `FAIL` and names the feature it covers.
 `--compare` prints each step's time against the previous walk and a `FAIL` for a
 step that passed before and is still skipped after one retry 20 s later (an
 `info` line names the retry), whatever the reason. Optional steps
 are skipped without data, so a skipped step in the notes is read, not ignored.
-A step that needs a kind of unit looks for one that has its element: completed-
-unit steps page back, planned-unit steps (Schuh/Rad geplant, Löschen,
-Verpflegung) page forward, week by week, and each returns to the current week.
 While the view shows it is loading (a loading marker, `aria-busy`, or an app
-data load), a step waits for its element up to 60 s instead of its cap. Before
-walking, it waits while the diagnostics' `curve_build.status` is `building` or
-`pending` (a release's one-off rebuild slows every read; on `pending` it starts
-the build with the Analyse view's own read), at most 10 min, and prints
-`info curve build <state>, waited <s> s`.
+data load), a step waits for its element up to 60 s instead of its cap.
 
 To add a step, append one object to `STEPS`: `view`, `name`, `covers` (feature or
 issue), optional `pre` (open once), `each` (candidates tried in turn) and `opens`
-(open inside the candidate), `seek` (a paging control pressed, at most six
-times, while no candidate has the element) with `unseek` (pressed as often
-afterwards), `ready` (selector), `kind`, `optional`, `absent`, and `since`: the
+(open inside the candidate), `ready` (selector), `kind`, `optional`, `absent`, and `since`: the
 first release version that carries the feature (the next release when the step
 is added). A walk against an older release prints `info <step> skipped: not in
 <version>` instead of a FAIL; the e2e fixture walk runs every step (#3886).

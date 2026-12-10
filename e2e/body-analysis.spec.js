@@ -4,40 +4,28 @@ const AxeBuilder = require("@axe-core/playwright").default;
 function bodyHistory() {
   const start = "2026-07-15";
   const dates = Array.from({ length: 84 }, (_, index) => new Date(Date.parse(`${start}T12:00:00Z`) + index * 86400000).toISOString().slice(0, 10));
-  const make = (source, metric, transform) => ({ source, source_provider: source.startsWith("Garmin") ? "garmin" : "intervals", unit: metric === "weight_kg" ? "kg" : metric === "body_fat_pct" ? "%" : "W/kg",
-    ...(metric === "cycling_w_per_kg" ? { power_method: "FTP" } : {}),
+  const make = (source, metric, transform) => ({ source, source_provider: source.startsWith("Garmin") ? "garmin" : "intervals", unit: metric === "weight_kg" ? "kg" : metric === "body_fat_pct" ? "%" : "",
     points: dates.map((date, index) => {
       const missingWeek = index >= 35 && index <= 41;
       const value = missingWeek || (metric === "body_fat_pct" && source === "Intervals.icu Wellness") ? null : transform(index);
       if (value == null) return { date, value: null };
-      const point = { date, value: Math.round(value * 1000) / 1000, observed_at: date, synced_at: `${source} sync` };
-      if (metric === "cycling_w_per_kg") Object.assign(point, {
-        ftp_watts: 280 + index, ftp_observed_at: date, ftp_synced_at: `${source} FTP sync`,
-        weight_kg: 70, weight_observed_at: dates[Math.max(0, index - 1)], weight_synced_at: "Garmin weight sync",
-        weight_source: "Garmin Connect", weight_age_days: 1,
-      });
-      return point;
+      return { date, value: Math.round(value * 1000) / 1000, observed_at: date, synced_at: `${source} sync` };
     }),
   });
   const metrics = {
     weight_kg: [make("Intervals.icu Wellness", "weight_kg", (index) => 70 + index / 100), make("Garmin Connect", "weight_kg", (index) => 71 + index / 100)],
     body_fat_pct: [make("Intervals.icu Wellness", "body_fat_pct", () => 18), make("Garmin Connect", "body_fat_pct", (index) => 19 + index / 100)],
-    cycling_w_per_kg: [make("Garmin Connect", "cycling_w_per_kg", (index) => (280 + index) / 70)],
   };
   const end = dates.at(-1);
-  return { start, end, load: { points: [] }, metrics: {}, body: { version: 1, default_window: "91d", preferred_providers: { weight_kg: "garmin", body_fat_pct: "garmin", cycling_w_per_kg: "garmin" }, windows: {
+  // The body of GET /api/body/history.
+  return { version: 1, default_window: "91d", preferred_providers: { weight_kg: "garmin", body_fat_pct: "garmin" }, windows: {
     "28d": { start: dates.at(-28), end, days: 28, metrics: Object.fromEntries(Object.entries(metrics).map(([key, values]) => [key, values.map((item) => ({ ...item, points: item.points.slice(-28) }))])) },
     "91d": { start, end, days: 84, metrics },
-  } } };
+  } };
 }
 
-test("@responsive Body plots measurements and W/kg appears only in the cycling table", async ({ page }) => {
-  await page.route("**/api/performance", async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.performance.history = bodyHistory();
-    await route.fulfill({ response, json: data });
-  });
+test("@responsive Body plots measurements", async ({ page }) => {
+  await page.route("**/api/body/history*", (route) => route.fulfill({ json: bodyHistory() }));
   await page.goto("/#nutrition/body");
   await expect(page.locator("#appShell")).toBeVisible();
   const root = page.locator("#bodyAnalysisCharts");
@@ -75,7 +63,7 @@ test("@responsive Body plots measurements and W/kg appears only in the cycling t
   await expect(overview.locator("[data-metric='weight_kg'] td").first()).toHaveText("71,8 kg");
   await page.evaluate(() => {
     state.data.profile.body_fat_pct = "17.5";
-    renderBodyAnalysis(state.data.performance.history.body);
+    renderBodyAnalysis(state.data.body_history);
   });
   // A profile body fat is not KFA (#3252, #3336): the row keeps the device value, not the profile's 17,5 %.
   await expect(root.locator("[data-body-overview] [data-metric='body_fat_pct'] td").first()).toHaveText("19,8 %");
@@ -83,7 +71,7 @@ test("@responsive Body plots measurements and W/kg appears only in the cycling t
   await expect(root.locator("[data-body-metric='body_fat_pct'] circle[data-series='0']")).toHaveCount(28);
   await page.evaluate(() => { state.data.profile.body_fat_pct = ""; });
   await page.evaluate(() => {
-    const body = structuredClone(state.data.performance.history.body);
+    const body = structuredClone(state.data.body_history);
     for (const window of Object.values(body.windows)) {
       for (const metric of ["weight_kg", "body_fat_pct"]) {
         window.metrics[metric] = window.metrics[metric].filter((item) => item.source_provider !== "garmin");
@@ -96,31 +84,20 @@ test("@responsive Body plots measurements and W/kg appears only in the cycling t
   await expect(root.locator("[data-body-metric]")).toHaveCount(0);
   await expect(root).not.toContainText("Keine Daten");
   expect(await new AxeBuilder({ page }).include("#bodyAnalysisCharts").analyze()).toEqual(expect.objectContaining({ violations: [] }));
-  await expect(root.locator("[data-body-metric='cycling_w_per_kg']")).toHaveCount(0);
-  await page.evaluate(() => { location.hash = "#analysis/cycling"; });
-  const weightRoot = page.locator("#analysisHistoryCharts [data-analysis-section='development-Rad']");
-  await expect(weightRoot).toBeVisible();
-  await expect(root).toBeHidden();
-  await expect(weightRoot.locator("[data-body-metric='cycling_w_per_kg']")).toHaveCount(0);
-  await expect(page.locator("#currentPerformance [data-metric='cycling_w_per_kg'] td")).toHaveText("5,2 W/kg");
-  expect((await new AxeBuilder({ page }).include("#analysisHistoryCharts").analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test("@responsive Body keeps old measurements dated and long gaps empty", async ({ page }) => {
-  await page.route("**/api/performance", async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
+  await page.route("**/api/body/history*", async (route) => {
     const history = bodyHistory();
-    for (const window of Object.values(history.body.windows)) {
+    for (const window of Object.values(history.windows)) {
       for (const metric of ["weight_kg", "body_fat_pct"]) {
         for (const series of window.metrics[metric]) {
           series.points = series.points.filter((point) => ["2026-07-15", "2026-08-14"].includes(point.date));
         }
       }
     }
-    data.performance.history = history;
-    await route.fulfill({ response, json: data });
+    await route.fulfill({ json: history });
   });
   await page.goto("/#nutrition/body");
   const root = page.locator("#bodyAnalysisCharts");
@@ -201,7 +178,7 @@ test("@responsive the weight row names probable water under its source line, onl
       if (!GONE.test(String(error))) throw error;
     }
   };
-  await page.route("**/api/performance", (route) => answer(route, (data) => { data.performance.history = bodyHistory(); return data; }));
+  await page.route("**/api/body/history*", (route) => route.fulfill({ json: bodyHistory() }));
   let hint = { date: "2026-10-06", direction: "up", causes: ["salt", "carbs"] };
   await page.route("**/api/body/energy*", (route) => answer(route, (read) => ({ ...read, water_hint: hint })));
   await page.goto("/#nutrition/body");
@@ -210,6 +187,6 @@ test("@responsive the weight row names probable water under its source line, onl
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A hint of another weigh-in says nothing.
   hint = { date: "2026-09-01", direction: "up", causes: ["salt"] };
-  await page.evaluate(() => { resetEnergy(); renderBodyAnalysis(state.data.performance.history.body); });
+  await page.evaluate(() => { resetEnergy(); renderBodyAnalysis(state.data.body_history); });
   await expect(weight).toHaveText(["Garmin Connect · 06.10.2026"]);
 });

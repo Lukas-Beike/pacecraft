@@ -4,8 +4,7 @@
 //     --out-dir <new scratchpad dir> [--compare <previous walk's out-dir or its ui-walk.json>]
 //
 // Logs in with the password read from the file (never printed or passed on a
-// command line), opens each main view, switches the calendar between week and
-// month and pages it, takes screenshots, measures time to rendered content,
+// command line), opens each main view, takes screenshots, measures time to rendered content,
 // runs the sub-function STEPS of each view (open, assert non-empty, time),
 // records the service-worker cache name and asset versions, and logs out.
 // It presses no control that saves, syncs, deletes or sends. Exit 0 no error,
@@ -17,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const VIEWS = ["plan", "analysis", "nutrition", "more"];
+export const VIEWS = ["nutrition", "more"];
 export const WIDTHS = { phone: { width: 412, height: 915 }, desktop: { width: 1280, height: 900 } };
 
 // The password file is only read: the temp directory or the folder where a T3
@@ -217,24 +216,6 @@ export function stoppedAt(error, stage) {
   return Object.assign(error, { stopText: error.stopText ?? `walk stopped (${error.name} at ${stage || "start"}${control})` });
 }
 
-async function walkCalendar(page, shot) {
-  const done = [];
-  // Open a unit first: paging later may land on an empty week.
-  if (await clickIfThere(page.locator(".planned-entry > summary"))) {
-    await shot("plan-unit");
-    done.push("unit opened");
-  }
-  if (await clickIfThere(page.locator('.planned-view-switch button[data-view="month"]'))) {
-    await shot("plan-month");
-    done.push("month");
-    await clickIfThere(page.getByRole("button", { name: "Nächster Monat" }));
-    await clickIfThere(page.locator('.planned-view-switch button[data-view="week"]'));
-  }
-  if (await clickIfThere(page.getByRole("button", { name: "Nächste Woche" }))) done.push("next week");
-  if (await clickIfThere(page.getByRole("button", { name: "Vorherige Woche" }))) done.push("previous week");
-  return done;
-}
-
 // One declarative step per sub-function (#3009): optional `pre` opens (once), `each` names candidates
 // tried in turn (up to MAX_CANDIDATES), `then` opens inside the candidate; the step is ok once `ready`
 // shows a visible element that is not empty by `kind` (chart: drawn marks, numbers: a digit,
@@ -247,16 +228,7 @@ async function walkCalendar(page, shot) {
 export const STEP_KINDS = ["chart", "numbers", "options", "text", "labelled"];
 const OPENERS = [
   /(^|\s)summary$/,
-  /^a\[data-(analysis|more|nutrition|plan)-segment="[a-z]+"\]$/,
-  /^\.planned-view-switch button\[data-view="(week|month)"\]$/,
-  /^\.planned-month-day:not\(\[disabled\]\)(:has\(\.planned-month-mark(\.is-[a-z]+|:is\(\.is-[a-z]+(, \.is-[a-z]+)*\))\))?$/,
-  /^button\[aria-label="(Nächste Woche|Vorherige Woche|Nächster Monat|Vorheriger Monat)"\]$/,
-  // The library card's "Einplanen" only unfolds and folds the day strip; no day is pressed (#4081).
-  /^#library \.library-card \.planned-activity-actions \.secondary-button\[aria-expanded="(false|true)"\]$/,
-  // "Alle Details" of an opened session only opens its details dialog; the walk closes it again (#4221).
-  /^\.planned-entry\[open\] \.planned-activity-details$/,
-  // The "…" of an opened unit only opens its menu (#4605); the walk presses neither "Aus Garmin entfernen" nor "Löschen".
-  /^\.planned-entry\[open\] \.planned-unit-more\[aria-expanded="(false|true)"\]$/,
+  /^a\[data-(more|nutrition)-segment="[a-z]+"\]$/,
 ];
 const FORBIDDEN = /speicher|synchronis|send|lösch|exportier|rückgängig|einstellung|herunterlad|undo|save|delete|export/i;
 export const isOpener = (selector) => OPENERS.some((pattern) => pattern.test(selector));
@@ -264,9 +236,6 @@ export const refusedLabel = (label) => FORBIDDEN.test(label || "");
 const STEP_CAP_MS = 8000;
 const CANDIDATE_CAP_MS = 2000;
 const MAX_CANDIDATES = 14;
-const DETAILS_OPEN = ".planned-entry[open] .planned-activity-details";
-const DETAILS_DIALOG = "dialog.activity-detail-dialog[open]";
-const NO_DETAILS = [`${DETAILS_DIALOG} .activity-analysis-panel`, "Detaildaten noch nicht geladen"];
 const NO_SESSION = "no such session";
 // The longest one step may take over all its candidates.
 const STEP_TOTAL_MS = 30000;
@@ -275,99 +244,14 @@ const SETTLE_MS = 15000;
 // Runs in the page: no data load of the app runs (a page without the app is always settled).
 export const settled = () => !globalThis.AppState || (!globalThis.AppState.state.loadPromise && !globalThis.AppState.state.loadingAreas?.size);
 // Runs in the page: a data load runs or the shown view marks itself as loading (2.1.26 cold start);
-// a unit's fuelling read marks only its section (2.1.37: 2.0-2.1 s against the candidate cap, #3298).
 const loading = () => Boolean(globalThis.AppState?.state.loadPromise || globalThis.AppState?.state.loadingAreas?.size)
-  || [...document.querySelectorAll(".panel.active :is(.loading-state, [aria-busy='true'], .skeleton, .planned-fuelling[data-state='loading'])")].some((node) => node.checkVisibility());
+  || [...document.querySelectorAll(".panel.active :is(.loading-state, [aria-busy='true'], .skeleton)")].some((node) => node.checkVisibility());
 // While the view shows it is loading, an element is waited for up to this long instead of the step's cap.
 const LOADING_CAP_MS = 60000;
-const DONE = ".planned-entry.is-completed > summary";
-// Today's unit is marked is-today; on a Sunday it is the week's only upcoming one.
-const PLANNED = ".planned-entry:is(.is-planned, .is-today) > summary";
-const MONTH = '.planned-view-switch button[data-view="month"]';
-const BACK = 'button[aria-label="Vorherige Woche"]';
-const NEXT = 'button[aria-label="Nächste Woche"]';
-// How many weeks a `seek` step pages at most; `unseek` pages back as often afterwards.
-const SEEK_WEEKS = 6;
-// A step that needs a kind of unit looks for one that has its element, week by week, and returns.
-const EARLIER = { seek: BACK, unseek: NEXT };
-const LATER = { seek: NEXT, unseek: BACK };
-// Month by month: a planned day of the next month switches the grid there, where no unit is done yet (#4095).
-const EARLIER_MONTH = { seek: 'button[aria-label="Vorheriger Monat"]', unseek: 'button[aria-label="Nächster Monat"]' };
 const tab = (area, segment) => `a[data-${area}-segment="${segment}"]`;
-const detail = (name, covers, ready, kind, extra) => ({ view: "plan", name, covers, each: DONE, ...EARLIER, opens: [DETAILS_OPEN], ready, kind, absent: NO_DETAILS, ...extra });
 // What an optional step's skip names when the page still loads its data (#4348); its own fallback label follows.
 const STILL_LOADING = ["still loading", ".panel.active .loading-state"];
 export const STEPS = [
-  // The week review left Analyse for a card under the selected week (#3298). It is the first calendar
-  // step, while the calendar still shows today; later steps select other weeks and days. A running
-  // week without any data yet (no plan, session, recovery value or check-in, early on a Monday) has
-  // no card, so the step is optional.
-  { view: "plan", name: "Kalender: Wochenrückblick", covers: "#3298 week review (formerly Analyse › Woche, #3000)", pre: ['.planned-view-switch button[data-view="week"]'], ready: '.planned-week .week-review[data-this-week="true"] .week-review-tile', kind: "numbers", optional: true,
-    saw: [["still loading", ".week-review .loading-state"], ["nicht verfügbar", ".week-review[data-failed]"], ["plan line instead", ".planned-week > .planned-week-totals"], ["card missing", null]] },
-  // Shown only on a morning whose night values are clearly unusual (M14), so the step is optional. The values
-  // come with the two answers, "Mir geht's gut" (neutral) and "Ich bin krank" (filled); they are never pressed.
-  { view: "plan", name: "Kalender: Infekt-Hinweis", covers: "#3762 infection hint, #3821 answers", pre: ['.planned-view-switch button[data-view="week"]'], ready: ".planned-day.is-today [data-infection-hint]:has(.infection-hint-actions > button.secondary-button + button:not(.secondary-button))", kind: "numbers", optional: true, saw: [STILL_LOADING, ["no unusual night values", null]] },
-  // Read-only: the walk checks that today's day offers the check-in form, it opens none and saves nothing (#3953).
-  { view: "plan", name: "Kalender: Check-in", covers: "#3953 daily check-in", pre: ['.planned-view-switch button[data-view="week"]'], ready: ".planned-day.is-today [data-checkin] > button", kind: "labelled" },
-  // A planned unit with equipment, with "Löschen" or with fuelling advice may lie in a later week (2.1.26).
-  { view: "plan", name: "Kalender: Schuh/Rad geplant", covers: "#3011 planned equipment chip", each: PLANNED, ...LATER, ready: '.planned-entry[open] .planned-equipment-chip[aria-label*=": "]', kind: "text", optional: true, saw: [STILL_LOADING, ["no planned unit with a shoe or bike", null]] },
-  { view: "plan", name: "Kalender: geplante Einheit", covers: "#2189 planned session", pre: ['button[aria-label="Nächste Woche"]'], each: PLANNED, ready: ".planned-entry[open] .planned-entry-details", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned unit next week", null]], post: ['button[aria-label="Vorherige Woche"]'] },
-  // Read-only: the walk checks that "Löschen" is there, it never presses it (#3027).
-  { view: "plan", name: "Kalender: Weitere Aktionen", covers: "#3027 calendar delete, #4605 unit menu", each: PLANNED, ...LATER, ready: '.planned-entry[open] .planned-activity-actions .planned-unit-more[aria-label^="Weitere Aktionen"]', kind: "labelled", optional: true, saw: [STILL_LOADING, ["no planned unit to delete", null]] },
-  { view: "plan", name: "Kalender: Verpflegung", covers: "#2921 fuelling", each: PLANNED, ...LATER, ready: ".planned-entry[open] .planned-fuelling", kind: "numbers", optional: true, saw: [STILL_LOADING, ["no planned unit with fuelling", null]] },
-  // Only a planned running step test carries its precondition note, so the step is optional (#3833).
-  { view: "plan", name: "Kalender: Stufentest geplant", covers: "#3833 running step test", each: ".planned-entry:is(.is-planned, .is-today)[data-sport='Laufen'] > summary", ...LATER, ready: ".planned-entry[open] [data-step-test-note]", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned step test", null]] },
-  // Choosing a past day narrows the month's range, so the planned day comes first.
-  { view: "plan", name: "Monat: geplante Einheit", covers: "#2189 month", pre: [MONTH], each: ".planned-month-day:not([disabled]):has(.planned-month-mark:is(.is-planned, .is-today))", opens: [PLANNED], ready: ".planned-entry[open] .planned-entry-details", kind: "text", optional: true, saw: [STILL_LOADING, ["no planned day in the month", null]] },
-  { view: "plan", name: "Monat: absolvierte Einheit", covers: "#2189 month", pre: [MONTH], each: ".planned-month-day:not([disabled]):has(.planned-month-mark.is-completed)", ...EARLIER_MONTH, opens: [DONE], ready: ".planned-entry[open] .planned-entry-details", kind: "text" },
-  { view: "plan", name: "Kalender: Wochenansicht", covers: "#2189 week and month switch", pre: ['.planned-view-switch button[data-view="week"]'], ready: ".planned-week .planned-day", kind: "text" },
-  // Read-only as well: the library card offers "Einplanen" and "Archivieren"; the walk presses neither (#3028).
-  { view: "plan", name: "Bibliothek: Einplanen, Archivieren", covers: "#3028 library actions, #4307 Archivieren", pre: [tab("plan", "library")], opens: ["#library details.library-sport > summary"], ready: "#library .library-card .planned-activity-actions > .secondary-button:last-child", kind: "text", optional: true, saw: [STILL_LOADING, ["no library entry to archive", null]], post: [tab("plan", "overview")] },
-  // Read-only: the walk checks that "+ Einheit" and "Bearbeiten" are there, it opens no editor and saves nothing (#3951).
-  { view: "plan", name: "Bibliothek: Einheit anlegen, bearbeiten", covers: "#3951 library editor", pre: [tab("plan", "library")], opens: ["#library details.library-sport > summary"], ready: "#library .library-toolbar .secondary-button", kind: "text", post: [tab("plan", "overview")] },
-  { view: "plan", name: "Bibliothek: Bearbeiten", covers: "#4081 library card edit", pre: [tab("plan", "library")], opens: ["#library details.library-sport > summary"], ready: '#library .library-card .planned-activity-actions > .message-action[aria-label^="Bibliothekseintrag bearbeiten"]', kind: "labelled", optional: true, saw: [STILL_LOADING, ["no library entry to edit", null]], post: [tab("plan", "overview")] },
-  // A unit is planned from the Bibliothek (#4053): "Einplanen" only opens its day strip, no day is pressed (#4081).
-  { view: "plan", name: "Bibliothek: Einplanen, Tagesauswahl", covers: "#4081 library Einplanen strip", pre: [tab("plan", "library")], opens: ["#library details.library-sport > summary", '#library .library-card .planned-activity-actions .secondary-button[aria-expanded="false"]'], ready: "#library .library-card .planned-move-days:not([hidden])", kind: "text", optional: true, saw: [STILL_LOADING, ["no library entry to schedule", null]], post: ['#library .library-card .planned-activity-actions .secondary-button[aria-expanded="true"]', tab("plan", "overview")] },
-  // The plan choice shows only with an active training plan (#4054).
-  { view: "plan", name: "Bibliothek: Einplanen, Trainingsplan", covers: "#4054 Einplanen plan choice", pre: [tab("plan", "library")], opens: ["#library details.library-sport > summary", '#library .library-card .planned-activity-actions .secondary-button[aria-expanded="false"]'], ready: "#library .library-card .library-plan-field:not([hidden]) select", kind: "text", optional: true, saw: [["no active plan", null]], post: [tab("plan", "overview")] },
-  // The plan select of "Einplanen" needs an active plan: a plan card that is not archived, completed or cancelled tells a skip
-  // of that step from a missing control (#4222).
-  { view: "plan", name: "Pläne: aktiver Plan", covers: "#4222 active plan", since: "2.2.30", pre: [tab("plan", "plans")], ready: '#plans .library-card:is([data-plan-status="draft"], [data-plan-status="planned"], [data-plan-status="active"], [data-plan-status="paused"]) h4', kind: "text", optional: true, saw: [["no active plan", null]], post: [tab("plan", "overview")] },
-  // Read-only: the walk checks that the Pläne tab shows "+ Plan" and its list, it opens no form (#3950, #4133).
-  { view: "plan", name: "Pläne: Plan anlegen", covers: "#4133 Pläne tab", since: "2.2.24", pre: [tab("plan", "plans")], ready: "#plans .library-toolbar .secondary-button", kind: "text", post: [tab("plan", "overview")] },
-  // Only a unit with a Garmin copy offers "Aus Garmin entfernen" and the fixture sends nothing to Garmin, so the step is optional; it is never pressed (#4022).
-  { view: "plan", name: "Kalender: Aus Garmin entfernen", covers: "#4022 Garmin removal", each: PLANNED, ...LATER, opens: ['.planned-entry[open] .planned-unit-more[aria-expanded="false"]'], ready: ".planned-entry[open] .planned-garmin-remove", kind: "text", optional: true, saw: [STILL_LOADING, ["no unit linked to Garmin", null]], post: ['.planned-entry[open] .planned-unit-more[aria-expanded="true"]'] },
-  // Only a competition with a sync conflict shows its choices and the fixture holds none, so the step is optional; neither is pressed (#4021).
-  { view: "plan", name: "Wettkämpfe: Konflikt", covers: "#4021 competition conflict", pre: [tab("plan", "season")], ready: ".competition-conflict .planned-activity-actions button", kind: "text", optional: true, saw: [STILL_LOADING, ["no competition conflict", null]], post: [tab("plan", "overview")] },
-  // Only a plan card offers "Zeitraum ersetzen" and the fixture holds no plan, so the step is optional; the dialog is never opened (#4024).
-  { view: "plan", name: "Bibliothek: Zeitraum ersetzen", covers: "#4024 period replacement", pre: [tab("plan", "library")], ready: "#library .library-card .planned-activity-actions button:nth-child(2)", kind: "text", optional: true, saw: [STILL_LOADING, ["no period to replace", null]], post: [tab("plan", "overview")] },
-  // Only a stored adaptive preview with changes shows the card, so the step is optional; "Übernehmen" is never pressed (#4020).
-  { view: "plan", name: "Kalender: Plananpassung", covers: "#4020 replan card", pre: ['.planned-view-switch button[data-view="week"]'], ready: ".planned-replan .planned-activity-actions .push-button", kind: "text", optional: true, saw: [STILL_LOADING, ["no replan card", null]] },
-  // Read-only: the walk checks that "Hinzufügen" is there, it opens no dialog and saves nothing (#3837).
-  { view: "plan", name: "Wettkämpfe: Hinzufügen", covers: "#3837 competition entry", pre: [tab("plan", "season")], ready: "#competitionAdd", kind: "text", post: [tab("plan", "overview")] },
-  // Completed units: on a Monday the current week has none yet, so each step looks back for a unit that
-  // has its element (`seek`) and returns to the current week (`unseek`).
-  { view: "plan", name: "Kalender: Einheit öffnen", covers: "#2189 calendar agenda and detail", each: DONE, ...EARLIER, ready: ".planned-entry[open] .planned-entry-details", kind: "text" },
-  detail("Kalender: Details", "#2258 session details", `${DETAILS_DIALOG} .activity-analysis-stats`, "numbers"),
-  // The watch's temperature sensor reads body-warmed values, so no session charts it (#3036).
-  detail("Kalender: Diagramm", "#2258 session charts", `${DETAILS_DIALOG} .activity-analysis-panel svg[role="img"]`, "chart", { never: `${DETAILS_DIALOG} .activity-analysis-panel svg[aria-label^="Temperatur"]` }),
-  detail("Kalender: Zonenbalken", "#2258 time in zones", `${DETAILS_DIALOG} .activity-analysis-zones`, "numbers", { optional: true, saw: [STILL_LOADING, ["no zone bars in the session", null]] }),
-  // The chip shows "…" until its read; once loaded its label names the choice ("Rad: …").
-  { view: "plan", name: "Kalender: Schuh/Rad", covers: "#3011 equipment chip", each: DONE, ...EARLIER, ready: '.planned-entry[open] .planned-equipment-chip[aria-label*=": "]', kind: "text", optional: true, saw: [STILL_LOADING, ["no finished unit with a shoe or bike", null]] },
-  // The result block of a completed running step test: LT1 and LT2 with heart rate and pace (#3833).
-  { view: "plan", name: "Kalender: Stufentest-Ergebnis", covers: "#3833 step test result", each: ".planned-entry.is-completed[data-sport='Laufen'] > summary", ...EARLIER, ready: ".planned-entry[open] .planned-step-test tbody td:nth-child(2)", kind: "numbers", optional: true, saw: [STILL_LOADING, ["no finished step test", null]] },
-  // A week with a run that shows running dynamics may lie further back.
-  // A recognised route needs a repeated outdoor track, so the walk may find none (#3763).
-  detail("Kalender: Streckenhistorie", "#3763 route history", `${DETAILS_DIALOG} .activity-route .route-visits tbody tr`, "text", { optional: true, saw: [STILL_LOADING, ["no route history", null]], each: ".planned-entry.is-completed[data-sport='Laufen'] > summary" }),
-  detail("Kalender: Laufdynamik", "#2910 running dynamics", `${DETAILS_DIALOG} .activity-dynamics-value`, "numbers", { optional: true, saw: [STILL_LOADING, ["no running dynamics", null]], each: ".planned-entry.is-completed[data-sport='Laufen'] > summary" }),
-  // The sport cards are tables: a measured value is a cell with a digit; a missing one is marked and has none.
-  ...[["running", "Laufen", "#currentPerformance table[data-analysis-sport='run'] td", "numbers"], ["cycling", "Radfahren", "#currentPerformance table[data-analysis-sport='ride'] td", "numbers"], ["load", "Belastung", "#analysisLoadCharts svg", "chart"], ["recovery", "Erholung", "#personalRecovery svg", "chart"]]
-    .map(([segment, label, ready, kind]) => ({ view: "analysis", name: `Analyse: ${label}`, covers: "Analyse tabs", pre: [tab("analysis", segment)], ready, kind })),
-  // Each sport tab ends with its records card (#3826, #3929).
-  ...[["running", "Laufen", "#runRecordsCard td:not(.value-missing)"], ["cycling", "Radfahren", "#rideRecordsCard td:not(.value-missing)"]]
-    .map(([segment, label, ready]) => ({ view: "analysis", name: `Analyse: ${label}-Rekorde`, covers: "#3826 records", pre: [tab("analysis", segment)], ready, kind: "numbers" })),
-  // Kraft needs stored strength sets, so the step is optional (#3764).
-  { view: "analysis", name: "Analyse: Kraft", covers: "#3929 strength sessions per week", pre: [tab("analysis", "strength")], ready: "#strengthAnalysis .analysis-chart-card svg", kind: "chart", optional: true, saw: [STILL_LOADING, ["no strength sessions", null]] },
   { view: "nutrition", name: "Ernährung: Verlauf", covers: "Nutrition week", pre: [tab("nutrition", "week")], ready: "#nutritionWeek", kind: "numbers" },
   // The body values' edit icons are svgs too, so the chart step waits for a body chart.
   { view: "nutrition", name: "Ernährung: Produktzähler", covers: "#3435 product use counts", pre: [tab("nutrition", "products")], opens: ['#nutritionProducts details[data-section="all"] > summary'], ready: "#nutritionProducts details[data-section='all'] .nutrition-usage", kind: "text" },
@@ -382,18 +266,13 @@ export const STEPS = [
   { view: "nutrition", name: "Ernährung: Körperwerte", covers: "#3402 weight and body fat with their pencils", pre: [tab("nutrition", "body")], ready: "#bodyAnalysisCharts [data-body-overview] [data-metric='weight_kg'] th small", kind: "text" },
   { view: "nutrition", name: "Ernährung: Energieverbrauch", covers: "#3099 #3252 energy card in the diary, #3550 übriger Alltag, #3577 Übriger Alltag, #3703 one source, #3723 provisional Übriger Alltag, #4457 Schritte & Treppen Stand", pre: [tab("nutrition", "diary")], ready: "#nutritionEnergy [data-energy] .energy-usage", kind: "text" },
   { view: "nutrition", name: "Ernährung: Welche Quelle trifft", covers: "#3397 fit scale under Verlauf, #3723 mit Alltag ring, #3739 deficit edge means", pre: [tab("nutrition", "week")], ready: "#nutritionFitScale [data-energy-fit] [data-energy-fit-note]", kind: "text" },
-  { view: "more", name: "Mehr: Ausrüstung", covers: "#2935 equipment", pre: [tab("more", "equipment")], ready: "#equipmentItems .equipment-card", kind: "text" },
-  { view: "more", name: "Mehr: Ausrüstung Standard", covers: "#3014 default equipment", pre: [tab("more", "equipment")], ready: "#equipmentItems .equipment-rules select", kind: "options" },
-  // The current release's entry: a listed change, or only its collapsed "Technik (n)" (2.1.20).
-  // Read-only: the walk checks that "Wettkämpfe senden" is there and never presses it (#3838).
   // Read-only: the MCP card shows its form; the walk creates and revokes no access (#4389).
   { view: "more", name: "Mehr: MCP-Zugänge", covers: "#4389 MCP access card", since: "2.2.46", pre: [tab("more", "connections")], opens: ["#connection-mcp > summary"], ready: "#mcpCredentialSubmit", kind: "text" },
-  { view: "more", name: "Mehr: Garmin-Workouts", covers: "#4456 own Garmin workouts check and clean-up", since: "2.2.54", pre: [tab("more", "connections")], opens: ["#connection-garmin > summary"], ready: "#garmin-own-workouts:not([hidden]) #garminOwnPlanned", kind: "text", optional: true, saw: [STILL_LOADING, ["Garmin not set up", null]] },
-  { view: "more", name: "Mehr: Wettkämpfe senden", covers: "#3838 competition send button", since: "2.2.12", pre: [tab("more", "connections")], opens: ["#connection-intervals > summary"], ready: "#competitionSendButton", kind: "text", optional: true, saw: [STILL_LOADING, ["no competition send button", null]] },
   // The App tab: colour scheme and the push row (#3914); the walk never presses "Benachrichtigungen aktivieren".
   { view: "more", name: "Mehr: App", covers: "#3914 App tab and push notifications", since: "2.2.15", pre: [tab("more", "app")], ready: "#notificationSettings #notificationStatus", kind: "text" },
   // Read-only: the walk checks that the history section is there, it opens none and undoes nothing (#3954).
   { view: "more", name: "Mehr: Verlauf der Änderungen", covers: "#3954 change history", pre: [tab("more", "operations")], ready: "#changeHistorySection > summary", kind: "text" },
+  // The current release's entry: a listed change, or only its collapsed "Technik (n)" (2.1.20).
   { view: "more", name: "Mehr: Betrieb, Änderungen", covers: "#2908 changelog", pre: [tab("more", "operations")], ready: ".release-changelog > ul > li, .release-changelog > .release-technical > summary", kind: "text", optional: true, saw: [STILL_LOADING, ["no changelog entry", null]] },
 ];
 
@@ -453,8 +332,8 @@ async function waitReady(page, step, timeout) {
   }
 }
 
-// One week's candidates: { result } once one is ready or shows a `never` element, else the counts.
-async function tryWeek(page, step, capMs, began) {
+// The step's candidates: { result } once one is ready or shows a `never` element, else the counts.
+async function tryCandidates(page, step, capMs, began) {
   const count = await candidateCount(page, step.each);
   let empty = 0;
   for (let index = 0; index < count && Date.now() - began < STEP_TOTAL_MS; index += 1) {
@@ -489,18 +368,10 @@ export async function leakedValues(page, root = "body") {
   }, [root, QUOTING_TEXT]);
 }
 
-// A details dialog left open by a candidate is closed with Escape and its history entry is gone before the next press.
-async function closeDetails(page) {
-  if (!(await page.locator("dialog.activity-detail-dialog[open]").count())) return;
-  await page.keyboard.press("Escape");
-  await page.waitForFunction(() => !document.querySelector("dialog.activity-detail-dialog[open]") && !history.state?.activityDetail, null, { timeout: 3000 }).catch(() => null);
-}
-
 // Opens candidate `index` with the other candidates closed, so the controls pressed and the element checked
 // are its own. "ready", "shown", "absent", "empty", or "passed over" (an optional step's candidate without the control).
 async function tryCandidate(page, step, index, capMs) {
   try {
-    await closeDetails(page);
     if (step.each) {
       await page.locator(step.each).evaluateAll((items) => items.forEach((item) => item.closest("details")?.removeAttribute("open")));
       await press(page, step.each, index);
@@ -512,15 +383,6 @@ async function tryCandidate(page, step, index, capMs) {
     return "passed over";
   }
   return waitReady(page, step, step.each ? Math.min(CANDIDATE_CAP_MS, capMs) : capMs);
-}
-
-// Whether a `seek` step pages on after a week whose `count` candidates all lacked the element.
-async function maySeek(page, step, count, paged, began) {
-  if (!step.seek || paged === SEEK_WEEKS || Date.now() - began >= STEP_TOTAL_MS) return false;
-  // A required step pages only past weeks without a candidate: an empty element of a shown unit is a finding.
-  if (!step.optional && count) return false;
-  // The calendar pages only so far (four weeks ahead): a disabled control ends the search.
-  return page.locator(step.seek).filter({ visible: true }).first().isEnabled().catch(() => false);
 }
 
 // What the page shows instead of an optional step's element, named in its skip: the label of the first
@@ -539,38 +401,21 @@ async function skipReason(page, step, count) {
 }
 
 // One step: { status: ok|fail|skip, ms (interaction to ready, of the candidate that passed), why }.
-export async function runStep(page, { pre = [], post = [], unseek, ...step }, capMs = STEP_CAP_MS) {
+export async function runStep(page, { pre = [], post = [], ...step }, capMs = STEP_CAP_MS) {
   // After a restart the app reloads its data as each start sync ends, and a reload re-renders the view:
   // a step starts once no load runs, so it checks the cards it opens, not ones a reload replaces (2.1.25).
   await page.waitForFunction(settled, null, { timeout: SETTLE_MS, polling: 100 }).catch(() => null);
   const began = Date.now();
-  let paged = 0;
   try {
     for (const selector of pre) await press(page, selector);
-    // A `seek` step tries the next week (at most SEEK_WEEKS) while no candidate has its element.
-    let count = 0;
-    let empty = 0;
-    for (;;) {
-      const week = await tryWeek(page, step, capMs, began);
-      if (week.result) return week.result;
-      count += week.count;
-      empty += week.empty;
-      if (!(await maySeek(page, step, week.count, paged, began))) break;
-      // A dialog a candidate left open would block the paging control.
-      await closeDetails(page);
-      await press(page, step.seek);
-      paged += 1;
-    }
+    const { result, count, empty } = await tryCandidates(page, step, capMs, began);
+    if (result) return result;
     // Nothing loaded and nothing empty: the data this step needs does not exist (info, not a failure).
     if (!empty) return { status: "skip", ms: 0, why: count ? "no stored data" : NO_SESSION };
     return step.optional ? { status: "skip", ms: 0, why: await skipReason(page, step, count) } : { status: "fail", ms: Date.now() - began, why: "missing or empty" };
   } catch (error) {
     return { status: "fail", ms: Date.now() - began, why: error.name === "TimeoutError" ? "control missing" : error.message.split("\n")[0] };
   } finally {
-    // A dialog the last candidate left open would block every control below.
-    await closeDetails(page).catch(() => null);
-    // Undo the step's navigation (such as paging to next week), so later steps start where they expect.
-    for (let back = 0; back < paged; back += 1) await press(page, unseek).catch(() => null);
     for (const selector of post) await press(page, selector).catch(() => null);
   }
 }
@@ -626,27 +471,6 @@ export async function retriedStep(run, before, wait) {
   return { ...(await run()), retried: first.why };
 }
 
-// After a schema release the app rebuilds the all-time curves once, which slows every read for minutes
-// (2.1.28: 265 s). The walk reads only the build's state word from the diagnostics and starts once it is
-// no longer "building", at most CURVES_CAP_MS later.
-const CURVES_CAP_MS = 600000;
-export async function waitForCurves(page, capMs = CURVES_CAP_MS, pollMs = 10000) {
-  const started = Date.now();
-  let asked = false;
-  for (;;) {
-    const status = await page.request.get("/api/diagnostics").then((response) => (response.ok() ? response.json() : null)).then((report) => report?.curve_build?.status).catch(() => null);
-    const waited = Math.round((Date.now() - started) / 1000);
-    if (!["building", "pending"].includes(status) || Date.now() - started >= capMs) return { status: typeof status === "string" && /^[a-z_]{1,20}$/.test(status) ? status : "unknown", waited };
-    // "pending" lasts until the first all-time read starts the build: the walk makes that read (the
-    // Analyse view's own GET) once, so the build runs now and not during the walk's Analyse visit.
-    if (status === "pending" && !asked) {
-      asked = true;
-      await page.request.get("/api/analysis/power-profiles").catch(() => null);
-    }
-    await page.waitForTimeout(pollMs);
-  }
-}
-
 // Login through the login dialog and logout with the CSRF token; ui_explore.mjs uses the same two.
 export async function login(page, password) {
   await page.goto("/");
@@ -664,7 +488,7 @@ export async function logout(page) {
 }
 
 async function walk({ chromium, url, password, outDir, earlier = {} }) {
-  const result = { measure: LOAD_MEASURE, loadMs: {}, notReady: {}, errors: {}, calendar: {}, steps: {}, marks: null, logout: {} };
+  const result = { measure: LOAD_MEASURE, loadMs: {}, notReady: {}, errors: {}, steps: {}, marks: null, logout: {} };
   const browser = await chromium.launch();
   // Where the walk is, for the stop line of an error that ends it.
   let stage = "";
@@ -686,11 +510,10 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
       });
       for (const event of ["requestfinished", "requestfailed"]) page.on(event, (request) => open.delete(request));
       await login(page, password);
-      // Every error counts against a step: login, a view (with its calendar walk), or the rest.
+      // Every error counts against a step: login, a view, or the rest.
       result.errors[`${name} login`] = errors.length;
       result.version ??= await runningVersion(page);
       await requireDeployedCheckout(page, result.version);
-      result.curves ??= await waitForCurves(page);
       let counted = errors.length;
       const shot = async (label) => writeFresh(outDir, `${name}-${label}.png`, await page.screenshot({ fullPage: false }));
       for (const route of VIEWS) {
@@ -699,15 +522,12 @@ async function walk({ chromium, url, password, outDir, earlier = {} }) {
         result.loadMs[`${name} ${route}`] = view.ms;
         if (view.capped) result.notReady[`${name} ${route}`] = view.open;
         await shot(route);
-        // The steps start in the calendar's initial week; the calendar walk pages away from it.
         for (const step of STEPS.filter((item) => item.view === route)) {
           const key = `${name} ${step.name}`;
           stage = `${name} step ${step.name}`;
           const run = async () => releaseSkip(step, result.version) ?? runStep(page, step);
           result.steps[key] = { ...(await retriedStep(run, earlier[key], pause)), covers: step.covers };
         }
-        stage = `${name} calendar`;
-        if (route === "plan") result.calendar[name] = await walkCalendar(page, shot);
         result.errors[`${name} ${route}`] = errors.length - counted;
         counted = errors.length;
       }
@@ -749,8 +569,6 @@ export function reportLines(result) {
     lines.push(`info ${key} not ready within 15 s; still loading: ${requests.join(", ") || "only a loading marker"}`);
   }
   for (const [key, step] of Object.entries(result.steps || {})) lines.push(...stepLines(key, step));
-  if (result.curves) lines.push(`info curve build ${result.curves.status}, waited ${result.curves.waited} s before the walk`);
-  for (const [name, steps] of Object.entries(result.calendar)) lines.push(`info calendar ${name}: ${steps.join(", ") || "no controls found"}`);
   lines.push(`info service-worker cache ${result.marks?.cache || "missing"}, ${result.marks?.assetVersions.length || 0} asset versions`);
   for (const [name, status] of Object.entries(result.logout || {})) lines.push(`${status === 200 ? "ok" : "FAIL"} logout ${name} ${status}`);
   return lines;

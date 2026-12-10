@@ -25,7 +25,4 @@ class StateVersionDataService:
             "last_wahoo_sync": self._key_values.get_in_transaction(
                 db, "last_wahoo_sync_at"
             ),
-            "last_calendar_sync": self._key_values.get_in_transaction(
-                db, "last_external_calendar_sync_at"
-            ),
         }

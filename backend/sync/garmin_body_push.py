@@ -41,8 +41,8 @@ import logging
 import queue
 import threading
 from collections import Counter
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
@@ -56,7 +56,11 @@ from backend.canonical.vocabulary import (
 )
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
+from backend.errors import AppError
+from backend.providers.garmin_personal import GarminTransportClient
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
+from backend.sync.garmin_personal_status import SDK_REQUIRED_MESSAGE
+from backend.sync.garmin_service import _persist_garmin_tokens, shared_garmin_sync_lock
 
 GARMIN: Final = ProviderId.GARMIN.value
 KIND: Final = RemoteEntityKind.BODY_COMPOSITION
@@ -85,6 +89,8 @@ SENT, REMOVED, UNCHANGED, PENDING, NEEDS_WEIGHT, OFF, RUNNING = (
 # Marks a sent fingerprint Garmin accepted: it is only searched for, never sent again.
 ACCEPTED: Final = "accepted:"
 _LOGGER = logging.getLogger("intervals_coach")
+# How long a Garmin write waits for the shared sync lock.
+_SESSION_LOCK_WAIT_S: Final = 30.0
 # One push at a time, so two saves of one day never upload twice.
 _PUSH_LOCK = threading.Lock()
 _LOCK_WAIT_S: Final = 60.0
@@ -593,3 +599,46 @@ def summarize_body_push(db: Any) -> dict[str, Any]:
         "pending_days": len(pending),
         "unlinked_uploads": sum(1 for link in pending if link.remote_external_id),
     }
+
+
+class GarminSdkWriteSession:
+    """Open one authenticated SDK client under Garmin's shared lock.
+
+    Refreshed tokens are written back after the run, whatever its outcome.
+    """
+
+    def __init__(self, reader: Any, fixture_loader: Any, tokens: Any) -> None:
+        self._reader = reader
+        self._fixture_loader = fixture_loader
+        self._tokens = tokens
+
+    @contextmanager
+    def __call__(self) -> Iterator[Any]:
+        lock = shared_garmin_sync_lock()
+        if not lock.acquire(timeout=_SESSION_LOCK_WAIT_S):
+            raise AppError(
+                409,
+                "Garmin wird gerade synchronisiert. Bitte später erneut senden.",
+                reason="garmin_busy",
+            )
+        try:
+            if self._fixture_loader.path() is not None:
+                raise AppError(409, SDK_REQUIRED_MESSAGE, reason="garmin_sdk_required")
+            client, login_argument = self._reader._authenticated_client(
+                lambda _service, _operation, call, _details: call()
+            )
+            sdk = client.sdk if isinstance(client, GarminTransportClient) else client
+            if sdk is None:
+                raise AppError(409, SDK_REQUIRED_MESSAGE, reason="garmin_sdk_required")
+            try:
+                yield self._reader.counted_writes(sdk)
+            finally:
+                try:
+                    _persist_garmin_tokens(self._tokens, sdk, login_argument)
+                except Exception:  # noqa: BLE001 - keep the push outcome
+                    _LOGGER.warning(
+                        "Garmin token persistence failed",
+                        extra={"event": "garmin_token_persist_failed"},
+                    )
+        finally:
+            lock.release()

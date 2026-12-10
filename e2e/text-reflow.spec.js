@@ -1,17 +1,14 @@
 const { test, expect } = require("@playwright/test");
 
 const routes = [
-  ["plan/season", (page) => page.locator("#seasonPreparation .competition-card").first()],
   ["nutrition/diary", (page) => page.locator("#nutritionTotals .nutrition-total").first()],
   ["nutrition/week", (page) => page.locator("#nutritionWeek .nutrition-week-chart-day").first()],
+  ["nutrition/body", (page) => page.locator("#bodyAnalysisCharts [data-body-overview]")],
   ["nutrition/products", (page) => page.locator("#nutritionProductsPanel")],
-  ["analysis/load", (page) => page.locator("#sessionPerformance").getByRole("heading", { name: /^Trainingsfokus/ })],
-  ["analysis/running", (page) => page.locator("#performancePredictions .race-predictions-table")],
-  ["analysis/recovery", (page) => page.locator("#personalRecovery .analysis-chart-card").first()],
 ];
 
 test("@responsive navigation and banners keep their text inside at 200 % text size", async ({ page }) => {
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await page.waitForFunction(() => state.initialStateLoaded);
   // Banner content and measurement share one evaluate so a sync poll cannot hide a banner in between.
   const measure = () => page.evaluate(() => {
@@ -54,8 +51,7 @@ test("@responsive navigation and banners keep their text inside at 200 % text si
 test("@responsive pages do not scroll horizontally at 200 % text size", async ({ page, request }) => {
   test.setTimeout(180_000);
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
-  expect((await request.get("/api/fixture/features")).ok()).toBeTruthy();
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   for (const [route, ready] of routes) {
@@ -69,8 +65,8 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // #3935 X-01: at 200 % text on the phone no control is cut off, runs past the edge or breaks inside a word
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
-  "more/app", "more/profile", "more/equipment", "more/connections", "more/operations",
-  "plan/overview", "analysis/running", "plan/season", "nutrition/products", "nutrition/diary",
+  "more/app", "more/profile", "more/connections", "more/operations",
+  "nutrition/products", "nutrition/diary", "nutrition/body",
 ];
 
 // Small helpers, installed once in the page so each check below stays short.
@@ -157,8 +153,7 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   test.skip(page.viewportSize().width > 480, "the phone layout is the one the text size breaks");
   test.setTimeout(240_000);
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
-  expect((await request.get("/api/fixture/features")).ok()).toBeTruthy();
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
   const found = {};
@@ -167,8 +162,7 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   for (const route of WHOLE_SCREENS) {
     await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
     await page.waitForTimeout(600);
-    await page.evaluate(() => document.querySelectorAll(".panel.active details:not([open])").forEach((element) => { if (!element.matches(".planned-entry")) element.open = true; }));
-    // A race plan is read when its card opens; the screen is measured with it, not before.
+    await page.evaluate(() => document.querySelectorAll(".panel.active details:not([open])").forEach((element) => { element.open = true; }));
     await page.waitForFunction(() => !document.querySelector(".panel.active [data-state='loading']"));
     await page.waitForTimeout(400);
     const problems = await wholeScreenProblems(page);
@@ -182,26 +176,3 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   expect(lines, lines.join(" | ")).toEqual([]);
 });
 
-// The threshold names and values of the profile stay inside their box at the normal text size too: a header word wider
-// than its column ran past the box edge and left its backdrop undecidable for the contrast sweep.
-test("@responsive the profile's threshold grid stays inside its box at the phone width", async ({ page, request }) => {
-  test.skip(page.viewportSize().width > 480, "the phone layout is the one that is tight");
-  expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
-  await page.goto("/#more/profile");
-  await page.waitForFunction(() => state.initialStateLoaded);
-  // The zones load when their section opens.
-  await page.evaluate(() => document.querySelectorAll(".panel.active details:not([open])").forEach((element) => { element.open = true; }));
-  await expect(page.locator("[data-zone-box='thresholds']").first()).toBeVisible();
-  const outside = await page.locator("[data-zone-box='thresholds']").evaluateAll((boxes) => boxes.flatMap((box) => {
-    const edge = box.getBoundingClientRect();
-    return [...box.querySelectorAll(".zone-thresholds > *")].filter((cell) => {
-      // The text and inline content of the cell, not the enlarged tap area of its info button.
-      const content = document.createRange();
-      content.selectNodeContents(cell);
-      const own = content.getBoundingClientRect();
-      const cellBox = cell.getBoundingClientRect();
-      return own.width && (own.right > edge.right + 0.5 || own.right > cellBox.right + 0.5);
-    }).map((cell) => cell.textContent.trim().slice(0, 24));
-  }));
-  expect(outside).toEqual([]);
-});

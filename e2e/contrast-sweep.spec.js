@@ -1,30 +1,21 @@
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const { waitForSettledState } = require("./helpers/settled-state");
-const { waitForOlderSessions } = require("./helpers/calendar");
-const { contrastRatio, showCalendarEntry, openSessionDetails } = require("./helpers/ui");
+const { contrastRatio } = require("./helpers/ui");
 
 // #2530: WCAG AA text contrast of every main view and segment, collapsibles opened, in both themes.
 const THEMES = ["light", "dark"];
 // The widest screen the phone checks (touch targets, page overflow) apply to.
 const PHONE_MAX_WIDTH = 480;
-// [view label, route, calendar view]. One test per group and theme keeps each test short.
+// [view label, route]. One test per group and theme keeps each test short.
 const GROUPS = {
-  "Kalender": [
-    ["Kalender Woche", "plan/overview"],
-    ["Kalender Monat", "plan/overview", "month"],
-    ["Kalender Bibliothek", "plan/library"],
-    ["Kalender Pläne", "plan/plans"],
-    ["Kalender Wettkämpfe", "plan/season"],
-  ],
-  Analyse: ["running", "cycling", "load", "recovery"].map((segment) => [`Analyse ${segment}`, `analysis/${segment}`]),
   "Ernährung": ["diary", "week", "body", "products"].map((segment) => [`Ernährung ${segment}`, `nutrition/${segment}`]),
-  Mehr: ["appearance", "profile", "equipment", "connections", "operations"].map((segment) => [`Mehr ${segment}`, `more/${segment}`]),
+  Mehr: ["app", "profile", "connections", "operations"].map((segment) => [`Mehr ${segment}`, `more/${segment}`]),
 };
 // The active view plus the shell around it: sidebar, topbar, status strip and bottom navigation with the active item.
 const SCOPES = [".panel.active", ".desktop-nav", ".topbar", "#statusStrip", ".bottom-nav"];
 // Content that a collapsible loads or renders when it opens; the scan waits for it.
-const READY = { "more/profile": ["#zoneOverview [data-zone-box]"], "more/operations": ["#gpsTracksToggle:enabled"] };
+const READY = {};
 // Nodes axe reports as "incomplete" because it has no text to measure or cannot sample their backdrop. Each entry
 // names the node and axe's message and why it is accepted; anything else fails the sweep.
 const INCOMPLETE_ALLOWED = [
@@ -84,17 +75,15 @@ async function applyTheme(page, theme) {
 async function settle(page, route, opened = false) {
   await waitForSettledState(page);
   const panel = page.locator(".panel.active");
-  // A competition card's readiness read (#4587) is a heavy read that starts when the card opens; the next view must not run beside it.
-  await expect(panel.locator(".loading-state, [aria-busy='true'], .skeleton, .race-plan[data-state='loading']")).toHaveCount(0);
+  await expect(panel.locator(".loading-state, [aria-busy='true'], .skeleton")).toHaveCount(0);
   if (opened) for (const selector of READY[route] || []) await expect(panel.locator(selector).first()).toBeVisible();
 }
 
-// Opens the collapsibles of the active view and again those that opening them rendered. Calendar cards stay
-// closed: they are an exclusive accordion and a session's "Details" starts a read per session.
+// Opens the collapsibles of the active view and again those that opening them rendered.
 async function openCollapsibles(page, route) {
   for (let pass = 0; pass < 5; pass += 1) {
     const opened = await page.evaluate(() => {
-      const closed = [...document.querySelectorAll(".panel.active details:not([open])")].filter((element) => !element.matches(".planned-entry"));
+      const closed = [...document.querySelectorAll(".panel.active details:not([open])")];
       for (const element of closed) element.open = true;
       return closed.length;
     });
@@ -103,60 +92,9 @@ async function openCollapsibles(page, route) {
   }
 }
 
-// Opens the completed session that holds `match` with its "Details" panel once it has loaded.
-async function openSessionWithDetails(page, match) {
-  await showCalendarEntry(page, match);
-  const card = page.locator(".planned-entry.is-completed").filter({ hasText: match }).first();
-  await card.evaluate((element) => {
-    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-      if (parent.tagName === "DETAILS") parent.open = true;
-    }
-  });
-}
-
-// The session's details dialog, measured on its own: the page behind a modal dialog is hidden, so the dialog's text sits
-// on its own background (#4221).
-async function expectDetailsContrast(page, view, theme, match) {
-  const panel = (await openSessionDetails(page, match)).locator(".activity-analysis-panel");
-  await expect(panel).not.toBeEmpty();
-  await expect(panel.locator(".loading-state")).toHaveCount(0);
-  await expect(panel.locator(".error-state")).toHaveCount(0);
-  await page.locator("#appShell").evaluate((element) => element.style.setProperty("visibility", "hidden", "important"));
-  try { await expectContrast(page, `${view} Details`, theme, ["dialog.activity-detail-dialog[open]"]); } finally {
-    await page.locator("#appShell").evaluate((element) => element.style.removeProperty("visibility"));
-    await page.keyboard.press("Escape");
-    await page.waitForFunction(() => !history.state?.activityDetail);
-  }
-}
-
-async function showView(page, route, calendarView) {
+async function showView(page, route) {
   await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
   await settle(page, route);
-  if (route === "plan/overview" && calendarView === "month") {
-    // Entering the calendar queues a jump to today that resets the view to the week while it is pending (the dark
-    // sweep failed here once on a loaded runner, #4339): the click waits until that jump has run. One click and the
-    // strict check stay; a failure names the page's state.
-    await page.waitForFunction(() => state.loadedAreas.has("plan") && !state.plannedTodayFocusPending);
-    const month = page.locator('.planned-view-switch [data-view="month"]');
-    await month.click();
-    try {
-      await expect(month).toHaveAttribute("aria-pressed", "true");
-    } catch (error) {
-      const view = await page.evaluate(() => `calendarView ${calendarView}, today focus pending ${state.plannedTodayFocusPending}`).catch(() => "page state unreadable");
-      throw new Error(`the month view did not stay selected (${view})`, { cause: error });
-    }
-    await waitForOlderSessions(page);
-    // The month shows the week of a tapped day with sessions below the grid.
-    await page.locator(".planned-month-day:not([disabled]):has(.planned-month-mark)").last().click();
-    await waitForOlderSessions(page);
-    // A day with several sessions of one sport shows them in a closed group (a Monday today starts the list with one, #4392).
-    await page.locator("#plannedCalendar .planned-group").evaluateAll((groups) => groups.forEach((group) => { group.open = true; }));
-    const entry = page.locator("#plannedCalendar .planned-entry").first();
-    await expect(entry).toBeVisible();
-    await entry.evaluate((element) => { element.open = true; });
-  } else if (route === "plan/overview") {
-    await openSessionWithDetails(page, "Synthetic completed");
-  }
   await openCollapsibles(page, route);
 }
 
@@ -195,7 +133,7 @@ async function expectTextFormats(page, view) {
 }
 
 // #3935 X-02: the structural rules axe found on the fixture views; none may come back.
-// No control sits inside a summary: the competition pencil and the conflict and Garmin buttons of a calendar card stand beside the details (#3981).
+// No control sits inside a summary (#3981).
 const STRUCTURE_RULES = ["nested-interactive", "label-content-name-mismatch", "scrollable-region-focusable", "page-has-heading-one", "heading-order", "landmark-unique"];
 
 async function expectStructure(page, view) {
@@ -344,23 +282,15 @@ test.describe("colour contrast sweep", () => {
         await page.goto("/");
         await page.waitForFunction(() => state.initialStateLoaded);
         await flattenPageGlow(page);
-        for (const [view, route, calendarView] of views) {
-          await showView(page, route, calendarView);
+        for (const [view, route] of views) {
+          await showView(page, route);
           await applyTheme(page, theme);
           await expectNoPageOverflow(page, view);
           await expectContrast(page, view, theme);
-          if (route === "plan/overview" && !calendarView) await expectDetailsContrast(page, view, theme, "Synthetic completed");
           if (theme === "light") await expectTextFormats(page, view);
           if (theme === "light") await expectStructure(page, view);
           if (theme === "light" && page.viewportSize().width <= PHONE_MAX_WIDTH) await expectTouchTargets(page, view);
-          if (route === "analysis/running") {
-            // One opened explanation popover, named so a new chart legend cannot change it (#2766).
-            await page.locator(".panel.active").getByRole("button", { name: "Entwicklung: Informationen", exact: true }).click();
-            await expect(page.locator(".analysis-info-tooltip:not([popover]):not([hidden])")).toHaveCount(1);
-            await expectContrast(page, `${view} Erklärung`, theme);
-            await page.keyboard.press("Escape");
-          }
-          if (route === "analysis/load" || route === "analysis/recovery") {
+          if (route === "nutrition/body") {
             // The other period of the view (the page default is scanned above).
             await page.locator(".panel.active .analysis-period-controls:visible button[aria-pressed='false']").first().click();
             await openCollapsibles(page, route);
@@ -376,8 +306,8 @@ test.describe("colour contrast sweep", () => {
     expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
     await page.goto("/");
     await page.waitForFunction(() => state.initialStateLoaded);
-    for (const [segment, theme] of ["running", "cycling", "load", "recovery"].flatMap((name) => THEMES.map((mode) => [name, mode]))) {
-      await showView(page, `analysis/${segment}`);
+    for (const theme of THEMES) {
+      await showView(page, "nutrition/body");
       await applyTheme(page, theme);
       const labels = await page.locator(".panel.active .analysis-point-value").evaluateAll((nodes) => nodes.map((node) => {
         let holder = node.parentElement;
@@ -385,10 +315,10 @@ test.describe("colour contrast sweep", () => {
         const style = getComputedStyle(node);
         return { text: node.textContent, fill: style.fill, halo: style.stroke, card: getComputedStyle(holder || document.body).backgroundColor };
       }));
-      if (segment === "load" || segment === "recovery") expect(labels.length, `${segment} ${theme}`).toBeGreaterThan(0);
+      expect(labels.length, `body ${theme}`).toBeGreaterThan(0);
       for (const label of labels) {
-        expect(contrastRatio(label.fill, label.card), `${segment} ${theme} ${label.text} on card`).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(label.fill, label.halo), `${segment} ${theme} ${label.text} on halo`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(label.fill, label.card), `body ${theme} ${label.text} on card`).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(label.fill, label.halo), `body ${theme} ${label.text} on halo`).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
@@ -404,7 +334,7 @@ test.describe("colour contrast sweep", () => {
       sheet.replaceSync("*, *::before, *::after { transition: none !important; }");
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
     });
-    for (const route of ["plan/season", "more/connections", "more/operations", "nutrition/diary"]) {
+    for (const route of ["nutrition/week", "more/connections", "more/operations", "nutrition/diary"]) {
       await showView(page, route);
       await applyTheme(page, "light");
       // One evaluation selects and reads, so a re-render cannot detach a button between the two (a detached node reads "").

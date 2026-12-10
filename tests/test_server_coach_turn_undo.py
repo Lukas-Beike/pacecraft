@@ -12,7 +12,6 @@ from support import dispatch_route
 
 from backend import change_history
 from backend.coach.change_receipts import change_summary
-from backend.db import migrations
 from backend.errors import AppError
 
 _ROUTE = "/api/change-history/undo-turn"
@@ -23,17 +22,17 @@ class CoachTurnUndoTests(ServerTestCase):
         super().setUp()
         server.ATHLETE_DATA.profile().save({"name": "Ada", "weight_kg": "71"})
 
-    def _coach_turn(self, *, track_library: bool = True) -> str:
-        """Record a finished turn that changed the profile and the library."""
+    def _coach_turn(self, *, track_meal: bool = True) -> str:
+        """Record a finished turn that changed the profile and logged a meal."""
         with change_history.collect_changes() as profile_changes:
             server.ATHLETE_DATA.profile().save({"name": "Bea", "weight_kg": "72"})
-        with change_history.collect_changes() as library_changes:
-            server.PLANNING_DATA.workout_library().create_local_entry(
+        with change_history.collect_changes() as meal_changes:
+            self.meal = server.NUTRITION_SERVICES.diary_service().log_meal(
                 {
-                    "name": "Easy",
-                    "sport": "Ride",
-                    "duration_minutes": 30,
-                    "description": "- 30m 60%",
+                    "meal_date": "2026-09-03",
+                    "meal_type": "breakfast",
+                    "description": "Haferflocken mit Milch",
+                    "kcal": 450,
                 }
             )
         steps = [
@@ -43,12 +42,12 @@ class CoachTurnUndoTests(ServerTestCase):
                 "changes": profile_changes,
             },
             {
-                "tool": "manage_training_templates",
+                "tool": "save_nutrition_entry",
                 "result": {"ok": True},
-                **({"changes": library_changes} if track_library else {}),
+                **({"changes": meal_changes} if track_meal else {}),
             },
         ]
-        return self._record_turn(steps, "Ändere Profil und Vorlage")
+        return self._record_turn(steps, "Ändere Profil und logge Frühstück")
 
     def _record_turn(self, steps: list, message: str) -> str:
         turn_id = f"turn-{uuid.uuid4()}"
@@ -81,8 +80,11 @@ class CoachTurnUndoTests(ServerTestCase):
             ).fetchone()
         return json.loads(row["receipt"])["change_summary"]
 
-    def _library(self) -> list:
-        return server.PLANNING_DATA.workout_library().list(include_archived=True)
+    def _meals(self) -> int:
+        with server.database_manager().reader() as db:
+            return db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()[
+                "n"
+            ]
 
     def test_turn_changes_undo_together(self) -> None:
         turn_id = self._coach_turn()
@@ -90,10 +92,13 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertEqual(
             self._summary(turn_id),
             {
-                "labels": ["Profil aktualisiert", "Trainingsvorlagen bearbeitet"],
+                "labels": ["Profil aktualisiert", "Ernährungseintrag gespeichert"],
                 "undoable": True,
                 "undone_at": None,
-                "details": ["Profil: Name Ada → Bea", "Easy: neu"],
+                "details": [
+                    "Profil: Name Ada → Bea",
+                    "Haferflocken mit Milch, Do 3.9.: neu",
+                ],
             },
         )
 
@@ -103,7 +108,7 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertTrue(result["remote_untouched"])
         self.assertTrue(result["coach_changes"]["undone_at"])
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
-        self.assertFalse(self._library())
+        self.assertEqual(self._meals(), 0)
         self.assertEqual(self._summary(turn_id), result["coach_changes"])
         with self.assertRaises(AppError) as repeated:
             self._undo(turn_id)
@@ -112,8 +117,9 @@ class CoachTurnUndoTests(ServerTestCase):
     def test_an_in_app_turn_rewritten_by_schema_v35_still_undoes_together(
         self,
     ) -> None:
-        # #4404, BR-R1: the upgrade keeps only what undo reads of an in-app
-        # receipt; the conversation text, usage and context go.
+        # #4404, BR-R1: the v35 upgrade keeps only what undo reads of an in-app
+        # receipt (status, change summary, tool, changes, result); the migration
+        # evidence for the rewrite itself lives in the schema tests.
         turn_id = self._coach_turn()
         with server.database_manager().unit_of_work() as db:
             stored = json.loads(
@@ -122,33 +128,24 @@ class CoachTurnUndoTests(ServerTestCase):
                     (turn_id,),
                 ).fetchone()["receipt"]
             )
-            for step in stored["command_receipts"]:
-                step["request"] = {"summary": "Ändere Profil und Vorlage"}
-                step["result"]["refreshed_athlete_context"] = {"profile": {}}
-            stored |= {"status": "completed", "message": "Antwort", "usage": {"n": 1}}
+            kept = {
+                "status": "completed",
+                "change_summary": stored["change_summary"],
+                "command_receipts": [
+                    {key: step[key] for key in ("tool", "changes", "result")}
+                    for step in stored["command_receipts"]
+                ],
+            }
             db.execute(
-                "UPDATE coach_commands SET receipt=?, conversation_id='conv_1' "
-                "WHERE client_turn_id=?",
-                (json.dumps(stored), turn_id),
+                "UPDATE coach_commands SET receipt=? WHERE client_turn_id=?",
+                (json.dumps(kept), turn_id),
             )
-            migrations._v35_rows(db)
-            receipt = json.loads(
-                db.execute(
-                    "SELECT receipt FROM coach_commands WHERE client_turn_id=?",
-                    (turn_id,),
-                ).fetchone()["receipt"]
-            )
-        self.assertEqual(set(receipt), {"status", "change_summary", "command_receipts"})
-        self.assertEqual(
-            [set(step) for step in receipt["command_receipts"]],
-            [{"tool", "changes", "result"}] * 2,
-        )
 
         result = self._undo(turn_id)
 
         self.assertEqual(result["status"], "undone")
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Ada")
-        self.assertFalse(self._library())
+        self.assertEqual(self._meals(), 0)
 
     def test_a_record_changed_after_the_turn_aborts_the_whole_undo(self) -> None:
         turn_id = self._coach_turn()
@@ -159,7 +156,7 @@ class CoachTurnUndoTests(ServerTestCase):
 
         self.assertEqual(stale.exception.status, 409)
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Cleo")
-        self.assertEqual(len(self._library()), 1)
+        self.assertEqual(self._meals(), 1)
         self.assertIsNone(self._summary(turn_id)["undone_at"])
         undo_rows = [
             item
@@ -169,7 +166,7 @@ class CoachTurnUndoTests(ServerTestCase):
         self.assertEqual(undo_rows, [])
 
     def test_a_turn_with_untracked_writes_cannot_be_undone(self) -> None:
-        turn_id = self._coach_turn(track_library=False)
+        turn_id = self._coach_turn(track_meal=False)
         self.assertFalse(self._summary(turn_id)["undoable"])
 
         with self.assertRaises(AppError) as refused:
@@ -177,7 +174,7 @@ class CoachTurnUndoTests(ServerTestCase):
 
         self.assertEqual(refused.exception.status, 409)
         self.assertEqual(server.ATHLETE_DATA.profile().get()["name"], "Bea")
-        self.assertEqual(len(self._library()), 1)
+        self.assertEqual(self._meals(), 1)
 
     def test_a_stored_turn_with_a_retired_tool_fails_closed(self) -> None:
         # A turn of an earlier release holds the changes of a tool that is gone

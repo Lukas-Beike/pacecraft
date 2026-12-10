@@ -17,25 +17,22 @@ from typing import TYPE_CHECKING, Any
 
 from backend import change_history
 from backend.canonical import garmin_payload
-from backend.db import coach_store, garmin_store, planning_store
-from backend.db.activity_detail_store import analysis_export_rows, stream_export_rows
-from backend.db.canonical_domain_store import zone_configuration_export_rows
+from backend.db import coach_store, garmin_store
 from backend.errors import AppError
 from backend.observability import sanitized_provider_payload
-from backend.planning import season as planning_season
 from backend.provider_credentials import (
     CREDENTIAL_KV_KEYS,
     PROVIDER_CREDENTIALS_KEY,
     stored_visible_settings,
 )
-from backend.weather import cache as weather_cache
 
 if TYPE_CHECKING:
     from backend.athlete.profile import ProfileService
     from backend.db.manager import DatabaseManager
     from backend.db.repositories import KeyValueRepository
-    from backend.planning.adaptive_preview_service import AdaptiveReplanPreviewService
-    from backend.planning.competition_service import CompetitionService
+
+# The retired weather cache (#4866) stays out of application_state.json.
+RETIRED_WEATHER_CACHE_KEY = "weather_cache"
 
 
 PayloadDecoder = Callable[[Any], Any]
@@ -96,7 +93,10 @@ TimeoutErrorFactory = Callable[[], Exception]
 # (schema v34).
 # Version 25 drops messages.jsonl and coach_action_proposals.jsonl, the retired
 # in-app Coach's conversations and chat cards (schema v35).
-PRIVACY_EXPORT_FORMAT_VERSION = 25
+# Version 26 drops planning.json, weather_cache.json and the files of the
+# training tables schema v36 drops, and adds garmin_activities.jsonl: Pacecraft
+# keeps no training and reads no weather (#4866).
+PRIVACY_EXPORT_FORMAT_VERSION = 26
 
 
 class PrivacyArchiveExportService:
@@ -107,15 +107,11 @@ class PrivacyArchiveExportService:
         database_manager: DatabaseManager,
         key_values: KeyValueRepository,
         profile: ProfileService,
-        competitions: CompetitionService,
-        adaptive_preview: AdaptiveReplanPreviewService,
         config: PrivacyArchiveExportConfig,
     ) -> None:
         self._database_manager = database_manager
         self._key_values = key_values
         self._profile = profile
-        self._competitions = competitions
-        self._adaptive_preview = adaptive_preview
         self._config = config
 
     @staticmethod
@@ -127,7 +123,7 @@ class PrivacyArchiveExportService:
                 "garmin_snapshot",
                 garmin_payload.STATE_KEY,
                 garmin_payload.RETIRED_SNAPSHOT_KEY,
-                weather_cache.CACHE_KEY,
+                RETIRED_WEATHER_CACHE_KEY,
                 *CREDENTIAL_KV_KEYS,
             },
         )
@@ -213,32 +209,9 @@ class PrivacyArchiveExportService:
                 for name, rows in PRIVACY_EXPORT_JSONL_SOURCES:
                     self._write_jsonl(archive, name, rows(db), deadline)
                 archive.writestr(
-                    "planning.json",
-                    json.dumps(
-                        planning_season.planning_state(
-                            self._competitions.list(db=db),
-                            self._config.today(),
-                            self._adaptive_preview.latest_preview(db=db),
-                            self._adaptive_preview.status(db=db),
-                        ),
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    ),
-                )
-                archive.writestr(
                     "garmin_snapshot.json",
                     json.dumps(
                         garmin_store.read_view(db),
-                        ensure_ascii=False,
-                        separators=(",", ":"),
-                    ),
-                )
-                archive.writestr(
-                    "weather_cache.json",
-                    json.dumps(
-                        decode_payload(
-                            self._key_values.get(db, weather_cache.CACHE_KEY)
-                        ),
                         ensure_ascii=False,
                         separators=(",", ":"),
                     ),
@@ -309,14 +282,6 @@ def sanitized_provider_row(
     for column in json_columns:
         result[column] = sanitized_provider_payload(decode_payload(result[column]))
     return result
-
-
-def iter_workout_library(
-    db: Any, *, decode: PayloadDecoder = decode_payload
-) -> Iterable[dict[str, Any]]:
-    """Yield every workout-library row with its sync bookkeeping in the established order."""
-    for row in planning_store.library_export_rows(db):
-        yield {**dict(row), "payload": decode(row["payload"])}
 
 
 def application_state(
@@ -411,30 +376,10 @@ def _public_change(row: Any) -> dict[str, Any]:
 # provider JSON columns are decoded and sanitized.
 PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
     (
-        "competitions.jsonl",
-        _select(
-            "SELECT id, name, event_date, starts_at_local, sport, environment, sport_detail, priority, category, distance, target, "
-            "course_profile, location, notes, description, planned_duration_s, external_id, intervals_event_id, sync_dirty, "
-            "sync_state, sync_conflict, last_synced_at, created_at, updated_at FROM competitions ORDER BY event_date, priority, name"
-        ),
-    ),
-    (
-        "competition_sync_tombstones.jsonl",
-        _select(
-            "SELECT intervals_event_id, external_id, created_at, provider FROM competition_sync_tombstones ORDER BY created_at"
-        ),
-    ),
-    (
         "remote_links.jsonl",
         _select(
             "SELECT entity_kind, local_id, provider, remote_id, remote_external_id, baseline_hash, sync_state, last_synced_at "
             "FROM remote_links ORDER BY entity_kind, local_id, provider"
-        ),
-    ),
-    (
-        "coach_plan_artifacts.jsonl",
-        _select(
-            "SELECT id, conversation_id, client_turn_id, base_revision, status, payload, created_at, updated_at FROM coach_plan_artifacts ORDER BY created_at"
         ),
     ),
     (
@@ -447,23 +392,6 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "SELECT id, payload, created_at, synced_at, recent_activity_count "
             "FROM snapshots ORDER BY id",
             _with_payload,
-        ),
-    ),
-    ("workout_library.jsonl", iter_workout_library),
-    (
-        "planned_units.jsonl",
-        lambda db: map(_with_payload, planning_store.planned_unit_export_rows(db)),
-    ),
-    (
-        "training_plans.jsonl",
-        _select(
-            "SELECT id, name, goal, start_date, end_date, status, created_at, updated_at FROM training_plans ORDER BY created_at DESC"
-        ),
-    ),
-    (
-        "plan_adjustments.jsonl",
-        _select(
-            "SELECT id, payload, status, created_at, applied_at FROM plan_adjustments ORDER BY created_at"
         ),
     ),
     (
@@ -500,12 +428,6 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
     *(
         (f"{table}.jsonl", _select(f"SELECT * FROM {table}"))
         for table in (
-            "athlete_checkins",
-            "activity_feedback",
-            "external_calendar_events",
-            "external_calendar_decisions",
-            "public_event_sources",
-            "public_event_candidates",
             "nutrition_logs",
             "nutrition_sync_dates",
             "nutrition_templates",
@@ -522,25 +444,9 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
         ),
     ),
     (
-        "activity_sessions.jsonl",
+        "garmin_activities.jsonl",
         _select(
-            "SELECT activity_id, primary_provider, primary_provider_activity_id, link_kind, "
-            "athlete_confirmed, state, merged_into, merged_into_retained, started_at, local_date, "
-            "created_at, updated_at "
-            "FROM activity_sessions ORDER BY started_at, activity_id"
-        ),
-    ),
-    (
-        "activity_records.jsonl",
-        _select(
-            "SELECT provider, provider_activity_id, activity_id, state, mapper_version, source_kind, "
-            "recorded_by, source_record_id, sport, environment, started_at, local_date, duration_s, "
-            "distance_m, load, load_model, avg_hr, avg_power, moving_duration_s, "
-            "elevation_gain_m, intensity_pct, max_hr, normalized_power, avg_cadence, "
-            "energy_kj, name, details, fetched_at, "
-            "created_at, updated_at "
-            "FROM activity_records ORDER BY started_at, provider, provider_activity_id",
-            _sanitized("details"),
+            "SELECT * FROM garmin_activities ORDER BY started_at, garmin_activity_id"
         ),
     ),
     (
@@ -551,47 +457,6 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "retrieved_at, label, details, mapper_version, state, owner_record_id, created_at, updated_at "
             "FROM observations ORDER BY observed_on, metric, id",
             _sanitized("details"),
-        ),
-    ),
-    *(
-        (f"{table}.jsonl", _select(f"SELECT * FROM {table} ORDER BY {order}"))
-        for table, order in (
-            ("activity_detail_sets", "provider, provider_activity_id, detail_kind"),
-            ("activity_laps", "provider, provider_activity_id, lap_index"),
-            (
-                "activity_zone_times",
-                "provider, provider_activity_id, detail_kind, zone_index",
-            ),
-            ("activity_strength_sets", "provider, provider_activity_id, set_index"),
-        )
-    ),
-    ("activity_stream_channels.jsonl", stream_export_rows),
-    ("activity_detail_analysis.jsonl", analysis_export_rows),
-    *(
-        (
-            f"{table}.jsonl",
-            _select(f"SELECT * FROM {table} ORDER BY {order}", _sanitized("details")),
-        )
-        for table, order in (
-            ("sleep_periods", "started_at, provider"),
-            ("categorical_observations", "observed_on, domain, natural_key"),
-            ("gear_items", "provider, gear_id"),
-            ("power_curve_points", "provider, duration_s"),
-            ("power_curve_fetches", "provider, source_record_id"),
-        )
-    ),
-    (
-        "zone_configurations.jsonl",
-        lambda db: (
-            sanitized_provider_row(row, "details")
-            for row in zone_configuration_export_rows(db)
-        ),
-    ),
-    (
-        "gear_activity_links.jsonl",
-        _select(
-            "SELECT * FROM gear_activity_links "
-            "ORDER BY provider, gear_id, provider_activity_id"
         ),
     ),
 )

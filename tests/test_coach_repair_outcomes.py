@@ -139,7 +139,6 @@ class UnresolvedCoachStepsTests(unittest.TestCase):
             "", coach_failure_lines(unresolved, {"manage_training_templates"})
         )
         self.assertEqual("completed", status_of(unresolved, [redone]))
-        self.assertEqual("Trainingsvorlagen bearbeitet (1)", coach_effect_label(redone))
         # #3960: a provider refresh names how it ended; a full resync that
         # already runs started nothing new.
         for result, label in (
@@ -164,7 +163,7 @@ class UnresolvedCoachStepsTests(unittest.TestCase):
         self.assertEqual([failed], unresolved)
         self.assertEqual("partial", status_of(unresolved, [other]))
         self.assertIn(
-            "Trainingsvorlagen bearbeiten:",
+            "Angeforderter Schritt:",
             coach_failure_lines(unresolved, {"manage_training_templates"}),
         )
         # Another operation on the same template repairs nothing: a failed

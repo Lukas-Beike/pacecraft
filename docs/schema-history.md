@@ -16,7 +16,7 @@ required when the athlete explicitly chooses to start over. Future schema
 changes add explicit, versioned and transactional migrations from the baseline
 with upgrade regression tests; the baseline moves only after the athlete
 confirms a newer production schema from the diagnostics report.
-The current schema is version 35. This table is the only place that lists
+The current schema is version 36. This table is the only place that lists
 which releases wrote each schema; other documents name a schema by the release
 that introduced it ("v29, since 2.1.17"), so a release with an unchanged schema
 needs no documentation edit (#3130).
@@ -38,9 +38,10 @@ needs no documentation edit (#3130).
 | 32 | 2.1.28 to 2.1.50 |
 | 33 | 2.1.51 to 2.2.27 |
 | 34 | 2.2.28 to 2.2.76 |
-| 35 | since 2.3.0 |
+| 35 | 2.3.0 to 2.3.5 |
+| 36 | after 2.3.5 (#4866) |
 
-Versions 27 to 34 keep only their shape digests; each enters the chain at its own
+Versions 27 to 35 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
 (streams, laps and zone times), version 11 the food-database mirror, version 12
 stores the Garmin collection as one keyed row per element instead of one large
@@ -121,6 +122,42 @@ stay byte-identical. A restored older backup takes the same step. The
 pre-migration copy and the newest restore copy keep the conversations until a
 newer copy replaces them. The privacy export drops `messages.jsonl` and
 `coach_action_proposals.jsonl` (export format 25).
+Version 36 stores no training any more (#4866, named exception, athlete
+2026-12-09: Pacecraft keeps nutrition, body values and the energy balance;
+training lives in Intervals.icu). Its upgrade drops the training tables with
+their rows: the workout library, planned units, planning state, training plans,
+adaptive previews, competitions with their sync tombstones, the public event
+sources and candidates, the external calendar events and decisions, check-ins,
+activity feedback, the canonical sessions and activity records with their
+detail sets, streams, laps, zone times, strength sets, analysis and curves,
+zone configurations, the power curve, gear with its activity links, sleep
+periods and categorical observations (with the sleep and recovery data below:
+athlete, 2026-12-10), and the Coach plan drafts
+(`coach_plan_artifacts`). `coach_commands` is rebuilt without its reference to
+the plan drafts; every receipt keeps every value. The upgrade deletes the raw
+provider records other than Garmin's weigh-in and daily summary records, the
+remote links of the retired writes (library, planned units, competitions,
+metric export, diary meals, check-in illness and bedtime; the body composition
+links of Garmin and Wahoo stay), the observations of every metric no kept
+feature reads (thresholds, load, fitness, VO2max, race predictions and
+records, endurance score, readiness, session metrics and session weather,
+sleep, heart rate variability, resting and maximum heart rate, night
+oxygen saturation, respiration, Body Battery, hand-logged stress, ratings and
+height; body, energy, steps, stress, hydration, intensity-minute and daytime
+oxygen values stay), the key/value state of the retired features by exact name
+or exact prefix (including the Garmin capability pauses of the retired
+sources), the retired bookkeeping inside the stored Garmin state, and the
+training fields of the stored profile
+(sports, background, volume, availability, constraints, equipment, training
+preferences and model, performance notes, weather location, fuelling
+tolerance, planned bedtime, the first threshold and the threshold, HRV,
+resting heart rate and sleep source preferences). Diary entries lose their
+session link (`session_id` becomes NULL) and keep every other value. The
+upgrade adds `garmin_activities`, the empty thin feed of Garmin activity
+summaries the energy model reads. The pre-migration copy keeps the dropped
+data until a newer copy replaces it. The privacy export drops the files of the
+dropped tables, `planning.json` and `weather_cache.json` and adds
+`garmin_activities.jsonl` (export format 26).
 Release
 2.0.5 upgrades a version 21 to 25 database or backup to it in place within one
 transaction, and a failed upgrade leaves it unchanged. Change-history entries
@@ -154,13 +191,10 @@ registered in `extra_followups` of `server.py` has one row; a stage due for
 retirement stays listed as `due` until its code is removed (#4603). The session
 focus backfill and the profile weekly plan removal (both before 2.0.5) were
 retired this way (#4639); their state keys stay in an existing database as
-unused rows.
+unused rows. The rating backfill removal, the session rebundle, the Garmin
+threshold store, the first threshold seed and the cap origin backfill went
+with the training features (#4866); schema v36 deletes their state keys.
 
 <!-- one-time-stages -->
 | Stage | Introduced | Status |
 | --- | --- | --- |
-| `RatingBackfillRemoval` | 2.1.62 | kept |
-| `SessionRebundle` | 2.0.7 | kept |
-| `GarminThresholdStore` | 2.2.30 | kept |
-| `FirstThresholdSeed` | 2.2.60 | kept |
-| `CapOriginBackfill` | 2.2.61 | kept |

@@ -426,7 +426,7 @@ class FormatChangedTests(unittest.TestCase):
             )
             # The baseline is read from the repository's quality baseline.
             self.assertIn(
-                "backend/athlete/equipment.py", check_changed.format_baselined()
+                "tests/test_sync_freshness.py", check_changed.format_baselined()
             )
 
     def test_the_flag_formats_before_the_steps_and_names_the_files(self):
@@ -489,7 +489,8 @@ class FormatChangedTests(unittest.TestCase):
         # The architecture guards the pre-push hook runs are part of the bundle.
         hook = (Path(check_changed.ROOT) / ".githooks/pre-push").read_text("utf-8")
         pushed = re.findall(r"--module (test_\w+)", hook)
-        self.assertEqual(len(pushed), 6)
+        # Five since test_layering_contracts left with the training (#4866).
+        self.assertEqual(len(pushed), 5)
         self.assertLessEqual(set(pushed), set(named))
         # A failed guard fails the run.
         code, out, _err = run_main(check_changed, ["--guards"], FakeRun(["--check"]))

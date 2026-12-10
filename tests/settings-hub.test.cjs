@@ -46,9 +46,9 @@ test("Garmin names the Personal API key and the SDK login in words", () => {
     { label: "API-Schlüssel", text: "nicht eingerichtet" },
     { label: "Garmin-Anmeldung", text: "aktiv" },
   ]);
-  assert.deepEqual(garminSourceLines({ personal_api: { configured: true, state: "expired" }, sdk_skipped: { reason: "login_failed" } }, true), [
+  assert.deepEqual(garminSourceLines({ personal_api: { configured: true, state: "expired" } }, true), [
     { label: "API-Schlüssel", text: "abgelaufen" },
-    { label: "Garmin-Anmeldung", text: "erneuern" },
+    { label: "Garmin-Anmeldung", text: "aktiv" },
   ]);
   assert.deepEqual(garminSourceLines({ personal_api: { configured: true, state: "valid", expires_on: "2027-02-12" } }, false), [
     { label: "API-Schlüssel", text: "gültig bis 2027-02-12" },
@@ -57,28 +57,21 @@ test("Garmin names the Personal API key and the SDK login in words", () => {
 });
 
 function profileSummaries(profile) {
-  const context = extractFunctions("views.js", ["PROFILE_SPORT_LABELS", "profileSportsLabel", "PROFILE_TRAINING_MODEL_LABELS", "PROFILE_SUMMARY_EMPTY", "PROFILE_SUMMARY_GOALS_LENGTH", "profileGoalsLine", "profilePreferencesLine", "profileSleepTarget", "profileWakeTime", "profileSleepLine", "profileSummaries"]);
+  const context = extractFunctions("views.js", ["PROFILE_SUMMARY_EMPTY", "PROFILE_SUMMARY_GOALS_LENGTH", "profileGoalsLine", "profileSleepTarget", "profileSummaries"]);
   return JSON.parse(JSON.stringify(context.profileSummaries(profile)));
 }
 
 test("each profile section summarises itself in one line", () => {
   const summaries = profileSummaries({
     name: "Ada",
-    sports: "Cycling,Running",
-    typical_weekly_volume: "8 h",
-    goals: "Ironman 70.3 im September\nDanach Pause",
-    training_model: "polarized",
-    training_preferences: "Draußen",
-    training_preferences_running: "Trail",
+    goals: "Gewicht halten\nDanach Pause",
     timezone: "Europe/Berlin",
-    weather_location: "Münster",
     sleep_target_hours: "8",
     coaching_style: "Direkt",
   });
   assert.deepEqual(summaries, {
-    profileSummary: "Ada · Radfahren, Laufen · Europe/Berlin · Münster · Schlafziel 8 h · Direkt",
-    profileGoalsSummary: "8 h · Ironman 70.3 im September",
-    profileTrainingSummary: "Polarisiert · 2 Präferenzen",
+    profileSummary: "Ada · Europe/Berlin · Schlafziel 8 h · Direkt",
+    profileGoalsSummary: "Gewicht halten",
   });
   assert.equal("profileSourcesSummary" in summaries, false);
 });
@@ -92,18 +85,9 @@ test("the sleep target reads in the app's duration style, not as decimal hours",
   for (const none of ["", null, undefined, 0, "x"]) assert.equal(summary(none), "Ada");
 });
 
-test("a planned bedtime shows the sleep window with the computed wake time (#4802)", () => {
-  const summary = (profile) => profileSummaries({ name: "Ada", ...profile }).profileSummary;
-  assert.equal(summary({ planned_bedtime: "22:30", sleep_target_hours: "8" }), "Ada · Schlaf 22:30–06:30");
-  assert.equal(summary({ planned_bedtime: "23:45", sleep_target_hours: "7.5" }), "Ada · Schlaf 23:45–07:15");
-  // Without a bedtime the target alone, without a target nothing.
-  assert.equal(summary({ planned_bedtime: "", sleep_target_hours: "8" }), "Ada · Schlafziel 8 h");
-  assert.equal(summary({ planned_bedtime: "22:30" }), "Ada");
-});
-
 test("an empty profile says so in every section", () => {
   const summaries = profileSummaries({});
-  assert.deepEqual(Object.values(summaries), ["Noch nicht ausgefüllt", "Noch nicht ausgefüllt", "Noch nicht ausgefüllt"]);
+  assert.deepEqual(Object.values(summaries), ["Noch nicht ausgefüllt", "Noch nicht ausgefüllt"]);
 });
 
 test("long goals are cut for the one-line summary", () => {
@@ -112,10 +96,12 @@ test("long goals are cut for the one-line summary", () => {
   assert.ok(summaries.profileGoalsSummary.endsWith("…"));
 });
 
-test("the Intervals.icu detail names the last export, also one that was no library push", () => {
+test("the Intervals.icu detail names the last read", () => {
   const { intervalsConnectionDetail } = extractFunctions("views.js", ["intervalsConnectionDetail"], { formatTime: (value) => `um ${value}` });
-  const base = { configured: true, library_sync: { last_sync_at: null, state: {} } };
+  const base = { configured: true };
   assert.equal(intervalsConnectionDetail({ ...base, state: "connected", last_used_at: "T1" }), "Letzte Aktualisierung: um T1");
+  assert.equal(intervalsConnectionDetail({ ...base, state: "connected" }), "Noch kein Abruf durchgeführt");
   assert.equal(intervalsConnectionDetail({ ...base, state: "configured" }), "Nicht geprüft");
-  assert.equal(intervalsConnectionDetail({ ...base, state: "error", last_error: null }), "Letzter Export fehlgeschlagen");
+  assert.equal(intervalsConnectionDetail({ ...base, state: "error", last_error: null }), "Letzter Abruf fehlgeschlagen");
+  assert.equal(intervalsConnectionDetail({ configured: false }), "API-Schlüssel nicht eingerichtet");
 });

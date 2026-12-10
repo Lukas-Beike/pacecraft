@@ -11,43 +11,16 @@ of its own modules.
 
 | Card | Method | Classification |
 | --- | --- | --- |
-| [M1](m1-session-rpe-load.md) | Session-RPE load | descriptive statistic |
-| [M2](m2-hrv-resting-hr.md) | Personal HRV and resting HR description | descriptive statistic |
-| [M3](m3-sleep-duration-timing.md) | Sleep duration, goal shortfall and timing | descriptive statistic |
-| [M4](m4-critical-power-speed.md) | Critical Power and Critical Speed | model estimate |
-| [M5](m5-smoothed-session-load.md) | Short- and long-term session-RPE load | model estimate |
-| [M6](m6-local-tss-load.md) | Local TSS-scale session load and intensity | model estimate |
-| [M7](m7-local-fitness-fatigue.md) | Local fitness, fatigue and form | model estimate |
-| [M8](m8-local-session-metrics.md) | Local efficiency factor, variability index, work and decoupling | descriptive statistic |
-| [M9](m9-lt1-output-own-sessions.md) | LT1 pace and power from own steady sessions | model estimate |
-| [M10](m10-dfa-alpha1-first-threshold.md) | First threshold heart rate from chest-strap RR intervals (DFA-α1) | model estimate |
 | [M11](m11-activity-energy.md) | Own activity energy, net of resting metabolism | model estimate |
 | [M12](m12-adaptive-expenditure.md) | Adaptive daily expenditure from intake and the weight trend | model estimate |
 | [M13](m13-body-composition-resting.md) | Body fat from 3-site skinfolds and resting energy from lean mass | model estimate |
-| [M14](m14-infection-hint.md) | Early infection hint from night breathing rate, resting HR and HRV | descriptive statistic |
-| [M15](m15-strength-hard-sets.md) | Weekly hard sets per body region, done against planned | descriptive statistic |
-| [M16](m16-caffeine.md) | Caffeine proposal for a race from body weight | model estimate |
 
-M5 covers the smoothed load curves (#1432). M6 (#1725) replaces provider TSS
-with a local load; Banister TRIMP appears only as its heart-rate branch. M7
-(#1726) smooths the M6 load into local fitness, fatigue and form in place of
-the Intervals.icu CTL, ATL and form.
-M9 (#2427) reads LT1 pace and power at the LT1 heart rate from the athlete's
-own steady sessions.
-M10 (#2131) derives the first threshold heart rate from chest-strap RR
-intervals (DFA-α1) per session and as an athlete-level estimate that only the
-athlete can adopt into the profile. Passive CP/CS, other TRIMP uses, further
-threshold or VO2max estimates, W′ balance and HRV-based recommendations stay
-deferred without a card.
+The training methods (M1 to M10, M14 to M16) left with the training (#4866).
 
 Method ids, versions, statuses and limits of the offered methods are
-registered in `openspec/specs/performance-and-readiness/spec.md`;
-`tests/test_performance_coach_ui_parity.py` checks that Coach and UI show the
-same value, status and scope (gate G5, #1433). No observation phase has run;
+registered in `openspec/specs/performance-and-readiness/spec.md`. No
+observation phase has run;
 one needs the athlete's consent with scope and duration fixed in advance.
-
-[Method inputs](inputs.md) records where each card's inputs are stored, how
-they reach API, UI and Coach, and which data gaps remain (gate G1, #1425).
 
 ## Three separate proofs
 

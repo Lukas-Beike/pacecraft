@@ -10,8 +10,8 @@ reduced to one value: Wahoo keeps one profile weight, not one entry per day.
 The push runs on its own thread after the local commit, so a save never waits
 for Wahoo; the browser follows it through ``push_state`` in the sync status (#4267). It needs the ``user_write`` scope: without it nothing is written and
 the change waits (``pending``) until the athlete reconnects Wahoo with that
-scope. A failed or unanswered write also stays pending; the next Wahoo refresh
-retries it once with the then-newest weight. The write overwrites one value, so
+scope. A failed or unanswered write also stays pending; the next completed
+Garmin refresh retries it once with the then-newest weight (#4866). The write overwrites one value, so
 a resent write is harmless. A disconnected Wahoo is not remembered: the next
 save writes, and a new connection is written anew. Wahoo's text never reaches
 the logs or the diagnostics; the state in ``STATE_KEY`` holds the last sent
@@ -103,7 +103,7 @@ class WahooWeightPushService:
                 "Wahoo weight push not started",
                 extra={"event": "wahoo_weight_push_error", "context": {"error_type": type(error).__name__}},
             )  # fmt: skip
-            # The next Wahoo refresh sends it, as the receipt says.
+            # The next Garmin refresh sends it, as the receipt says.
             try:
                 self.mark_restored()
             except Exception:  # noqa: BLE001 - the failure is logged above
@@ -112,13 +112,13 @@ class WahooWeightPushService:
 
     def mark_restored(self) -> None:
         """An undo put an entered weight back (#3640): leave it pending, so the
-        next Wahoo refresh sends the newest weight; the undo writes nothing."""
+        next Garmin refresh sends the newest weight; the undo writes nothing."""
         with self._database_manager.unit_of_work() as db:
             state = self._state(db)
         self._store(state, pending=True)
 
     def retry_pending(self) -> str | None:
-        """Retry a pending push after a Wahoo refresh; None when none waits."""
+        """Retry a pending push after a Garmin refresh; None when none waits."""
         try:
             with self._database_manager.reader() as db:
                 waiting = bool(self._state(db).get("pending"))

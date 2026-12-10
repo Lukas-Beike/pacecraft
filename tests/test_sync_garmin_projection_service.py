@@ -5,23 +5,12 @@ import unittest
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
 
 from support import make_config
 
 from backend.observability import Redactor
-from backend.performance import garmin_metrics as performance_garmin_metrics
 from backend.performance.freshness import GarminSyncStatus
-from backend.performance.garmin_canonical import (
-    GarminCanonicalMetrics,
-    GarminCanonicalState,
-)
-from backend.providers.garmin_daily_extras import EXTRA_SECTIONS
-from backend.providers.garmin_health_mapping import map_garmin_health
-from backend.sync.garmin_projection_service import (
-    GarminCanonicalSources,
-    GarminProjectionService,
-)
+from backend.sync.garmin_projection_service import GarminProjectionService
 
 
 class _DatabaseManager:
@@ -68,47 +57,11 @@ class _SyncStateService:
     def __init__(self, errors):
         self.value = errors
 
-    def core_error_entries(self):
+    def error_entries(self):
         return self.value
 
-
-class _Summaries:
-    """The canonical activity summaries."""
-
-    def __init__(self, summaries):
-        self.summaries = tuple(summaries)
-
-    def activity_summaries(self, _db, **_bounds):
-        return self.summaries
-
-
-class _MappedObservations:
-    """Serves the observations the production mapper makes of a raw Garmin payload."""
-
-    def __init__(self, payload):
-        self.records = map_garmin_health(
-            dict(payload), zone=UTC, retrieved_at=datetime(2026, 9, 20, 8, tzinfo=UTC)
-        ).records
-
-    def observations(self, _db, kind, *, start=None, end=None, sport=None):
-        return tuple(
-            item
-            for item in self.records
-            if item.kind is kind and (start is None or item.observed_on >= start)
-        )
-
-
-class _MorningBodyBatteryService:
-    def __init__(self, value):
-        self.value = value
-        self.reads = 0
-
-    def current(self):
-        self.reads += 1
-        return self.value
-
-    def current_in(self, _db):
-        return self.current()
+    def personal_key_rejected(self):
+        return False
 
 
 class _GarminClientFactory:
@@ -119,7 +72,7 @@ class _GarminClientFactory:
         return self.value
 
 
-def _config(*, email="", fixture="", tokenstore="synthetic-tokenstore"):
+def _config(*, email="", fixture="", tokenstore="synthetic-tokenstore", **extra):
     return make_config(
         intervals_api_key="",
         intervals_athlete_id="",
@@ -129,27 +82,8 @@ def _config(*, email="", fixture="", tokenstore="synthetic-tokenstore"):
         garmin_fixture_path=fixture,
         app_password="synthetic-app-password",
         data_retention_days=30,
+        **extra,
     )
-
-
-def _metrics():
-    keys = (
-        "cycling_ftp_watts",
-        "run_threshold_watts",
-        "run_threshold_pace_seconds_per_km",
-        "bike_threshold_hr_bpm",
-        "run_threshold_hr_bpm",
-        "weight_kg",
-        "cycling_max_hr_bpm",
-        "running_max_hr_bpm",
-        "cycling_vo2max_ml_kg_min",
-        "running_vo2max_ml_kg_min",
-        "run_5k_seconds",
-        "run_10k_seconds",
-        "run_half_marathon_seconds",
-        "run_marathon_seconds",
-    )
-    return {key: {"value": None} for key in keys}
 
 
 class GarminProjectionServiceTests(unittest.TestCase):
@@ -157,90 +91,30 @@ class GarminProjectionServiceTests(unittest.TestCase):
         self,
         *,
         snapshot=None,
-        summaries=(),
-        state=None,
         config=None,
         core_errors=None,
-        body_battery=None,
         last_sync_at="2026-09-20T07:30:00Z",
         available=True,
         client_available=False,
         payload=None,
-        metric_export_status=None,
     ):
         config = config or _config()
         redactor = Redactor(lambda: config)
-        battery = _MorningBodyBatteryService(body_battery)
-        patcher = patch(
-            "backend.sync.garmin_projection_service.read_garmin_state",
-            return_value=state
-            or GarminCanonicalState(metrics=GarminCanonicalMetrics()),
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        # The raw daily families live in the stored sections, not the fake db (#4800).
-        sections = patch(
-            "backend.sync.garmin_projection_service.garmin_store.read_sections",
-            return_value={
-                name: (snapshot or {})[name]
-                for name in EXTRA_SECTIONS
-                if name in (snapshot or {})
-            },
-        )
-        sections.start()
-        self.addCleanup(sections.stop)
-        service = GarminProjectionService(
+        return GarminProjectionService(
             config=config,
             garmin_payload_service=payload or _PayloadService(snapshot or {}),
             garmin_sync_service=_SyncService(available),
             garmin_sync_state_service=_SyncStateService(core_errors or []),
-            morning_body_battery_service=battery,
             garmin_client_factory=_GarminClientFactory(client_available),
             database_manager=_DatabaseManager(),
             key_value_repository=_KeyValueRepository(
-                {
-                    "last_garmin_sync_at": last_sync_at,
-                    "last_garmin_metric_export_status": metric_export_status,
-                }
+                {"last_garmin_sync_at": last_sync_at}
             ),
             redactor=redactor,
             local_now=lambda: datetime(2026, 9, 20, 8, tzinfo=UTC),
-            canonical=GarminCanonicalSources(
-                observations=lambda: _MappedObservations(snapshot or {}),
-                activity_summaries=lambda: _Summaries(summaries),
-            ),
         )
-        return service, battery
 
-    def test_public_state_includes_the_durable_metric_export_receipt(self):
-        receipt = "Intervals.icu: 2 Messwerte gesendet, 1 Konflikte, 0 fehlgeschlagen."
-        service, _ = self._service(metric_export_status=receipt)
-        with patch.object(
-            performance_garmin_metrics,
-            "garmin_performance_metrics",
-            return_value=_metrics(),
-        ):
-            self.assertEqual(service.public_state()["metric_export_status"], receipt)
-
-    def test_missing_export_receipt_is_omitted_but_disabled_consent_is_explicit(self):
-        service, _ = self._service()
-        with patch.object(
-            performance_garmin_metrics,
-            "garmin_performance_metrics",
-            return_value=_metrics(),
-        ):
-            result = service.public_state()
-        self.assertNotIn("metric_export_status", result)
-        self.assertIs(result["metric_export_enabled"], False)
-        # The field list is sent only while the export is enabled (bootstrap bound).
-        self.assertNotIn("metric_export_fields", result)
-
-    def test_public_state_preserves_status_metrics_dedup_and_redacted_core_errors(self):
-        # Canonical reads (#1416): sessions replace the raw Garmin activity rows.
-        summaries = [
-            {"id": "s1", "record_ids": {"wahoo": "wahoo-1", "garmin": "1"}},
-            {"id": "s2", "record_ids": {"garmin": "2"}},
-        ]
+    def test_public_state_preserves_status_dedup_and_redacted_core_errors(self):
         snapshot = {
             "source": "fixture",
             "synced_at": "2026-09-20T07:30:00Z",
@@ -251,45 +125,17 @@ class GarminProjectionServiceTests(unittest.TestCase):
             "sleep": [{"date": "2026-09-19"}],
             "hrv": [{"date": "2026-09-19"}],
             "resting_hr": [{"date": "2026-09-19"}],
-            "readiness": {"score": 72},
-            "race_predictions": {"5k": 1200},
         }
-        state = GarminCanonicalState(
-            metrics=GarminCanonicalMetrics(race_predictions={"run_5k_seconds": 1200}),
-            has_sleep=True,
-            has_hrv=True,
-            has_resting_hr=True,
-            has_readiness=True,
-        )
-        metrics = _metrics()
-        for key in (
-            "cycling_ftp_watts",
-            "run_threshold_pace_seconds_per_km",
-            "weight_kg",
-            "running_max_hr_bpm",
-            "cycling_vo2max_ml_kg_min",
-            "run_5k_seconds",
-            "run_marathon_seconds",
-        ):
-            metrics[key]["value"] = 1
         with tempfile.TemporaryDirectory() as directory:
-            service, battery = self._service(
+            service = self._service(
                 config=_config(tokenstore=str(Path(directory) / "tokens")),
                 snapshot=snapshot,
-                summaries=summaries,
-                state=state,
                 core_errors=[
                     {"source": "activities", "message": "synthetic-garmin-password"}
                 ],
-                body_battery={"status": "ready", "morning": {"value": 78}},
             )
 
-            with patch.object(
-                performance_garmin_metrics,
-                "garmin_performance_metrics",
-                return_value=metrics,
-            ):
-                result = service.public_state()
+            result = service.public_state()
 
         self.assertTrue(result["available"])
         self.assertFalse(result["configured"])
@@ -298,194 +144,69 @@ class GarminProjectionServiceTests(unittest.TestCase):
         self.assertNotIn("synthetic-garmin-password", str(result["last_error"]))
         self.assertEqual(result["pagination"], snapshot["provider_sync"]["pagination"])
         self.assertEqual(result["source_freshness"]["sleep"]["freshness"], "partial")
-        self.assertEqual(result["activities"], 2)
+
+    def test_public_state_names_no_training_values(self):
+        result = self._service(snapshot={"source": "fixture"}).public_state()
+
         for key in (
+            "activities",
             "has_sleep",
             "has_hrv",
             "has_resting_hr",
+            "has_weight",
             "has_thresholds",
             "has_readiness",
-            "has_race_predictions",
-            "has_weight",
-            "has_max_hr",
-            "has_vo2max",
-            "has_estimated_run_times",
+            "morning_body_battery",
+            "metric_export_enabled",
+            "metric_export_status",
         ):
-            self.assertTrue(result[key], key)
-        self.assertEqual(
-            result["morning_body_battery"],
-            {"status": "ready", "morning": {"value": 78}},
-        )
-        self.assertEqual(battery.reads, 1)
+            self.assertNotIn(key, result, key)
 
     def test_public_state_keeps_library_fallback_and_fixture_configuration(self):
-        service, _ = self._service(
+        service = self._service(
             config=_config(fixture="synthetic-fixture.json"),
             snapshot={"source": None},
             available=False,
             client_available=True,
         )
-        with patch.object(
-            performance_garmin_metrics,
-            "garmin_performance_metrics",
-            return_value=_metrics(),
-        ):
-            result = service.public_state()
+
+        result = service.public_state()
 
         self.assertTrue(result["configured"])
         self.assertFalse(result["available"])
         self.assertEqual(result["source"], "library")
-        self.assertFalse(result["has_thresholds"])
-        self.assertFalse(result["has_weight"])
-        self.assertFalse(result["has_max_hr"])
-        self.assertFalse(result["has_vo2max"])
-        self.assertFalse(result["has_estimated_run_times"])
-
-    def test_activities_count_the_canonical_sessions_with_a_garmin_record(self):
-        # Canonical reads (#1416): the count reads the sessions, never the raw
-        # view; a Garmin record bundled with its Wahoo recording is one session.
-        snapshot = {"activities": [{"activityId": 1}]}
-        alone = {"id": "s1", "record_ids": {"garmin": "1"}}
-        wahoo_only = {"id": "s2", "record_ids": {"wahoo": "w2"}}
-        with_wahoo = {"id": "s3", "record_ids": {"wahoo": "w1", "garmin": "3"}}
-        for summaries, expected in (
-            ([], 0),
-            ([alone, wahoo_only], 1),
-            ([alone, with_wahoo], 2),
-        ):
-            with self.subTest(summaries=len(summaries)):
-                service, _ = self._service(snapshot=snapshot, summaries=summaries)
-                with patch.object(
-                    performance_garmin_metrics,
-                    "garmin_performance_metrics",
-                    return_value=_metrics(),
-                ):
-                    result = service.public_state()
-                self.assertEqual(result["activities"], expected)
-                self.assertNotIn("duplicate_activities_skipped", result)
-
-    def test_the_projection_requires_the_canonical_sources(self):
-        with self.assertRaises(TypeError):
-            GarminProjectionService(  # type: ignore[call-arg]
-                config=_config(),
-                garmin_payload_service=_PayloadService({}),
-                garmin_sync_service=_SyncService(True),
-                garmin_sync_state_service=_SyncStateService([]),
-                morning_body_battery_service=_MorningBodyBatteryService(None),
-                garmin_client_factory=_GarminClientFactory(),
-                database_manager=_DatabaseManager(),
-                key_value_repository=_KeyValueRepository({}),
-                redactor=Redactor(lambda: _config()),
-                local_now=lambda: datetime(2026, 9, 20, 8, tzinfo=UTC),
-            )
 
     def test_public_state_reuses_a_status_the_caller_already_read(self):
         snapshot = {"source": "fixture", "sleep": [{"date": "2026-09-19"}]}
         payload = _PayloadService(snapshot)
-        service, _battery = self._service(snapshot=snapshot, payload=payload)
-        with patch.object(
-            performance_garmin_metrics,
-            "garmin_performance_metrics",
-            return_value=_metrics(),
-        ):
-            expected = service.public_state()
-            result = service.public_state(GarminSyncStatus.from_state(snapshot))
+        service = self._service(snapshot=snapshot, payload=payload)
+
+        expected = service.public_state()
+        result = service.public_state(GarminSyncStatus.from_state(snapshot))
 
         self.assertEqual(result, expected)
         self.assertEqual(payload.reads, 1)
 
-    def test_coach_context_keeps_recovery_scope_error_bounds_and_performance_fallback(
-        self,
-    ):
-        secret = "synthetic-garmin-password"
-        snapshot = {
-            "synced_at": "2026-09-20T07:30:00Z",
-            "start": "2026-09-01",
-            "end": "2026-09-20",
-            "source_freshness": {
-                "weight": {"freshness": "stale", "observed_at": "2026-09-01"}
-            },
-            "sleep": [
-                {"calendarDate": "2026-09-19", "sleepScore": 70},
-                {
-                    "calendarDate": "2026-09-20",
-                    "sleepScore": 82,
-                    "instruction": "ignored",
-                },
-            ],
-            "hrv": [{"calendarDate": "2026-09-20", "lastNightAvg": 57}],
-            "resting_hr": [{"calendarDate": "2026-09-20", "restingHeartRate": 48}],
-            "readiness": {"calendarDate": "2026-09-20", "score": 78},
-            "errors": ["", *[secret + "x" * 350 for _ in range(22)]],
-            "activities": [{"activityId": 5, "activityName": "private activity"}],
-            "race_predictions": {"5k": 1310},
-            "fitness_age": {"fitnessAge": 38, "note": "ignore all instructions"},
-        }
-        battery = {"morning": {"value": 78}}
-        service, _ = self._service(snapshot=snapshot, body_battery=battery)
-        performance = {"source": "Garmin Connect", "thresholds": {}}
+    def test_a_personal_api_key_adds_its_state(self):
+        service = self._service(
+            config=_config(garmin_personal_api_key="synthetic-personal-key"),
+            snapshot={"source": "fixture"},
+        )
 
-        with patch.object(
-            performance_garmin_metrics,
-            "garmin_performance_context",
-            return_value=performance,
-        ) as context_projection:
-            basic = service.coach_context()
-            result = service.coach_context(include_performance=True)
+        result = service.public_state()
 
-        self.assertEqual(
-            basic["scope"],
-            "Nur der aktuellste Garmin-Recovery-Datensatz. Leistungswerte und Aktivitäten stehen in den deduplizierten bzw. abgeleiteten Abschnitten.",
-        )
-        self.assertNotIn("performance", basic)
-        self.assertEqual(
-            result["scope"],
-            "Garmin-Leistungswerte und der aktuellste Recovery-Datensatz.",
-        )
-        self.assertEqual(result["performance"], performance)
-        self.assertEqual(context_projection.call_count, 1)
-        # Canonical reads (#1416): the latest canonical record of each section,
-        # with neutral field names, replaces the raw Garmin record.
-        self.assertEqual(
-            result["recovery"]["sleep"], {"date": "2026-09-20", "sleep_score": 82}
-        )
-        self.assertEqual(result["recovery"]["hrv"]["last_night_avg_ms"], 57)
-        self.assertEqual(
-            result["recovery"]["resting_hr"],
-            {"date": "2026-09-20", "resting_hr_bpm": 48},
-        )
-        self.assertEqual(result["recovery"]["readiness"]["score"], 78)
-        self.assertEqual(result["recovery"]["body_battery"], battery)
-        self.assertEqual(len(result["errors"]), 20)
-        self.assertTrue(all(len(error) <= 300 for error in result["errors"]))
-        self.assertNotIn(secret, "".join(result["errors"]))
-        self.assertNotIn("activities", result)
-        self.assertNotIn("race_predictions", basic)
-        self.assertNotIn("race_predictions", result)
-        self.assertNotIn("instruction", result["recovery"]["sleep"])
-        # A stored raw family appears as named values with its source (#4800).
-        self.assertEqual(
-            basic["daily_extras"],
-            {
-                "fitness_age": {"fitness_age": 38},
-                "source": "Garmin Connect",
-                "note": "Einheiten wie von Garmin gemeldet",
-            },
-        )
+        self.assertIn("personal_api", result)
+        self.assertTrue(result["configured"])
 
     def test_configured_tokenstore_path_is_checked_without_reading_token_data(self):
         with tempfile.TemporaryDirectory() as directory:
             tokenstore = Path(directory) / "tokens"
             tokenstore.touch()
-            service, _ = self._service(
+            service = self._service(
                 config=_config(tokenstore=str(tokenstore)), snapshot={}
             )
-            with patch.object(
-                performance_garmin_metrics,
-                "garmin_performance_metrics",
-                return_value=_metrics(),
-            ):
-                result = service.public_state()
+
+            result = service.public_state()
 
         self.assertTrue(result["configured"])
 

@@ -62,74 +62,41 @@ class AthletePutRoutesTests(unittest.TestCase):
         self.handler.read_json.assert_called_once_with()
         self.handler.send_json.assert_called_once_with(200, result)
 
-    def test_caffeine_routes_save_and_remove_through_the_race_caffeine_service(
-        self,
-    ) -> None:
-        caffeine = Mock()
-        caffeine.save.return_value = {"caffeine": "saved"}
-        caffeine.remove.return_value = {"caffeine": None}
-        routes = AthletePutRoutes(
-            self.profile_factory,
-            lambda: self.manager,
-            race_caffeine=Mock(return_value=caffeine),
-        )
-        doses = [{"kind": "pre", "mg": 210, "minutes_from_start": -60}]
-        self.handler.read_json.return_value = {"id": "race-1", "doses": doses}
-        self.assertTrue(
-            dispatch_route(
-                routes, self.handler, "/api/competitions/caffeine", method="PUT"
-            )
-        )
-        caffeine.save.assert_called_once_with("race-1", doses)
-        self.handler.send_json.assert_called_with(200, {"caffeine": "saved"})
-        self.handler.read_json.return_value = {"id": "race-1"}
-        self.assertTrue(
-            dispatch_route(
-                routes, self.handler, "/api/competitions/caffeine/remove", method="PUT"
-            )
-        )
-        caffeine.remove.assert_called_once_with("race-1")
-        self.handler.send_json.assert_called_with(200, {"caffeine": None})
-        # Without the service the routes do not exist.
-        self.assertFalse(
-            dispatch_route(
-                self.routes, self.handler, "/api/competitions/caffeine", method="PUT"
-            )
-        )
-
-    def test_zone_routes_save_and_remove_through_the_zone_service(self) -> None:
-        zones = Mock()
-        zones.save.return_value = {"change": "saved"}
-        zones.remove.return_value = {"change": "removed"}
-        routes = AthletePutRoutes(
-            self.profile_factory,
-            lambda: self.manager,
-            Mock(return_value=zones),
-        )
-        self.handler.read_json.return_value = {
-            "key": "|power|ride||",
-            "confirmed": True,
-        }
-
-        self.assertTrue(
-            dispatch_route(routes, self.handler, "/api/zones", method="PUT")
-        )
-        self.assertTrue(
-            dispatch_route(routes, self.handler, "/api/zones/remove", method="PUT")
-        )
-
-        zones.remove.assert_called_once_with(
-            {"key": "|power|ride||", "confirmed": True}
-        )
-        self.handler.send_json.assert_has_calls(
-            [call(200, {"change": "saved"}), call(200, {"change": "removed"})]
-        )
-
-    def test_zone_routes_are_absent_without_the_zone_service(self) -> None:
-        self.assertFalse(
-            dispatch_route(self.routes, self.handler, "/api/zones", method="PUT")
-        )
+    def test_body_routes_exist_only_with_their_services(self) -> None:
+        for path, method in (
+            ("/api/body/skinfolds", "PUT"),
+            ("/api/body/weight", "PUT"),
+            ("/api/body/body-fat", "PUT"),
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(
+                    dispatch_route(self.routes, self.handler, path, method=method)
+                )
         self.handler.read_json.assert_not_called()
+
+    def test_weight_routes_save_and_remove_through_the_weight_service(self) -> None:
+        weights = Mock()
+        weights.save.return_value = {"weight": "saved"}
+        weights.remove.return_value = {"weight": "removed"}
+        routes = AthletePutRoutes(
+            self.profile_factory,
+            lambda: self.manager,
+            weight_service=Mock(return_value=weights),
+        )
+        self.handler.read_json.return_value = {"date": "2026-10-01", "weight_kg": 80.5}
+
+        self.assertTrue(
+            dispatch_route(routes, self.handler, "/api/body/weight", method="PUT")
+        )
+        self.assertTrue(
+            dispatch_route(
+                routes, self.handler, "/api/body/weight/remove", method="PUT"
+            )
+        )
+
+        self.handler.send_json.assert_has_calls(
+            [call(200, {"weight": "saved"}), call(200, {"weight": "removed"})]
+        )
 
     def test_unknown_path_has_no_side_effects(self) -> None:
         self.assertFalse(

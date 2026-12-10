@@ -8,7 +8,6 @@ from support import FakeManager
 from backend.athlete.profile import DEFAULT_PROFILE, ProfileService
 from backend.db.repositories import KeyValueRepository, ProfileRepository
 from backend.errors import AppError
-from backend.weather import cache as weather_cache
 
 
 class ProfileServiceTests(unittest.TestCase):
@@ -29,7 +28,6 @@ class ProfileServiceTests(unittest.TestCase):
             ProfileRepository(self.key_values),
             self.key_values,
             mutation_coordinator=threading.RLock(),
-            on_location_changed=weather_cache.invalidate_for_location_change,
         )
 
     def tearDown(self):
@@ -39,60 +37,6 @@ class ProfileServiceTests(unittest.TestCase):
         self.assertEqual(self.service.get(), DEFAULT_PROFILE)
         self.key_values.set(self.db, "profile", "not-json")
         self.assertEqual(self.service.get(), DEFAULT_PROFILE)
-
-    def test_save_normalizes_audits_and_invalidates_changed_location(self):
-        self.key_values.set(self.db, weather_cache.CACHE_KEY, "cached")
-        self.key_values.set(self.db, weather_cache.FAILURE_KEY, "failed")
-
-        saved = self.service.save(
-            {"name": " Ada ", "timezone": "UTC", "weather_location": " Berlin "}
-        )
-
-        self.assertEqual(saved["name"], "Ada")
-        self.assertEqual(saved["weather_location"], "Berlin")
-        self.assertEqual(
-            json.loads(self.key_values.get(self.db, "profile"))["timezone"], "UTC"
-        )
-        self.assertEqual(self.key_values.get(self.db, weather_cache.CACHE_KEY), "")
-        self.assertEqual(self.key_values.get(self.db, weather_cache.FAILURE_KEY), "")
-        history = self.db.execute("SELECT * FROM change_history").fetchall()
-        self.assertEqual(len(history), 1)
-        self.assertEqual(history[0]["entity_type"], "profile")
-
-    def test_same_location_keeps_weather_cache_and_skips_unchanged_history(self):
-        self.service.save({"weather_location": "Berlin", "timezone": "UTC"})
-        self.key_values.set(self.db, weather_cache.CACHE_KEY, "cached")
-        self.key_values.set(self.db, weather_cache.FAILURE_KEY, "failed")
-        before_count = self.db.execute(
-            "SELECT COUNT(*) FROM change_history"
-        ).fetchone()[0]
-
-        self.service.save({"weather_location": "Berlin", "timezone": "UTC"})
-
-        self.assertEqual(
-            self.key_values.get(self.db, weather_cache.CACHE_KEY), "cached"
-        )
-        self.assertEqual(
-            self.key_values.get(self.db, weather_cache.FAILURE_KEY), "failed"
-        )
-        self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM change_history").fetchone()[0],
-            before_count,
-        )
-
-    def test_invalid_timezone_rolls_back_without_cache_or_history_changes(self):
-        self.key_values.set(self.db, weather_cache.CACHE_KEY, "cached")
-        with self.assertRaises(AppError):
-            self.service.save(
-                {"timezone": "Mars/Invalid", "weather_location": "Berlin"}
-            )
-        self.assertIsNone(self.key_values.get(self.db, "profile"))
-        self.assertEqual(
-            self.key_values.get(self.db, weather_cache.CACHE_KEY), "cached"
-        )
-        self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM change_history").fetchone()[0], 0
-        )
 
     def test_restore_in_transaction_merges_normalizes_and_persists_without_history(
         self,
@@ -128,7 +72,7 @@ class ProfileServiceTests(unittest.TestCase):
         self.assertNotIn("weekly_plan", json.dumps(diff))
 
     def test_restore_in_transaction_with_none_target_restores_legacy_defaults(self):
-        current = {**DEFAULT_PROFILE, "name": "Current", "sports": "Running"}
+        current = {**DEFAULT_PROFILE, "name": "Current", "sex": "female"}
 
         restored = self.service.restore_in_transaction(self.db, current, None)
 
@@ -218,32 +162,6 @@ class ProfileServiceTests(unittest.TestCase):
         with self.assertRaises(AppError):
             self.service.patch({"timezone": "Mars/Invalid"})
         self.assertEqual(self.service.get()["timezone"], "UTC")
-
-    def test_restore_of_location_change_invokes_location_hook_and_clears_weather(self):
-        calls = []
-
-        def spy(previous, current, *, repository, db):
-            calls.append((previous["weather_location"], current["weather_location"]))
-            return weather_cache.invalidate_for_location_change(
-                previous, current, repository=repository, db=db
-            )
-
-        self.service._on_location_changed = spy
-        self.service.save({"weather_location": "Berlin", "timezone": "UTC"})
-        before = self.service.get()
-        self.service.save({"weather_location": "Hamburg", "timezone": "UTC"})
-        self.key_values.set(self.db, weather_cache.CACHE_KEY, "cached")
-        self.key_values.set(self.db, weather_cache.FAILURE_KEY, "failed")
-        calls.clear()
-
-        restored = self.service.restore_in_transaction(
-            self.db, self.service.get(), before
-        )
-
-        self.assertEqual(calls, [("Hamburg", "Berlin")])
-        self.assertEqual(restored["weather_location"], "Berlin")
-        self.assertEqual(self.key_values.get(self.db, weather_cache.CACHE_KEY), "")
-        self.assertEqual(self.key_values.get(self.db, weather_cache.FAILURE_KEY), "")
 
 
 if __name__ == "__main__":

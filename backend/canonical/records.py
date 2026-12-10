@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Final
@@ -674,29 +674,3 @@ class ActivityRecord:
             raise ValueError(
                 "local_offset_minutes must be a quarter-hour offset within 14 hours"
             )
-
-
-def session_terrain(records: Sequence[ActivityRecord]) -> Terrain:
-    """Return a session's terrain from its records, primary record first.
-
-    The primary record's terrain, unless it is UNKNOWN and another record knows it.
-    """
-    return next(
-        (record.terrain for record in records if record.terrain is not Terrain.UNKNOWN),
-        Terrain.UNKNOWN,
-    )
-
-
-def session_assist(records: Sequence[ActivityRecord]) -> Assist:
-    """Return a session's motor assistance, primary record first.
-
-    ELECTRIC wins whenever any record names it: a generic type such as a plain
-    "Ride" maps to NONE, so it cannot rule motor assistance out. Otherwise the
-    first known value, as in ``session_terrain``.
-    """
-    if any(record.assist is Assist.ELECTRIC for record in records):
-        return Assist.ELECTRIC
-    return next(
-        (record.assist for record in records if record.assist is not Assist.UNKNOWN),
-        Assist.UNKNOWN,
-    )

@@ -29,7 +29,6 @@ from backend.providers.garmin_activity_mapping import (
     MAX_ACTIVITY_ID_LENGTH,
     MAX_NAME_LENGTH,
     map_garmin_activities,
-    merge_training_load_rows,
 )
 
 FIXTURE_PATH = (
@@ -1001,31 +1000,6 @@ class TrainingEffectTests(unittest.TestCase):
             invalid_issues,
         )
 
-    def test_dedicated_training_load_rows_override_per_field(self) -> None:
-        rows = merge_training_load_rows(
-            [
-                _row(activityId=1, trainingEffectLabel="TEMPO"),
-                _row(activityId=2, trainingEffectLabel="TEMPO"),
-                "invalid",
-            ],
-            [
-                {"activityId": 1, "trainingEffectLabel": "VO2_MAX"},
-                {"id": 2, "activityTrainingLoad": 80, "trainingEffectLabel": None},
-                {"activityId": 3, "trainingEffectLabel": "SPEED"},
-            ],
-        )
-        first, second = _map(*untyped(rows)).records
-
-        self.assertEqual(("VO2_MAX", 50.0), (first.training_effect_label, first.load))
-        self.assertEqual(("TEMPO", 80.0), (second.training_effect_label, second.load))
-        self.assertEqual("invalid", untyped(rows)[2])
-
-    def test_without_training_load_rows_the_activities_are_unchanged(self) -> None:
-        rows = [_row()]
-
-        self.assertIs(rows, merge_training_load_rows(rows, None))
-        self.assertIs(rows, merge_training_load_rows(rows, []))
-
 
 if __name__ == "__main__":
     unittest.main()
@@ -1190,33 +1164,6 @@ class ZoneEffectAndExtremeTests(unittest.TestCase):
             "avg_cadence",
         ):
             self.assertIsNone(getattr(record, field), field)
-
-    def test_a_load_row_alias_replaces_the_activity_value(self) -> None:
-        rows = merge_training_load_rows(
-            [_row(aerobicTrainingEffect=2.1)],
-            [{"activityId": 910009, "trainingEffect": 3.4}],
-        )
-
-        record = _map(*untyped(rows)).records[0]
-        self.assertEqual(3.4, record.aerobic_training_effect)
-
-    def test_training_load_rows_bring_the_effect_values(self) -> None:
-        rows = merge_training_load_rows(
-            [_row()],
-            [
-                {
-                    "activityId": 910009,
-                    "aerobicTrainingEffect": 3.3,
-                    "anaerobicTrainingEffect": 1.1,
-                }
-            ],
-        )
-
-        record = _map(*untyped(rows)).records[0]
-        self.assertEqual(
-            (3.3, 1.1),
-            (record.aerobic_training_effect, record.anaerobic_training_effect),
-        )
 
     def test_grade_adjusted_speed_is_mapped(self) -> None:
         # The run of 2026-11-03 reports averageSpeed and avgGradeAdjustedSpeed.

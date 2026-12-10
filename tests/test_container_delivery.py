@@ -267,37 +267,11 @@ class DemoContainerScriptTests(unittest.TestCase):
         self.assertIn("AI_COACH_DISPOSABLE_FIXTURE=1", run)
         self.assertIn("FIXTURE_AUTO_SEED=1", run)
         self.assertFalse(any(argument.endswith(":/data") for argument in run))
-        self.assertFalse(any("FIXTURE_HEAVY_HISTORY" in argument for argument in run))
-        # #2801: the heavy history is opt-in and only adds its seed variable.
-        _, calls = self.run_script(
-            "-Name", DEMO_NAME, "-SkipBuild", "-HeavyHistory", "900", fail=("run",)
-        )
-        heavy = next(call for call in calls if call[0] == "run")
-        seed = heavy.index("FIXTURE_HEAVY_HISTORY=900")
-        self.assertEqual(
-            heavy[seed - 1 : seed + 1], ["-e", "FIXTURE_HEAVY_HISTORY=900"]
-        )
-        self.assertEqual(len(heavy), len(run) + 2)
-        # #2974: a production-sized history adds its walks and years.
-        _, calls = self.run_script(
-            "-Name", DEMO_NAME, "-SkipBuild", "-HeavyHistory", "850",
-            "-HeavyWalks", "2950", "-HeavyYears", "6", fail=("run",),
-        )  # fmt: skip
-        sized = next(call for call in calls if call[0] == "run")
-        for variable in ("FIXTURE_HEAVY_WALKS=2950", "FIXTURE_HEAVY_YEARS=6"):
-            self.assertEqual(sized[sized.index(variable) - 1], "-e")
-        self.assertEqual(len(sized), len(run) + 6)
-        result, calls = self.run_script(
-            "-Name", DEMO_NAME, "-SkipBuild", "-HeavyWalks", "10", fail=("run",)
-        )
-        self.assertNotEqual(result.returncode, 0, "walks need a heavy history")
-        self.assertFalse([call for call in calls if call[0] == "run"])
         self.assertEqual(run[run.index("python") - 1], "pacecraft:local")
         # #2957: -Image runs that tag as is, without building or retagging the
         # shared pacecraft:local another lane's demo may be using.
         _, calls = self.run_script(
-            "-Name", DEMO_NAME, "-Image", "pacecraft:x", "-Persist",
-            "-HeavyHistory", "900", fail=("run",),
+            "-Name", DEMO_NAME, "-Image", "pacecraft:x", "-Persist", fail=("run",),
         )  # fmt: skip
         own = next(call for call in calls if call[0] == "run")
         self.assertEqual(own[own.index("python") - 1], "pacecraft:x")
@@ -353,13 +327,12 @@ class DemoContainerScriptTests(unittest.TestCase):
         self.assertEqual(calls[-1][0], "run")
 
     def test_exited_demo_stops_the_readiness_wait_with_its_logs(self):
-        # #2801: a refused seed ends the container; do not wait 600 probes.
+        # #2801: a refused seed ends the container; do not wait 60 probes.
         server = ThreadingHTTPServer(("127.0.0.1", 0), _HealthHandler)
         port = server.server_address[1]
         server.server_close()  # nothing answers on this port
         result, calls = self.run_script(
-            "-Name", DEMO_NAME, "-SkipBuild", "-Port", str(port),
-            "-HeavyHistory", "900", inspect="false",
+            "-Name", DEMO_NAME, "-SkipBuild", "-Port", str(port), inspect="false",
         )  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("exited during startup", result.stdout + result.stderr)

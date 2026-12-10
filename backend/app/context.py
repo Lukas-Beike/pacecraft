@@ -37,12 +37,10 @@ from backend.config import Config
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import KeyValueRepository
 from backend.observability import (
-    BriefingCounts,
     DiagnosticCapture,
     McpUsageCounts,
     Redactor,
     RouteTimings,
-    SessionReportCounts,
 )
 from backend.providers.observed_opener import Opener
 from backend.providers.transport_wiring import ProviderTransportServices
@@ -79,53 +77,30 @@ class AppContext:
     app_version: str
     athlete: Any
     athlete_profile: ProfileService
-    planning_revision: Any
-    # Returns the cached morning body battery service of the active database.
-    morning_body_battery_service: Any
     provider_transport: ProviderTransportServices = field(init=False, repr=False)
     diagnostic_capture: DiagnosticCapture = field(init=False, repr=False)
     # API response times per route pattern since start, for the diagnostics (#3017).
     route_timings: RouteTimings = field(default_factory=RouteTimings, repr=False)
-    session_report_counts: SessionReportCounts = field(
-        default_factory=SessionReportCounts, repr=False
-    )
-    # The Offen list's counts per kind from its last read (#4678).
-    briefing_counts: BriefingCounts = field(default_factory=BriefingCounts, repr=False)
     # MCP calls, result sizes and denials since start, counts only (#4401).
     mcp_usage: McpUsageCounts = field(default_factory=McpUsageCounts, repr=False)
     # Heavy view reads run one at a time (#3029).
     heavy_read_gate: HeavyReadGate = field(default_factory=HeavyReadGate, repr=False)
     canonical_read: Any = None
-    planning: Any = None
-    planning_workflows: Any = None
-    plan_guard: Any = None
     sync_commands: Any = None
-    performance: Any = None
     nutrition: Any = None
     provider_sync: Any = None
     sync_job_queue: Any = None
-    canonical_backfill: Any = None
     garmin: Any = None
     wahoo: Any = None
     sync_persistence: Any = None
-    external_calendar: Any = None
-    coach_local: Any = None
-    coach_context: Any = None
     coach_read_tools: Any = None
-    coach_proposals: Any = None
-    coach_planning_tools: Any = None
     coach_command_tools: Any = None
     coach_tool_dispatch: Any = None
     coach_tool_rounds: Any = None
-    workout_library_sync: Any = None
     # The structured Coach dialogue tool definitions; diagnostics lists their names.
     coach_dialogue_tools: Any = None
-    weather: Any = None
-    run_lthr: Any = None
     # The owners the HTTP routes read (build_http_api).
     public_state: Any = None
-    activity_reads: Any = None
-    activity_routes: Any = None
     history: Any = None
     backup: Any = None
     privacy: Any = None
@@ -134,7 +109,6 @@ class AppContext:
     provider_credential_service: Any = None
     provider_connection_checks: Any = None
     wahoo_connection: Any = None
-    metric_export: Any = None
     garmin_login: Any = None
     # Web Push (#3914): the service the routes use and the daily loop's checks.
     push: Any = None

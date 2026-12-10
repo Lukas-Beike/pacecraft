@@ -4,7 +4,7 @@
 //     --out-dir <new scratchpad dir> --plan - < plan.json
 //
 // Plan: {"viewports": ["phone", "desktop"], "colorScheme": "light|dark", "textZoom": 100-200,
-// "steps": [{"go": "analysis/running"}, {"click": "<css>", "nth": 0}, {"scroll": "<css>" | pixels},
+// "steps": [{"go": "nutrition/body"}, {"click": "<css>", "nth": 0}, {"scroll": "<css>" | pixels},
 // {"shot": "<name>", "full": false}, {"text": "<css>", "max": 4000}, {"wait": ms | "<css>"}]}.
 // A period or filter switch is a click; "go" also waits out a "… wird geladen…" line.
 // Logs in and out like ui_walk.mjs. Every request other than GET or HEAD is aborted, except the

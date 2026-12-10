@@ -11,7 +11,6 @@ from urllib.parse import quote
 from server_test_support import ServerTestCase, server
 
 from backend.errors import AppError
-from backend.providers import calendar as calendar_provider
 from backend.providers import http as provider_http
 from backend.sync import freshness as sync_freshness
 from backend.sync import garmin as garmin_sync
@@ -20,20 +19,6 @@ from backend.sync import observation as sync_observation
 
 
 class ServerProvidersTests(ServerTestCase):
-    def test_morning_recovery_service_is_shared_and_recomposed_for_config(self):
-        original = server.morning_body_battery_service()
-        self.assertIs(original, server.morning_body_battery_service())
-
-        updated_config = replace(
-            server.CONFIG_HOLDER.value, garmin_email="updated-test@example.invalid"
-        )
-        with patch.object(server.CONFIG_HOLDER, "value", updated_config):
-            updated = server.morning_body_battery_service()
-            self.assertIsNot(updated, original)
-            self.assertIs(updated, server.morning_body_battery_service())
-
-        self.assertIsNot(server.morning_body_battery_service(), updated)
-
     def test_persisted_job_is_revalidated_before_provider_dispatch(self):
         with (
             patch.object(garmin_service.GarminSyncService, "sync") as sync,
@@ -76,11 +61,9 @@ class ServerProvidersTests(ServerTestCase):
 
     def test_redaction_covers_garmin_email_encoded_url_and_structural_credentials(self):
         email = "Athlete.Redaction@example.invalid"
-        calendar_url = "https://calendar.example.invalid/private/FeedSecret-9aB7cD2eF4gH6iJ8kL0mN.ics?accessToken=calendar-query-secret"
         config = replace(
             server.CONFIG_HOLDER.value,
             garmin_email=email,
-            calendar_ical_url=calendar_url,
         )
         userinfo_url = "https://calendar-user:calendar-password@calendar.example.invalid/family.ics"
         token_url = "https://calendar.example.invalid/feed.ics?provider=family&ACCESS-TOKEN=query-secret"
@@ -91,8 +74,6 @@ class ServerProvidersTests(ServerTestCase):
                     email,
                     email.casefold(),
                     quote(email, safe=""),
-                    calendar_url,
-                    quote(calendar_url, safe=""),
                     userinfo_url,
                     token_url,
                     long_path_url,
@@ -101,9 +82,7 @@ class ServerProvidersTests(ServerTestCase):
             redacted = server.REDACTOR.redact_text(samples)
         for secret in (
             email,
-            calendar_url,
             quote(email, safe=""),
-            quote(calendar_url, safe=""),
             "calendar-password",
             "query-secret",
         ):
@@ -118,7 +97,6 @@ class ServerProvidersTests(ServerTestCase):
         config = replace(
             server.CONFIG_HOLDER.value,
             garmin_email=email,
-            calendar_ical_url=calendar_url,
         )
         with patch.object(server.CONFIG_HOLDER, "value", config):
             with self.assertRaises(AppError) as sdk_error:
@@ -132,23 +110,6 @@ class ServerProvidersTests(ServerTestCase):
                 )
             self.assertEqual(sdk_error.exception.reason, "provider_client_error")
             self.assertNotIn(email, str(sdk_error.exception))
-
-            with (
-                patch.object(
-                    calendar_provider,
-                    "external_calendar_url",
-                    return_value=calendar_url,
-                ),
-                patch.object(
-                    calendar_provider,
-                    "fetch_calendar_feed",
-                    side_effect=RuntimeError(f"calendar request failed for {email}"),
-                ),
-                self.assertRaises(AppError) as calendar_error,
-            ):
-                server.EXTERNAL_CALENDAR.sync_service().sync("test")
-            self.assertEqual(calendar_error.exception.reason, "provider_client_error")
-            self.assertNotIn(email, str(calendar_error.exception))
 
             server.key_value_service().set(
                 "last_garmin_error",
@@ -169,7 +130,6 @@ class ServerProvidersTests(ServerTestCase):
         config = replace(
             server.CONFIG_HOLDER.value,
             garmin_email=email,
-            calendar_ical_url=calendar_url,
         )
         error_body = json.dumps(
             {"error": {"message": f"rejected {email} {calendar_url}"}}

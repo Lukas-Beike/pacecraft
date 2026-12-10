@@ -3,7 +3,7 @@
 Garmin sync, the Morning Body Battery refresh and the targeted nutrition and
 analysis refreshes store what they fetched through ``GarminSnapshotWriter``. Inside
 the caller's unit of work it upserts one raw-layer row per changed element, the
-canonical activities and observations, the coverage summary and the small
+thin activity feed and the observations, the coverage summary and the small
 ``garmin_state`` value together, so a failure in any of them rolls back all.
 A write carries a delta: sections it does not mention stay as they are.
 """
@@ -19,7 +19,6 @@ from backend.athlete.local_date import iso_date_prefix
 from backend.canonical.garmin_payload import (
     ACTIVITIES_SECTION,
     ITEM_SECTIONS,
-    RAW_FAMILY_SECTIONS,
     REPLACE_SECTIONS,
 )
 from backend.canonical.section_items import record_id, split_section
@@ -35,38 +34,12 @@ from backend.sync.canonical_coverage_store import (
 )
 from backend.sync.canonical_ingest import (
     CanonicalIngestCounters,
-    DeletionWindow,
-    fetch_deletion_window,
     ingest_garmin_payload,
 )
 
-# The sections a targeted analysis refresh may write.
-ANALYSIS_SOURCES: Final = frozenset(
-    {
-        "activities",
-        "training_load_activities",
-        "daily_training_status",
-        "training_load_balance",
-        "cycling_ftp",
-        "running_threshold",
-        "race_predictions",
-        "personal_records",
-        "max_metrics",
-        "cycling_ftp_history",
-        "endurance_score",
-        "running_tolerance",
-        "training_readiness_history",
-        "weekly_training_status",
-        "sleep",
-        "hrv",
-        "readiness",
-        "daily_stats",
-        "resting_hr",
-    }
-)
 NUTRITION_SOURCES: Final = frozenset({"daily_stats", "weight"})
 # The values of the day the change check stores by day (#2303).
-DAYTIME_SOURCES: Final = frozenset({"daily_stats", "body_battery"})
+DAYTIME_SOURCES: Final = frozenset({"daily_stats"})
 # The daily summaries: merged field by field, never emptied or pruned (#3157).
 DAILY_SUMMARY_SECTION: Final = "daily_stats"
 
@@ -84,18 +57,15 @@ class GarminSnapshotWriter:
         self,
         db: Any,
         payload: Mapping[str, Any],
-        *,
-        deletion_window: DeletionWindow | None = None,
     ) -> CanonicalIngestCounters:
-        """Write the delta a sync collected: element rows, state and coverage.
-
-        ``deletion_window`` holds the inner days of a complete activity read; a
-        stored activity on those days that the payload lacks is marked deleted.
-        """
+        """Write the delta a sync collected: element rows, state and coverage."""
         zone = self._zone_provider() or UTC
         payload = _keeping_daily_values(db, payload)
         counters = ingest_garmin_payload(
-            db, payload, zone=zone, deletion_window=deletion_window
+            db,
+            payload,
+            zone=zone,
+            activity_window=complete_activity_read_window(payload),
         )
         if garmin_payload_retrieved_at(payload, zone=zone) is not None:
             for section in REPLACE_SECTIONS:
@@ -137,22 +107,18 @@ class GarminSnapshotWriter:
 
         ``sections`` holds the merged value of each refreshed section; ``windows``
         names the sections whose stored elements inside the day range are replaced
-        by it (a complete read), so an element the provider no longer returns goes;
-        for the activities that is a tombstone inside the range's inner days.
+        by it (a complete read), so an element the provider no longer returns goes.
         The state keys of ``view`` are patched into the stored state.
         """
         if not set(sections).issubset(allowed):
             raise ValueError("Unsupported Garmin refresh source")
         zone = self._zone_provider() or UTC
         sections = _keeping_daily_values(db, sections)
-        activity_window = windows.get(ACTIVITIES_SECTION)
         counters = ingest_garmin_payload(
             db,
             {"synced_at": fetched_at, **sections},
             zone=zone,
-            deletion_window=fetch_deletion_window(*activity_window)
-            if activity_window is not None
-            else None,
+            activity_window=windows.get(ACTIVITIES_SECTION),
         )
         for section, value in sections.items():
             window = windows.get(section)
@@ -170,17 +136,14 @@ class GarminSnapshotWriter:
         A dated answer replaces only the stored days inside its own day span (and
         the stored undated elements when it holds one), so earlier days stay and
         every re-projection still emits them (#3729). An answer without a dated
-        element, and the gear inventory, replace the whole section. A gear
-        inventory is only present after a successful read, so an empty list is a
-        real answer there and clears the stored items. The raw daily families replace
-        their whole section the same way: their rows of earlier days would never go.
+        element replaces the whole section.
         """
-        if not value and not (section == "gear" and value == []):
+        if not value:
             return
         items = split_section(value)
         days = sorted(item.observed_on for item in items if item.observed_on)
         keep = {record_id(section, item.key) for item in items}
-        if section == "gear" or section in RAW_FAMILY_SECTIONS or not days:
+        if not days:
             garmin_store.prune_section(db, section, keep)
             return
         garmin_store.prune_section(

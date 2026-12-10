@@ -19,11 +19,6 @@ OPEN_TURN_ENDED = "Der Coach in der App ist entfernt; dieser offene Zug wurde be
 # values and plain column names pass.
 _STATUSES = frozenset({"queued", "running", "completed"})
 _COLUMNS = re.compile(r"(\*|1|\w+(, \w+)*)")
-_ORDER = {
-    "": "",
-    "oldest": " ORDER BY created_at",
-    "newest": " ORDER BY created_at DESC",
-}
 
 
 def _json(value: Any) -> str:
@@ -71,29 +66,6 @@ _KEPT_UNDOABLE = (
 )
 
 
-def snapshot_keys_naming(db: Any, key_prefix: str, ids: Sequence[str]) -> list[str]:
-    """The snapshot keys under ``key_prefix``, newest first, whose turn is not
-    undone and whose text names one of ``ids`` (#4438)."""
-    if not ids:
-        return []
-    names = " OR ".join("instr(kv.value, ?) > 0" for _ in ids)
-    rows = db.execute(
-        "SELECT kv.key FROM kv LEFT JOIN coach_commands c "
-        "ON kv.key = ? || c.client_turn_id "
-        "WHERE substr(kv.key, 1, ?) = ? AND (c.receipt IS NULL "
-        "OR NOT json_valid(c.receipt) "
-        "OR json_extract(c.receipt, '$.change_summary.undone_at') IS NULL) "
-        f"AND ({names}) ORDER BY kv.updated_at DESC",
-        (
-            key_prefix,
-            len(key_prefix),
-            key_prefix,
-            *(json.dumps(str(value)) for value in ids),
-        ),
-    ).fetchall()
-    return [str(row["key"]) for row in rows]
-
-
 def kept_undoable_turns(db: Any, key_prefix: str, limit: int) -> tuple[list[Any], int]:
     """The newest ``limit`` undoable turns whose undo snapshot is still kept
     under ``key_prefix`` plus the turn id, and how many there are (#4432)."""
@@ -106,29 +78,6 @@ def kept_undoable_turns(db: Any, key_prefix: str, limit: int) -> tuple[list[Any]
         f"SELECT COUNT(*) AS count {_KEPT_UNDOABLE}", (key_prefix,)
     ).fetchone()["count"]
     return rows, int(total)
-
-
-def command_rows(
-    db: Any,
-    columns: str,
-    statuses: Sequence[str] = ACTIVE,
-    *,
-    order: str = "",
-    limit: int | None = None,
-) -> list[Any]:
-    """Commands in ``statuses``; ``order`` is "oldest", "newest" or unordered."""
-    return db.execute(
-        f"SELECT {_columns(columns)} FROM coach_commands "
-        f"WHERE {_status(statuses)}{_ORDER[order]}"
-        + (f" LIMIT {int(limit)}" if limit is not None else "")
-    ).fetchall()
-
-
-def interrupted_foreground_rows(db: Any) -> list[Any]:
-    return db.execute(
-        "SELECT client_turn_id, intent FROM coach_commands WHERE status='running' "
-        "AND COALESCE(json_extract(receipt, '$.mode'), '') != 'background'"
-    ).fetchall()
 
 
 def command_history_rows(db: Any) -> list[Any]:
@@ -179,35 +128,6 @@ def insert_command(
     )
 
 
-def write_command(
-    db: Any,
-    client_turn_id: str,
-    receipt: Mapping[str, Any],
-    now: str,
-    *,
-    status: str | None = None,
-    only: Sequence[str] = (),
-) -> None:
-    """Store the receipt, and ``status`` when given, while the status is in ``only``."""
-    db.execute(
-        f"UPDATE coach_commands SET {_status((status,)) + ', ' if status else ''}"
-        "receipt=?, updated_at=? WHERE client_turn_id=?"
-        + (f" AND {_status(only)}" if only else ""),
-        (_json(receipt), now, client_turn_id),
-    )
-
-
-def claim_command(db: Any, client_turn_id: str, now: str) -> bool:
-    return (
-        db.execute(
-            "UPDATE coach_commands SET status='running', updated_at=? "
-            "WHERE client_turn_id=? AND status='queued'",
-            (now, client_turn_id),
-        ).rowcount
-        == 1
-    )
-
-
 def end_open_turns(db: Any, now: str) -> int:
     """Complete every queued or running in-app turn with a failed receipt (#4404).
 
@@ -224,20 +144,6 @@ def end_open_turns(db: Any, now: str) -> int:
         f"WHERE {_status(ACTIVE)} AND client_turn_id NOT LIKE 'mcp:%'",
         (OPEN_TURN_ENDED, now),
     ).rowcount
-
-
-def resume_command(
-    db: Any,
-    client_turn_id: str,
-    conversation_id: str,
-    intent: Mapping[str, Any],
-    now: str,
-) -> None:
-    db.execute(
-        "UPDATE coach_commands SET conversation_id=?, intent=?, status='running', "
-        "updated_at=? WHERE client_turn_id=?",
-        (conversation_id, _json(intent), now, client_turn_id),
-    )
 
 
 def merge_command_receipt(
@@ -273,42 +179,3 @@ def merge_command_receipt(
         "WHERE client_turn_id=?" + (f" AND {_status(only)}" if only else ""),
         (*values, now, client_turn_id),
     )
-
-
-# Plan drafts.
-
-
-def draft_artifact_refs(db: Any) -> list[Any]:
-    """The newest 20 plan drafts, selected by status alone."""
-    return db.execute(
-        "SELECT a.id, a.status, a.base_revision, a.created_at, "
-        "json_extract(a.payload, '$.plan_name') AS name "
-        "FROM coach_plan_artifacts a WHERE a.status='draft' "
-        "ORDER BY a.created_at DESC LIMIT 20"
-    ).fetchall()
-
-
-def open_plan_drafts(db: Any) -> list[Any]:
-    """Every open plan draft by its status alone, newest first (#4645)."""
-    return db.execute(
-        "SELECT id, conversation_id, base_revision, payload, created_at "
-        "FROM coach_plan_artifacts WHERE status='draft' "
-        "ORDER BY created_at DESC LIMIT 20"
-    ).fetchall()
-
-
-def plan_artifact_conversation(db: Any, artifact_id: str) -> Any:
-    """The conversation a plan artifact was staged in; ``None`` for an unknown artifact."""
-    row = db.execute(
-        "SELECT conversation_id FROM coach_plan_artifacts WHERE id=?", (artifact_id,)
-    ).fetchone()
-    return None if row is None else str(row["conversation_id"] or "")
-
-
-def discard_plan_draft(db: Any, artifact_id: str, now: str) -> int:
-    """Close an open draft as superseded, the status a chat reset gives it; the rows changed."""
-    return db.execute(
-        "UPDATE coach_plan_artifacts SET status='superseded', updated_at=? "
-        "WHERE id=? AND status='draft'",
-        (now, artifact_id),
-    ).rowcount

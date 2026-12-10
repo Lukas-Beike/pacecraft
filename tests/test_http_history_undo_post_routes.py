@@ -51,41 +51,6 @@ class HistoryUndoPostRoutesTests(unittest.TestCase):
         self.undo.apply_batch.assert_called_once_with(payload)
         self.handler.send_json.assert_called_once_with(200, result)
 
-    def test_feedback_undo_returns_the_session_load_of_the_named_activity(self) -> None:
-        load = Mock(return_value={"value": 120})
-        routes = HistoryUndoPostRoutes(self.undo_factory, self.turn_undo, load)
-        payload = {"change_id": "c", "expected_current_hash": "h", "activity_id": "a1"}
-        self.handler.read_json.return_value = payload
-        self.undo.apply.return_value = {
-            "status": "undone",
-            "entity_type": "activity_feedback",
-        }
-
-        dispatch_route(routes, self.handler, "/api/change-history/undo", method="POST")
-
-        load.assert_called_once_with("a1")
-        self.handler.send_json.assert_called_once_with(
-            200,
-            {
-                "status": "undone",
-                "entity_type": "activity_feedback",
-                "session_rpe_load": {"value": 120},
-            },
-        )
-
-    def test_other_undo_entities_get_no_session_load(self) -> None:
-        load = Mock()
-        routes = HistoryUndoPostRoutes(self.undo_factory, self.turn_undo, load)
-        self.handler.read_json.return_value = {"change_id": "c", "activity_id": "a1"}
-        self.undo.apply.return_value = {"status": "undone", "entity_type": "profile"}
-
-        dispatch_route(routes, self.handler, "/api/change-history/undo", method="POST")
-
-        load.assert_not_called()
-        self.handler.send_json.assert_called_once_with(
-            200, {"status": "undone", "entity_type": "profile"}
-        )
-
     def test_turn_undo_passes_only_the_turn_id(self) -> None:
         result = {"status": "undone", "remote_untouched": True}
         self.handler.read_json.return_value = {

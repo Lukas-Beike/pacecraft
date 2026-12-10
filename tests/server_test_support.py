@@ -16,10 +16,6 @@ from support import (
     reset_application_state,
 )
 
-from backend.performance import context as performance_context
-from backend.performance.freshness import GarminSyncStatus
-from backend.sync import garmin_performance_history
-
 # Give the application deterministic, fake configuration before importing it.
 # A server imported earlier already built its configuration without these
 # values, for the whole test process (#2789).
@@ -65,44 +61,11 @@ server.CONFIG_HOLDER.value = replace(
     garmin_email="",
     garmin_password="",
     garmin_fixture_path="",
-    calendar_ical_url="",
     secure_cookies=False,
 )
 _BASE_LOGGER_LEVEL = server.LOGGER.level
 _BASE_LOGGER_PROPAGATE = server.LOGGER.propagate
 _BASE_LOGGER_DISABLED = server.LOGGER.disabled
-
-
-def _garmin_metrics(snapshot):
-    return garmin_performance_history.current_garmin_metrics(
-        snapshot, server.ATHLETE_CLOCK.now().date()
-    )
-
-
-def _current_performance_context(snapshot=None, today=None):
-    import snapshot_seed
-    from canonical_recovery_support import recovery_only_inputs
-    from garmin_support import read_garmin
-
-    effective_snapshot = (
-        snapshot
-        if snapshot is not None
-        else snapshot_seed.latest_snapshot(server.database_manager())
-    )
-    garmin = read_garmin()
-    wellness = (effective_snapshot or {}).get("recent_wellness")
-    # Recovery, form, ramp rate and eFTP come only from observations (#1411,
-    # #1412); map the raw fixtures.
-    return performance_context.current_performance_context(
-        GarminSyncStatus.from_state(garmin),
-        server.ATHLETE_DATA.profile().get(),
-        today or server.ATHLETE_CLOCK.now().date(),
-        canonical=recovery_only_inputs(
-            garmin,
-            wellness if isinstance(wellness, list) else None,
-            snapshot=effective_snapshot,
-        ),
-    )
 
 
 class ServerTestCase(unittest.TestCase):
@@ -158,11 +121,3 @@ class ServerTestCase(unittest.TestCase):
 
     def setUp(self):
         reset_application_state(server)
-
-    @staticmethod
-    def history_preview(change_id, session_csrf_hash="session-csrf-hash"):
-        preview = server.HISTORY.undo_service().preview(change_id)
-        proposal = server.COACH_PROPOSALS.creation_service().create(
-            preview.pop("proposal"), session_csrf_hash
-        )
-        return {**preview, "proposed_action": proposal["proposed_action"]}

@@ -6,7 +6,6 @@ from backend.athlete.profile import (
     DEFAULT_PROFILE,
     DEFAULT_TIMEZONE,
     normalize_profile,
-    planned_wake_time,
     timezone_name,
 )
 from backend.errors import AppError
@@ -14,15 +13,16 @@ from backend.errors import AppError
 
 class AthleteProfileTests(unittest.TestCase):
     def test_preferred_sources_accept_known_providers_only(self):
-        result = normalize_profile(
-            {"preferred_source_body": "garmin", "preferred_source_hrv": "wahoo"}
-        )
+        result = normalize_profile({"preferred_source_body": "garmin"})
         self.assertEqual(result["preferred_source_body"], "garmin")
-        self.assertEqual(result["preferred_source_hrv"], "")
+        self.assertEqual(
+            normalize_profile({"preferred_source_body": "wahoo"})[
+                "preferred_source_body"
+            ],
+            "",
+        )
         with self.assertRaises(AppError):
-            normalize_profile(
-                {"preferred_source_sleep": "oura"}, validate_timezone=True
-            )
+            normalize_profile({"preferred_source_body": "oura"}, validate_timezone=True)
 
     def test_a_stored_intervals_preference_reads_as_the_default(self):
         profile = {"preferred_source_body": "intervals"}
@@ -37,25 +37,6 @@ class AthleteProfileTests(unittest.TestCase):
             {
                 "name": "",
                 "goals": "",
-                "sports": "Cycling",
-                "training_background": "",
-                "typical_weekly_volume": "",
-                "availability": "",
-                "constraints": "",
-                "equipment": "",
-                "training_preferences": "",
-                **{
-                    f"training_preferences_{sport}": ""
-                    for sport in (
-                        "running",
-                        "cycling",
-                        "swimming",
-                        "strength",
-                        "mobility",
-                    )
-                },
-                "training_model": "pyramidal",
-                "performance_notes": "",
                 "weight_kg": "",
                 "body_fat_pct": "",
                 "height_cm": "",
@@ -63,22 +44,38 @@ class AthleteProfileTests(unittest.TestCase):
                 "birth_year": "",
                 "coaching_style": "Supportive, direct, and evidence-aware",
                 "timezone": os.environ.get("TZ", DEFAULT_TIMEZONE),
-                "weather_location": "",
                 "sleep_target_hours": "",
-                "planned_bedtime": "",
-                "fueling_tolerance": "",
                 "energy_goal": "",
                 "energy_goal_kcal": "",
                 "learned_everyday_checked": "",
-                "first_threshold_hr": "",
-                "first_threshold_origin": "",
-                "preferred_source_thresholds": "",
                 "preferred_source_body": "",
-                "preferred_source_hrv": "",
-                "preferred_source_resting_hr": "",
-                "preferred_source_sleep": "",
             },
         )
+
+    def test_training_fields_are_no_profile_fields(self):
+        # #4866: the training profile left with the training; a stored value is
+        # dropped by the upgrade, and a request naming one is ignored.
+        training = {
+            "sports": "Cycling",
+            "training_background": "x",
+            "typical_weekly_volume": "x",
+            "availability": "x",
+            "constraints": "x",
+            "equipment": "x",
+            "training_preferences": "x",
+            "training_model": "polarized",
+            "performance_notes": "x",
+            "weather_location": "Berlin",
+            "fueling_tolerance": "x",
+            "planned_bedtime": "22:30",
+            "first_threshold_hr": "140",
+            "preferred_source_sleep": "garmin",
+        }
+        result = normalize_profile({**training, "name": "Ada"})
+        self.assertEqual(result["name"], "Ada")
+        for key in training:
+            self.assertNotIn(key, DEFAULT_PROFILE)
+            self.assertNotIn(key, result)
 
     def test_unknown_fields_are_ignored(self):
         result = normalize_profile({"name": "Ada", "admin": True})
@@ -239,25 +236,6 @@ class AthleteProfileTests(unittest.TestCase):
         with self.assertRaises(AppError):
             normalize_profile(invalid, validate_timezone=True)
 
-    def test_training_model_defaults_and_rejects_unknown_only_when_strict(self):
-        self.assertEqual(normalize_profile({})["training_model"], "pyramidal")
-        self.assertEqual(
-            normalize_profile({"training_model": " polarized "})["training_model"],
-            "polarized",
-        )
-        self.assertEqual(
-            normalize_profile({"training_model": "hiit"})["training_model"],
-            "pyramidal",
-        )
-        self.assertEqual(
-            normalize_profile({"training_model": ""}, validate_timezone=True)[
-                "training_model"
-            ],
-            "pyramidal",
-        )
-        with self.assertRaises(AppError):
-            normalize_profile({"training_model": "hiit"}, validate_timezone=True)
-
     def test_sex_is_male_female_or_unset_and_rejects_unknown_only_when_strict(self):
         self.assertEqual(normalize_profile({})["sex"], "")
         for value in ("male", "female", ""):
@@ -284,34 +262,6 @@ class AthleteProfileTests(unittest.TestCase):
                 )
                 with self.assertRaises(AppError):
                     normalize_profile({"birth_year": value}, validate_timezone=True)
-
-    def test_planned_bedtime_is_hh_mm_and_gives_the_wake_time(self):
-        # #4802: Garmin's sleep times follow the bedtime and the sleep target.
-        saved = normalize_profile({"planned_bedtime": "7:05"}, validate_timezone=True)
-        self.assertEqual(saved["planned_bedtime"], "07:05")
-        for value in ("24:00", "22.30", "spät"):
-            with self.subTest(value=value):
-                self.assertEqual(
-                    normalize_profile({"planned_bedtime": value})["planned_bedtime"], ""
-                )
-                with self.assertRaises(AppError):
-                    normalize_profile(
-                        {"planned_bedtime": value}, validate_timezone=True
-                    )
-        both = {"planned_bedtime": "22:30", "sleep_target_hours": "8"}
-        self.assertEqual(planned_wake_time(both), "06:30")
-        self.assertEqual(
-            planned_wake_time({**both, "sleep_target_hours": "7.75"}), "06:15"
-        )
-        self.assertIsNone(planned_wake_time({"planned_bedtime": "22:30"}))
-        self.assertIsNone(planned_wake_time({"sleep_target_hours": "8"}))
-        # Half a minute rounds up, as the browser does (442.5 min -> 05:53).
-        self.assertEqual(
-            planned_wake_time(
-                {"planned_bedtime": "22:30", "sleep_target_hours": "7.375"}
-            ),
-            "05:53",
-        )
 
     def test_normalize_profile_does_not_mutate_input(self):
         value = {"name": "  Ada  ", "timezone": "UTC", "unknown": ["keep"]}

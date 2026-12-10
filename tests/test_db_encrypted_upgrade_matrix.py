@@ -1,8 +1,9 @@
 """SQLCipher open, upgrade, rollback, restart and backup/restore at the baseline.
 
 The baseline (schema v26, release 2.0.5, the frozen fixture) is
-populated in an encrypted temporary database. It reaches the live schema with
-every original value, the file stays encrypted, a failing upgrade step leaves the
+populated in an encrypted temporary database. It reaches the live schema like
+the plain database (every kept value; the training tables go with schema v36),
+the file stays encrypted, a failing upgrade step leaves the
 database exactly as it was and a retry succeeds, a restart with the same build
 changes nothing, a wrong key reads nothing, and an encrypted backup restores the
 same rows. Runs in the container suite.
@@ -173,21 +174,18 @@ class EncryptedUpgradeMatrixTests(unittest.TestCase):
             migrate_schema(db)
             db.commit()
             self.assertEqual(snapshot(db), plain_baseline())
-            payload = json.loads(
-                db.execute(
-                    "SELECT payload FROM planned_units WHERE id = 'matrix-unit'"
-                ).fetchone()[0]
+            # The snapshot stays; the training tables go with their rows (#4866).
+            self.assertEqual(
+                db.execute("SELECT payload FROM snapshots").fetchone()[0],
+                json.dumps({"synced_at": STAMP}),
             )
-            self.assertEqual(payload, {"planned_load": 42, "planned_intensity": 0.8})
-            library = db.execute(
-                "SELECT id, payload FROM workout_library WHERE id LIKE 'matrix-%'"
-            ).fetchall()
-            self.assertEqual(len(library), 130)
-            for unit_id, unit_payload in library:
-                self.assertEqual(
-                    json.loads(unit_payload),
-                    {"planned_load": int(unit_id.removeprefix("matrix-"))},
-                )
+            self.assertEqual(
+                db.execute(
+                    "SELECT name FROM sqlite_master WHERE name IN ('planned_units', "
+                    "'workout_library', 'activity_feedback', 'activity_sessions')"
+                ).fetchall(),
+                [],
+            )
             self.assertTrue(database_schema_is_current(db))
             self.assertEqual(
                 db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION

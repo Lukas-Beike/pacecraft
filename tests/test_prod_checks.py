@@ -1,7 +1,6 @@
 """Post-release base scripts against a local fake app; no real server or network."""
 
 import io
-import itertools
 import json
 import secrets
 import subprocess
@@ -18,7 +17,6 @@ from unittest import mock
 
 from server_test_support import ServerTestCase, server
 
-from backend.canonical.vocabulary import RecordingOrigin, Sport
 from backend.coach.read_tools import LOOKUP_OUTCOMES
 from backend.coach.tool_failures import coach_error_metadata
 from backend.diagnostics.provider_sync import summarize_garmin_errors
@@ -36,49 +34,22 @@ FAKE_LOGIN = secrets.token_hex(12)
 RECENT = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
 
 
-def report(library=40):
+def report(entries=40):
     return {
         "app": {"version": "2.1.2"},
         "sync": {
             "last_error": "provider said: secret detail",
             "providers": {
-                "garmin": {"last_sync_at": RECENT, "last_plan_sync_at": None},
-                "wahoo": {"last_sync_at": None, "last_plan_sync_at": None},
-                "intervals": {"last_sync_at": None, "last_plan_sync_at": RECENT},
+                "garmin": {"last_sync_at": RECENT},
+                "wahoo": {"last_sync_at": None},
             },
         },
         "database": {
             "schema_version": 27,
-            "workout_library": library,
-            "competitions": 3,
-            "workout_library_state": {"pending": 1, "note": "text never printed"},
+            "nutrition_logs": entries,
+            "change_history": 3,
+            "note": "text never printed",
             "file_bytes": 4096,
-        },
-        "recovery_copies": {"count": 1, "newest_age_hours": 2.0},
-        "plan_sync": {
-            "unsynced_total": 2,
-            "unsynced_units": [{"has_error": True}, {"has_error": False}],
-            "recent_jobs": [
-                {
-                    "status": "failed",
-                    "error_class": "HTTPError",
-                    "created_at": RECENT,
-                    "items": [{"status": "failed", "error_class": "HTTPError"}],
-                }
-            ],
-            # Open jobs past the stuck limit, every provider (#2953).
-            "stuck_jobs": {"garmin": 1},
-            # Every push of the count window per provider, settled items too.
-            "push_counts": {
-                "garmin": {
-                    "jobs": {"failed": 1},
-                    "items": {"failed": 1, "completed": 4},
-                    "job_errors": {"HTTPError": 1},
-                    "item_errors": {"HTTPError": 1, "boom: remote said no": 1},
-                },
-                "intervals": {"jobs": {"completed": 2}, "items": {"completed": 6}},
-                "text never printed": {"jobs": {"Done!": 1}},
-            },
         },
         "runtime": {"process_memory": {"rss_bytes": 1000}},
         # The Coach history as the diagnostics project it, with planted text.
@@ -94,9 +65,9 @@ def report(library=40):
                         "lookup_outcomes": {"local_hit": 2, "external_requested": 1},
                     },
                     {
-                        "tool": "manage_training_templates",
+                        "tool": "save_body_entry",
                         "ok": False,
-                        "error": {"reason": "template_exists_in_call"},
+                        "error": {"reason": "body_entry_exists"},
                     },
                 ],
             },
@@ -112,53 +83,16 @@ def report(library=40):
                             "text never printed": 7,
                         },
                     },
-                    {
-                        "tool": "save_competition",
-                        "ok": True,
-                        "error": None,
-                        "created_despite_candidate": 1,
-                    },
-                    {
-                        "tool": "save_competition",
-                        "ok": False,
-                        "error": {"reason": "competition_exists"},
-                    },
                     "text never printed",
                 ],
             },
         ],
-        "fit_inventory": {
+        "recovery_copies": {
             "status": "ready",
             "note": "text never printed",
-            "garmin": {
-                "ride": {
-                    "files": 5,
-                    "messages": {"216": 5},
-                    "new_decodes": {
-                        "respiration_record.in_bounds": 3,
-                        "workout_steps_max": 12,
-                        "note text": 1,
-                    },
-                    "label": "text never printed",
-                },
-            },
-            "act_secret": {"ride": {"files": 1}},
-        },
-        # #3595: the re-projection pass after a mapper bump, counts only.
-        "canonical_backfill": {
-            "status": "running",
-            "batches": 3,
-            "providers": {
-                "garmin": {
-                    "reprojected": 412,
-                    "added": 7,
-                    "retired": 0,
-                    "skipped_invalid": 0,
-                    "duplicates": 0,
-                    "cursor": 9,
-                },
-                "act_secret": {"reprojected": 1},
-            },
+            "count": 2,
+            "newest_age_hours": 3.5,
+            "label": "text never printed",
         },
     }
 
@@ -187,20 +121,12 @@ class FakeApp(BaseHTTPRequestHandler):
         if not self.session():
             return self.send(401, {"error": "Anmeldung erforderlich."})
         if self.path == "/api/diagnostics":
-            data = report(self.state.get("workout_library", 40))
-            # One curve build status per read; the last one stays (#3346).
-            if curves := self.state.get("curves"):
-                status = curves.pop(0) if len(curves) > 1 else curves[0]
-                data["curve_build"] = {"status": status, "building_s": 7}
+            data = report(self.state.get("nutrition_logs", 40))
             return self.send(200, data)
         if self.path.startswith("/api/logs"):
             entries = [
-                {"level": "ERROR", "event": "plan_push_failed", "message": FAKE_LOGIN},
-                {
-                    "level": "INFO",
-                    "event": "garmin_past_workouts_removed",
-                    "context": {"count": 3},
-                },
+                {"level": "ERROR", "event": "body_push_failed", "message": FAKE_LOGIN},
+                {"level": "INFO", "event": "garmin_sync_done"},
             ]
             return self.send(200, {"entries": entries})
         return self.send(404)
@@ -300,18 +226,6 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
 
-    def test_the_garmin_meals_answer_shape_prints_its_paths_and_types(self):
-        # #4831: key paths and value types only, never a value.
-        report = {
-            "garmin_nutrition_push": {
-                "meals_shape": {"meals[].mealId": "int", "x": "secret"}
-            }
-        }
-        self.assertEqual(
-            [("info", 'garmin_nutrition_push.meals_shape.meals[].mealId "int"')],
-            prod_diagnostics.section_lines(report, "garmin_nutrition_push"),
-        )
-
     def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
         # #4471: by day with a key, once the day cadence ran 40 minutes (since
         # 05:00 or the restart), today's summary read over 30 minutes ago or not
@@ -376,23 +290,6 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("info Garmin day steps: no section", text)
         # #4471: a report without the change check section is only info.
         self.assertIn("info Garmin daytime reads: no section", text)
-        # Error kinds of the whole count window (#2878).
-        self.assertIn("2 unsynced, 1 with error; error kinds: ? 1, HTTPError 2", text)
-        self.assertIn("info workout library: pending 1", text)
-        # Per provider and level (#2849); other text prints as `?`.
-        self.assertIn(
-            "info plan push garmin: item completed 4, item error ? 1, "
-            "item error HTTPError 1, item failed 1, job error HTTPError 1, "
-            "job failed 1",
-            text,
-        )
-        self.assertIn(
-            "info plan push intervals: item completed 6, job completed 2", text
-        )
-        self.assertIn("info plan push ?: job ? 1", text)
-        # A stuck job of any provider fails the check, not only among the newest
-        # ten jobs (#2953).
-        self.assertIn("FAIL stuck plan-sync jobs: 1", text)
         # The newest app backup is shown; a schema release requires it (#2996).
         self.assertIn("info backup unknown", text)
         fresh = {
@@ -441,231 +338,69 @@ class ProdChecksTests(unittest.TestCase):
         for name, (case, state) in checks.items():
             with self.subTest(backup=name):
                 self.assertEqual(prod_diagnostics.backup_line(case, 24)[0], state)
-        # Without the field the recent jobs decide; an unavailable section is
-        # unknown, which fails.
-        old = (datetime.now(UTC) - timedelta(hours=3)).isoformat()
-        recent = {"recent_jobs": [{"status": "running", "created_at": old}]}
-        now = datetime.now(UTC)
-        self.assertEqual(prod_diagnostics.stuck_count(recent, now), 1)
-        self.assertIsNone(prod_diagnostics.stuck_count({"status": "unavailable"}, now))
-        self.assertEqual(
-            prod_diagnostics.error_kind({"error_class": "boom: remote said no"}), "?"
-        )
-        # A malformed provider entry or count prints nothing instead of crashing;
-        # a report without the counts says so.
-        self.assertEqual(
-            prod_diagnostics.plan_pushes(
-                {"garmin": ["x"], "wahoo": {"jobs": {"failed": float("nan")}}}
-            ),
-            {"garmin": {}, "wahoo": {}},
-        )
-        self.assertEqual(
-            prod_diagnostics.push_lines({"push_counts_reported": False}),
-            [("info", "plan push counts: not in this report")],
-        )
         self.assertIn("ok logout 200", text)
         self.assertEqual(FakeApp.state["logouts"], 1)
-        self.assertEqual(
-            json.loads(result.read_text())["counts"]["workout_library"], 40
-        )
+        self.assertEqual(json.loads(result.read_text())["counts"]["nutrition_logs"], 40)
 
-        FakeApp.state["workout_library"] = 39
+        FakeApp.state["nutrition_logs"] = 39
         code, text = self.run_main(
             prod_diagnostics, "--url", self.url, "--password-file", str(self.secret),
             "--compare", str(result),
         )  # fmt: skip
-        self.assertIn("FAIL count workout_library 40 -> 39", text)
+        self.assertIn("FAIL count nutrition_logs 40 -> 39", text)
         # Storage is shown with the previous release's value (#2848).
         self.assertIn("info storage file_bytes 4096 (was 4096)", text)
-        self.assertIn("info storage recovery_count 1 (was 1)", text)
-        self.assertIn("ok count competitions 3 -> 3", text)
+        self.assertIn("info storage recovery_count 2 (was 2)", text)
+        self.assertIn("ok count change_history 3 -> 3", text)
         self.assertEqual(
             prod_diagnostics.comparison_lines(
-                {
-                    "counts": {
-                        "external_calendar_events": 20,
-                        "competitions": 2,
-                        "nutrition_logs": 410,
-                    },
-                    "memory": {},
-                },
-                {
-                    "counts": {
-                        "external_calendar_events": 21,
-                        "competitions": 3,
-                        "nutrition_logs": 412,
-                    }
-                },
+                {"counts": {"change_history": 2, "nutrition_logs": 410}, "memory": {}},
+                {"counts": {"change_history": 3, "nutrition_logs": 412}},
             ),
             [
-                ("info", "count external_calendar_events 21 -> 20"),
-                ("FAIL", "count competitions 3 -> 2"),
+                ("FAIL", "count change_history 3 -> 2"),
                 # A diary that lost entries across a release fails (#3234).
                 ("FAIL", "count nutrition_logs 412 -> 410"),
             ],
         )
         self.assertEqual(
             prod_diagnostics.comparison_lines(
-                {"counts": {"external_calendar_events": 20}, "memory": {}}, None
+                {"counts": {"nutrition_logs": 20}, "memory": {}}, None
             ),
-            [("info", "count external_calendar_events 20")],
-        )
-
-    def test_the_canonical_backfill_section_prints_its_pass_counts_only(self):
-        # #3595: after a mapper bump, whether the re-projection pass is done; an
-        # unknown counter or provider key is never printed.
-        code, text = self.run_main(
-            prod_diagnostics, "--url", self.url, "--password-file", str(self.secret),
-            "--section", "canonical_backfill",
-        )  # fmt: skip
-        self.assertEqual(code, 0)
-        prefix = "info canonical_backfill."
-        self.assertEqual(
-            text.splitlines(),
-            [
-                "ok health",
-                "ok logout 200",
-                f"{prefix}batches 3",
-                f"{prefix}providers.garmin.added 7",
-                f"{prefix}providers.garmin.duplicates 0",
-                f"{prefix}providers.garmin.reprojected 412",
-                f"{prefix}providers.garmin.retired 0",
-                f"{prefix}providers.garmin.skipped_invalid 0",
-                f'{prefix}status "running"',
-            ],
+            [("info", "count nutrition_logs 20")],
         )
 
     def test_section_prints_only_allow_listed_fields_in_path_order(self):
         code, text = self.run_main(
             prod_diagnostics, "--url", self.url, "--password-file", str(self.secret),
-            "--section", "fit_inventory",
+            "--section", "recovery_copies",
         )  # fmt: skip
         self.assertEqual(code, 0)  # the checks (sync.last_error) are not run
-        prefix = "info fit_inventory."
+        prefix = "info recovery_copies."
         self.assertEqual(
             text.splitlines(),
             [
                 "ok health",
                 "ok logout 200",
-                f"{prefix}garmin.ride.files 5",
-                f"{prefix}garmin.ride.messages.216 5",
-                f"{prefix}garmin.ride.new_decodes.respiration_record.in_bounds 3",
-                f"{prefix}garmin.ride.new_decodes.workout_steps_max 12",
+                f"{prefix}count 2",
+                f"{prefix}newest_age_hours 3.5",
                 f'{prefix}status "ready"',
             ],
         )
         self.assertEqual(
-            prod_diagnostics.section_lines({}, "fit_inventory"),
-            [("FAIL", "section fit_inventory missing")],
+            prod_diagnostics.section_lines({}, "recovery_copies"),
+            [("FAIL", "section recovery_copies missing")],
         )
-        failed = {"fit_inventory": {"status": "failed"}}
+        failed = {"recovery_copies": {"status": "failed"}}
         self.assertEqual(
-            prod_diagnostics.section_lines(failed, "fit_inventory"),
-            [("FAIL", 'fit_inventory.status "failed"')],
+            prod_diagnostics.section_lines(failed, "recovery_copies"),
+            [("FAIL", 'recovery_copies.status "failed"')],
         )
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
             prod_diagnostics.main(
                 ["--url", self.url, "--password-file", str(self.secret),
-                 "--section", "fit_inventory", "--expect-version", "2.1.2"]
+                 "--section", "recovery_copies", "--expect-version", "2.1.2"]
             )  # fmt: skip
-
-    def test_the_garmin_threshold_store_section_prints_counts_only(self):
-        # #4135: the one-time store's result, never a value.
-        report = {
-            "garmin_threshold_store": {
-                "status": "complete",
-                "stored_count": 3,
-                "stored_sports": {"run": 2, "ride": 1},
-                "history_rows": 3,
-                "planted": "value",
-            }
-        }
-        lines = [text for _, text in prod_diagnostics.section_lines(
-            report, "garmin_threshold_store"
-        )]  # fmt: skip
-        self.assertEqual(
-            lines,
-            [
-                "garmin_threshold_store.history_rows 3",
-                'garmin_threshold_store.status "complete"',
-                "garmin_threshold_store.stored_count 3",
-                "garmin_threshold_store.stored_sports.ride 1",
-                "garmin_threshold_store.stored_sports.run 2",
-            ],
-        )
-
-    def test_the_first_threshold_section_prints_counts_and_state_words_only(self):
-        # #4523: the LT1 copy, the dated rows, the cap origins; never a value.
-        report = {
-            "first_threshold": {
-                "seed": {"status": "complete", "stored": 1, "bpm": 144},
-                "rows": {
-                    "run": {"rows": 2, "clears": 0, "beginning": 1},
-                    "ride": {"rows": 0, "clears": 1, "beginning": 0},
-                    "swim": {"rows": 9},
-                },
-                "cap_origin_backfill": {
-                    "status": "complete",
-                    "lt1": 3,
-                    "manual": 1,
-                    "skipped": 0,
-                    "at": "2026-12-05",
-                },
-                "future_capped_runs": {"lt1": 4, "manual": 1, "none": 0},
-            }
-        }
-        lines = [text for _, text in prod_diagnostics.section_lines(
-            report, "first_threshold"
-        )]  # fmt: skip
-        self.assertEqual(
-            lines,
-            [
-                "first_threshold.cap_origin_backfill.lt1 3",
-                "first_threshold.cap_origin_backfill.manual 1",
-                "first_threshold.cap_origin_backfill.skipped 0",
-                'first_threshold.cap_origin_backfill.status "complete"',
-                "first_threshold.future_capped_runs.lt1 4",
-                "first_threshold.future_capped_runs.manual 1",
-                "first_threshold.future_capped_runs.none 0",
-                "first_threshold.rows.ride.beginning 0",
-                "first_threshold.rows.ride.clears 1",
-                "first_threshold.rows.ride.rows 0",
-                "first_threshold.rows.run.beginning 1",
-                "first_threshold.rows.run.clears 0",
-                "first_threshold.rows.run.rows 2",
-                'first_threshold.seed.status "complete"',
-                "first_threshold.seed.stored 1",
-            ],
-        )
-
-    def test_the_sleep_key_section_prints_its_paths_and_dates_only(self):
-        # #4017: the key names are the point; an unknown field is never printed.
-        report = {
-            "garmin_sleep_temperature_keys": {
-                "collectors": {
-                    "get_sleep_data": {"dailySleepDTO.someSkinTempKey": 3},
-                    "stored": {"dailySleepDTO.someSkinTempKey": 2},
-                    "get_sleep_daily": {},
-                },
-                "scanned_days": {"get_sleep_data": 20, "get_sleep_daily": 4},
-                "date_range": {"from": "2026-11-01", "to": "2026-11-20"},
-                "none_found": False,
-                "planted": "value",
-            }
-        }
-        lines = [text for _, text in prod_diagnostics.section_lines(
-            report, "garmin_sleep_temperature_keys"
-        )]  # fmt: skip
-        joined = "\n".join(lines)
-        self.assertIn("collectors.get_sleep_data.dailySleepDTO.someSkinTempKey", joined)
-        self.assertIn("collectors.stored.dailySleepDTO.someSkinTempKey", joined)
-        self.assertIn("none_found", joined)
-        # A collector that ran shows its scanned nights, also without matches (#4017).
-        self.assertIn("scanned_days.get_sleep_data", joined)
-        self.assertIn("scanned_days.get_sleep_daily", joined)
-        # Dates and unknown fields are never printed.
-        self.assertNotIn("date_range", joined)
-        self.assertNotIn("planted", joined)
 
     def test_the_summary_key_section_prints_paths_types_and_counts_only(self):
         # #4798: key names, value types and counts; an unknown field never prints.
@@ -680,30 +415,9 @@ class ProdChecksTests(unittest.TestCase):
                 },
                 "hydration_row_stored": False,
                 "observations": {"hydration_intake": 9},
-                # The raw daily families (#4800): key tree, counts and skip state.
-                "families": {
-                    "food_logs": {
-                        "stored": 2,
-                        "empty_days": 7,
-                        "failed": 2,
-                        "skipped": True,
-                        "keys": {"number": {"calories": 2}},
-                        "planted": "value",
-                    },
-                    "menstrual_cycle": {
-                        "stored": 1,
-                        "keys": {"string": {"summary.phase": 1, "2026-12-07": 1}},
-                        "last_read": "2026-12-07",
-                    },
-                },
-                # The raw SDK-only activity parts (#4801).
-                "activity_parts": {
-                    "time_in_gear": {
-                        "stored": 3,
-                        "keys": {"number": {"seconds": 2}},
-                        "planted": "value",
-                    }
-                },
+                # A retired family never prints.
+                "families": {"food_logs": {"stored": 2}},
+                "last_read": "2026-12-07",
                 "planted": "value",
             }
         }
@@ -713,14 +427,6 @@ class ProdChecksTests(unittest.TestCase):
             )
         )  # fmt: skip
         for line in (
-            "garmin_summary_keys.activity_parts.time_in_gear.stored 3",
-            "garmin_summary_keys.activity_parts.time_in_gear.keys.number.seconds 2",
-            "garmin_summary_keys.families.food_logs.stored 2",
-            "garmin_summary_keys.families.food_logs.empty_days 7",
-            "garmin_summary_keys.families.food_logs.failed 2",
-            "garmin_summary_keys.families.food_logs.skipped true",
-            "garmin_summary_keys.families.food_logs.keys.number.calories 2",
-            "garmin_summary_keys.families.menstrual_cycle.keys.string.summary.phase 1",
             "garmin_summary_keys.keys.number.hydration.valueInML 10",
             "garmin_summary_keys.keys.object.hydration 10",
             "garmin_summary_keys.blocks.jetLag 1",
@@ -730,6 +436,7 @@ class ProdChecksTests(unittest.TestCase):
         ):
             self.assertIn(line, joined)
         self.assertNotIn("planted", joined)
+        self.assertNotIn("food_logs", joined)
         # A date, as a key name or as a field, never prints.
         self.assertNotIn("2026-12-07", joined)
         self.assertNotIn("last_read", joined)
@@ -756,31 +463,6 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
-    def test_the_coach_performance_sizes_print_as_counts(self):
-        # #4323: each current_performance block's characters, to compare the
-        # budget fixture with production.
-        report = {
-            "coach_current_performance": {
-                "thresholds": 1200,
-                "lt2_estimates": 300,
-                "total": 5200,
-            }
-        }
-        lines = [
-            text
-            for _, text in prod_diagnostics.section_lines(
-                report, "coach_current_performance"
-            )
-        ]
-        self.assertEqual(
-            sorted(lines),
-            [
-                "coach_current_performance.lt2_estimates 300",
-                "coach_current_performance.thresholds 1200",
-                "coach_current_performance.total 5200",
-            ],
-        )
-
     def test_field_names_allow_exact_names_and_their_patterns(self):
         # #4467: an allow-list of exact names, not one long regular expression.
         allowed = prod_diagnostics.FieldNames(
@@ -793,7 +475,7 @@ class ProdChecksTests(unittest.TestCase):
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
         # Converted from one alternation of 94 names: none lost; the goal
         # check added 14 (#4542), its week 3 (#4580).
-        self.assertEqual(111, len(energy))
+        self.assertEqual(109, len(energy))
         for path in (
             "energy_goal_check.outlined",
             "energy_goal_check.signed_error_by_source.6w.device",
@@ -863,8 +545,6 @@ class ProdChecksTests(unittest.TestCase):
                     "not_current_days_before_first_weighin_list_day": 1,
                     "answer_weighin_days": 30,
                     "answer_days_without_current_row": 0,
-                    "refetch_state": "finished",
-                    "refetch_added_days": 12,
                 },
                 "planted": "never printed",
             }
@@ -908,8 +588,6 @@ class ProdChecksTests(unittest.TestCase):
             f"{prefix}garmin_weight_origins.not_current_days_before_first_weighin_list_day 1",
             f"{prefix}garmin_weight_origins.answer_weighin_days 30",
             f"{prefix}garmin_weight_origins.answer_days_without_current_row 0",
-            f'{prefix}garmin_weight_origins.refetch_state "finished"',
-            f"{prefix}garmin_weight_origins.refetch_added_days 12",
         ):
             self.assertIn(expected, lines)
         self.assertFalse(any("planted" in line for line in lines))
@@ -927,14 +605,10 @@ class ProdChecksTests(unittest.TestCase):
                 "ok health",
                 "ok logout 200",
                 f"{prefix}commands 2",
-                f"{prefix}created_despite_candidate.manage_training_templates 0",
-                f"{prefix}created_despite_candidate.save_competition 1",
                 f"{prefix}lookup_outcomes.external_after_miss 1",
                 f"{prefix}lookup_outcomes.external_requested 1",
                 f"{prefix}lookup_outcomes.local_hit 2",
-                f"{prefix}refusals.competition_exists 1",
-                f"{prefix}refusals.template_exists 0",
-                f"{prefix}refusals.template_exists_in_call 1",
+                f"{prefix}refusals.body_entry_exists 1",
             ],
         )
         self.assertNotIn("secret", text)
@@ -1104,16 +778,12 @@ class ProdChecksTests(unittest.TestCase):
         # Shapes as the report builds them, with planted text, ids and times.
         report = {
             "database": {
-                "schema_version": 29,
-                "workout_library": 40,
-                # #4161: adopted local zones carrying a maximum.
-                "adopted_zone_maximums": 2,
+                "schema_version": 36,
+                "nutrition_logs": 40,
                 "file_bytes": 4096,
                 "wal_bytes": 512,
                 "data_dir_free_bytes": 10**9,
                 "stored_payload_bytes": {"garmin_state": 7},
-                "workout_library_state": {"synced": 3, "note": "text never printed"},
-                "workout_library_archive": {"waiting": 2, "last_purged": 1},
             },
             "runtime": {
                 "python": "3.14.0",
@@ -1135,30 +805,6 @@ class ProdChecksTests(unittest.TestCase):
                 "newest_age_hours": 2.0,
                 "total_bytes": 2048,
             },
-            "garmin_strength_push": {
-                "garmin": {"units": 2, "several_exercises": 1, "with_kg": 1},
-                "intervals": {"units": 2, "without_structure": 1},
-                "unit_name": "text never printed",
-            },
-            "garmin_auto_send": {
-                "last_outcome": "ok",
-                "sent_today": 7,
-                "left_off_units": 1,
-                "created": 5,
-                "reconciled": 1,
-                "stopped": 1,
-                "skipped": {"budget": 2, "completed": 1},
-                "unit_name": "text never printed",
-            },
-            "garmin_own_workouts": {
-                "total": 5,
-                "past": 1,
-                "future": 3,
-                "without_day": 1,
-                "orphans": 2,
-                "future_days": {"days_0_6": 2, "days_28_plus": 1},
-                "unit_name": "text never printed",
-            },
             "garmin_body_push": {
                 "sent": 3,
                 "removed": 0,
@@ -1168,14 +814,6 @@ class ProdChecksTests(unittest.TestCase):
                 "pending_days": 1,
                 "unlinked_uploads": 0,
                 "day": "2026-11-15 never printed",
-            },
-            "competition_sync": {
-                "status": "ok",
-                "failures": 3,
-                "failed_at": RECENT,
-                "last_success_at": None,
-                "failure_kinds": {"fetch.http_422": 1},
-                "error": "provider text never printed",
             },
             "wahoo_weight_push": {
                 "sent": 2,
@@ -1191,61 +829,12 @@ class ProdChecksTests(unittest.TestCase):
                 "verified": True,
                 "name": "text never printed",
             },
-            "curve_build": {
-                "status": "building",
-                "builds": 3,
-                "failures": 0,
-                "last_build_s": 41.5,
-                "building_s": 12.0,
-                "failed_age_s": None,
-                "curves_loaded": 900,
-                "curve_store_failures": 0,
-            },
-            "garmin_past_workout_removal": {
-                "one_time_done": True,
-                "checked": 4,
-                "removed": 2,
-                "last_run_at": RECENT,
-                "last_outcome": "ok",
-                "past_links_pending": 0,
-            },
-            "stream_backfill": {
-                "garmin": {"stored": 12, "cursor": "finished", "finished": True},
-                "wahoo": {"stored": 3, "cursor": "text never printed"},
-            },
-            "fit_inventory": {
-                "garmin": {
-                    "ride": {
-                        "files": 5,
-                        "messages": {"216": 5},
-                        "unmapped_fields": {"20.134": 4},
-                    },
-                },
-                "act_secret": {"ride": {"files": 1}},
-            },
         }
         expected = {
-            "garmin_past_workout_removal": [
-                "checked 4", 'last_outcome "ok"', "last_run_hours 2.0",
-                "one_time_done true", "past_links_pending 0", "removed 2",
-            ],
-            "stream_backfill": [
-                'garmin.cursor "finished"', "garmin.finished true",
-                "garmin.stored 12", "wahoo.stored 3",
-            ],
-            "fit_inventory": [
-                "garmin.ride.files 5", "garmin.ride.messages.216 5",
-                "garmin.ride.unmapped_fields.20.134 4",
-            ],
             "database": [
-                "adopted_zone_maximums 2",
                 "data_dir_free_bytes 1000000000", "file_bytes 4096",
-                "schema_version 29",
+                "nutrition_logs 40", "schema_version 36",
                 "stored_payload_bytes.garmin_state 7", "wal_bytes 512",
-                "workout_library 40",
-                "workout_library_archive.last_purged 1",
-                "workout_library_archive.waiting 2",
-                "workout_library_state.synced 3",
             ],
             "runtime": [
                 "heavy_read_gate.timeouts 1", "heavy_read_gate.waits_over_1s 4",
@@ -1265,30 +854,8 @@ class ProdChecksTests(unittest.TestCase):
             "wahoo_weight_push": [
                 "failed 1", "pending 0", "retried 1", "sent 2",
             ],
-            "competition_sync": [
-                "failed_hours 2.0", "failure_kinds.fetch.http_422 1", "failures 3",
-                "last_success_hours null", 'status "ok"',
-            ],
-            "garmin_strength_push": [
-                "garmin.several_exercises 1", "garmin.units 2", "garmin.with_kg 1",
-                "intervals.units 2", "intervals.without_structure 1",
-            ],
-            "garmin_auto_send": [
-                "created 5", 'last_outcome "ok"', "left_off_units 1",
-                "reconciled 1", "sent_today 7", "skipped.budget 2",
-                "skipped.completed 1", "stopped 1",
-            ],
-            "garmin_own_workouts": [
-                "future 3", "future_days.days_0_6 2", "future_days.days_28_plus 1",
-                "orphans 2", "past 1", "total 5", "without_day 1",
-            ],
             "backup": [
                 "age_hours 3.5", "bytes 4096", "known true", "verified true",
-            ],
-            "curve_build": [
-                "building_s 12.0", "builds 3", "curve_store_failures 0",
-                "curves_loaded 900", "failed_age_s null", "failures 0",
-                "last_build_s 41.5", 'status "building"',
             ],
         }  # fmt: skip
         now = datetime.fromisoformat(RECENT) + timedelta(hours=2)
@@ -1301,72 +868,33 @@ class ProdChecksTests(unittest.TestCase):
         # One login reads several sections; a missing one fails the run.
         code, text = self.run_main(
             prod_diagnostics, "--url", self.url, "--password-file", str(self.secret),
-            "--section", "fit_inventory",
-            "--section", "garmin_past_workout_removal",
+            "--section", "recovery_copies",
+            "--section", "garmin_body_push",
         )  # fmt: skip
         self.assertEqual(code, 1)
-        self.assertIn("info fit_inventory.garmin.ride.files 5", text)
-        self.assertIn("FAIL section garmin_past_workout_removal missing", text)
-        # A stopped or failed state is a FAIL line; an empty section is no failure.
+        self.assertIn("info recovery_copies.count 2", text)
+        self.assertIn("FAIL section garmin_body_push missing", text)
+        # A failed state is a FAIL line; an empty section is no failure.
         stopped = {
-            "stream_backfill": {"garmin": {"cursor": "blocked"}},
-            "garmin_past_workout_removal": {"last_outcome": "failed"},
-            "fit_inventory": {},
+            "garmin_body_push": {"status": "failed"},
+            "wahoo_weight_push": {"last_outcome": "failed"},
+            "recovery_copies": {},
         }
         self.assertEqual(
             [
                 line
-                for name in ("stream_backfill", "garmin_past_workout_removal")
+                for name in ("garmin_body_push", "wahoo_weight_push")
                 for line in prod_diagnostics.section_lines(stopped, name)
             ],
             [
-                ("FAIL", 'stream_backfill.garmin.cursor "blocked"'),
-                ("FAIL", 'garmin_past_workout_removal.last_outcome "failed"'),
+                ("FAIL", 'garmin_body_push.status "failed"'),
+                ("FAIL", 'wahoo_weight_push.last_outcome "failed"'),
             ],
         )
         self.assertEqual(
-            prod_diagnostics.section_lines(stopped, "fit_inventory"),
-            [("info", "section fit_inventory empty")],
+            prod_diagnostics.section_lines(stopped, "recovery_copies"),
+            [("info", "section recovery_copies empty")],
         )
-        # The FIT allow-list names every origin and sport of the vocabulary.
-        fit = prod_diagnostics.SECTION_FIELDS["fit_inventory"]
-        for origin in RecordingOrigin:
-            for sport in [*Sport, "unknown"]:
-                sport_name = getattr(sport, "value", sport)
-                self.assertTrue(fit.fullmatch(f"{origin.value}.{sport_name}.files"))
-
-    def test_wait_ready_polls_the_curve_build_until_ready_or_timeout(self):
-        wait = ("--url", self.url, "--password-file", str(self.secret))
-        FakeApp.state["curves"] = ["pending", "pending", "building", "ready"]
-        with mock.patch.object(prod_diagnostics.time, "sleep") as slept:
-            code, text = self.run_main(
-                prod_diagnostics, *wait, "--wait-ready", "600",
-                "--section", "curve_build",
-            )  # fmt: skip
-        self.assertEqual(code, 0, text)
-        self.assertEqual(slept.call_count, 3)
-        # A pending build is started once with the Analyse view's own read.
-        self.assertEqual(FakeApp.state["gets"].count("/api/analysis/power-profiles"), 1)
-        self.assertIn("ok curve build ready, waited", text)
-        self.assertIn('info curve_build.status "ready"', text)
-        self.assertIn("ok logout 200", text)
-        # Still building when the time runs out: exit 3, logged out.
-        FakeApp.state["curves"] = ["building"]
-        clock = itertools.count(0, 20)
-        with (
-            mock.patch.object(prod_diagnostics.time, "sleep"),
-            mock.patch.object(prod_diagnostics.time, "monotonic", lambda: next(clock)),
-        ):
-            code, text = self.run_main(prod_diagnostics, *wait, "--wait-ready", "60")
-        self.assertEqual(code, 3, text)
-        self.assertIn("FAIL curve build building, waited 60 s", text)
-        self.assertIn("ok logout 200", text)
-        self.assertNotIn("ok version", text)
-        # A failed build stops at once.
-        FakeApp.state["curves"] = ["failed"]
-        code, text = self.run_main(prod_diagnostics, *wait, "--wait-ready", "60")
-        self.assertEqual(code, 1, text)
-        self.assertIn("FAIL curve build failed, waited 0 s", text)
 
     def test_diagnostics_version_mismatch_and_wrong_password(self):
         code, text = self.run_main(
@@ -1671,9 +1199,8 @@ class ProdChecksTests(unittest.TestCase):
             prod_logs, "--url", self.url, "--password-file", str(self.secret)
         )
         self.assertEqual(code, 1)
-        self.assertIn("  ERROR plan_push_failed 1", text)
-        self.assertIn("garmin past workouts removed: 3", text)
-        self.assertIn("plan sync error events: 1", text)
+        self.assertIn("  ERROR body_push_failed 1", text)
+        self.assertNotIn("garmin_sync_done", text)
         log = Path(self.tmp.name) / "container.log"
         log.write_text(
             '2026-11-11T10:00:00Z {"timestamp":"2026-11-11T10:00:00","level":"WARNING",'
@@ -1755,10 +1282,6 @@ NOT_PRINTED = {
         "platform": "free text: the host platform",
         "slowest_routes": "a list of route patterns, printed by --section route_timings (#3630)",
     },
-    "offen": {"as_of": "a date: computed_hours says how old the counts are (#4678)"},
-    "garmin_sleep_temperature_keys": {
-        "date_range": "athlete dates: never printed; the night counts carry the evidence (#4017)",
-    },
 }
 
 
@@ -1770,30 +1293,16 @@ _EXPORT_ONLY = "read only in the full export; no --section yet (before #3430)"
 NOT_SECTIONED: dict[str, str] = {
     "app": _DEFAULT_RUN,
     "sync": _DEFAULT_RUN,
-    "plan_sync": _DEFAULT_RUN,
-    "external_calendar": _DEFAULT_RUN,
     "generated_at": "the report's own time, not a count",
     "note": "free text",
     "coach_commands": "summed by --section coach_local_first",
     "provider_freshness": "one line per area by --section provider_freshness (#4735)",
     **dict.fromkeys(
         (
-            "activity_routes",
-            "activity_weather",
-            "canonical_coverage",
-            "canonical_provider_composition",
-            "canonical_read",
-            "canonical_session_conflicts",
             "configuration",
             "debug_capture",
             "garmin",
-            "garmin_detail_fallback",
-            "local_load",
             "logs",
-            "lt1_ride_coverage",
-            "session_analysis",
-            "session_metrics",
-            "session_rebundle",
             "wahoo",
         ),
         _EXPORT_ONLY,
@@ -1856,13 +1365,7 @@ class SectionFieldsCoverTheProducersTests(ServerTestCase):
                     "tool": "lookup_food",
                     "result": lookup,
                 },
-                {
-                    "tool": "save_competition",
-                    "result": {"ok": True, "created_despite_candidate": 1},
-                },
-                refused("manage_training_templates", "template_exists"),
-                refused("manage_training_templates", "template_exists_in_call"),
-                refused("save_competition", "competition_exists"),
+                refused("save_body_entry", "body_entry_exists"),
             ]
         }
         steps = server.DIAGNOSTICS.coach_history_service()._command_steps(receipt)
@@ -1872,11 +1375,7 @@ class SectionFieldsCoverTheProducersTests(ServerTestCase):
                 "lookup_outcomes.local_hit": 1,
                 "lookup_outcomes.external_after_miss": 0,
                 "lookup_outcomes.external_requested": 1,
-                "created_despite_candidate.manage_training_templates": 0,
-                "created_despite_candidate.save_competition": 1,
-                "refusals.template_exists": 1,
-                "refusals.template_exists_in_call": 1,
-                "refusals.competition_exists": 1,
+                "refusals.body_entry_exists": 1,
             },
             prod_diagnostics.local_first_counts([{"steps": steps}, "not a command"]),
         )

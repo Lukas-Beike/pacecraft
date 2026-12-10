@@ -15,13 +15,11 @@ from collections.abc import Mapping
 from datetime import datetime, tzinfo
 from typing import Final
 
-from backend.canonical.garmin_payload import dedicated_activity_rows
 from backend.canonical.local_time import parse_provider_datetime
 from backend.canonical.mapping import MappingResult
 from backend.canonical.records import ActivityRecord, Observation
 from backend.providers.garmin_activity_mapping import (
     map_garmin_activities,
-    merge_training_load_rows,
 )
 from backend.providers.garmin_health_mapping import map_garmin_health
 
@@ -31,7 +29,6 @@ type ProjectedSnapshot = tuple[
 
 _STORED_TIME_KEY: Final = "synced_at"
 _GARMIN_ACTIVITIES_KEY: Final = "activities"
-_GARMIN_TRAINING_LOAD_KEY: Final = "training_load_activities"
 
 
 def stored_retrieved_at(record: object, *, zone: tzinfo) -> datetime | None:
@@ -57,12 +54,7 @@ def project_garmin_snapshot(
     if not isinstance(payload, Mapping):
         return _empty_projection()
     activities = map_garmin_activities(
-        merge_training_load_rows(
-            payload.get(_GARMIN_ACTIVITIES_KEY),
-            dedicated_activity_rows(dict(payload)),
-        ),
-        zone=zone,
-        retrieved_at=retrieved_at,
+        payload.get(_GARMIN_ACTIVITIES_KEY), zone=zone, retrieved_at=retrieved_at
     )
     health = map_garmin_health(payload, zone=zone, retrieved_at=retrieved_at)
     return activities, health

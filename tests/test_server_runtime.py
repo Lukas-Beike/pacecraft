@@ -48,21 +48,12 @@ class ServerRuntimeTests(ServerTestCase):
         )
         self.assertIn("function renderMoreSegments(segment)", views)
         self.assertIn("function profileFormValues(form)", app)
-        self.assertIn('new FormData(form).getAll("sports")', app)
-        plan_views = (
-            Path(__file__).resolve().parents[1] / "public" / "plan-views.js"
-        ).read_text(encoding="utf-8")
-        self.assertIn("function competitionCard(", plan_views)
         self.assertNotIn("function competitionCard(", app)
-        self.assertIn('type="checkbox" name="sports"', index)
-        self.assertNotIn('name="sports" multiple', index)
+        # The training profile left with the training (#4866).
+        for field in ("sports", "training_background", "availability", "constraints"):
+            self.assertNotIn(f'name="{field}"', index)
         self.assertIn('name="timezone" autocomplete="off"', index)
         self.assertNotIn("profileContextNotice", index)
-        self.assertIn('"Erwartete Dauer"', plan_views)
-        self.assertIn(
-            "competitionDistance(competition.distance)",
-            plan_views,
-        )
         self.assertNotIn('data-more-segment-panel="privacy"', index)
         self.assertIn('data-more-segment-panel="operations"', index)
 

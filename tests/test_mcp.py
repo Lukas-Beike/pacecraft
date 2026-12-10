@@ -12,26 +12,23 @@ import re
 import tempfile
 import unittest
 from contextlib import nullcontext
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from support import dispatch_route, make_config, temp_database
 
 from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
-from backend.coach.context import bounded_coach_context_sections_by_priority
-from backend.coach.detail_fetch_scope import detail_fetch_allowed
 from backend.coach.mcp_credentials import (
     McpCredentialStore,
     McpWrongPeer,
     stored_scope_counts,
 )
-from backend.coach.mcp_packs import _CONTEXT, McpContextPacks, read_briefing
-from backend.coach.playbooks import MORNING_MESSAGE, nutrition_playbook, playbook_for
+from backend.coach.mcp_packs import McpContextPacks
 from backend.coach.tool_specs import (
     MCP_SCOPES,
     READ_ONLY_TOOLS,
@@ -42,84 +39,45 @@ from backend.coach.tool_specs import (
 from backend.config import mcp_network_error
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError
-from backend.http_api import wiring
 from backend.http_api.mcp import McpRoutes, default_gateways
 from backend.http_api.rate_limit import RateLimiter
 from backend.http_api.route_table import Access, Route
-from backend.observability import BriefingCounts
-from backend.performance.briefing import KINDS, BriefingSources
 from backend.provider_credentials import CREDENTIAL_KV_KEYS, MCP_CREDENTIALS_KEY
 
 PASSWORD = "fake-app-password-1234"
 # The budgeted local writes of the former middle level, offered to Schreibend
 # since the two levels (#4519).
 _LOCAL_WRITES = {
-    "apply_training_patch",
-    "apply_workout_library_plan",
-    "assign_activity_equipment",
     "calculate_food_nutrition",
-    "classify_calendar_event",
-    "confirm_activity_session",
     "fill_nutrition_product_gaps",
     "get_sync_job",
-    "log_equipment_maintenance",
     "log_nutrition_template",
     "lookup_food",
     "manage_nutrition_products",
-    "manage_training_templates",
-    "merge_activity_sessions",
-    "rename_activity_route",
-    "save_activity_feedback",
     "save_body_entry",
-    "save_checkin",
-    "save_competition",
-    "save_equipment",
     "save_nutrition_entry",
     "save_nutrition_product",
     "save_nutrition_template",
     "save_skinfolds",
-    "split_activity_session",
     "update_nutrition_entry",
-    "update_training_plan",
 }
 # The former Vollzugriff's own tools (#4402), with the local writes above the
 # whole of Schreibend.
 _FULL = {
-    "apply_adaptive_replan",
-    "commit_training_plan",
-    # The three named delete tools (#4432).
-    "delete_competition",
+    # The two named delete tools (#4432).
     "delete_nutrition_entry",
     "delete_nutrition_template",
-    "preview_adaptive_replan",
-    "push_strength_to_garmin",
-    "replace_training_plan",
-    # Profile, thresholds and zones (#4525).
-    "save_zones",
     # An own change or MCP turn, never a creation (#4597).
     "undo_training_change",
     "update_profile",
-    "stage_training_plan",
-    "start_intervals_plan_sync",
     "start_provider_refresh",
-    "sync_competitions",
 }
 _LOCAL_READS = {
     "read_coach_context",
     "read_profile",
-    "read_training_state",
-    "list_recent_activities",
-    "get_activity_details",
-    "get_training_report",
-    "read_training_records",
-    "list_workout_library",
-    "list_planned_workouts",
     "list_change_history",
-    "list_competitions",
-    "list_training_plans",
     "read_nutrition",
     "list_incomplete_nutrition_products",
-    "read_threshold_estimates",
 }
 
 
@@ -447,32 +405,6 @@ class SurfaceTests(unittest.TestCase):
             {mcp_surface.PLAYBOOK_TOOL},
         )
 
-    def test_only_vollzugriff_is_offered_the_illness_action(self) -> None:
-        # #4432: on the plan writes, the check-in and the replan apply.
-        def actions(scope: str) -> dict[str, list[str]]:
-            return {
-                tool["name"]: tool["inputSchema"]["properties"]["illness_action"][
-                    "enum"
-                ]
-                for tool in self.surface.tools(scope)
-                if "illness_action" in tool["inputSchema"].get("properties", {})
-            }
-
-        full = actions("full")
-        self.assertEqual(full["save_checkin"], ["end", "shorten"])
-        self.assertEqual(full["apply_adaptive_replan"], ["approve_return", "end_pause"])
-        self.assertEqual(
-            {name for name, values in full.items() if values == ["override"]},
-            {
-                "apply_training_patch",
-                "apply_workout_library_plan",
-                "commit_training_plan",
-                "replace_training_plan",
-            },
-        )
-        self.assertEqual(actions("read_write"), {})
-        self.assertEqual(actions("read"), {})
-
     def test_unoffered_tools_fail_without_effect(self) -> None:
         for scope, name in (
             ("read", "save_nutrition_entry"),
@@ -521,31 +453,24 @@ class SurfaceTests(unittest.TestCase):
                     },
                 },
             }
-            for name in ("save_checkin", "start_intervals_plan_sync")
+            for name in ("save_nutrition_entry",)
         ]
         surface = mcp_surface.McpCoachSurface(
             lambda: dialogue, lambda: self.read_tools, lambda: writes
         )
         tool = next(
-            item for item in surface.tools("full") if item["name"] == "save_checkin"
+            item
+            for item in surface.tools("full")
+            if item["name"] == "save_nutrition_entry"
         )
         request = tool["inputSchema"]["properties"]["_request"]
         self.assertEqual(set(request["properties"]), {"target", "summary"})
         self.assertEqual(request["required"], ["target", "summary"])
-        # A full credential's sync names its own sync fields (#4402).
-        sync = next(
-            item
-            for item in surface.tools("full")
-            if item["name"] == "start_intervals_plan_sync"
-        )
-        self.assertEqual(
-            sync["inputSchema"]["properties"]["_request"]["required"], fields[1:]
-        )
         self.assertFalse(tool["annotations"]["readOnlyHint"])
         self.assertEqual(
             surface.call(
                 "full",
-                "save_checkin",
+                "save_nutrition_entry",
                 {
                     "_named_x": 1,
                     "_wait_for_completion": True,
@@ -561,7 +486,7 @@ class SurfaceTests(unittest.TestCase):
         writes.call.assert_called_once_with(
             "c1",
             None,
-            "save_checkin",
+            "save_nutrition_entry",
             {"_request": {"target": "local"}, "payload": {"units": [{"name": "Run"}]}},
             "",
         )
@@ -569,92 +494,6 @@ class SurfaceTests(unittest.TestCase):
             {item["name"] for item in surface.tools("read")},
             {mcp_surface.PLAYBOOK_TOOL},
         )
-
-    def test_a_model_cannot_name_the_analysed_session(self) -> None:
-        self.surface.call(
-            "read",
-            "get_activity_details",
-            {"activity_id": "a1", "_named_activity_id": "a2"},
-        )
-        arguments = self.read_tools.execute.call_args.args[1]
-        self.assertIsNone(arguments["_named_activity_id"])
-        self.surface.call("read", "read_profile", {"_named_activity_id": "a2"})
-        self.assertNotIn(
-            "_named_activity_id", self.read_tools.execute.call_args.args[1]
-        )
-
-    def test_the_two_reads_that_may_load_details_say_so_for_schreibend_only(
-        self,
-    ) -> None:
-        packs = Mock()
-        surface = mcp_surface.McpCoachSurface(
-            lambda: self.dialogue, lambda: self.read_tools, packs=lambda: packs
-        )
-        for scope, expected in (("read", False), ("full", True)):
-            hints = {
-                tool["name"]: tool["annotations"]["openWorldHint"]
-                for tool in surface.tools(scope)
-            }
-            self.assertIs(hints["get_activity_details"], expected)
-            self.assertIs(hints[mcp_surface.PACK_TOOL], expected)
-            self.assertIs(hints["read_profile"], False)
-
-    def test_only_schreibend_may_load_the_missing_details_of_a_read(self) -> None:
-        # #4755: Lesend only reports what is missing; Schreibend's read may load it first.
-        seen: list[bool] = []
-
-        def execute(name, arguments):
-            seen.append(detail_fetch_allowed())
-            return {"ok": True}
-
-        self.read_tools.execute.side_effect = execute
-        self.surface.call("read", "get_activity_details", {"activity_id": "a1"})
-        self.surface.call("full", "get_activity_details", {"activity_id": "a1"})
-        self.assertEqual(seen, [False, True])
-        # The permission ends with the call.
-        self.assertFalse(detail_fetch_allowed())
-        packs = Mock()
-
-        def build(_arguments):
-            seen.append(detail_fetch_allowed())
-            return {"ok": True}
-
-        packs.build.side_effect = build
-        surface = mcp_surface.McpCoachSurface(
-            lambda: self.dialogue, lambda: self.read_tools, packs=lambda: packs
-        )
-        seen.clear()
-        for scope in ("read", "full"):
-            surface.call(scope, mcp_surface.PACK_TOOL, {"task": "session_analysis"})
-        self.assertEqual(seen, [False, True])
-        self.assertFalse(detail_fetch_allowed())
-
-    def test_playbooks_are_the_coach_texts_without_athlete_data(self) -> None:
-        self.assertEqual(
-            mcp_surface.coaching_text("session_analysis", "ride"),
-            playbook_for("session_analysis", "ride")
-            + mcp_surface.MCP_NOTE
-            + mcp_surface.MCP_SIZE_NOTE,
-        )
-        self.assertEqual(
-            mcp_surface.coaching_text("nutrition"),
-            nutrition_playbook(True) + mcp_surface.MCP_NOTE + mcp_surface.MCP_SIZE_NOTE,
-        )
-        result = self.surface.call(
-            "read", mcp_surface.PLAYBOOK_TOOL, {"kind": "plan_week"}
-        )
-        # The rule holds without naming a tool (#4401).
-        self.assertNotIn("clarify_coach_request", result["text"])
-        self.assertIn("ask the athlete (grouped) whether to train", result["text"])
-        self.assertTrue(
-            result["text"].endswith(mcp_surface.MCP_NOTE + mcp_surface.MCP_SIZE_NOTE)
-        )
-        prompt = mcp_surface.prompt("coach", None)["messages"][0]["content"]["text"]
-        self.assertIn("<coaching_rules>", prompt)
-        for kind in mcp_surface.PLAYBOOK_KINDS:
-            self.assertNotIn("fake-athlete-name", mcp_surface.coaching_text(kind))
-        with self.assertRaises(AppError):
-            mcp_surface.coaching_text("unknown")
 
     def test_skills_and_prompts_name_only_offered_tools(self) -> None:
         offered = set(MCP_SCOPES) | {mcp_surface.PLAYBOOK_TOOL, "read_context_pack"}
@@ -675,99 +514,12 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "13"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "14"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
         self.assertNotIn("very next Coach Chat", core)
         self.assertEqual(re.findall(r"(?m)^\d+[a-z]?\.\s+\d+[a-z]?\.\s", core), [])
-
-    def test_skills_are_built_from_the_coach_texts(self) -> None:
-        sources = {
-            "session-analysis": playbook_for("session_analysis"),
-            "week-planning": playbook_for("plan_week").split("- If an event")[0],
-            "meal-logging": nutrition_playbook(True),
-            "morning-checkin": MORNING_MESSAGE,
-            "progress-review": playbook_for("progress_review"),
-            "week-adjustment": playbook_for("adjust_week").split("- If an event")[0],
-            "race-week": playbook_for("adjust_week").split("- If an event")[0],
-            "briefing": mcp_surface._BRIEFING_RULES,
-        }
-        for name, source in sources.items():
-            with self.subTest(skill=name):
-                text = mcp_surface.read_skill_file(f"skill://{name}/SKILL.md")["text"]
-                self.assertTrue(text.startswith(f"---\nname: {name}\ndescription: "))
-                self.assertIn('metadata:\n  version: "13"\n---', text)
-                self.assertIn("Start with read_context_pack and task ", text)
-                self.assertIn(source, text)
-                rules = mcp_surface.read_skill_file(f"skill://{name}/coach-rules.md")[
-                    "text"
-                ]
-                self.assertEqual(rules, mcp_surface.coaching_text("coach"))
-        run = mcp_surface.read_skill_file("skill://session-analysis/run.md")["text"]
-        self.assertEqual(
-            run,
-            playbook_for("session_analysis", "run")
-            + mcp_surface.MCP_NOTE
-            + mcp_surface.MCP_SIZE_NOTE,
-        )
-
-    def test_the_threshold_skill_starts_with_its_read_tool_and_holds_the_method(
-        self,
-    ) -> None:
-        text = mcp_surface.read_skill_file("skill://threshold-estimates/SKILL.md")[
-            "text"
-        ]
-        self.assertTrue(
-            text.startswith(
-                "---\nname: threshold-estimates\ndescription: Schwellen aus Einheiten\n"
-            )
-        )
-        self.assertNotIn("read_context_pack", text)
-        self.assertNotIn("Start with", text)
-        # The method of #4518, word for word.
-        self.assertTrue(
-            text.endswith(
-                "- Read first: call read_threshold_estimates with weeks 8 unless the athlete names 6 or 12. Never compute a threshold yourself; only quote and judge the rows the app returns (method, values, sessions, from-to, quality, in_effect).\n"
-                "- Data sufficiency: a row with status unknown has too few or unusable sessions; name its reason and do not judge it. Prefer quality good over low; with only low-quality rows, say the value is uncertain.\n"
-                "- LT1 plausibility: an LT1 heart rate usually lies at 75-95 % of the LT2 heart rate in effect. Outside that range, say so and suggest checking (chest strap, a step test) before adopting.\n"
-                "- Method agreement: compare the rows of one threshold. Heart rates within about 3 bpm, or pace/power within about 3 %, agree. Larger gaps: name them and which basis is stronger (more sessions, newer window, good quality, a recent good step test).\n"
-                "- Known biases: critical speed/power is never an LT2 or FTP; it usually lies a few percent above the sustainable threshold and is not adoptable. Garmin's LT2 is the provider's own value, not computed by the app. Steady-session LT1 pace/power follows the stored LT1 heart rate and cannot be adopted on its own.\n"
-                "- A value more than 5 % from the one in effect needs the athlete's explicit confirmation (confirm_deviation).\n"
-                "- Adopting: only on the athlete's request in this chat, only through save_zones (action adopt_first_threshold or adopt_lt2) with the row's adopt body unchanged, including window_weeks. Replacing a measured or self-entered value (replace) stays in the app; tell the athlete to do that in Zonen & Schwellen. The result's threshold_receipt names what moved (zones, cap, stale units, export); report it."
-            )
-        )
-        entry = mcp_surface.skill("skill://threshold-estimates/SKILL.md")
-        self.assertEqual(entry["frontmatter"]["name"], "threshold-estimates")
-
-    def test_the_supplements_skill_serves_the_caffeine_ranges_with_their_sources(
-        self,
-    ) -> None:
-        text = mcp_surface.read_skill_file("skill://supplements/SKILL.md")["text"]
-        self.assertTrue(text.startswith("---\nname: supplements\ndescription: "))
-        # It starts with the race pack, which carries the confirmed line.
-        self.assertIn("Start with read_context_pack and task race", text)
-        self.assertTrue(text.endswith(mcp_surface.SUPPLEMENTS_METHOD))
-        for part in (
-            "3-6 mg/kg about 60 min before the start (Guest et al. 2021",
-            "Grgic et al. 2020",
-            "the late dose and its timing are the app's rule",
-            "confirmed_now.above_limit",
-            "Spriet 2014",
-            "EFSA 2015",
-            "200 mg",
-            "400 mg a day",
-            "test the amount in training first",
-            "The confirmed line is authoritative",
-            "Never compute or suggest a dose beyond the app's proposal",
-            "Never more than 6 mg/kg",
-        ):
-            with self.subTest(part=part):
-                self.assertIn(part, text)
-        self.assertEqual(
-            "supplements",
-            mcp_surface.skill("skill://supplements/SKILL.md")["frontmatter"]["name"],
-        )
 
 
 class Headers(dict):
@@ -1092,18 +844,7 @@ class EndpointTests(unittest.TestCase):
         }
         self.assertEqual(
             set(listed),
-            {
-                "session-analysis",
-                "week-planning",
-                "meal-logging",
-                "morning-checkin",
-                "progress-review",
-                "week-adjustment",
-                "threshold-estimates",
-                "race-week",
-                "supplements",
-                "briefing",
-            },
+            {"meal-logging"},
         )
         for name, entry in listed.items():
             self.assertEqual(entry["uri"], f"skill://{name}/SKILL.md")
@@ -1148,7 +889,7 @@ class EndpointTests(unittest.TestCase):
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "prompts/get",
-                "params": {"name": "session_analysis", "arguments": "x"},
+                "params": {"name": "nutrition", "arguments": "x"},
             },
             token,
         )
@@ -1476,77 +1217,6 @@ _PACK_TODAY = date(2026, 9, 7)
 _DAY_METRICS = ("sleep_hours", "sleep_score", "hrv", "readiness", "resting_hr")
 
 
-def _filler(count: int) -> dict[str, Any]:
-    return {"notes": [f"note {n} " + "y" * 190 for n in range(count)]}
-
-
-def _day_row(day: date) -> dict[str, Any]:
-    return {
-        "date": day.isoformat(),
-        "weekday": "Mo",
-        "planned": [
-            {"id": f"u-{day}", "name": "Lauf", "starts_at_local": f"{day}T07:00"}
-        ],
-        "recovery": {
-            **dict.fromkeys(_DAY_METRICS, 60),
-            "ctl": 41.2,
-            "sources": {
-                **dict.fromkeys(_DAY_METRICS, "Garmin Connect"),
-                "ctl": "Lokal",
-            },
-        },
-        "health": {"steps": 9000, "floors": 12, "source": "Garmin Connect"},
-        "weather": {"date": day.isoformat(), "condition": "Regen " + "w" * 400},
-        "checkin": {"notes": "n" * 200},
-    }
-
-
-def _pack_reads(task: str) -> Any:
-    """Services of a long-trained athlete: 60 units of 4 templates with a long
-    description and strength structure, 70 day rows, much other context."""
-    units = [
-        {
-            "id": f"unit-{n}",
-            "date": (_PACK_TODAY + timedelta(days=n)).isoformat(),
-            "name": f"Einheit {n}",
-            "template_id": f"tpl-{n % 4}",
-            "description": f"MARK-DESC-{n % 4} " + "- 10m Z2 HR; " * 30,
-            "strength_structure": {
-                "exercises": [
-                    {"name": f"MARK-STRUCT-{n % 4}-{k}", "sets": 3, "reps": 8}
-                    for k in range(8)
-                ]
-            },
-        }
-        for n in range(60)
-    ]
-    context = {
-        **{name: _filler(60) for name in _CONTEXT[task]},
-        "local_planned_workouts": units,
-        "daily_planning_context": [
-            _day_row(_PACK_TODAY + timedelta(days=n)) for n in range(-42, 28)
-        ],
-        "recovery": {"sleep_hours": 7.4},
-        "current_performance": _filler(100),
-    }
-
-    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if name == "read_coach_context":  # the direct tool: one 40,000 budget
-            sections = {key: context[key] for key in arguments["sections"]}
-            return {
-                "ok": True,
-                "context": bounded_coach_context_sections_by_priority(sections, 40_000),
-            }
-        if name == "list_planned_workouts":
-            return {"ok": True, "local": copy.deepcopy(units)}
-        return {"ok": True, "block_review": {"compliance": {"planned": 4}}}
-
-    def context_sections(sections: list[str]) -> tuple[list[str], dict[str, Any]]:
-        return sections, {key: copy.deepcopy(context[key]) for key in sections}
-
-    return SimpleNamespace(execute=execute, context_sections=context_sections)
-
-
 def _built_pack(reads: Any, task: str) -> dict[str, Any]:
     return McpContextPacks(lambda: reads, lambda: _PACK_TODAY).build({"task": task})
 
@@ -1567,128 +1237,6 @@ _REVIEW_FACTS = {
     ),
     "adjust_week": ("week", "week_report", "plan_progress", "leg_strength"),
 }
-
-
-def _change(day: str, entity: str, entity_id: str, fields: list[str]) -> dict[str, Any]:
-    return {
-        "created_at": f"{day}T08:00:00+00:00",
-        "entity_type": entity,
-        "entity_id": entity_id,
-        "action": "update",
-        "source": "mcp:1",
-        "diff": {"fields": {name: {"changed": True} for name in fields}},
-    }
-
-
-def _review_reads(bulk: int) -> Any:
-    """Services of an athlete in the third week of a block; ``bulk`` notes of
-    padding in every part make the pack outgrow its budget."""
-    pad: dict[str, Any] = _filler(bulk) if bulk else {}
-    calls: list[dict[str, Any]] = []
-    starts = {28: "2026-08-10", 56: "2026-07-13"}
-    day_rows: dict[str, dict[str, Any]] = {
-        "2026-08-30": {"planned": [{"id": "u-old"}]},
-        "2026-09-02": {"planned": []},
-        "2026-09-07": {"planned": [{"id": "u-mon"}]},
-        "2026-09-08": {"planned": [{"id": "u-tue"}]},
-        "2026-09-09": {"planned": [{"id": "u-wed"}]},
-        "2026-09-10": {"planned": []},
-        "2026-09-11": {"planned": [], "no_training": True},
-        "2026-09-12": {"planned": [], "short_only": True},
-        "2026-09-14": {"planned": [{"id": "u-next"}]},
-    }
-    report_days = [
-        {"date": f"2026-09-{n:02d}", "activities": [{"activity_id": "a1"}] * (n == 7)}
-        for n in range(7, 14)
-    ]
-    sections: dict[str, Any] = {
-        "records": {
-            "all_time": {
-                "status": "ok",
-                "stale": False,
-                "power": [
-                    {"status": "ok", "date": "2025-05-01", "watts": 700},
-                    {"status": "ok", "date": "2026-08-25", "watts": 330},
-                    {"status": "unknown"},
-                ],
-                "running": {
-                    "speed": [{"status": "ok", "date": "2026-09-01", "speed_mps": 4.1}],
-                    "distance": [{"status": "unknown"}],
-                },
-                "activity_records": [
-                    {"status": "ok", "date": "2026-07-01", "field": "distance_m"}
-                ],
-                **pad,
-            }
-        },
-        "body_history": {"weight": {"latest_kg": 81.2}, **pad},
-        "control_runs": {"routes": [{"route_id": "r1", "points": []}], **pad},
-        "power_profiles": {
-            "power_meter_changes": [
-                {"sport": "ride", "date": "2026-08-30"},
-                {"sport": "ride", "date": "2026-02-01"},
-            ]
-        },
-        "report": {
-            "start": "2026-09-07",
-            "daily": report_days,
-            "planning": {"sessions": 3, "completed": 1, "missed": 1},
-            "checkins": [{"date": "2026-09-08", "illness": "Grippe"}],
-            "zones": [{"pad": "z"}],
-        },
-        "progress": {"sports": {"ride": {"completed": 1}}, **pad},
-    }
-    changes = [
-        _change("2026-09-05", "profile", "p", ["goals"]),
-        _change("2026-08-22", "planned_unit", "u", ["name"]),
-        _change("2026-08-21", "profile", "p", ["first_threshold_hr"]),
-        _change(
-            "2026-08-18", "first_threshold", "ride:2026-08-18", ["value", "origin"]
-        ),
-        _change("2026-07-20", "zone_configuration", "run:2026-07-20", ["threshold"]),
-        _change("2026-06-01", "first_threshold", "run:2026-06-01", ["value"]),
-    ]
-    brief = {
-        "last_tests": {"run": "2026-08-20", "ride": None},
-        "strength": {"weeks": [{"week_start": "2026-09-07", "legs": 0}]},
-        "lessons": [{"code": "x"}],
-        **pad,
-    }
-
-    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append(arguments)
-        if name == "get_training_report":
-            section = arguments["sections"][0]
-            if section == "block_review":
-                block = {"compliance": {"planned": 12, "completed": 9}, **pad}
-                return {
-                    "ok": True,
-                    "block_review": {**block, "start": starts[arguments["days"]]},
-                }
-            return {"ok": True, section: copy.deepcopy(sections[section])}
-        if name == "list_change_history":
-            return {"ok": True, "changes": copy.deepcopy(changes)}
-        if name == "list_planned_workouts":
-            local = [
-                {"id": "u-wed", "date": "2026-09-09"},
-                {"id": "u-next", "date": "2026-09-14"},
-            ]
-            return {"ok": True, "local": local}
-        energy = {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}
-        return {"ok": True, "energy": {**energy, "window_basis": [{"pad": "w"}] * 12}}
-
-    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
-        context: dict[str, Any] = {name: {"ok": True, **pad} for name in names}
-        context["planning_brief"] = copy.deepcopy(brief)
-        context["local_planned_workouts"] = []
-        context["daily_planning_context"] = [
-            {"date": day, **row} for day, row in day_rows.items()
-        ]
-        return names, {name: context[name] for name in names}
-
-    return SimpleNamespace(
-        execute=execute, context_sections=context_sections, calls=calls
-    )
 
 
 _RACE_FACTS = (
@@ -1787,96 +1335,6 @@ _RACE_RESULTS = {
 }
 
 
-def _race_reads(bulk: int = 0, races: list[dict[str, Any]] | None = None) -> Any:
-    """The race reads of that athlete; ``bulk`` notes of padding in every part
-    make the pack outgrow its budget. The taper is 390 min (done and planned)
-    before its 14 days of 195 min."""
-    pad: dict[str, Any] = _filler(bulk) if bulk else {}
-    calls: list[tuple[str, dict[str, Any]]] = []
-    reads: dict[str, Any] = {
-        "list_competitions": {"competitions": _RACES if races is None else races},
-        "list_planned_workouts": {"local": _RACE_UNITS},
-        "list_recent_activities": {"activities": _RACE_COMPLETED},
-        "read_coach_context": {
-            "context": {"current_performance": {"metrics": _RACE_GARMIN}}
-        },
-        "season": {
-            "season": {
-                "events": [
-                    {"id": "c-a", "preparation": _RACE_PREPARATION},
-                    {"id": "c-b"},
-                ]
-            }
-        },
-        "power_profiles": {
-            "power_profiles": {
-                "critical_power": {
-                    "method": "critical-power-speed",
-                    "method_version": 3,
-                    "window_days": 28,
-                    "fits": _RACE_FITS,
-                    "scope": "Experimentelle Modellschätzung",
-                }
-            }
-        },
-    }
-
-    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((name, arguments))
-        key = arguments["sections"][0] if name == "get_training_report" else name
-        return {"ok": True, **copy.deepcopy(reads[key])}
-
-    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
-        return names, {name: {"ok": True, **pad} for name in names}
-
-    plan = {
-        "competition_id": "c-a",
-        "method_version": 1,
-        "duration": {"seconds": 6300, "source": "target"},
-        "pacing": {
-            "status": "ready",
-            "sections": [{"from_km": 0.0, "to_km": 21.097, "pace_s_per_km": 298}],
-            **pad,
-        },
-        "carbohydrates": {"during": {"g_per_hour": 60}},
-        "weather": {"status": "ready", "day": {"temperature_max_c": 17}},
-    }
-
-    def race_plan(competition_id: str) -> dict[str, Any] | None:
-        return copy.deepcopy(plan) if competition_id == "c-a" else None
-
-    def race_results(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [
-            {
-                **row,
-                **(
-                    {"result": _RACE_RESULTS[row["id"]]}
-                    if row["id"] in _RACE_RESULTS
-                    else {}
-                ),
-            }
-            for row in rows
-        ]
-
-    return SimpleNamespace(
-        execute=execute,
-        context_sections=context_sections,
-        calls=calls,
-        race_plan=race_plan,
-        race_results=race_results,
-    )
-
-
-def _race_packs(reads: Any) -> McpContextPacks:
-    return McpContextPacks(
-        lambda: reads, lambda: _REVIEW_TODAY, reads.race_plan, reads.race_results
-    )
-
-
-def _unavailable() -> Any:
-    raise AppError(503, "Nicht lesbar.")
-
-
 # Wednesday 2026-09-09 (_REVIEW_TODAY): every kind of open item once or twice.
 _BRIEFING_UNRATED = {
     "2026-09-09": ["s-3"],
@@ -1956,118 +1414,6 @@ _BRIEFING_UNITS = [
     {"id": "u-e", "date": "2026-09-11", "push_pending": {}},  # a ride
     {"id": "u-f", "date": "2026-09-14", "sync_status": "conflict"},
 ]
-
-
-def _briefing_sources(**override: Any) -> BriefingSources:
-    values: dict[str, Any] = {
-        "unrated_sessions": lambda day: list(
-            _BRIEFING_UNRATED.get(day.isoformat(), ())
-        ),
-        "week_plan": lambda: {"missed_units": [{"date": "2026-09-08", "name": "Lauf"}]},
-        "threshold_offers": lambda: [
-            {
-                "key": "lt2:run",
-                "sport": "run",
-                "source": "garmin",
-                "newest": "2026-09-08",
-            },
-            {"key": "lt1:run", "sport": "run", "source": "own", "newest": "2026-09-01"},
-        ],
-        "threshold_warnings": lambda: {
-            "items": [
-                {
-                    "metric": "ftp",
-                    "sport": "ride",
-                    "dated_on": "2026-06-01",
-                    "reason": "stale",
-                },
-                {
-                    "metric": "lt2",
-                    "sport": "run",
-                    "dated_on": "2026-09-01",
-                    "reason": "expired",
-                },
-            ]
-        },
-        "infection_hint": lambda: {"as_of": "2026-09-09", "status": "hint"},
-        "sync_jobs": lambda: [  # newest first
-            {"id": "j-1", "provider": "garmin", "type": "refresh", "status": "failed"},
-            {
-                "id": "j-2",
-                "provider": "garmin",
-                "type": "refresh",
-                "status": "completed",
-            },
-            {
-                "id": "j-3",
-                "provider": "wahoo",
-                "type": "refresh",
-                "status": "completed",
-            },
-            {"id": "j-4", "provider": "wahoo", "type": "refresh", "status": "failed"},
-            {
-                "id": "j-5",
-                "provider": "intervals",
-                "type": "export",
-                "status": "failed",
-            },
-        ],
-        "planned_units": lambda: copy.deepcopy(_BRIEFING_UNITS),
-        "equipment": lambda: {
-            "items": [
-                {
-                    "id": "e-1",
-                    "name": "Kette",
-                    "status": "active",
-                    "usage": {"maintenance_due": True},
-                },
-                {
-                    "id": "e-2",
-                    "name": "Schuh",
-                    "status": "active",
-                    "usage": {"maintenance_due": False},
-                },
-                {
-                    "id": "e-3",
-                    "name": "Alt",
-                    "status": "retired",
-                    "usage": {"maintenance_due": True},
-                },
-                {
-                    "id": "e-4",
-                    "name": "Rad",
-                    "status": "active",
-                    "usage": {"maintenance_due": None},
-                },
-            ]
-        },
-        **override,
-    }
-    return BriefingSources(**values)
-
-
-def _briefing_reads(reads: dict[str, dict[str, Any]] | None = None) -> Any:
-    """Local reads of a briefing; ``context_sections`` pads nothing."""
-    table = _BRIEFING_READS if reads is None else reads
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        calls.append((name, arguments))
-        return {"ok": True, **copy.deepcopy(table.get(name, {}))}
-
-    def context_sections(names: list[str]) -> tuple[list[str], dict[str, Any]]:
-        return names, {name: {"ok": True} for name in names}
-
-    return SimpleNamespace(
-        execute=execute, context_sections=context_sections, calls=calls
-    )
-
-
-def _briefing_pack(reads: Any, sources: BriefingSources | None) -> dict[str, Any]:
-    packs = McpContextPacks(
-        lambda: reads, lambda: _REVIEW_TODAY, briefing_sources=sources
-    )
-    return packs.build({"task": "briefing"})
 
 
 class ResultSizeTests(unittest.TestCase):
@@ -2167,236 +1513,6 @@ class ResultSizeTests(unittest.TestCase):
             weekend, mcp_surface.bounded_result("read_nutrition", weekend, None, None)
         )
 
-    def test_a_session_analysis_reads_every_fact_under_the_cap(self) -> None:
-        from mcp_long_run_seed import seed_long_run
-        from support import (
-            canonical_backfill_stopped,
-            isolated_server,
-            metric_export_stopped,
-            reset_application_state,
-        )
-
-        import server
-
-        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="mcp-size-")))
-        self.enterContext(isolated_server(server, root))
-        self.enterContext(canonical_backfill_stopped(server))
-        self.enterContext(metric_export_stopped(server))
-        reset_application_state(server)
-        self.enterContext(
-            patch.object(
-                server.ATHLETE_CLOCK,
-                "now",
-                return_value=datetime(2026, 9, 7, 12, tzinfo=UTC),
-            )
-        )
-        # A long run: 86 minutes of streams, laps, the comparison runs, a plan
-        # unit with its cap, weather and the diary.
-        seed_long_run(server)
-        reads = server.APP.coach_read_tools.read_service
-        surface = mcp_surface.McpCoachSurface(
-            lambda: server.APP.coach_dialogue_tools,
-            lambda: reads(),
-            packs=lambda: McpContextPacks(
-                lambda: reads(),
-                lambda: datetime(2026, 9, 7, tzinfo=UTC).date(),
-                wiring._race_plan_read(server.APP),
-                wiring._race_results_read(server.APP),
-                wiring.briefing_sources(server.APP),
-            ),
-        )
-        calls: dict[str, dict[str, Any]] = {
-            "read_coach_context": {
-                "sections": ["durable_profile", "recovery", "current_performance"]
-            },
-            "get_activity_details": {
-                "activity_id": None,
-                "date": "2026-09-06",
-                "sport": "run",
-                "start_time": None,
-            },
-            "read_nutrition": {"date": "2026-09-06"},
-            "get_training_report": {},
-        }
-        results = {
-            name: surface.call("read", name, args) for name, args in calls.items()
-        }
-        for name, result in results.items():
-            with self.subTest(tool=name):
-                # About 2.8 characters per token for this JSON: under 15,000.
-                self.assertLessEqual(_chars(result), mcp_surface.RESULT_CHARS)
-        detail = results["get_activity_details"]
-        self.assertEqual(detail["mcp_paging"]["omitted"], ["streams"])
-        for key in (
-            "analysis",
-            "zones",
-            "comparable_sessions",
-            "fuelling_advice",
-            "laps",
-        ):
-            self.assertNotIn(
-                "omitted", detail[key] if isinstance(detail[key], dict) else {}
-            )
-        self.assertTrue(detail["comparable_sessions"])
-        intake = results["read_nutrition"]["session_intake"]
-        self.assertIn("carbs_g", intake[0]["during"])
-        heart = next(iter(detail["streams"]["keys"]))
-        page = surface.call(
-            "read",
-            "get_activity_details",
-            {**calls["get_activity_details"], "section": f"streams.{heart}", "page": 1},
-        )
-        self.assertLessEqual(_chars(page), mcp_surface.RESULT_CHARS)
-        # One pack per task: under the budget, complete, without streams.
-        required = {
-            "session_analysis": (
-                "analysis",
-                "zones",
-                "comparable_sessions",
-                "fuelling_advice",
-                "session_report",
-                "nutrition",
-            ),
-            "week_planning": ("week", "context"),
-            "meals": ("diary", "energy", "last_7_days", "context"),
-            "checkin": ("day", "context"),
-            "progress_review": (*_REVIEW_FACTS["progress_review"], "context"),
-            "adjust_week": (*_REVIEW_FACTS["adjust_week"], "context"),
-            "race": (*_RACE_FACTS, "context"),
-            "briefing": ("open_kinds", *KINDS, "context"),
-        }
-        for task, keys in required.items():
-            with self.subTest(pack=task):
-                pack = surface.call("read", "read_context_pack", {"task": task})
-                # At most 20,000 estimated tokens (3 characters each, below
-                # Claude Code's 25,000-token cap; athlete decision, #4401).
-                chars = _chars(pack)
-                tokens = -(-chars // 3)
-                self.assertLessEqual(tokens, 20_000, f"{task}: {chars} chars")
-                self.assertLessEqual(chars, mcp_surface.RESULT_CHARS)
-                self.assertNotIn("mcp_paging", pack)
-                self.assertEqual(pack["pack_version"], 1)
-                self.assertTrue(set(keys) <= set(pack["facts"]), pack["facts"].keys())
-                self.assertNotIn("streams", pack["facts"])
-        session = surface.call(
-            "read", "read_context_pack", {"task": "session_analysis"}
-        )["facts"]
-        self.assertIn("carbs_g", session["nutrition"]["session_intake"][0]["during"])
-        planning = surface.call("read", "read_context_pack", {"task": "week_planning"})[
-            "facts"
-        ]
-        self.assertEqual(
-            (planning["week"]["start"], planning["week"]["end"]),
-            ("2026-09-14", "2026-09-20"),
-        )
-        # The week's own units; the checkin pack refuses another day (#4408).
-        this_week = surface.call(
-            "read", "read_context_pack", {"task": "week_planning", "date": "2026-09-09"}
-        )["facts"]["week"]
-        self.assertEqual(this_week["start"], "2026-09-07")
-        self.assertTrue(this_week["planned_units"])
-        self.assertIn("planned", this_week["recent_block"]["compliance"])
-        self.assertTrue(
-            all(
-                "2026-09-07" <= unit["date"] <= "2026-09-13"
-                for unit in this_week["planned_units"]
-            )
-        )
-        with self.assertRaises(AppError):
-            surface.call(
-                "read", "read_context_pack", {"task": "checkin", "date": "2026-09-01"}
-            )
-        checkin = surface.call("read", "read_context_pack", {"task": "checkin"})
-        self.assertIn("activities", checkin["facts"]["context"])
-        for key in ("planning_brief", "local_planned_workouts", "current_performance"):
-            self.assertIn(key, planning["context"])
-        with self.assertRaises(AppError):
-            surface.call("read", "read_context_pack", {"task": "nope"})
-        race = surface.call("read", "read_context_pack", {"task": "race"})["facts"]
-        self.assertEqual("next_target", race["selection"])
-        # The seeded A race: a ride 26 days out, without a distance.
-        self.assertEqual("Münsterland Giro", race["competition"]["name"])
-        self.assertEqual(3, race["season"]["weeks_to_go"])
-        self.assertEqual("unavailable", race["race_plan"]["pacing"]["status"])
-        self.assertEqual("not_for_sport", race["predictions"]["garmin"]["status"])
-        self.assertEqual(
-            {"ride"},
-            {
-                fit["sport"]
-                for fit in race["predictions"]["critical_power_model"]["fits"]
-            },
-        )
-        # The real sources answer every kind of the briefing.
-        briefing = surface.call("read", "read_context_pack", {"task": "briefing"})
-        self.assertNotIn(
-            "unavailable", {briefing["facts"][kind]["status"] for kind in KINDS}
-        )
-        names = {tool["name"] for tool in surface.tools("read")}
-        self.assertIn("read_context_pack", names)
-        self.assertNotIn(
-            "read_context_pack", {tool["name"] for tool in surface.tools("admin")}
-        )
-
-    def test_a_pack_has_every_section_or_names_what_it_left_out(self) -> None:
-        # #4583: one 40,000-character read kept 4 of 11 sections unannounced.
-        windows = {
-            "checkin": (_PACK_TODAY - timedelta(days=7), _PACK_TODAY),
-            "week_planning": (
-                _PACK_TODAY - timedelta(days=14),
-                _PACK_TODAY + timedelta(days=28),
-            ),
-        }
-        for task, (first, last) in windows.items():
-            with self.subTest(task=task):
-                pack = _built_pack(_pack_reads(task), task)
-                self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-                context = pack["facts"]["context"]
-                projection = pack["projection"]
-                for section in _CONTEXT[task]:
-                    self.assertTrue(
-                        section in context or section in projection["omitted_sections"],
-                        section,
-                    )
-                # Far more than the budget: cut, and said so.
-                self.assertIs(projection["complete"], False)
-                self.assertTrue(projection["truncated_sections"])
-                self.assertNotIn("templates", projection["truncated_sections"])
-                text = json.dumps(pack)
-                for template in range(4):
-                    self.assertEqual(1, text.count(f"MARK-DESC-{template} "))
-                    self.assertEqual(1, text.count(f"MARK-STRUCT-{template}-0"))
-                self.assertEqual(
-                    {"description", "strength_structure"},
-                    set(pack["facts"]["templates"]["tpl-0"]),
-                )
-                days = context["daily_planning_context"]
-                self.assertTrue(days)
-                self.assertTrue(
-                    all(
-                        first.isoformat() <= d["date"] <= last.isoformat() for d in days
-                    )
-                )
-                self.assertNotIn("sources", days[0]["recovery"])
-                self.assertNotIn("source", days[0]["health"])
-                shared = pack["facts"]["daily_planning_sources"]
-                self.assertEqual("Garmin Connect", shared["recovery"]["hrv"])
-                self.assertEqual("Garmin Connect", shared["health"])
-        # Context that fits comes complete, nothing named.
-        reads = _pack_reads("checkin")
-        small: dict[str, Any] = {
-            key: {"ok": True}
-            for key in _CONTEXT["checkin"]
-            if key not in {"daily_planning_context", "local_planned_workouts"}
-        }
-        small["daily_planning_context"] = [_day_row(_PACK_TODAY)]
-        small["local_planned_workouts"] = []
-        reads.context_sections = lambda sections: (sections, copy.deepcopy(small))
-        pack = _built_pack(reads, "checkin")
-        self.assertEqual(
-            {"complete": True, "omitted_sections": [], "truncated_sections": []},
-            pack["projection"],
-        )
-
     def test_the_meals_pack_leaves_out_what_the_diary_repeats(self) -> None:
         product = {"id": "p1", "name": "Haferflocken", "kcal": 372, "notes": "z" * 300}
         component = {
@@ -2471,448 +1587,6 @@ class ResultSizeTests(unittest.TestCase):
                 {"expected_total_kcal": 3120}, pack["facts"]["energy"]["energy"]
             )
         self.assertEqual(["2026-09-08", "2026-09-07", "2026-09-04"], energy_days)
-
-    def test_the_review_and_week_packs_have_every_fact_and_name_a_cut(self) -> None:
-        # #4586: a client that composed these reads missed a threshold change in
-        # the middle of a block; one pack holds them all, in the budget.
-        for task, fact_keys in _REVIEW_FACTS.items():
-            for bulk in (0, 300):
-                with self.subTest(task=task, bulk=bulk):
-                    reads = _review_reads(bulk)
-                    packs = McpContextPacks(
-                        Mock(return_value=reads), lambda: _REVIEW_TODAY
-                    )
-                    pack = packs.build({"task": task})
-                    self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-                    cut = pack["projection"]["omitted_sections"]
-                    for key in fact_keys:
-                        self.assertTrue(key in pack["facts"] or key in cut, key)
-                    for section in _CONTEXT[task]:
-                        self.assertTrue(
-                            section in pack["facts"]["context"] or section in cut,
-                            section,
-                        )
-                    # Padded far beyond the budget: cut, and said so; else whole.
-                    self.assertIs(pack["projection"]["complete"], not bulk)
-                    self.assertEqual(
-                        bool(bulk),
-                        bool(cut or pack["projection"]["truncated_sections"]),
-                    )
-
-    def test_the_review_pack_holds_the_facts_of_its_period(self) -> None:
-        reads = _review_reads(0)
-        pack = McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY).build(
-            {"task": "progress_review", "days": 56}
-        )
-        facts = pack["facts"]
-        self.assertTrue(pack["projection"]["complete"])
-        # The 56 days ask the block review; its Monday is eight weeks back.
-        self.assertIn({"sections": ["block_review"], "days": 56}, reads.calls)
-        self.assertEqual({"start": "2026-07-13", "days": 56}, facts["period"])
-        self.assertEqual(9, facts["block_review"]["compliance"]["completed"])
-        # Only the records set from the period's start on.
-        self.assertEqual(
-            ["2026-08-25", "2026-09-01"],
-            [e["date"] for e in facts["records_set"]["set_in_period"]],
-        )
-        # Thresholds and zones, with the profile's threshold fields; not the
-        # goals, not a unit, not a change before the period.
-        self.assertEqual(
-            [
-                ("2026-08-21", "profile", ["first_threshold_hr"]),
-                ("2026-08-18", "first_threshold", ["origin", "value"]),
-                ("2026-07-20", "zone_configuration", ["threshold"]),
-            ],
-            [
-                (c["date"], c["entity_type"], c["fields"])
-                for c in facts["threshold_changes"]
-            ],
-        )
-        self.assertEqual("ride:2026-08-18", facts["threshold_changes"][1]["entity_id"])
-        self.assertEqual(
-            [{"sport": "ride", "date": "2026-08-30"}], facts["power_meter_changes"]
-        )
-        self.assertEqual(81.2, facts["body"]["weight"]["latest_kg"])
-        self.assertIn({"sections": ["control_runs"]}, reads.calls)
-        self.assertEqual("r1", facts["control_runs"]["routes"][0]["route_id"])
-        energy = facts["energy"]["energy"]
-        self.assertEqual(
-            {"deficit_kcal": 310, "availability_kcal_per_kg_ffm": 38}, energy
-        )
-        self.assertIn({"energy": True, "date": "2026-09-08"}, reads.calls)
-        # The tests come out of the planning brief, which keeps the rest.
-        self.assertEqual({"run": "2026-08-20", "ride": None}, facts["tests"])
-        self.assertNotIn("last_tests", facts["context"]["planning_brief"])
-        self.assertIn("lessons", facts["context"]["planning_brief"])
-        with self.assertRaises(AppError):
-            McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY).build(
-                {"task": "progress_review", "days": 30}
-            )
-
-    def test_the_week_pack_holds_the_current_week_planned_and_done(self) -> None:
-        reads = _review_reads(0)
-        packs = McpContextPacks(lambda: reads, lambda: _REVIEW_TODAY)
-        pack = packs.build({"task": "adjust_week", "date": "2026-09-13"})
-        facts = pack["facts"]
-        self.assertTrue(pack["projection"]["complete"])
-        week = facts["week"]
-        self.assertEqual(("2026-09-07", "2026-09-13"), (week["start"], week["end"]))
-        # Of the future units, the one of this week.
-        self.assertEqual(["u-wed"], [u["id"] for u in week["planned_units"]])
-        # Thursday is free, Saturday limited, Sunday has no row at all; today
-        # (Wednesday) is planned and Friday is blocked.
-        self.assertEqual(
-            [
-                {"date": "2026-09-10", "markers": []},
-                {"date": "2026-09-12", "markers": ["short_only"]},
-                {"date": "2026-09-13", "markers": []},
-            ],
-            week["free_days"],
-        )
-        report = facts["week_report"]
-        self.assertNotIn("zones", report)
-        self.assertEqual(
-            ["2026-09-07"],
-            [d["date"] for d in report["daily"] if d["activities"]],
-        )
-        self.assertEqual(
-            {"sessions": 3, "completed": 1, "missed": 1}, report["planning"]
-        )
-        self.assertEqual("Grippe", report["checkins"][0]["illness"])
-        self.assertEqual({"ride": {"completed": 1}}, facts["plan_progress"]["sports"])
-        self.assertIn({"sections": ["progress"], "days": 7}, reads.calls)
-        # The leg-strength counts leave the brief for the facts.
-        self.assertEqual(
-            {"weeks": [{"week_start": "2026-09-07", "legs": 0}]}, facts["leg_strength"]
-        )
-        self.assertNotIn("strength", facts["context"]["planning_brief"])
-        days = facts["context"]["daily_planning_context"]
-        self.assertEqual("2026-09-02", days[0]["date"])
-        self.assertEqual("2026-09-12", days[-1]["date"])
-        # Another week is not this week's context.
-        with self.assertRaises(AppError):
-            packs.build({"task": "adjust_week", "date": "2026-09-14"})
-
-    def test_the_race_pack_holds_every_fact_of_the_race(self) -> None:
-        # #4587: race plan, weather, season, long session, taper, result and
-        # predictions were eight reads over five screens.
-        reads = _race_reads()
-        pack = _race_packs(reads).build({"task": "race"})
-        facts = pack["facts"]
-        self.assertTrue(pack["projection"]["complete"])
-        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-        for key in (*_RACE_FACTS, "context"):
-            self.assertIn(key, facts)
-        for section in _CONTEXT["race"]:
-            self.assertIn(section, facts["context"])
-        # No competition named: the next A race.
-        self.assertEqual("next_target", facts["selection"])
-        self.assertEqual("c-a", facts["competition"]["id"])
-        # 18 days out: peak phase (15 to 42 days), 2 whole weeks to go.
-        self.assertEqual(
-            (18, 2, "peak"),
-            tuple(facts["season"][k] for k in ("days_to_race", "weeks_to_go", "phase")),
-        )
-        self.assertEqual(
-            298, facts["race_plan"]["pacing"]["sections"][0]["pace_s_per_km"]
-        )
-        self.assertEqual(
-            {"g_per_hour": 60}, facts["race_plan"]["carbohydrates"]["during"]
-        )
-        self.assertNotIn("weather", facts["race_plan"])
-        self.assertEqual("ready", facts["race_weather"]["status"])
-        # The longest session: 9,000 s of a 6,300 s race, 17 km of 21.097 km.
-        longest = facts["longest_session"]
-        self.assertEqual(
-            (9000, 6300, 1.43),
-            tuple(
-                longest[k]
-                for k in ("longest_duration_s", "race_duration_s", "duration_share")
-            ),
-        )
-        self.assertEqual(0.81, longest["distance_share"])
-        self.assertEqual("a-long", longest["sessions"][0]["activity_id"])
-        # Taper by hand: 7,200 + 3,600 + 9,000 s done and 3,600 s planned in
-        # 08-30..09-12 = 390 min; 5,400 + 3,600 + 2,700 s in 09-13..09-26 = 195
-        # min (the strength unit and the session before the window excluded).
-        taper = facts["taper"]
-        self.assertEqual(
-            (390, 195, 50.0),
-            tuple(
-                taper[k] for k in ("previous_minutes", "final_minutes", "reduction_pct")
-            ),
-        )
-        self.assertEqual(
-            ("within", [40, 60], True, 4),
-            (
-                taper["position"],
-                taper["target_reduction_pct"],
-                taper["rule_applies"],
-                taper["units_planned_in_final_window"],
-            ),
-        )
-        self.assertIn(
-            ("list_recent_activities", {"days": 11, "limit": 500}), reads.calls
-        )
-        # Of the earlier halves the newest; not the 10 km, not the ride.
-        last = facts["last_comparable_result"]
-        self.assertEqual("c-old", last["competition"]["id"])
-        self.assertEqual(6600, last["result"]["duration_s"])
-        # Two sources with their own labels, never one number: Garmin's run
-        # values (not the ride's FTP) and the run fit without its efforts.
-        predictions = facts["predictions"]
-        self.assertEqual({"garmin", "critical_power_model"}, set(predictions))
-        self.assertEqual("Garmin Connect", predictions["garmin"]["source"])
-        self.assertEqual(
-            ["run_5k_seconds", "run_marathon_seconds"],
-            list(predictions["garmin"]["metrics"]),
-        )
-        self.assertEqual(
-            "Garmin Connect",
-            predictions["garmin"]["metrics"]["run_5k_seconds"]["source"],
-        )
-        model = predictions["critical_power_model"]
-        self.assertIn("experimental", model["source"])
-        self.assertEqual(
-            [{"sport": "run", "environment": "outdoor", "status": "ok", "cs_mps": 3.9}],
-            model["fits"],
-        )
-
-    def test_the_race_pack_chooses_the_competition_and_names_gaps(self) -> None:
-        packs = _race_packs(_race_reads())
-        named = packs.build({"task": "race", "competition_id": "c-b"})["facts"]
-        self.assertEqual(
-            ("requested", "c-b"), (named["selection"], named["competition"]["id"])
-        )
-        # A B race has no taper rule and no stored plan: both said so.
-        self.assertFalse(named["taper"]["rule_applies"])
-        self.assertEqual("unavailable", named["race_plan"]["status"])
-        self.assertEqual("unavailable", named["race_weather"]["status"])
-        # A race that is over has no taper to judge; its sport sets the predictions.
-        past = packs.build({"task": "race", "competition_id": "c-ride"})["facts"]
-        self.assertEqual("race_passed", past["taper"]["status"])
-        self.assertEqual("not_for_sport", past["predictions"]["garmin"]["status"])
-        self.assertEqual(
-            ["ride"],
-            [
-                fit["sport"]
-                for fit in past["predictions"]["critical_power_model"]["fits"]
-            ],
-        )
-        # Without an A race the next event; without any, an answer that says so.
-        only_b = [_race("c-b", "2026-10-18", "B", "10000")]
-        facts = _race_packs(_race_reads(races=only_b)).build({"task": "race"})["facts"]
-        self.assertEqual(
-            ("next_event", "c-b"), (facts["selection"], facts["competition"]["id"])
-        )
-        none = _race_packs(_race_reads(races=[])).build({"task": "race"})
-        self.assertEqual("no_competition", none["facts"]["status"])
-        self.assertTrue(none["projection"]["complete"])
-        with self.assertRaises(AppError) as unknown:
-            packs.build({"task": "race", "competition_id": "nope"})
-        self.assertEqual("unknown_competition", unknown.exception.reason)
-        with self.assertRaises(AppError):
-            packs.build({"task": "race", "competition_id": 7})
-        with self.assertRaises(AppError):
-            McpContextPacks(lambda: _race_reads(), lambda: _REVIEW_TODAY).build(
-                {"task": "race"}
-            )
-
-    def test_a_race_pack_over_its_budget_names_what_it_cut(self) -> None:
-        for bulk in (0, 300):
-            with self.subTest(bulk=bulk):
-                pack = _race_packs(_race_reads(bulk)).build({"task": "race"})
-                self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-                cut = pack["projection"]["omitted_sections"]
-                for key in (*_RACE_FACTS, "context"):
-                    self.assertTrue(key in pack["facts"] or key in cut, key)
-                self.assertIs(pack["projection"]["complete"], not bulk)
-                self.assertEqual(
-                    bool(bulk),
-                    bool(cut or pack["projection"]["truncated_sections"]),
-                )
-
-    def test_the_briefing_pack_names_every_kind_of_open_item(self) -> None:
-        # #4585: with the morning check-in and the automatic analysis gone,
-        # nothing told the athlete what is open; one read does.
-        reads = _briefing_reads()
-        pack = _briefing_pack(reads, _briefing_sources())
-        facts = pack["facts"]
-        self.assertTrue(pack["projection"]["complete"])
-        self.assertLessEqual(_chars(pack), mcp_surface.RESULT_CHARS - 1_000)
-        for key in ("open_kinds", "tabs", *KINDS, "context"):
-            self.assertIn(key, facts)
-        # Grouped by the tab that shows each kind (#4834); no kind is lost.
-        self.assertEqual(
-            ["Kalender", "Analyse", "Ernährung", "Mehr"], list(facts["tabs"])
-        )
-        self.assertEqual(
-            sorted(KINDS),
-            sorted(kind for kinds in facts["tabs"].values() for kind in kinds),
-        )
-        self.assertEqual(["incomplete_products"], facts["tabs"]["Ernährung"])
-        self.assertNotIn("energy_gaps", facts)
-        # Every kind but the uncovered one is open, in the order of KINDS.
-        self.assertEqual(
-            [kind for kind in KINDS if kind != "session_analysis"], facts["open_kinds"]
-        )
-        self.assertEqual("not_covered", facts["session_analysis"]["status"])
-        counts = {kind: facts[kind].get("count") for kind in KINDS}
-        # By hand from the fixtures: 4 unrated sessions of the 7 days, 1 missed
-        # unit, 1 moved unit (u-1 twice), 2 offers, 1 stale threshold, 1 hint,
-        # 2 conflicts (a competition, a unit), 2 newest-failed jobs (Garmin and
-        # Intervals), 2 units waiting for Garmin in 14 days, 2 products and
-        # 1 part due.
-        self.assertEqual(
-            {
-                "sessions_without_feedback": 4,
-                "session_analysis": None,
-                "missed_units": 1,
-                "moved_units": 1,
-                "threshold_offers": 2,
-                "stale_thresholds": 1,
-                "infection_hint": 1,
-                "sync_conflicts": 2,
-                "failed_jobs": 2,
-                "units_not_pushed": 2,
-                "incomplete_products": 2,
-                "maintenance_due": 1,
-            },
-            counts,
-        )
-        self.assertEqual(
-            ["s-3", "s-2", "s-1", "s-0"], facts["sessions_without_feedback"]["samples"]
-        )
-        self.assertEqual("u-1", facts["moved_units"]["samples"][0]["unit_id"])
-        self.assertEqual(
-            ["j-1", "j-5"], [job["id"] for job in facts["failed_jobs"]["samples"]]
-        )
-        self.assertEqual(
-            [("u-a", None), ("u-d", "unmapped")],
-            [(u["id"], u["blocked"]) for u in facts["units_not_pushed"]["samples"]],
-        )
-        self.assertEqual(
-            ["competition", "planned_unit"],
-            [row["kind"] for row in facts["sync_conflicts"]["samples"]],
-        )
-        self.assertEqual("e-1", facts["maintenance_due"]["samples"][0]["id"])
-        # Each open kind points at the tool that reads more and the screen.
-        for kind in facts["open_kinds"]:
-            self.assertTrue(
-                facts[kind]["read"] and facts[kind]["screen"].startswith("#")
-            )
-        # The "Offen" list links these: the sync state of a provider is shown
-        # under Anbindungen, a unit's conflict in the calendar, a competition's
-        # alone under Wettkämpfe.
-        self.assertEqual("#more/connections", facts["failed_jobs"]["screen"])
-        self.assertEqual("#plan/overview", facts["sync_conflicts"]["screen"])
-        only = _briefing_pack(reads, _briefing_sources(planned_units=list))["facts"]
-        self.assertEqual("#plan/season", only["sync_conflicts"]["screen"])
-
-    def test_the_briefing_reads_every_kind_over_the_real_wiring(self) -> None:
-        # The route of the "Offen" list asks the same owners as the pack: on an
-        # empty athlete every kind answers and none says unavailable, and none
-        # is open.
-        from support import (
-            canonical_backfill_stopped,
-            isolated_server,
-            metric_export_stopped,
-            reset_application_state,
-        )
-
-        import server
-
-        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="briefing-")))
-        self.enterContext(isolated_server(server, root))
-        self.enterContext(canonical_backfill_stopped(server))
-        self.enterContext(metric_export_stopped(server))
-        reset_application_state(server)
-        found = read_briefing(
-            server.APP.coach_read_tools.read_service(),
-            wiring.briefing_sources(server.APP),
-            date(2026, 9, 7),
-        )
-        self.assertEqual("2026-09-07", found["as_of"])
-        self.assertEqual([], found["open_kinds"])
-        self.assertEqual(
-            {
-                kind: "not_covered" if kind == "session_analysis" else "ok"
-                for kind in KINDS
-            },
-            {kind: item["status"] for kind, item in found["items"].items()},
-        )
-        # The real wiring records the read for the diagnostics (#4678).
-        recorded = server.APP.briefing_counts.summary()
-        self.assertEqual("2026-09-07", recorded["as_of"])
-        self.assertEqual(set(KINDS), set(recorded["kinds"]))
-
-    def test_the_briefing_records_counts_per_kind_without_samples(self) -> None:
-        # #4678: the diagnostics' Offen counts come from the last read: status
-        # and count per kind, the time, and no sample, id or reason text.
-        counts = BriefingCounts(lambda: "2026-09-10T10:00:00+00:00")
-        self.assertEqual(
-            {"computed_at": None, "as_of": None, "kinds": {}}, counts.summary()
-        )
-        reads = _briefing_reads()
-        _briefing_pack(reads, _briefing_sources(recorded=counts.record))
-        found = counts.summary()
-        self.assertEqual("2026-09-10T10:00:00+00:00", found["computed_at"])
-        self.assertEqual(KINDS, tuple(found["kinds"]))
-        # By hand from the fixtures (see the pack test): 4 unrated sessions of
-        # the 7 days, 1 missed unit; the uncovered kind has no count.
-        self.assertEqual(
-            {"status": "ok", "count": 4}, found["kinds"]["sessions_without_feedback"]
-        )
-        self.assertEqual({"status": "ok", "count": 1}, found["kinds"]["missed_units"])
-        self.assertEqual(
-            {"status": "not_covered", "count": None}, found["kinds"]["session_analysis"]
-        )
-        for kind in found["kinds"].values():
-            self.assertEqual({"status", "count"}, set(kind))
-
-    def test_the_briefing_counts_nothing_as_zero_and_names_unreadable_sources(
-        self,
-    ) -> None:
-        empty = _briefing_sources(
-            unrated_sessions=lambda day: [],
-            week_plan=dict,
-            threshold_offers=list,
-            threshold_warnings=lambda: None,
-            infection_hint=lambda: None,
-            sync_jobs=list,
-            planned_units=list,
-            equipment=dict,
-        )
-        facts = _briefing_pack(_briefing_reads({}), empty)["facts"]
-        self.assertEqual([], facts["open_kinds"])
-        for kind in KINDS:
-            if kind != "session_analysis":
-                self.assertEqual(
-                    ("ok", 0, []),
-                    tuple(facts[kind][key] for key in ("status", "count", "samples")),
-                    kind,
-                )
-        # A source that cannot be read is unknown, never zero.
-        broken = _briefing_sources(equipment=_unavailable, planned_units=_unavailable)
-        facts = _briefing_pack(_briefing_reads(), broken)["facts"]
-        self.assertEqual("unavailable", facts["maintenance_due"]["status"])
-        self.assertEqual("unavailable", facts["units_not_pushed"]["status"])
-        self.assertNotIn("maintenance_due", facts["open_kinds"])
-        # Without the units the known competition conflict is a lower bound ("1+"),
-        # still open, never a complete total.
-        conflicts = facts["sync_conflicts"]
-        self.assertEqual(
-            (1, True, "unavailable", ["competition"]),
-            (
-                conflicts["count"],
-                conflicts["at_least"],
-                conflicts["units"],
-                [row["kind"] for row in conflicts["samples"]],
-            ),
-        )
-        self.assertIn("sync_conflicts", facts["open_kinds"])
-        with self.assertRaises(AppError):
-            _briefing_pack(_briefing_reads(), None)
 
 
 if __name__ == "__main__":

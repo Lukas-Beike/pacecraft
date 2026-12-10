@@ -148,11 +148,7 @@ class RequestHandler(BaseHTTPRequestHandler):
         if not path.startswith("/api/") or not self.command:
             return None
         found = self.dependencies.route_table.match(self.command, path)
-        key = f"{self.command} {found[0].path if found else '/api/(unknown)'}"
-        # A read that builds the session report is a route of its own in the timings: the report is most of its time (#4623).
-        if "session_report" in parse_qs(urlparse(self.path).query).get("include", []):
-            key += "?include=session_report"
-        return key
+        return f"{self.command} {found[0].path if found else '/api/(unknown)'}"
 
     def log_message(self, fmt: str, *args: Any) -> None:
         # log_error() and other inherited message paths always stay at INFO.

@@ -19,7 +19,6 @@ from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
 from backend.errors import AppError
 from backend.providers import http as provider_http
-from backend.providers.garmin_morning import has_night
 from backend.sync.daily import DailySyncMarkerService
 from backend.sync.garmin import GarminPayloadService
 from backend.sync.garmin_change_check import GarminChangeCheck
@@ -46,25 +45,16 @@ def _activity(activity_id: int, day: date = TODAY) -> dict[str, Any]:
     }
 
 
-def _night(day: date = TODAY, seconds: int | None = 27000) -> dict[str, Any]:
-    return {
-        "calendarDate": day.isoformat(),
-        "dailySleepDTO": {"calendarDate": day.isoformat(), "sleepTimeSeconds": seconds},
-    }
-
-
 class _Personal:
-    """Personal API stand-in: only the two change-marker reads exist on it."""
+    """Personal API stand-in: the change-marker read and the day's summary."""
 
     def __init__(self) -> None:
         self.activity_ids = ["900001"]
-        self.nights: list[dict[str, Any]] = []
         self.calls: list[str] = []
         self.error: Exception | None = None
         self.release: threading.Event | None = None
         self.reading = threading.Event()
         self.steps = 4000
-        self.battery_level = 60
         self.day_error: Exception | None = None
 
     def newest_activity_ids(self, start: str, end: str) -> list[str]:
@@ -75,10 +65,6 @@ class _Personal:
         if self.error is not None:
             raise self.error
         return list(self.activity_ids)
-
-    def get_sleep_daily(self, start: str, end: str) -> list[dict[str, Any]]:
-        self.calls.append("sleep")
-        return list(self.nights)
 
     def get_daily_summaries(self, start: str, end: str) -> dict[str, Any]:
         self.calls.append("summary")
@@ -94,10 +80,6 @@ class _Personal:
                 }
             ]
         }
-
-    def get_body_battery(self, start: str, end: str) -> list[dict[str, Any]]:
-        self.calls.append("battery")
-        return [{"date": start, "charged": 40, "drained": 100 - self.battery_level}]
 
 
 class GarminChangeCheckTests(unittest.TestCase):
@@ -121,16 +103,13 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.keyed = True
         self.logger = Mock(spec=logging.Logger)
         self.check = self.make_check()
-        self.store(activities=[_activity(900001)], sleep=[_night()])
+        self.store(activities=[_activity(900001)])
         self.markers.mark("garmin", self.local.replace(hour=6))
 
     def make_check(self, store_daytime: Any = None) -> GarminChangeCheck:
         return GarminChangeCheck(
             personal=lambda: cast(Any, self.personal) if self.keyed else None,
             known_activity_ids=self.payload.known_activity_ids,
-            stored_sleep=lambda day: self.payload.view(
-                ["sleep"], start=day.isoformat(), end=day.isoformat()
-            ).get("sleep"),
             last_refresh=lambda: self.markers.last_success("garmin"),
             local_now=lambda: self.local,
             logger=self.logger,
@@ -188,7 +167,7 @@ class GarminChangeCheckTests(unittest.TestCase):
         at_night = self.ticks(datetime(2026, 11, 12, 23, 0, tzinfo=ZONE), 60)
 
         self.assertEqual([False] * 24, by_day + at_night)
-        # Every read is a Personal change marker; the stored night skips sleep.
+        # Every read is a Personal change marker.
         self.assertEqual(["activities"] * 8, self.personal.calls)
         self.assertEqual((6, 2), (day_reads, len(self.personal.calls) - day_reads))
         self.assertEqual(
@@ -239,27 +218,6 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.mono += 600
         self.assertTrue(self.due())
 
-    def test_a_new_night_makes_the_refresh_due_and_morning_waits_for_it(self) -> None:
-        self.local = datetime(2026, 11, 13, 6, 0, tzinfo=ZONE)
-        self.assertFalse(self.due())
-        self.assertEqual(["activities", "sleep"], self.personal.calls)
-        self.assertFalse(self.check.morning_due())
-
-        # Garmin publishes an empty entry first, then the night.
-        self.personal.nights = [_night(self.local.date(), None)]
-        self.mono += 600
-        self.assertFalse(self.due())
-        self.personal.nights = [_night(self.local.date())]
-        self.mono += 600
-        self.assertTrue(self.due())
-
-        self.store(sleep=[_night(self.local.date())])
-        self.assertTrue(self.check.morning_due())
-        self.mono += 600
-        self.personal.calls.clear()
-        self.assertFalse(self.due())
-        self.assertEqual(["activities"], self.personal.calls)
-
     def test_retry_after_delays_the_next_check(self) -> None:
         self.personal.error = provider_http.ProviderHTTPError(
             "garmin", "rate_limited", 429, retry_after=3600.0
@@ -309,13 +267,11 @@ class GarminChangeCheckTests(unittest.TestCase):
         self,
     ) -> None:
         self.local = datetime(2026, 11, 13, 11, 55, tzinfo=ZONE)
-        self.personal.nights = []
         self.assertFalse(self.due())
         self.personal.calls.clear()
 
         self.local = datetime(2026, 11, 13, 12, 0, tzinfo=ZONE)
         self.assertTrue(self.due())
-        self.assertTrue(self.check.morning_due())
         self.assertEqual([], self.personal.calls)
         # The queued refresh ended without today's success: hourly, not every pass.
         self.markers.mark_attempt("garmin", self.local)
@@ -328,21 +284,13 @@ class GarminChangeCheckTests(unittest.TestCase):
         self.mono += 600
         self.assertFalse(self.due())
 
-    def test_a_night_is_found_under_either_garmin_alias(self) -> None:
-        flat = {"summaryDate": TODAY.isoformat(), "sleepDuration": 27000}
-        self.assertTrue(has_night([flat], TODAY))
-        self.assertFalse(has_night([{**flat, "sleepDuration": 0}], TODAY))
-        self.assertFalse(has_night([flat], TODAY + timedelta(days=1)))
-
-    def test_without_a_personal_key_the_hourly_marker_and_morning_polling_stay(
+    def test_without_a_personal_key_the_hourly_marker_stays(
         self,
     ) -> None:
         self.keyed = False
         garmin = Mock()
-        garmin.details_retry_due.return_value = False
         policy = GarminSchedulePolicy(garmin, 2, None, self.check)
 
-        self.assertTrue(self.check.morning_due())
         self.assertTrue(policy.refresh_due(lambda: True))
         self.assertFalse(policy.refresh_due(lambda: False))
 
@@ -352,9 +300,8 @@ class GarminChangeCheckTests(unittest.TestCase):
         _coordination, writes = self.daytime_check()
 
         self.assertFalse(self.due())
-        self.assertEqual(["activities", "summary", "battery"], self.personal.calls)
+        self.assertEqual(["activities", "summary"], self.personal.calls)
         self.assertEqual(4000, self.stored_day("daily_stats")[0]["totalSteps"])
-        self.assertEqual(40, self.stored_day("body_battery")[0]["drained"])
         self.assertEqual(1, writes.call_count)
 
         self.mono += 600
@@ -398,9 +345,7 @@ class GarminChangeCheckTests(unittest.TestCase):
         # but today's values keep the 10-minute cadence; a held lock is busy.
         coordination, writes = self.daytime_check()
         self.check.during_refresh()  # 10:00: stored, no activity read
-        self.assertEqual(
-            ["summary"], [c for c in self.personal.calls if c != "battery"]
-        )
+        self.assertEqual(["summary"], self.personal.calls)
         self.assertEqual(1, writes.call_count)
         self.local += timedelta(minutes=5)
         self.check.during_refresh()  # inside the cadence: no read

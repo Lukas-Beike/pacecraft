@@ -6,10 +6,10 @@ const { expectEachRouteRenderedOnce, expectFittingNavigation, expectNavigationLi
 test.use({ serviceWorkers: "block" });
 
 test("@responsive each hash navigation renders its target once", async ({ page }) => {
-  await expectEachRouteRenderedOnce(page, ["plan", "nutrition", "analysis", "more"]);
+  await expectEachRouteRenderedOnce(page, ["nutrition", "more"]);
 });
 
-test("@responsive the app opens on the Kalender, shows no Coach surface and calls no Coach route", async ({ page }) => {
+test("@responsive the app opens on the Tagebuch, shows no Coach surface and calls no Coach route", async ({ page }) => {
   // #4404: the in-app Coach is gone; a call to one of its routes would be a regression.
   await page.route("**/api/state/events*", (route) => route.abort());
   const coachCalls = [];
@@ -22,12 +22,12 @@ test("@responsive the app opens on the Kalender, shows no Coach surface and call
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  await expect(page).toHaveURL(/#plan\/overview$/);
+  await expect(page).toHaveURL(/#nutrition\/diary$/);
   for (const item of await page.locator('.nav-item[data-route="coach"]').all()) await expect(item).toBeHidden();
   await expect(page.locator("#chatPanel")).toBeHidden();
   await page.goto("/#coach");
-  await expect(page).toHaveURL(/#plan\/overview$/);
-  await expect(page.locator("#workoutsPanel")).toBeVisible();
+  await expect(page).toHaveURL(/#nutrition\/diary$/);
+  await expect(page.locator("#nutritionPanel")).toBeVisible();
   await page.goto("/#more/coach");
   await expect(page).toHaveURL(/#more\/connections$/);
   await expect(page.locator('[data-more-segment="coach"]')).toBeHidden();
@@ -39,11 +39,11 @@ test("@responsive the app opens on the Kalender, shows no Coach surface and call
   await expect(page.locator("#nutritionLabelButton")).toBeHidden();
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press("Alt+Digit2");
-  await expect(page).toHaveURL(/#analysis/);
-  await page.keyboard.press("Alt+Digit5");
-  // A negative check: there is no fifth tab, so a wrong jump has the time a route change takes.
+  await expect(page).toHaveURL(/#more/);
+  await page.keyboard.press("Alt+Digit3");
+  // A negative check: there is no third tab, so a wrong jump has the time a route change takes.
   await page.waitForTimeout(500);
-  await expect(page).toHaveURL(/#analysis/);
+  await expect(page).toHaveURL(/#more/);
   // A reload starts cold again: its first load must not read the chat either.
   await page.reload();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
@@ -56,7 +56,7 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  for (const segment of ["app", "equipment", "connections"]) {
+  for (const segment of ["app", "connections"]) {
     await page.goto(`/#more/${segment}`);
     await expect(page.locator(`#settingsPanel [data-more-segment-panel="${segment}"]`).first()).toBeVisible();
     await expect(page.locator("#logoutButton"), segment).toBeHidden();
@@ -72,22 +72,22 @@ test("@responsive the logout button only appears in Betrieb & Diagnose", async (
 });
 
 test("@responsive the navigation shows fitting labels and no panel outline after reload", async ({ page }) => {
-  await expectFittingNavigation(page, 4);
+  await expectFittingNavigation(page, 2);
 });
 
 test("@responsive each navigation item is a stable hash link that opens and focuses its panel", async ({ page }) => {
-  // A hash of a removed route opens the Kalender, the start view with the Coach off, and replaces the address.
-  await expectNavigationLinks(page, [["Analyse", "#analysis/running", "dataPanel"], ["Mehr", "#more", "profilePanel"], ["Kalender", "#plan/overview", "workoutsPanel"]], [/#plan\/overview$/, "workoutsPanel"]);
+  // A hash of a removed route opens the Tagebuch, the start view, and replaces the address.
+  await expectNavigationLinks(page, [["Mehr", "#more", "profilePanel"], ["Ernährung", "#nutrition/diary", "nutritionPanel"]], [/#nutrition\/diary$/, "nutritionPanel"]);
 });
 
-test("@responsive Alt+1 to Alt+4 switch the main views outside text fields and are listed in App", async ({ page }) => {
+test("@responsive Alt+1 and Alt+2 switch the main views outside text fields and are listed in App", async ({ page }) => {
   await page.route("**/api/state/events*", (route) => route.abort());
   await page.goto("/");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
   const current = page.locator(".bottom-nav .nav-item[aria-current='page'], .desktop-nav .nav-item[aria-current='page']").first();
   // Navigation order, as the nav lists them (#2812).
-  for (const [digit, name, hash] of [[4, "Mehr", /#more/], [2, "Analyse", /#analysis/], [1, "Kalender", /#plan/], [3, "Ernährung", /#nutrition/]]) {
+  for (const [digit, name, hash] of [[2, "Mehr", /#more/], [1, "Ernährung", /#nutrition/]]) {
     await page.keyboard.press(`Alt+Digit${digit}`);
     await expect(page).toHaveURL(hash);
     await expect(current).toHaveAttribute("aria-label", name);
@@ -117,7 +117,7 @@ test("@responsive Alt+1 to Alt+4 switch the main views outside text fields and a
   await expect(page).toHaveURL(/#nutrition/);
   await probe("tooltip");
   await page.keyboard.press("Alt+Digit2");
-  await expect(page).toHaveURL(/#analysis/);
+  await expect(page).toHaveURL(/#more/);
   await page.evaluate(async () => { document.getElementById("shortcutProbe").remove(); await AppRouter.navigate("more/app", { historyMode: "replace" }); });
   const help = page.locator(".shortcut-help");
   if ((page.viewportSize()?.width || 0) < 768) {
@@ -125,8 +125,8 @@ test("@responsive Alt+1 to Alt+4 switch the main views outside text fields and a
     return;
   }
   await help.locator("summary").click();
-  await expect(help.locator("dt:visible")).toHaveText(["Alt+1", "Alt+2", "Alt+3", "Alt+4"]);
-  await expect(help.locator("dd:visible")).toHaveText(["Kalender", "Analyse", "Ernährung", "Mehr"]);
+  await expect(help.locator("dt:visible")).toHaveText(["Alt+1", "Alt+2"]);
+  await expect(help.locator("dd:visible")).toHaveText(["Ernährung", "Mehr"]);
 });
 
 test("@responsive Betrieb & Diagnose lists the release changes from the image as plain text, a build without them keeps the version line", async ({ page }) => {
@@ -134,8 +134,8 @@ test("@responsive Betrieb & Diagnose lists the release changes from the image as
     // The newest release without Changelog lines is left out; the last one with them opens (#4175).
     { version: null, after: "2.1.16", commits: [] },
     { version: "2.1.16", commits: [] },
-    { version: "2.1.15", commits:["feat(calendar): sport filter (#2853)", "fix(sync): keeps the error", "docs(spec): <img src=x onerror=\"window.injected=1\">"] },
-    { version: "2.1.14", commits: ["feat(analysis): pace zones (#2839)"] },
+    { version: "2.1.15", commits:["feat(nutrition): meal filter (#2853)", "fix(sync): keeps the error", "docs(spec): <img src=x onerror=\"window.injected=1\">"] },
+    { version: "2.1.14", commits: ["feat(body): skinfold zones (#2839)"] },
   ];
   let served = true;
   // The context route also answers the service worker's request after the reload.
@@ -145,7 +145,7 @@ test("@responsive Betrieb & Diagnose lists the release changes from the image as
   await expect(changelog.locator(":scope > summary")).toHaveText(/^Version v\d+\.\d+\.\d+ · Änderungen$/);
   // The newest release is open; older ones are collapsed (#2899).
   await expect(changelog.locator(":scope > h4")).toHaveText(["Version 2.1.15", "Neu", "Behoben"]);
-  await expect(changelog.locator(":scope > ul").first()).toHaveText("calendar: sport filter");
+  await expect(changelog.locator(":scope > ul").first()).toHaveText("nutrition: meal filter");
   await changelog.locator(":scope > details > summary", { hasText: "Technik (1)" }).click();
   await expect(changelog.getByText("spec: <img src=x onerror=\"window.injected=1\">")).toBeVisible();
   expect(await page.evaluate(() => window.injected)).toBeUndefined();
@@ -158,7 +158,7 @@ test("@responsive Betrieb & Diagnose lists the release changes from the image as
     const heights = await changelog.locator("summary").evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().height)));
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
   }
-  await expect(changelog.getByText("analysis: pace zones")).toBeHidden();
+  await expect(changelog.getByText("body: skinfold zones")).toBeHidden();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // Without any lines, one neutral line instead of an empty section.
   releases.splice(0, releases.length, { version: "2.1.16", commits: [] });
@@ -197,13 +197,13 @@ test("@responsive the page heading stays at one height between tabs on a wide sc
   test.skip(page.viewportSize().width < 1100, "the desktop grid");
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
   await page.route("**/api/state/events*", (route) => route.abort());
-  await page.goto("/#plan/overview");
+  await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(state.data))).toBe(true);
-  // The status strip is no part of this measure and may join at any moment (due equipment once the browser is idle).
+  // The status strip is no part of this measure and may join at any moment.
   await page.evaluate(() => document.querySelector("#statusStrip").style.setProperty("display", "none", "important"));
   const heights = [];
-  for (const route of ["plan/overview", "plan/library", "plan/plans", "plan/season", "more/app", "more/connections", "analysis/strength"]) {
+  for (const route of ["nutrition/diary", "nutrition/week", "nutrition/body", "nutrition/products", "more/app", "more/connections"]) {
     await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
     const panel = await page.evaluate((target) => AppNavigation.routes[target], route);
     // The Mehr pages share one heading beside the panels.

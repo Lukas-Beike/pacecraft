@@ -39,32 +39,6 @@ class IntervalsApiClientTests(unittest.TestCase):
         self.assertNotIn("cancel_event", request.call_args_list[0].kwargs)
         self.assertIs(request.call_args_list[1].kwargs["cancel_event"], cancel_event)
 
-    def test_all_write_verbs_preserve_payload_params_and_service(self):
-        request = Mock(side_effect=["post", "put", "delete"])
-        client = IntervalsApiClient(api_key="key", request=request)
-
-        self.assertEqual(client.post("/events", {"id": 1}, {"tag": ["a", "b"]}), "post")
-        self.assertEqual(client.put("/events/1", {"id": 1}, {"force": True}), "put")
-        self.assertEqual(client.delete("/events/1", {"force": True}), "delete")
-
-        self.assertEqual(
-            request.call_args_list[0].args[:3],
-            ("POST", "https://intervals.icu/api/v1/events?tag=a&tag=b", {"id": 1}),
-        )
-        self.assertEqual(
-            request.call_args_list[1].args[:3],
-            ("PUT", "https://intervals.icu/api/v1/events/1?force=True", {"id": 1}),
-        )
-        self.assertEqual(
-            request.call_args_list[2].args[:2],
-            ("DELETE", "https://intervals.icu/api/v1/events/1?force=True"),
-        )
-        self.assertTrue(
-            all(
-                call.kwargs["service"] == "intervals" for call in request.call_args_list
-            )
-        )
-
     def test_paged_collection_concatenates_pages_until_a_short_page(self):
         request = Mock(side_effect=[[{"id": 1}, {"id": 2}], [{"id": 3}]])
         client = IntervalsApiClient(api_key="key", request=request)

@@ -46,20 +46,6 @@ class DiagnosticsBuilderTests(unittest.TestCase):
         self.assertIs(deps.garmin_client_factory, garmin.client_factory.return_value)
         self.assertIs(deps.garmin_fixture_loader, garmin.fixture_loader.return_value)
         self.assertIs(deps.garmin_sync_state, garmin.sync_state_service.return_value)
-        self.assertIs(
-            deps.external_calendar_sync,
-            ctx.external_calendar.sync_service.return_value,
-        )
-        self.assertIs(
-            deps.external_calendar_reader, ctx.external_calendar.reader.return_value
-        )
-        self.assertIs(
-            deps.workout_library_sync_state,
-            ctx.workout_library_sync.sync_state_service.return_value,
-        )
-        self.assertIs(deps.canonical_coverage, ctx.canonical_read)
-        self.assertIs(deps.canonical_read, ctx.canonical_read)
-        self.assertIs(deps.canonical_backfill, ctx.canonical_backfill.status_reader)
         self.assertEqual(deps.coach_history._allowed_tools, frozenset({"read_profile"}))
 
     def test_the_change_check_status_is_read_when_the_report_asks(self) -> None:
@@ -69,21 +55,6 @@ class DiagnosticsBuilderTests(unittest.TestCase):
         self.ctx.garmin.change_check.assert_not_called()
 
         self.assertIs(change_check(), self.ctx.garmin.change_check().status())
-
-    def test_the_lt1_ride_coverage_is_counted_when_the_report_asks(self) -> None:
-        with patch.object(diagnostics_wiring, "DiagnosticReportService") as service:
-            self.services.report_service()
-        coverage = service.call_args.args[0].lt1_ride_coverage
-        reports = self.ctx.performance.training_reports
-        reports.assert_not_called()
-
-        with patch.object(diagnostics_wiring, "ride_band_coverage") as count:
-            self.assertIs(coverage(), count.return_value)
-        records = reports.return_value.profiles.curve_records
-        records.assert_called_once_with(60)
-        count.assert_called_once_with(
-            records.return_value, self.ctx.clock.now.return_value.date.return_value
-        )
 
     def test_services_are_fresh_and_log_reader_keeps_shared_redactor(self) -> None:
         first = self.services.recent_log_entries_service()

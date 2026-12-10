@@ -12,14 +12,10 @@ from backend.backup.restore_validation import (
     DatabaseRestoreValidationService,
 )
 from backend.db import canonical_store, migrations, row_factory
-from backend.db.bootstrap import apply_startup_invariants
 from backend.db.migrations import migrate_schema
-from backend.db.repositories import KeyValueRepository, PlanningStateRepository
 from backend.db.schema import CURRENT_SCHEMA_VERSION, database_schema_is_current
 from backend.errors import AppError
-from backend.planning.revision import PlanningRevisionService
 from backend.providers.canonical_plans import current_observation_mapper_versions
-from backend.sync.state import settle_interrupted_sync_state
 
 # Schema v26, release 2.0.5: the only baseline, kept as a frozen fixture.
 BASELINE_FIXTURE = Path(__file__).with_name("fixtures") / "schema_v26.sql.txt"
@@ -175,10 +171,11 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
         # The baseline (v26), released schemas (v28, #2803; v31, the one before
         # the diary rebuild of #3234; v32, the one before product sizes; v33,
         # production's before the session feel of #4199; v34, production's
-        # before the conversation deletion of #4404) and a current backup
-        # restore into the current schema with their rows, the diary entry and
-        # the session note included; each older one loses its conversations.
-        for version in (26, 28, 31, 32, 33, 34, CURRENT_SCHEMA_VERSION):
+        # before the conversation deletion of #4404; v35, production's before
+        # the training removal of #4866) and a current backup restore into the
+        # current schema with their diary entry and weight; each older one
+        # loses its conversations, its competition and its session note.
+        for version in (26, 28, 31, 32, 33, 34, 35, CURRENT_SCHEMA_VERSION):
             with self.subTest(version=version):
                 self.assert_backup_upgrades(version)
 
@@ -217,7 +214,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'weight', 72.5, 'kg', 'athlete_entered', 'manual', NULL, "
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
-                if version in (31, 32, 33, 34):
+                if version in (31, 32, 33, 34, 35):
                     for step in (
                         migrations._canonical_products,
                         migrations._calendar_decisions,
@@ -229,11 +226,17 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                         # v33, production's since 2.1.51, before the session feel.
                         *([migrations._product_sizes] if version >= 33 else []),
                         # v34, production's since 2.2.28, before the deletion.
-                        *([migrations._feedback_feel] if version == 34 else []),
+                        *([migrations._feedback_feel] if version >= 34 else []),
+                        # v35, production's since 2.3.0, before the training removal.
+                        *(
+                            [migrations._retire_coach_conversations]
+                            if version == 35
+                            else []
+                        ),
                     ):
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")
-                if version == 33:
+                if version in (33, 35):
                     connection.execute(
                         "INSERT INTO activity_feedback(activity_id, notes, session_rpe, "
                         "created_at, updated_at) VALUES ('act_1', 'Schwere Beine', 6, "
@@ -286,14 +289,13 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                         "SELECT value FROM kv WHERE key = 'openai_conversation_id'"
                     ).fetchone()
                 )
+                # The competition and the session note go with their tables (#4866).
                 self.assertEqual(
-                    [
-                        tuple(row)
-                        for row in connection.execute(
-                            "SELECT id, target, location FROM competitions"
-                        )
-                    ],
-                    [("race", "1:45:00", "")] if version == 28 else [],
+                    connection.execute(
+                        "SELECT name FROM sqlite_master WHERE name IN "
+                        "('competitions', 'activity_feedback', 'planning_state')"
+                    ).fetchall(),
+                    [],
                 )
                 self.assertEqual(
                     [
@@ -305,16 +307,6 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     ],
                     [("log", "snack", 100, 25.0, None, None)],
                 )
-                self.assertEqual(
-                    [
-                        tuple(row)
-                        for row in connection.execute(
-                            "SELECT activity_id, notes, session_rpe, feel "
-                            "FROM activity_feedback"
-                        )
-                    ],
-                    [("act_1", "Schwere Beine", 6.0, None)] if version == 33 else [],
-                )
                 served = canonical_store.current_observation_rows(
                     connection, "weight", current_observation_mapper_versions()
                 )
@@ -325,82 +317,6 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                         for row in served
                     ],
                 )
-
-    def test_validate_applies_startup_invariants_to_the_restored_database(self) -> None:
-        # A backup taken mid-resync, after a privacy purge, before any planning write.
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "backup.db"
-            with closing(sqlite3.connect(path)) as connection:
-                connection.executescript(BASELINE_FIXTURE.read_text(encoding="utf-8"))
-                connection.execute("DELETE FROM planning_state")
-                connection.execute("DELETE FROM kv WHERE key = 'profile'")
-                connection.execute(
-                    "INSERT INTO kv(key, value, updated_at) VALUES "
-                    "('garmin_full_resync_running', '1', 'then'), "
-                    "('garmin_full_resync_status', 'running', 'then'), "
-                    "('sync_operation_status', 'running', 'then')"
-                )
-                # Taken mid library push and mid refresh (#2888): restore used to
-                # leave these stuck until the next restart.
-                connection.execute(
-                    "INSERT INTO workout_library(id, local_id, payload, sync_state, "
-                    "updated_at) VALUES ('w-1', 'local-1', '{}', 'syncing', 'then')"
-                )
-                connection.execute(
-                    "INSERT INTO provider_refresh_history(id, provider, area, "
-                    "operation_id, trigger, started_at, phase, status) VALUES "
-                    "('r-1', 'garmin', 'data', 'op', 'scheduler', 'then', "
-                    "'fetching', 'running')"
-                )
-                connection.commit()
-            key_values = KeyValueRepository(lambda: "2026-11-09T08:00:00+00:00")
-            service(
-                Path(directory),
-                maximum_bytes=10_000_000,
-                schema_is_current=database_schema_is_current,
-                migrate_schema=migrate_schema,
-                startup_invariants=lambda db: apply_startup_invariants(
-                    db,
-                    key_values=key_values,
-                    now="2026-11-09T08:00:00+00:00",
-                    default_profile_json='{"name": "Synthetic"}',
-                    settle_interrupted=settle_interrupted_sync_state,
-                ),
-                row_factory=row_factory,
-            ).validate(path)
-            with closing(sqlite3.connect(path)) as connection:
-                connection.row_factory = row_factory
-                self.assertEqual(
-                    key_values.get(connection, "garmin_full_resync_running"), "0"
-                )
-                self.assertEqual(
-                    key_values.get(connection, "garmin_full_resync_status"), ""
-                )
-                self.assertEqual(
-                    key_values.get(connection, "profile"), '{"name": "Synthetic"}'
-                )
-                self.assertEqual(
-                    "", key_values.get(connection, "sync_operation_status")
-                )
-                unit = connection.execute(
-                    "SELECT sync_state, sync_error FROM workout_library"
-                ).fetchone()
-                self.assertEqual(
-                    ("sync_error", "Die Übertragung wurde unterbrochen."),
-                    (unit["sync_state"], unit["sync_error"]),
-                )
-                refresh = connection.execute(
-                    "SELECT status, error_code FROM provider_refresh_history"
-                ).fetchone()
-                self.assertEqual(
-                    ("skipped", "process_interrupted"),
-                    (refresh["status"], refresh["error_code"]),
-                )
-                revision = PlanningRevisionService(
-                    PlanningStateRepository(), lambda: "2026-11-09T09:00:00+00:00"
-                )
-                revision.bump(connection)
-                self.assertEqual(revision.read(connection), 1)
 
     def test_validate_rejects_a_pre_baseline_backup_by_release_without_modifying_it(
         self,

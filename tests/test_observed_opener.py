@@ -5,19 +5,13 @@ from __future__ import annotations
 import io
 import json
 import unittest
-from datetime import date
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 
 from backend.errors import AppError
 from backend.providers.observed_opener import observed_opener
 from backend.providers.open_food_facts import OpenFoodFactsClient
-from backend.providers.wahoo_fit_download import (
-    WahooFitUnavailable,
-    download_wahoo_fit,
-)
 from backend.providers.yazio import YazioClient
-from backend.sync.wahoo_wiring import build_wahoo_sync
 from tests.test_yazio import config
 
 SIGNED = "https://cdn.wahooligan.com/private/fake-signed-path/w.fit?Signature=fake-sig"
@@ -114,44 +108,6 @@ class ObservedClientsTests(unittest.TestCase):
         failed = events(capture)["external_http_failed"]
         self.assertEqual(failed["service"], "open_food_facts")
         self.assertEqual(failed["exception_type"], "URLError")
-
-    def test_a_wahoo_fit_failure_is_captured_without_the_signed_url(self):
-        error = HTTPError(SIGNED, 403, "fake-body-secret", {}, None)
-        self.addCleanup(error.close)
-        opener, logger, capture = observe(
-            "wahoo", Mock(side_effect=error), include_path=False
-        )
-
-        with self.assertRaises(WahooFitUnavailable) as raised:
-            download_wahoo_fit(SIGNED, opener=opener)
-
-        self.assertEqual(raised.exception.reason, "rejected")
-        failed = events(capture)["external_http_failed"]
-        self.assertEqual(failed["exception_type"], "HTTPError")
-        self.assertEqual(failed["error"]["status"], 403)
-        self.assertNotIn("path", failed)
-        serialized = json.dumps([events(capture), logger.mock_calls], default=str)
-        for private in ("fake-signed-path", "fake-sig", "fake-body-secret"):
-            self.assertNotIn(private, serialized)
-
-    def test_the_wahoo_download_goes_through_the_observed_opener(self):
-        opener, _logger, capture = observe(
-            "wahoo", Mock(side_effect=URLError("down")), include_path=False
-        )
-        services = build_wahoo_sync(
-            Mock(),
-            connection=Mock(),
-            daily_markers=Mock(),
-            resync_gate=Mock(),
-            export_thresholds=Mock(),
-            history_earliest_date=date(2020, 1, 1),
-            fit_opener=lambda: opener,
-        )
-
-        with self.assertRaises(WahooFitUnavailable):
-            services.fit_download()(SIGNED)
-
-        self.assertIn("external_http_failed", events(capture))
 
 
 if __name__ == "__main__":

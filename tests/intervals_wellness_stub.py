@@ -89,12 +89,10 @@ Athlete record
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any, Final, cast
-
-from intervals_zone_stub import type_sports
 
 from backend.canonical.mapping import (
     MAX_ISSUE_TEXT_LENGTH,
@@ -111,6 +109,7 @@ from backend.canonical.records import (
     Provenance,
     fingerprint_inputs,
 )
+from backend.canonical.sports import classify_sport_text
 from backend.canonical.validation import METRIC_BOUNDS, require_aware_datetime
 from backend.canonical.vocabulary import (
     MetricKind,
@@ -119,6 +118,15 @@ from backend.canonical.vocabulary import (
     SourceKind,
     Sport,
 )
+
+
+def type_sports(texts: Iterable[object]) -> Iterator[Sport]:
+    """Yield the known sport of each type text, as the legacy readers matched each."""
+    for text in texts:
+        sport = classify_sport_text(text) if isinstance(text, str) else None
+        if sport is not None and sport is not Sport.OTHER:
+            yield sport
+
 
 CONFIGURED_FTP = "icu_ftp"
 W_PRIME = "icu_w_prime"

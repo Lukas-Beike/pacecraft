@@ -1,24 +1,13 @@
-"""Direct contract tests for authenticated sync and activity GET routes."""
+"""Direct contract tests for authenticated sync GET routes."""
 
 from __future__ import annotations
 
-import tempfile
 import unittest
-from datetime import date
-from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import ANY, Mock
+from unittest.mock import Mock
 
-from activity_row_support import ServedActivityReads
-from canonical_detail_support import add_session_record, open_manager
 from support import dispatch_route
 
-from backend.canonical.vocabulary import ProviderId
-from backend.errors import AppError
 from backend.http_api.sync_get import SyncGetRoutes
-from backend.performance.freshness import NO_GARMIN_SYNC_STATUS
-from backend.performance.wiring import build_activity_reads
-from backend.sync.canonical_table_reader import CanonicalTableReader
 
 
 class FakeHandler:
@@ -34,19 +23,9 @@ class SyncGetRoutesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.queue = Mock()
         self.sync_state = Mock()
-        self.activities = Mock()
-        self.activities.planned_adherence.return_value = None
         self.queue_factory = Mock(return_value=self.queue)
         self.sync_state_factory = Mock(return_value=self.sync_state)
-        self.activity_factory = Mock(return_value=self.activities)
-        self.today = Mock(return_value=date(2026, 9, 24))
-        self.routes = SyncGetRoutes(
-            self.queue_factory,
-            self.sync_state_factory,
-            self.activity_factory,
-            self.today,
-            -1,
-        )
+        self.routes = SyncGetRoutes(self.queue_factory, self.sync_state_factory)
         self.handler = FakeHandler()
 
     def test_sync_job_payload_and_exact_path_pattern(self) -> None:
@@ -65,8 +44,8 @@ class SyncGetRoutesTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 handler = FakeHandler()
-                factories = (Mock(), Mock(), Mock())
-                route = SyncGetRoutes(*factories, lambda: date(2026, 9, 24), -1)
+                factories = (Mock(), Mock())
+                route = SyncGetRoutes(*factories)
                 self.assertFalse(dispatch_route(route, handler, path))
                 for factory in factories:
                     factory.assert_not_called()
@@ -80,9 +59,6 @@ class SyncGetRoutesTests(unittest.TestCase):
         routes = SyncGetRoutes(
             self.queue_factory,
             self.sync_state_factory,
-            self.activity_factory,
-            self.today,
-            -1,
             full_resync=lambda: resync,
             full_resync_providers={"/api/garmin/full-resync": "garmin"},
         )
@@ -106,305 +82,12 @@ class SyncGetRoutesTests(unittest.TestCase):
         self.assertEqual(self.handler.responses, [(200, payload)])
         self.sync_state.state.assert_called_once_with()
 
-    def test_activity_query_uses_first_value_and_local_today_per_request(self) -> None:
-        self.activities.page.return_value = {"activities": []}
-        self.handler.path = (
-            "/api/activities?cursor=first&cursor=second&limit=12&limit=24"
-            "&days=7&days=30"
-        )
-        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/activities"))
-        self.activities.page.assert_called_once_with(
-            "first", "12", "7", today=date(2026, 9, 24)
-        )
-        self.assertEqual(self.handler.responses, [(200, {"activities": []})])
-
-        self.activities.page.reset_mock()
-        self.today.return_value = date(2026, 9, 25)
-        self.handler.path = "/api/activities"
-        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/activities"))
-        self.activities.page.assert_called_once_with(
-            None, None, -1, today=date(2026, 9, 25)
-        )
-        self.assertEqual(self.today.call_count, 2)
-
     def test_unknown_path_resolves_no_factories(self) -> None:
         self.assertFalse(dispatch_route(self.routes, self.handler, "/api/sync/other"))
+        # The activity reads are gone (#4866).
+        self.assertFalse(dispatch_route(self.routes, self.handler, "/api/activities"))
         self.queue_factory.assert_not_called()
         self.sync_state_factory.assert_not_called()
-        self.activity_factory.assert_not_called()
-
-    def test_activity_detail_is_local_only_and_preserves_case(
-        self,
-    ) -> None:
-        self.activities.detail.return_value = {
-            "activity_id": "CaseSensitive-1",
-            "activity_validation": {},
-        }
-        self.assertTrue(
-            dispatch_route(self.routes, self.handler, "/api/activities/CaseSensitive-1")
-        )
-        self.activities.detail.assert_called_once_with(
-            "CaseSensitive-1",
-            garmin_status=NO_GARMIN_SYNC_STATUS,
-            profile={},
-            today=date(2026, 9, 24),
-            validation=False,
-        )
-        self.queue_factory.assert_not_called()
-        self.assertEqual(
-            [(200, {"activity_id": "CaseSensitive-1"})], self.handler.responses
-        )
-        # A failing step comparison (#2830) never costs the session its details.
-        self.activities.planned_adherence.side_effect = RuntimeError("unit read")
-        handler = FakeHandler()
-        with self.assertLogs("intervals_coach", "WARNING") as logs:
-            dispatch_route(self.routes, handler, "/api/activities/CaseSensitive-1")
-        self.assertEqual([(200, {"activity_id": "CaseSensitive-1"})], handler.responses)
-        self.assertEqual(
-            logs.output,
-            [
-                "WARNING:intervals_coach:planned step adherence unavailable: RuntimeError"
-            ],
-        )
-
-    def test_activity_page_and_detail_are_passed_through(
-        self,
-    ) -> None:
-        self.activities.page.return_value = {
-            "activities": [
-                {
-                    "id": "act_a1",
-                    "started_at_local": "2026-10-11T07:00:00",
-                    "moving_duration_s": 3600,
-                    "training_load": 40,
-                    "rpe": 4,
-                }
-            ]
-        }
-        self.handler.path = "/api/activities"
-        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/activities"))
-        # The v1 document already names its metrics provider-neutrally.
-        document = {
-            "contract": "activity_detail.v1",
-            "metrics": {"intensity": {"value": 0.75}},
-            "laps": {"laps": [{"metrics": {"load": 12}}]},
-        }
-        self.activities.detail.return_value = dict(document)
-        # A matched planned unit's step adherence rides along (#2830).
-        adherence = {"status": "ok", "score_pct": 80}
-        self.activities.planned_adherence.return_value = adherence
-        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/activities/a1"))
-        self.activities.planned_adherence.assert_called_once_with(
-            {**document, "planned_adherence": adherence}, ANY
-        )
-
-        self.assertEqual(
-            [
-                (
-                    200,
-                    {
-                        "activities": [
-                            {
-                                "id": "act_a1",
-                                "started_at_local": "2026-10-11T07:00:00",
-                                "moving_duration_s": 3600,
-                                "training_load": 40,
-                                "rpe": 4,
-                            }
-                        ]
-                    },
-                ),
-                (200, {**document, "planned_adherence": adherence}),
-            ],
-            self.handler.responses,
-        )
-
-    def test_one_pairing_serves_the_comparison_and_only_a_run_step_test(
-        self,
-    ) -> None:
-        # The details read stays cheap (#3017): the step test (#3833) reuses the
-        # comparison's pairing, and a ride never asks for a step test.
-        self.activities.planned_adherence.side_effect = lambda _doc, paired: (
-            paired() and None
-        )
-        self.activities.step_test.return_value = None
-        for sport, step_tests in (("ride", 0), ("run", 1)):
-            with self.subTest(sport=sport):
-                self.activities.paired_planned_unit.reset_mock()
-                self.activities.step_test.reset_mock()
-                self.activities.detail.return_value = {
-                    "session": {"activity_id": "a1", "sport": sport}
-                }
-                dispatch_route(self.routes, FakeHandler(), "/api/activities/a1")
-                self.activities.paired_planned_unit.assert_called_once_with(
-                    {"activity_id": "a1", "sport": sport}
-                )
-                self.assertEqual(self.activities.step_test.call_count, step_tests)
-
-    def test_the_session_report_is_the_tools_and_never_fails_the_details(self) -> None:
-        # #4606: the details carry the report the Coach tool builds, only for a session.
-        tool = Mock()
-        tool.session_report.return_value = {"method": "session-report-v1", "checks": []}
-        routes = SyncGetRoutes(
-            self.queue_factory,
-            self.sync_state_factory,
-            self.activity_factory,
-            self.today,
-            -1,
-            session_report=lambda: tool,
-        )
-        self.activities.detail.side_effect = lambda *_a, **_k: {
-            "session": {"activity_id": "a1"}
-        }
-        # The calendar's plain read never builds the report; only the details ask for it.
-        handler = FakeHandler()
-        dispatch_route(routes, handler, "/api/activities/a1")
-        tool.session_report.assert_not_called()
-        self.assertNotIn(
-            "session_report", cast(dict[str, Any], handler.responses[0][1])
-        )
-        asked = "/api/activities/a1?include=session_report"
-        handler = FakeHandler(asked)
-        dispatch_route(routes, handler, asked)
-        tool.session_report.assert_called_once_with("a1")
-        self.assertEqual(
-            {"method": "session-report-v1", "checks": []},
-            cast(dict[str, Any], handler.responses[0][1])["session_report"],
-        )
-        tool.session_report.return_value = None
-        handler = FakeHandler(asked)
-        dispatch_route(routes, handler, asked)
-        self.assertNotIn(
-            "session_report", cast(dict[str, Any], handler.responses[0][1])
-        )
-        tool.session_report.side_effect = RuntimeError("read")
-        handler = FakeHandler(asked)
-        with self.assertLogs("intervals_coach", "WARNING") as logs:
-            dispatch_route(routes, handler, asked)
-        self.assertEqual(200, handler.responses[0][0])
-        self.assertNotIn(
-            "session_report", cast(dict[str, Any], handler.responses[0][1])
-        )
-        self.assertEqual(
-            ["WARNING:intervals_coach:session report unavailable: RuntimeError"],
-            logs.output,
-        )
-
-
-class _Snapshots:
-    def latest_snapshot(self, _db: object) -> dict:
-        return {
-            "synced_at": "2026-09-20T08:00:00+00:00",
-            "athlete": {},
-            "raw_provider_data": {
-                "activities": [
-                    {
-                        "id": "i1",
-                        "type": "Ride",
-                        "start_date_local": "2026-09-10T07:00:00",
-                        "average_speed": 8.5,
-                    }
-                ]
-            },
-        }
-
-
-class _Feedback:
-    def list(self, _limit: int = 100) -> list:
-        return []
-
-    def for_activity_ids(self, _activity_ids: object, **_options: object) -> tuple[()]:
-        return ()
-
-
-class ActivityDetailRouteTests(unittest.TestCase):
-    """Serve canonical detail documents through the production read assembly."""
-
-    def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.manager = open_manager(directory.name)
-        self.addCleanup(self.manager.close)
-        add_session_record(
-            self.manager, ProviderId.WAHOO, "w1", "act_w", recorded_by="wahoo"
-        )
-        add_session_record(
-            self.manager, ProviderId.GARMIN, "g1", "act_g", duration_s=3600.0
-        )
-        snapshots = _Snapshots()
-        ctx = SimpleNamespace(
-            database=lambda: self.manager,
-            athlete=SimpleNamespace(
-                activity_feedback=_Feedback,
-                profile=lambda: SimpleNamespace(get_from_db=lambda _db: {}),
-                session_summaries=None,
-                equipment=lambda: SimpleNamespace(
-                    read=lambda *, activity_id: {"items": [], "assignments": []}
-                ),
-            ),
-            canonical_read=ServedActivityReads(snapshots),
-        )
-        self.assembly = build_activity_reads(
-            cast(Any, ctx),
-            session_activities=CanonicalTableReader().session_activities,
-            refreshable_providers=lambda: ("intervals", "garmin"),
-        )
-        self.reads = Mock(side_effect=self.assembly.activity_read)
-        self.routes = SyncGetRoutes(
-            Mock(),
-            Mock(),
-            self.reads,
-            lambda: date(2026, 9, 20),
-            -1,
-        )
-
-    def get(self, activity_id: str) -> dict:
-        handler = FakeHandler()
-        self.assertTrue(
-            dispatch_route(self.routes, handler, f"/api/activities/{activity_id}")
-        )
-        ((status, payload),) = handler.responses
-        self.assertEqual(200, status)
-        assert isinstance(payload, dict)
-        return payload
-
-    def test_detail_body_is_the_v1_document_without_validation(self) -> None:
-        for requested in ("act_w", "w1"):
-            with self.subTest(requested):
-                body = self.get(requested)
-                self.assertEqual("activity_detail.v1", body["contract"])
-                self.assertEqual("act_w", body["session"]["activity_id"])
-                # No Intervals.icu summary-row metric is served (#1685).
-                self.assertNotIn("avg_speed_mps", body["metrics"])
-                self.assertEqual(
-                    {"activity_feedback", "equipment"},
-                    {"activity_feedback", "equipment", "activity_validation"}
-                    & set(body),
-                )
-                self.assertTrue(body["ok"])
-                self.assertIn("providers: Wahoo", body["data_scope"])
-                self.assertNotIn("activity", body)
-
-    def test_garmin_only_session_is_served(self) -> None:
-        body = self.get("act_g")
-        self.assertEqual("act_g", body["session"]["activity_id"])
-        self.assertEqual(3600.0, body["metrics"]["duration_s"]["value"])
-        self.assertEqual(
-            [("garmin", "Garmin Connect", True)],
-            [
-                (entry["provider"], entry["label"], entry["refreshable"])
-                for entry in body["detail_data"]["providers"]
-            ],
-        )
-
-    def test_unknown_session_is_not_found(self) -> None:
-        for activity_id in ("act_missing", "missing"):
-            with self.subTest(activity_id), self.assertRaises(AppError) as missing:
-                dispatch_route(
-                    self.routes, FakeHandler(), f"/api/activities/{activity_id}"
-                )
-            self.assertEqual(404, missing.exception.status)
-            self.assertEqual("activity_details_not_found", missing.exception.reason)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,6 @@
 import unittest
 from datetime import UTC, date, timedelta
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import snapshot_seed
 from support import temp_database
@@ -10,7 +9,6 @@ from backend.canonical import garmin_payload
 from backend.db import garmin_store
 from backend.db.repositories import KeyValueRepository
 from backend.db.schema import initialize_schema
-from backend.providers.garmin import _collect_optional_metric, _gear_inventory
 from backend.sync.garmin import GarminPayloadService
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
 from backend.sync.state import SyncStateRepository
@@ -18,14 +16,7 @@ from backend.sync.state import SyncStateRepository
 
 class GarminPayloadServiceTests(unittest.TestCase):
     def collection_payload(self, start, end, *, failed=None):
-        sources = (
-            "activities",
-            "sleep",
-            "hrv",
-            "daily_stats",
-            "resting_hr",
-            "training_load_activities",
-        )
+        sources = ("activities", "daily_stats")
         return {
             "start": start,
             "end": end,
@@ -60,7 +51,7 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.store_garmin_snapshot(seed)
         self.assertEqual(self.service.automatic_sync_days(2), 2)
         self.assertEqual(
-            seed["source_freshness"]["sleep"]["synced_start"], "2026-06-29"
+            seed["source_freshness"]["activities"]["synced_start"], "2026-06-29"
         )
 
     def test_partial_success_does_not_advance_failed_collection(self):
@@ -70,12 +61,14 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.store_garmin_snapshot(seed)
         self.assertEqual(self.service.automatic_sync_days(2), 11)
         partial = self.service.prepare_remote(
-            self.collection_payload("2026-09-09", "2026-09-20", failed="sleep")
+            self.collection_payload("2026-09-09", "2026-09-20", failed="activities")
         )
         self.store_garmin_snapshot(partial)
-        self.assertEqual(partial["source_freshness"]["hrv"]["synced_end"], "2026-09-20")
         self.assertEqual(
-            partial["source_freshness"]["sleep"]["synced_end"], "2026-09-10"
+            partial["source_freshness"]["daily_stats"]["synced_end"], "2026-09-20"
+        )
+        self.assertEqual(
+            partial["source_freshness"]["activities"]["synced_end"], "2026-09-10"
         )
         self.assertEqual(self.service.automatic_sync_days(2), 11)
         completed = self.service.prepare_remote(
@@ -99,91 +92,6 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.assertFalse(self.service.daily_metrics_due())
         self.assertEqual(self.service.automatic_sync_days(2), 2)
 
-    def test_the_sdk_only_reads_stay_due_until_one_ran_today(self):
-        # #4765: a run that waited for the night reconciled the window (the day marker
-        # is set) but not the SDK reads; the marker survives runs that skip them.
-        seed = self.collection_payload("2026-06-28", "2026-09-19")
-        seed["provider_sync"]["sdk_read_on"] = "2026-09-19"
-        self.store_garmin_snapshot(self.service.prepare_remote(seed))
-        self.assertTrue(self.service.sdk_read_due())
-
-        waited = self.collection_payload("2026-09-14", "2026-09-20")
-        self.store_garmin_snapshot(self.service.prepare_remote(waited))
-        self.assertFalse(self.service.daily_metrics_due())
-        self.assertTrue(self.service.sdk_read_due())
-
-        read = self.collection_payload("2026-09-19", "2026-09-20")
-        read["provider_sync"]["sdk_read_on"] = "2026-09-20"
-        self.store_garmin_snapshot(self.service.prepare_remote(read))
-        self.assertFalse(self.service.sdk_read_due())
-        later = self.collection_payload("2026-09-19", "2026-09-20")
-        del later["provider_sync"]["daily_metrics_on"]
-        self.store_garmin_snapshot(self.service.prepare_remote(later))
-        self.assertFalse(self.service.sdk_read_due())
-
-    def test_the_raw_family_skip_state_survives_runs_that_read_none(self):
-        # #4800: the empty-day counts of the families persist past runs that skip them.
-        families = {"food_logs": {"empty": 7, "on": "2026-09-20"}}
-        seed = self.collection_payload("2026-06-29", "2026-09-20")
-        seed["provider_sync"]["daily_families"] = families
-        self.store_garmin_snapshot(self.service.prepare_remote(seed))
-        self.assertEqual(self.service.daily_families(), families)
-
-        later = self.collection_payload("2026-09-19", "2026-09-20")
-        del later["provider_sync"]["daily_metrics_on"]
-        merged = self.service.prepare_remote(later)
-        self.assertEqual(merged["provider_sync"]["daily_families"], families)
-        self.store_garmin_snapshot(merged)
-        self.assertEqual(self.service.daily_families(), families)
-
-    def test_skipped_daily_metrics_keep_values_freshness_and_day_marker(self):
-        seed_payload = self.collection_payload("2026-06-29", "2026-09-20")
-        seed_payload["activities"] = [
-            {"activityId": 101, "startTimeLocal": "2026-09-20 07:00:00"}
-        ]
-        seed_payload["race_predictions"] = {"time5K": 1200}
-        seed = self.service.prepare_remote(seed_payload)
-        self.store_garmin_snapshot(seed)
-        later = self.collection_payload("2026-09-19", "2026-09-20")
-        later["synced_at"] = "2026-09-20T13:00:00"
-        del later["provider_sync"]["daily_metrics_on"]
-        later["provider_sync"]["skipped_sources"] = ["race_predictions"]
-
-        merged = self.service.prepare_remote(later)
-
-        self.assertNotIn("race_predictions", merged)
-        self.assertEqual(
-            merged["source_freshness"]["race_predictions"],
-            seed["source_freshness"]["race_predictions"],
-        )
-        self.assertEqual(merged["provider_sync"]["daily_metrics_on"], "2026-09-20")
-        self.store_garmin_snapshot(merged)
-        stored = self.service.view(("race_predictions",))
-        self.assertEqual(stored["race_predictions"], {"time5K": 1200})
-        self.assertEqual(
-            stored["source_freshness"]["race_predictions"]["freshness"], "current"
-        )
-        self.assertFalse(self.service.daily_metrics_due())
-        self.assertEqual(self.service.known_activity_ids(2), frozenset({"101"}))
-
-    def test_failed_daily_metric_retry_survives_skipping_runs(self):
-        seed_payload = self.collection_payload("2026-06-29", "2026-09-20")
-        seed_payload["provider_sync"]["daily_metrics_retry"] = ["race_predictions"]
-        self.store_garmin_snapshot(self.service.prepare_remote(seed_payload))
-        self.assertFalse(self.service.daily_metrics_due())
-        self.assertTrue(self.service.daily_metrics_retry_due())
-
-        historical = self.collection_payload("2026-06-01", "2026-06-28")
-        del historical["provider_sync"]["daily_metrics_on"]
-        merged = self.service.prepare_remote(historical)
-        self.assertEqual(
-            merged["provider_sync"]["daily_metrics_retry"], ["race_predictions"]
-        )
-
-        retried = self.collection_payload("2026-09-19", "2026-09-20")
-        self.store_garmin_snapshot(self.service.prepare_remote(retried))
-        self.assertFalse(self.service.daily_metrics_retry_due())
-
     def test_missing_or_invalid_day_marker_makes_daily_metrics_due(self):
         self.assertTrue(self.service.daily_metrics_due())
         self.store_garmin_snapshot({"provider_sync": {"daily_metrics_on": "invalid"}})
@@ -193,180 +101,14 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self,
     ):
         payload = self.collection_payload("2026-06-29", "2026-09-20")
-        for source in ("daily_stats", "resting_hr"):
-            del payload[source]
-            del payload["provider_sync"]["pagination"][source]
+        del payload["daily_stats"]
+        del payload["provider_sync"]["pagination"]["daily_stats"]
         self.store_garmin_snapshot(self.service.prepare_remote(payload))
         self.assertEqual(self.service.automatic_sync_days(2), 2)
 
-    def test_training_load_coverage_is_recorded_without_driving_recovery_backfill(self):
-        required = self.collection_payload("2026-06-27", "2026-09-18")
-        del required["training_load_activities"]
-        del required["provider_sync"]["pagination"]["training_load_activities"]
-        # Daily metrics were read today, so only coverage widens the window.
-        required["provider_sync"]["daily_metrics_on"] = "2026-09-20"
-        self.store_garmin_snapshot(self.service.prepare_remote(required))
-
-        load_refresh = {
-            "start": "2026-09-19",
-            "end": "2026-09-20",
-            "synced_at": "2026-09-20T13:00:00",
-            "errors": [],
-            "training_load_activities": [
-                {"activityId": 21, "activityTrainingLoad": 45}
-            ],
-            "provider_sync": {
-                "pagination": {
-                    "training_load_activities": {"complete": True, "records": 1}
-                }
-            },
-        }
-
-        refreshed = self.service.prepare_remote(load_refresh)
-
-        self.assertEqual(
-            refreshed["source_freshness"]["training_load_activities"]["synced_start"],
-            "2026-09-19",
-        )
-        self.assertEqual(
-            refreshed["source_freshness"]["training_load_activities"]["synced_end"],
-            "2026-09-20",
-        )
-        self.assertEqual(
-            refreshed["source_freshness"]["activities"]["synced_end"],
-            "2026-09-18",
-        )
-        self.assertEqual(
-            refreshed["source_freshness"]["sleep"]["synced_end"],
-            "2026-09-18",
-        )
-        self.assertEqual(self.service.automatic_sync_days(2), 3)
-
-    def test_load_source_failures_keep_last_good_values_stale_and_do_not_advance_coverage(
-        self,
-    ):
-        previous = self.collection_payload("2026-06-27", "2026-09-18")
-        previous["training_load_activities"] = [
-            {"activityId": 21, "activityTrainingLoad": 45}
-        ]
-        previous["training_load_balance"] = {"load": 210}
-        previous["daily_training_status"] = {"acuteLoad": 68}
-        previous["source_freshness"] = {
-            "training_load_balance": {
-                "freshness": "current",
-                "fetched_at": "2026-09-18T12:00:00",
-                "observed_at": "2026-09-18",
-            },
-            "daily_training_status": {
-                "freshness": "current",
-                "fetched_at": "2026-09-18T12:00:00",
-                "observed_at": "2026-09-18",
-            },
-        }
-        # Daily metrics were read today, so only coverage widens the window.
-        previous["provider_sync"]["daily_metrics_on"] = "2026-09-20"
-        self.store_garmin_snapshot(self.service.prepare_remote(previous))
-
-        failed = {
-            "start": "2026-09-19",
-            "end": "2026-09-20",
-            "synced_at": "2026-09-20T13:00:00",
-            "errors": [
-                {"source": "training_load_activities", "message": "synthetic timeout"},
-                {"source": "training_load_balance", "message": "synthetic timeout"},
-                {"source": "daily_training_status", "message": "synthetic timeout"},
-            ],
-            "training_load_activities": [
-                {"activityId": 22, "activityTrainingLoad": 48}
-            ],
-            "provider_sync": {
-                "pagination": {
-                    "training_load_activities": {"complete": False, "records": 0}
-                }
-            },
-        }
-        refreshed = self.service.prepare_remote(failed)
-
-        self.assertEqual(
-            refreshed["training_load_activities"],
-            [{"activityId": 22, "activityTrainingLoad": 48}],
-        )
-        self.assertNotIn("training_load_balance", refreshed)
-        self.assertNotIn("daily_training_status", refreshed)
-        self.store_garmin_snapshot(refreshed)
-        stored = self.stored_view()
-        self.assertEqual(
-            sorted(
-                stored["training_load_activities"], key=lambda row: row["activityId"]
-            ),
-            [
-                {"activityId": 21, "activityTrainingLoad": 45},
-                {"activityId": 22, "activityTrainingLoad": 48},
-            ],
-        )
-        self.assertEqual(
-            stored["training_load_balance"], previous["training_load_balance"]
-        )
-        self.assertEqual(
-            stored["daily_training_status"], previous["daily_training_status"]
-        )
-        self.assertEqual(
-            refreshed["source_freshness"]["training_load_activities"]["freshness"],
-            "partial",
-        )
-        self.assertEqual(
-            refreshed["source_freshness"]["training_load_activities"]["synced_end"],
-            "2026-09-18",
-        )
-        for source in ("training_load_balance", "daily_training_status"):
-            self.assertEqual(
-                refreshed["source_freshness"][source]["freshness"], "stale"
-            )
-        self.assertEqual(self.service.automatic_sync_days(2), 3)
-
-    def test_empty_current_load_metrics_do_not_mark_retained_values_fresh(self):
-        previous = {
-            "synced_at": "2026-09-18T12:00:00",
-            "training_load_balance": {"load": 210},
-            "daily_training_status": {"acuteLoad": 68},
-            "source_freshness": {
-                source: {
-                    "freshness": "current",
-                    "fetched_at": "2026-09-18T12:00:00",
-                    "observed_at": "2026-09-18",
-                }
-                for source in ("training_load_balance", "daily_training_status")
-            },
-        }
-        self.store_garmin_snapshot(previous)
-        payload = {
-            "synced_at": "2026-09-20T12:00:00",
-            "errors": [],
-            "training_load_balance": {},
-            "daily_training_status": {},
-        }
-
-        refreshed = self.service.prepare_remote(payload)
-
-        for source, expected in (
-            ("training_load_balance", {"load": 210}),
-            ("daily_training_status", {"acuteLoad": 68}),
-        ):
-            self.assertFalse(refreshed.get(source))
-            self.assertEqual(
-                refreshed["source_freshness"][source]["freshness"], "stale"
-            )
-        self.store_garmin_snapshot(refreshed)
-        stored = self.stored_view()
-        for source, expected in (
-            ("training_load_balance", {"load": 210}),
-            ("daily_training_status", {"acuteLoad": 68}),
-        ):
-            self.assertEqual(stored[source], expected)
-
     def test_failed_initial_recovery_is_retried_despite_activity_backfill(self):
         seed = self.service.prepare_remote(
-            self.collection_payload("2026-06-29", "2026-09-20", failed="hrv")
+            self.collection_payload("2026-06-29", "2026-09-20", failed="daily_stats")
         )
         self.store_garmin_snapshot(seed)
         historical = self.service.prepare_remote(
@@ -384,67 +126,19 @@ class GarminPayloadServiceTests(unittest.TestCase):
             historical["source_freshness"]["activities"]["synced_end"], "2026-09-20"
         )
 
-    def sdk_payload(self, start, end, *, training_status=True, failed=None):
-        payload = self.collection_payload(start, end, failed=failed)
-        if training_status:
-            payload["training_status"] = []
-            payload["provider_sync"]["pagination"]["training_status"] = {
-                "complete": failed != "training_status"
-            }
-        return payload
-
-    def test_sdk_only_source_that_stopped_advancing_does_not_freeze_the_window(self):
-        for stale_end in ("2026-09-12", "2026-07-21", "2026-06-21", "2026-05-22"):
-            with self.subTest(stale_end=stale_end):
-                self.setUp()
-                old_start = (
-                    date.fromisoformat(stale_end) - timedelta(days=83)
-                ).isoformat()
-                self.store_garmin_snapshot(
-                    self.service.prepare_remote(self.sdk_payload(old_start, stale_end))
-                )
-                personal = self.service.prepare_remote(
-                    self.sdk_payload(old_start, "2026-09-20", training_status=False)
-                )
-                self.store_garmin_snapshot(personal)
-                self.assertEqual(
-                    personal["source_freshness"]["training_status"]["synced_end"],
-                    stale_end,
-                )
-                self.assertEqual(self.service.automatic_sync_window(2), (2, None))
-                self.store_garmin_snapshot(
-                    self.service.prepare_remote(
-                        self.sdk_payload(
-                            "2026-09-19", "2026-09-20", training_status=False
-                        )
-                    )
-                )
-                self.assertEqual(self.service.automatic_sync_window(2), (2, None))
-
-    def test_served_sdk_source_still_drives_the_window(self):
-        self.store_garmin_snapshot(
-            self.service.prepare_remote(self.sdk_payload("2026-06-21", "2026-09-12"))
-        )
-        self.store_garmin_snapshot(
-            self.service.prepare_remote(
-                self.sdk_payload("2026-09-12", "2026-09-20", failed="training_status")
-            )
-        )
-        self.assertEqual(self.service.automatic_sync_window(2), (9, None))
-        self.store_garmin_snapshot(
-            self.service.prepare_remote(self.sdk_payload("2026-09-12", "2026-09-20"))
-        )
-        self.assertEqual(self.service.automatic_sync_window(2), (2, None))
-
     def test_backfill_without_recovery_reads_keeps_lagging_sources_in_the_window(
         self,
     ):
         self.store_garmin_snapshot(
-            self.service.prepare_remote(self.sdk_payload("2026-06-21", "2026-09-12"))
+            self.service.prepare_remote(
+                self.collection_payload("2026-06-21", "2026-09-12")
+            )
         )
         self.store_garmin_snapshot(
             self.service.prepare_remote(
-                self.sdk_payload("2026-09-12", "2026-09-20", failed="daily_stats")
+                self.collection_payload(
+                    "2026-09-12", "2026-09-20", failed="daily_stats"
+                )
             )
         )
         self.store_garmin_snapshot(
@@ -580,13 +274,15 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.assertIsNone(status(3, None, None))
         self.store_garmin_snapshot(
             self.service.prepare_remote(
-                self.collection_payload("2026-09-18", "2026-09-20", failed="sleep")
+                self.collection_payload("2026-09-18", "2026-09-20", failed="activities")
             )
         )
         self.assertIsNone(status(3, None, synced_at))
         self.store_garmin_snapshot(
             self.service.prepare_remote(
-                self.collection_payload("2026-09-18", "2026-09-20", failed="resting_hr")
+                self.collection_payload(
+                    "2026-09-18", "2026-09-20", failed="daily_stats"
+                )
             )
         )
         self.assertEqual(status(3, None, synced_at), "partial")
@@ -613,279 +309,6 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.assertIsNone(
             self.service.awaited_run_status(84, None, "2026-09-20T12:00:00")
         )
-
-    def test_gear_collection_uses_reported_stats_and_does_not_publish_partial_inventory(
-        self,
-    ):
-        client = SimpleNamespace(
-            get_user_profile=lambda: {"id": 123, "userData": {}},
-            get_gear=lambda profile: [
-                {"gearUUID": "one", "gearName": "Bike"},
-                {"gearUUID": "two", "gearName": "Shoes"},
-            ],
-            get_gear_stats=lambda identity: {
-                "totalDistance": 2000 if identity == "one" else 3000
-            },
-        )
-        call = lambda service, operation, fetch, details: fetch()
-        result = _gear_inventory(client, call)
-        self.assertEqual(
-            [row["stats"]["totalDistance"] for row in result], [2000, 3000]
-        )
-
-        def fail_stats(identity):
-            raise RuntimeError("Synthetic unavailable")
-
-        client.get_gear_stats = fail_stats
-        result = _gear_inventory(client, call)
-        self.assertEqual([row["gearUUID"] for row in result], ["one", "two"])
-        self.assertEqual([row["stats"] for row in result], [{}, {}])
-
-    @staticmethod
-    def _gear_client(**extra):
-        return SimpleNamespace(
-            get_user_profile=lambda: {"id": 123},
-            get_gear=lambda profile: [
-                {"gearUUID": "one", "gearName": "Bike"},
-                {"gearUUID": "two", "gearName": "Shoes"},
-            ],
-            get_gear_stats=lambda identity: {"totalDistance": 2000},
-            **extra,
-        )
-
-    def test_gear_collection_stores_unique_activity_ids_read_only(self):
-        calls = []
-
-        def activities(identity, limit):
-            calls.append((identity, limit))
-            return [
-                {"activityId": 11, "activityType": {"typeKey": "running"}},
-                {"activityId": "12"},
-                {"activityId": 11},
-                {"noId": True},
-                "malformed",
-            ]
-
-        writers = {
-            name: Mock()
-            for name in ("add_gear_to_activity", "remove_gear_from_activity")
-        }
-        client = self._gear_client(get_gear_activities=activities, **writers)
-        client.set_gear_default = Mock()
-        call = lambda service, operation, fetch, details: fetch()
-        result = _gear_inventory(client, call)
-        self.assertEqual([row["activity_ids"] for row in result], [["11", "12"]] * 2)
-        self.assertNotIn("activity_ids_truncated", result[0])
-        self.assertEqual(calls, [("one", 1000), ("two", 1000)])
-        for writer in (*writers.values(), client.set_gear_default):
-            writer.assert_not_called()
-
-    def test_gear_collection_omits_activity_ids_when_unknown(self):
-        call = lambda service, operation, fetch, details: fetch()
-        result = _gear_inventory(self._gear_client(), call)
-        self.assertTrue(all("activity_ids" not in row for row in result))
-
-        def fail(identity, limit):
-            raise RuntimeError("Synthetic gear activities unavailable")
-
-        result = _gear_inventory(self._gear_client(get_gear_activities=fail), call)
-        self.assertEqual([row["gearUUID"] for row in result], ["one", "two"])
-        self.assertTrue(all("activity_ids" not in row for row in result))
-        self.assertEqual([row["stats"]["totalDistance"] for row in result], [2000] * 2)
-        invalid = self._gear_client(get_gear_activities=lambda identity, limit: {})
-        self.assertTrue(
-            all("activity_ids" not in row for row in _gear_inventory(invalid, call))
-        )
-        # An empty list is a real answer, unlike a missing one.
-        empty = self._gear_client(get_gear_activities=lambda identity, limit: [])
-        self.assertEqual(
-            [row["activity_ids"] for row in _gear_inventory(empty, call)], [[], []]
-        )
-
-    def test_sdk_empty_gear_result_requires_http_confirmation(self):
-        call = lambda service, operation, fetch, details: fetch()
-        client = self._gear_client(get_gear_activities=lambda identity, limit: [])
-        client.garmin_connect_activities_baseurl = (
-            "https://synthetic.invalid/activities/"
-        )
-        client.connectapi = Mock(side_effect=RuntimeError("synthetic 404"))
-        unknown = _gear_inventory(client, call)
-        self.assertTrue(all("activity_ids" not in row for row in unknown))
-        client.connectapi = Mock(return_value=[])
-        empty = _gear_inventory(client, call)
-        self.assertEqual([row["activity_ids"] for row in empty], [[], []])
-
-    def test_gear_collection_flags_truncated_activity_lists(self):
-        call = lambda service, operation, fetch, details: fetch()
-        full = self._gear_client(
-            get_gear_activities=lambda identity, limit: [
-                {"activityId": number} for number in range(limit)
-            ]
-        )
-        result = _gear_inventory(full, call)
-        self.assertTrue(all(row["activity_ids_truncated"] for row in result))
-        self.assertEqual(len(result[0]["activity_ids"]), 1000)
-
-    def test_stored_gear_snapshot_keeps_activity_ids_through_merge(self):
-        gear = [{"gearUUID": "one", "activity_ids": ["11"], "stats": {}}]
-        merged = self.service.prepare_remote(
-            {"synced_at": "2026-09-20T10:00:00", "gear": gear, "errors": []}
-        )
-        self.assertEqual(merged["gear"][0]["activity_ids"], ["11"])
-        self.store_garmin_snapshot(merged)
-        failed = self.service.prepare_remote(
-            {
-                "synced_at": "2026-09-20T11:00:00",
-                "errors": [{"source": "gear", "message": "Synthetic failure"}],
-            }
-        )
-        self.assertNotIn("gear", failed)
-        self.store_garmin_snapshot(failed)
-        self.assertEqual(self.stored_view()["gear"][0]["activity_ids"], ["11"])
-        self.assertEqual(failed["source_freshness"]["gear"]["freshness"], "stale")
-
-    def test_failed_gear_activity_read_keeps_the_last_known_list(self):
-        stored = [
-            {"gearUUID": "one", "activity_ids": ["11"], "stats": {}},
-            {
-                "gearUUID": "two",
-                "activity_ids": ["21"],
-                "activity_ids_truncated": True,
-                "stats": {},
-            },
-            {"gearUUID": "three", "activity_ids": ["31"], "stats": {}},
-        ]
-        self.store_garmin_snapshot(
-            self.service.prepare_remote(
-                {"synced_at": "2026-09-20T10:00:00", "gear": stored, "errors": []}
-            )
-        )
-        merged = self.service.prepare_remote(
-            {
-                "synced_at": "2026-09-20T11:00:00",
-                "gear": [
-                    {"gearUUID": "one", "stats": {}},
-                    {"gearUUID": "two", "stats": {}},
-                    {"gearUUID": "three", "activity_ids": [], "stats": {}},
-                    {"gearUUID": "four", "stats": {}},
-                ],
-                "errors": [],
-            }
-        )
-        rows = {row["gearUUID"]: row for row in merged["gear"]}
-        self.assertEqual(rows["one"]["activity_ids"], ["11"])
-        self.assertTrue(rows["two"]["activity_ids_truncated"])
-        self.assertTrue(rows["one"]["activity_ids_stale"])
-        self.assertTrue(rows["two"]["activity_ids_stale"])
-        self.assertEqual(rows["three"]["activity_ids"], [])
-        self.assertNotIn("activity_ids_stale", rows["three"])
-        self.assertNotIn("activity_ids", rows["four"])
-        self.assertEqual(merged["source_freshness"]["gear"]["freshness"], "current")
-
-    def test_top_level_gear_profile_failure_is_reported(self):
-        payload = {"errors": []}
-
-        def fail(*args):
-            raise RuntimeError("Synthetic profile unavailable")
-
-        _collect_optional_metric(
-            payload,
-            "gear",
-            fail,
-            None,
-            lambda service, operation, fetch, details: fetch(),
-            str,
-            None,
-        )
-        self.assertEqual(payload["errors"][0]["source"], "gear")
-        self.assertIn("Synthetic profile unavailable", payload["errors"][0]["message"])
-
-    def test_gear_collection_skips_malformed_inventory_rows(self):
-        client = SimpleNamespace(
-            get_user_profile=lambda: {"id": 123},
-            get_gear=lambda profile: [
-                {"gearUUID": "one", "gearName": "Bike"},
-                {"gearName": "Garmin placeholder"},
-                None,
-                {"gearUUID": "two", "gearName": "Shoes"},
-            ],
-            get_gear_stats=lambda identity: {"totalDistance": 2000},
-        )
-        call = lambda service, operation, fetch, details: fetch()
-        result = _gear_inventory(client, call)
-        self.assertEqual([row["gearUUID"] for row in result], ["one", "two"])
-
-    def test_gear_collection_uses_top_level_profile_id(self):
-        client = SimpleNamespace(
-            get_user_profile=lambda: {
-                "id": 123,
-                "userData": {"displayName": "Athlete"},
-            },
-            get_gear=Mock(return_value=[{"gearUUID": "one", "gearName": "Bike"}]),
-            get_gear_stats=lambda identity: {"totalDistance": 2000},
-        )
-        call = lambda service, operation, fetch, details: fetch()
-        self.assertEqual(_gear_inventory(client, call)[0]["gearUUID"], "one")
-        client.get_gear.assert_called_once_with(123)
-        client.get_user_profile = lambda: {"userData": {}}
-        with self.assertRaisesRegex(ValueError, "gear profile is unavailable"):
-            _gear_inventory(client, call)
-        client.get_gear.assert_called_once_with(123)
-
-    def test_gear_collection_normalizes_actual_garmin_uuid_and_display_fields(self):
-        raw = {
-            "uuid": "gear-uuid",
-            "displayName": "Race bike",
-            "gearMakeName": "Example",
-            "gearModelName": "Road 1",
-            "customMakeModel": "My race bike",
-            "gearTypeName": "Bike",
-            "gearStatusName": "Active",
-            "dateBegin": "2025-01-01",
-            "dateEnd": None,
-            "maximumMeters": 100000,
-        }
-        client = SimpleNamespace(
-            get_user_profile=lambda: {"id": 123},
-            get_gear=lambda profile: [raw],
-            get_gear_stats=lambda identity: {
-                "totalDistance": 25000,
-                "totalActivities": 4,
-            },
-        )
-        result = _gear_inventory(
-            client, lambda service, operation, fetch, details: fetch()
-        )
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["uuid"], "gear-uuid")
-        self.assertEqual(result[0]["gearUUID"], "gear-uuid")
-        self.assertEqual(result[0]["displayName"], "Race bike")
-        self.assertEqual(result[0]["gearName"], "Race bike")
-        self.assertEqual(result[0]["stats"]["totalDistance"], 25000)
-
-    def test_garmin_gear_empty_inventory_replaces_old_and_failed_read_preserves_it(
-        self,
-    ):
-        self.store_garmin_snapshot(
-            {"gear": [{"gearUUID": "one", "stats": {"totalDistance": 2000}}]}
-        )
-        failed = self.service.prepare_remote(
-            {
-                "synced_at": "2026-09-20T10:00:00",
-                "errors": [{"source": "gear", "message": "Synthetic failure"}],
-            }
-        )
-        self.assertNotIn("gear", failed)
-        self.store_garmin_snapshot(failed)
-        self.assertEqual(self.stored_view()["gear"][0]["gearUUID"], "one")
-        self.assertEqual(failed["source_freshness"]["gear"]["freshness"], "stale")
-        empty = self.service.prepare_remote(
-            {"synced_at": "2026-09-20T11:00:00", "gear": [], "errors": []}
-        )
-        self.assertEqual(empty["gear"], [])
-        self.store_garmin_snapshot(empty)
-        self.assertEqual(self.stored_view().get("gear", []), [])
-        self.assertEqual(empty["source_freshness"]["gear"]["freshness"], "current")
 
     def setUp(self):
         self.database = temp_database(self, "test.sqlite3")
@@ -943,9 +366,9 @@ class GarminPayloadServiceTests(unittest.TestCase):
         self.store_intervals_snapshot([intervals])
         previous = {
             "start": "2026-09-10",
-            "sleep": [{"calendarDate": "2026-09-18", "sleepingSeconds": 19000}],
+            "daily_stats": [{"calendarDate": "2026-09-18", "totalSteps": 19000}],
             "source_freshness": {
-                "sleep": {
+                "daily_stats": {
                     "freshness": "current",
                     "fetched_at": "2026-09-18T10:00:00",
                     "observed_at": "2026-09-18",
@@ -976,8 +399,8 @@ class GarminPayloadServiceTests(unittest.TestCase):
             "synced_at": "2026-09-20T10:00:00",
             "start": "2026-09-15",
             "end": "2026-09-20",
-            "errors": [{"source": "sleep", "message": "synthetic partial read"}],
-            "sleep": [{"calendarDate": "2026-09-20", "sleepingSeconds": 20000}],
+            "errors": [{"source": "daily_stats", "message": "synthetic partial read"}],
+            "daily_stats": [{"calendarDate": "2026-09-20", "totalSteps": 20000}],
             "activities": [first_activity, second_activity],
             "performance_history": [{"date": "2026-09-15", "metrics": {"ftp": 310}}],
         }
@@ -986,14 +409,16 @@ class GarminPayloadServiceTests(unittest.TestCase):
 
         self.assertIs(result, payload)
         self.assertEqual(payload["start"], "2026-09-10")
-        self.assertEqual(payload["source_freshness"]["sleep"]["freshness"], "partial")
         self.assertEqual(
-            [record["calendarDate"] for record in payload["sleep"]],
+            payload["source_freshness"]["daily_stats"]["freshness"], "partial"
+        )
+        self.assertEqual(
+            [record["calendarDate"] for record in payload["daily_stats"]],
             ["2026-09-20"],
         )
         self.store_garmin_snapshot(payload)
         self.assertEqual(
-            {record["calendarDate"] for record in self.stored_view()["sleep"]},
+            {record["calendarDate"] for record in self.stored_view()["daily_stats"]},
             {"2026-09-20", "2026-09-18"},
         )
         self.assertEqual(payload["activities"], [first_activity, second_activity])
@@ -1009,13 +434,12 @@ class GarminPayloadServiceTests(unittest.TestCase):
             self.service.state()["morning_body_battery"],
             {"status": "ready", "attempts": 2},
         )
+        # No performance history is derived any more (#4866): the read's own stays.
         self.assertEqual(
             payload["performance_history"],
-            [
-                {"date": "2026-09-14", "metrics": {"ftp": 300}},
-                {"date": "2026-09-15", "metrics": {"ftp": 310}},
-            ],
+            [{"date": "2026-09-15", "metrics": {"ftp": 310}}],
         )
+        self.assertNotIn("provider_metrics", payload)
         self.assertEqual(
             payload["provider_sync"],
             {

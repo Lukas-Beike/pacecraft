@@ -92,56 +92,21 @@ def collect_changes(source: str | None = None) -> Iterator[list[dict[str, Any]]]
         _collected_changes.reset(token)
 
 
-@contextmanager
-def collect_own_changes() -> Iterator[list[dict[str, Any]]]:
-    """Collect the block's undo references apart, and hand them on to an outer
-    collection (a Coach or MCP turn) too, so its receipt and undo keep them."""
-    outer = _collected_changes.get()
-    with collect_changes() as collected:
-        yield collected
-    if outer is not None:
-        outer.extend(collected)
-
-
 PROFILE_FIELDS = {
     "name",
     "goals",
-    "sports",
-    "training_background",
-    "typical_weekly_volume",
-    "availability",
-    "constraints",
-    "equipment",
-    "training_preferences",
-    "training_preferences_running",
-    "training_preferences_cycling",
-    "training_preferences_swimming",
-    "training_preferences_strength",
-    "training_preferences_mobility",
-    "training_model",
     "coaching_style",
     "timezone",
-    "weather_location",
     "weight_kg",
     "body_fat_pct",
     "height_cm",
     "sex",
     "birth_year",
-    "performance_notes",
     "sleep_target_hours",
-    "planned_bedtime",
-    "fueling_tolerance",
     "energy_goal",
     "energy_goal_kcal",
     "learned_everyday_checked",
-    "first_threshold_pct",
-    "first_threshold_hr",
-    "first_threshold_origin",
-    "preferred_source_thresholds",
     "preferred_source_body",
-    "preferred_source_hrv",
-    "preferred_source_resting_hr",
-    "preferred_source_sleep",
 }
 LIBRARY_FIELDS = {
     "id",
@@ -216,9 +181,6 @@ PLAN_FIELDS = {"id", "name", "goal", "start_date", "end_date", "status"}
 # Every stored feedback row of one session group, kept whole so undo restores
 # hidden originals and full-length notes; the entity id is the group key.
 ACTIVITY_FEEDBACK_FIELDS = ("rows",)
-# Feedback rows reach 4000-character notes, so their field bound is the bounded
-# group (MAX_FEEDBACK_GROUP_ROWS rows) instead of the general 4000 characters.
-MAX_FEEDBACK_GROUP_ROWS = 32
 # The bundling columns of the sessions one session correction touched.
 ACTIVITY_SESSION_FIELDS = ("sessions",)
 # One logged meal; sync bookkeeping is left out so a provider sync keeps undo.
@@ -490,35 +452,15 @@ def audit_hash(value: dict[str, Any] | None) -> str:
 # generation, so they stay matchable by stripping those generations.
 _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     "profile": (
-        ("sleep_target_hours", "fueling_tolerance"),
-        (
-            "training_preferences_running",
-            "training_preferences_cycling",
-            "training_preferences_swimming",
-            "training_preferences_strength",
-            "training_preferences_mobility",
-        ),
-        ("training_model",),
-        (
-            "preferred_source_thresholds",
-            "preferred_source_body",
-            "preferred_source_hrv",
-            "preferred_source_resting_hr",
-            "preferred_source_sleep",
-        ),
+        ("sleep_target_hours",),
+        ("preferred_source_body",),
         ("sex",),
-        ("first_threshold_pct",),
-        ("first_threshold_origin",),
         # #3099: the birth year for the skinfold equations.
         ("birth_year",),
         # #3547: the energy goal and its kcal per day.
         ("energy_goal", "energy_goal_kcal"),
         # #3577: the date the athlete took the learned everyday term over.
         ("learned_everyday_checked",),
-        # #3915: the first threshold in bpm.
-        ("first_threshold_hr",),
-        # #4802: the planned bedtime for Garmin's sleep times.
-        ("planned_bedtime",),
     ),
     # #4590: the tags of a planned unit.
     "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),
@@ -722,52 +664,6 @@ def field_values(
         if isinstance(changed, dict) and isinstance(changed.get(field), dict):
             values.append((str(row["created_at"]), changed[field].get("after")))
     return values
-
-
-def replaced_values(
-    db: Any, entity_type: str, field: str
-) -> dict[str, list[tuple[str, Any]]]:
-    """Per entity id, each value a kept change row replaced in ``field``, with the
-    row's time, oldest first (#3521): the value the entity held before that time."""
-    rows = db.execute(
-        "SELECT entity_id, created_at, diff FROM change_history WHERE entity_type = ? "
-        "ORDER BY created_at",
-        (entity_type,),
-    ).fetchall()
-    replaced: dict[str, list[tuple[str, Any]]] = {}
-    for row in rows:
-        try:
-            changed = json.loads(row["diff"]).get("fields", {})
-        except ValueError, AttributeError:
-            continue
-        if isinstance(changed, dict) and isinstance(changed.get(field), dict):
-            replaced.setdefault(str(row["entity_id"]), []).append(
-                (str(row["created_at"]), changed[field].get("before"))
-            )
-    return replaced
-
-
-def value_recorded_at(
-    db: Any, entity_type: str, entity_id: str, value: dict[str, Any]
-) -> str | None:
-    """When ``value`` was last written for the entity, by its change rows.
-
-    Undo rows do not count. Without such a row (pruned or older than the
-    history) the oldest kept row's time is returned, a lower bound of the age;
-    None only for an empty history.
-    """
-    value_hash = audit_hash(audit_projection(entity_type, value))
-    row = db.execute(
-        "SELECT created_at FROM change_history WHERE entity_type = ? "
-        "AND entity_id = ? AND after_hash = ? AND action != 'undo' "
-        "ORDER BY created_at DESC LIMIT 1",
-        (entity_type, str(entity_id), value_hash),
-    ).fetchone()
-    if row is None:
-        row = db.execute(
-            "SELECT created_at FROM change_history ORDER BY created_at LIMIT 1"
-        ).fetchone()
-    return None if row is None else str(row["created_at"])
 
 
 def public_view(row: dict[str, Any]) -> dict[str, Any]:

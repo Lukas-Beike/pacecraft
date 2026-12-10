@@ -84,15 +84,13 @@ class DailySyncMarkerServiceTests(unittest.TestCase):
         self.local_now_calls += 1
         return self.local_time
 
-    def test_every_allowed_source_is_due_then_marked_for_refresh_interval(self):
-        for source in ("garmin", "calendar", "wahoo"):
-            with self.subTest(source=source):
-                self.assertTrue(self.service.is_due(source, self.local_time))
-                self.service.mark(source, self.local_time)
-                self.assertFalse(self.service.is_due(source, self.local_time))
-                self.assertTrue(
-                    self.service.is_due(source, self.local_time + timedelta(hours=1))
-                )
+    def test_garmin_is_due_then_marked_for_the_refresh_interval(self):
+        self.assertTrue(self.service.is_due("garmin", self.local_time))
+        self.service.mark("garmin", self.local_time)
+        self.assertFalse(self.service.is_due("garmin", self.local_time))
+        self.assertTrue(
+            self.service.is_due("garmin", self.local_time + timedelta(hours=1))
+        )
 
     def test_explicit_and_default_now_are_supported(self):
         explicit = datetime(2026, 9, 21, 1, tzinfo=UTC)
@@ -111,22 +109,21 @@ class DailySyncMarkerServiceTests(unittest.TestCase):
         local = datetime(2026, 1, 1, 0, 30, tzinfo=timezone(timedelta(hours=14)))
         same_instant_utc = local.astimezone(UTC)
 
-        self.service.mark("calendar", local)
+        self.service.mark("garmin", local)
 
         with self.manager.unit_of_work() as db:
             self.assertEqual(
-                self.repository.get(db, "sync_calendar_last_success_at"),
+                self.repository.get(db, "sync_garmin_last_success_at"),
                 "2026-01-01T00:30:00+14:00",
             )
-        self.assertFalse(self.service.is_due("calendar", local))
-        self.assertFalse(self.service.is_due("calendar", same_instant_utc))
+        self.assertFalse(self.service.is_due("garmin", local))
+        self.assertFalse(self.service.is_due("garmin", same_instant_utc))
 
     def test_due_check_is_a_read_that_takes_no_writer(self):
         self.service.mark("garmin", self.local_time)
         calls = self.manager.unit_of_work_calls
 
         self.assertFalse(self.service.is_due("garmin", self.local_time))
-        self.assertTrue(self.service.is_due("calendar", self.local_time))
 
         self.assertEqual(self.manager.unit_of_work_calls, calls)
 
@@ -140,7 +137,7 @@ class DailySyncMarkerServiceTests(unittest.TestCase):
         )
 
     def test_invalid_sources_raise_value_error_without_key_value_access(self):
-        for source in ("activities", "Garmin", "calendar "):
+        for source in ("activities", "Garmin", "calendar", "wahoo", "garmin "):
             with self.subTest(source=source):
                 with self.assertRaisesRegex(ValueError, "unknown daily sync source"):
                     self.service.is_due(source, self.local_time)
@@ -185,16 +182,16 @@ class DailySyncMarkerServiceTests(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(RuntimeError, "synthetic write failure"):
-            failing_service.mark("calendar", self.local_time)
+            failing_service.mark("garmin", self.local_time)
 
-        self.assertTrue(self.service.is_due("calendar", self.local_time))
+        self.assertTrue(self.service.is_due("garmin", self.local_time))
 
 
 class RegistryDailyMarkerTests(unittest.TestCase):
     def test_daily_marker_ids_are_the_providers_with_marker_keys(self):
         self.assertEqual(
             DEFAULT_PROVIDER_REGISTRY.daily_marker_ids(),
-            frozenset({"garmin", "calendar", "wahoo"}),
+            frozenset({"garmin"}),
         )
         for provider in DEFAULT_PROVIDER_REGISTRY.ids():
             with self.subTest(provider=provider):

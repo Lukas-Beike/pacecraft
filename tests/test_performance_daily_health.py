@@ -1,4 +1,3 @@
-import copy
 import unittest
 from datetime import date, timedelta
 from typing import Any, ClassVar
@@ -11,12 +10,9 @@ from canonical_daily_health_support import (
 
 from backend.performance.daily_health import (
     daily_energy_expenditure,
-    garmin_daily_health_metrics,
     hydration_day,
     read_daily_health_by_date,
-    recent_day_wellness,
 )
-from backend.performance.freshness import GarminSyncStatus
 
 
 class GarminDailyHealthTests(unittest.TestCase):
@@ -116,28 +112,6 @@ class GarminDailyHealthTests(unittest.TestCase):
             },
         )
         self.assertEqual(hydration_day(health["2026-08-29"]), {})
-        self.assertEqual(
-            recent_day_wellness(health, date(2026, 8, 31)),
-            {
-                "intensity_minutes": {
-                    "moderate_min": 30,
-                    "vigorous_min": 5,
-                    "goal_min": 150,
-                    "days": 7,
-                    "source": "Garmin Connect",
-                },
-                # A 0 pulse ox of the newest day is no reading: the older day shows.
-                "daytime_spo2": {
-                    "date": "2026-08-29",
-                    "average_pct": 95,
-                    "lowest_pct": 88,
-                    "source": "Garmin Connect",
-                },
-            },
-        )
-        # Outside the window, and without any value, nothing is reported.
-        self.assertEqual(recent_day_wellness(health, date(2026, 9, 20)), {})
-        self.assertEqual(recent_day_wellness({}, date(2026, 8, 31)), {})
 
     def test_daily_expenditure_does_not_invent_a_total_or_reuse_another_date(self):
         snapshot = {
@@ -487,90 +461,6 @@ class GarminDailyHealthTests(unittest.TestCase):
         health = mapped_health({"daily_stats": records})
         self.assertEqual(health["2027-05-15"]["steps"], 499)
 
-    def test_window_boundaries_rounding_and_missing_values(self):
-        snapshot = {
-            "daily_stats": [
-                {"date": "2026-08-29", "totalSteps": 100, "calories": 1.11},
-                {
-                    "date": "2026-08-30",
-                    "totalSteps": 101,
-                    "floors": 2,
-                    "calories": 1.12,
-                },
-                {
-                    "date": "2026-08-31",
-                    "totalSteps": 102,
-                    "floors": 3,
-                    "calories": 1.13,
-                },
-                {"date": "2026-09-01", "totalSteps": 999, "floors": 9, "calories": 99},
-            ],
-            "source_freshness": {
-                "daily_stats": {
-                    "freshness": "fresh",
-                    "observed_at": "2026-08-29",
-                }
-            },
-        }
-        result = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(snapshot),
-            2,
-            date(2026, 8, 31),
-            date(2026, 9, 2),
-            health_by_date=mapped_health(snapshot),
-        )
-        self.assertEqual(result["steps_7d"]["value"], 102)
-        self.assertEqual(result["floors_7d"]["value"], 2)
-        self.assertEqual(result["calories_7d"]["value"], 1.12)
-        self.assertEqual(result["steps_7d"]["measurement_age_days"], 4)
-        self.assertEqual(result["steps_7d"]["measurement_status"], "earlier")
-
-    def test_freshness_projection_current_and_stale(self):
-        snapshot = {
-            "daily_stats": [{"date": "2026-08-31", "steps": 100}],
-            "source_freshness": {
-                "daily_stats": {
-                    "freshness": "stale",
-                    "fetched_at": "2026-09-02T08:00:00Z",
-                    "observed_at": "2026-08-31",
-                }
-            },
-        }
-        result = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(snapshot),
-            1,
-            date(2026, 8, 31),
-            date(2026, 9, 1),
-            health_by_date=mapped_health(snapshot),
-        )
-        self.assertEqual(result["steps_7d"]["freshness"], "stale")
-        self.assertIn("Letzter guter Wert", result["steps_7d"]["note"])
-        snapshot["source_freshness"]["daily_stats"]["freshness"] = "fresh"
-        result = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(snapshot),
-            1,
-            date(2026, 8, 31),
-            date(2026, 8, 31),
-            health_by_date=mapped_health(snapshot),
-        )
-        self.assertEqual(result["steps_7d"]["freshness"], "fresh")
-        self.assertEqual(result["steps_7d"]["measurement_status"], "today")
-
-    def test_missing_values_keep_metric_keys_and_input_is_unchanged(self):
-        snapshot = {"daily_stats": [{"date": "2026-08-31", "unknown": 1}]}
-        before = copy.deepcopy(snapshot)
-        result = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(snapshot),
-            7,
-            date(2026, 8, 31),
-            date(2026, 8, 31),
-            health_by_date=mapped_health(snapshot),
-        )
-        self.assertEqual(set(result), {"steps_7d", "floors_7d", "calories_7d"})
-        self.assertTrue(all(item["value"] is None for item in result.values()))
-        self.assertTrue(all(item["source"] is None for item in result.values()))
-        self.assertEqual(snapshot, before)
-
 
 class CanonicalDailyHealthParityTests(unittest.TestCase):
     """The canonical daily totals give the snapshot outputs with no daily stats."""
@@ -627,32 +517,6 @@ class CanonicalDailyHealthParityTests(unittest.TestCase):
             self.reader, "db", start=window[0], end=window[1], wellness=True
         )
         self.assertEqual(len(self.reader.calls), 6 + 15)
-
-    def test_metrics_window_ignores_the_snapshot_daily_stats(self) -> None:
-        end = date(2026, 9, 20)
-        canonical = read_daily_health_by_date(self.reader, "db")
-        with_stats = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(self.SNAPSHOT),
-            7,
-            end,
-            end,
-            health_by_date=canonical,
-        )
-        without_stats = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state({}), 7, end, end, health_by_date=canonical
-        )
-        without_observations = garmin_daily_health_metrics(
-            GarminSyncStatus.from_state(self.SNAPSHOT), 7, end, end, health_by_date={}
-        )
-
-        self.assertEqual(
-            {key: item["value"] for key, item in with_stats.items()},
-            {key: item["value"] for key, item in without_stats.items()},
-        )
-        self.assertEqual(with_stats["steps_7d"]["value"], 6500)
-        self.assertTrue(
-            all(item["value"] is None for item in without_observations.values())
-        )
 
     def test_expenditure_reads_every_component_from_the_observations(self) -> None:
         measured = read_daily_health_by_date(self.reader, "db")

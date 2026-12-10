@@ -2,810 +2,183 @@
 
 ## Purpose
 
-Describe the executable Coach tool catalog, stored-message authorization, effect boundaries, explicit approvals and durable replay/receipt contracts. This brownfield baseline distinguishes server-enforced checks from model interpretation of natural language.
+Describe the executable tool catalog the MCP endpoint offers, the credential-scope write gate, effect boundaries and durable receipts. The catalog holds nutrition, body, profile, change-history, undo and provider-refresh tools; plan, calendar, competition, check-in, zone and every other training tool left with the training features (#4866). Pacecraft writes nothing remote through a tool.
 
 ## Requirements
 
 ### Requirement: CA1 Complete owned tool capability catalog
-The system SHALL classify every offered Coach tool by its schema, concrete owner, effect, authorization policy and receipt kind, and SHALL reject calls to tools unavailable in the current turn.
+The system SHALL classify every offered tool by its schema, concrete owner, effect, authorization policy and receipt kind, and SHALL reject calls to tools unavailable to the credential.
 
-#### Scenario: Registered local and read capabilities
-- **WHEN** Coach contracts are built
-- **THEN** profile, feedback, competitions, equipment, nutrition, planning, library, analysis, history, refresh, sync and dialogue-control tools each have an owner and effect policy; a mutation requiring an effect receipt has a receipt label.
+#### Scenario: Registered capabilities
+- **WHEN** the tool contracts are built
+- **THEN** profile, body, nutrition, history, refresh and undo tools each have an owner and effect policy; a mutation requiring an effect receipt has a receipt label.
 
 #### Scenario: Unavailable or unknown tool
-- **WHEN** a model emits an unknown name or a tool absent from the current offered set
+- **WHEN** a client calls an unknown name or a tool its credential scope does not offer
 - **THEN** the call fails before domain dispatch and cannot introduce an unregistered write path.
 
-#### Scenario: Catalog surface variants
-- **WHEN** dialogue tools are assembled
-- **THEN** the catalog distinguishes dialogue-only atomic `apply_training_patch` and tools shared by both surfaces.
+Evidence: `backend/coach/capabilities.py`, `backend/coach/tool_registry.py`, `backend/coach/tool_specs.py:TOOL_SPECS`; `tests/test_coach_tool_dispatch.py`, `tests/test_coach_tool_coverage.py`.
 
-Evidence: `backend/coach/capabilities.py:build_capability_catalog`, `backend/coach/tool_specs.py:TOOL_SPECS`; `backend/coach/tool_registry.py:build_tool_contracts`; `backend/coach/tool_schemas.py:build_structured_tool_schemas`; `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`. `openspec/COACH_TOOLS.md` (generated from the registry) lists every tool with its surface, effect, gate domain, owner, requirements, parameters, receipt label and turn-undo flag, including the session tools `confirm_activity_session`, `split_activity_session` and `merge_activity_sessions` and `push_strength_to_garmin`; catalog test inspection is not a claim of live model coverage; `tests/test_coach_tool_coverage.py:test_capability_catalog_covers_each_schema_dispatch_owner_and_effect_policy`; `tests/test_coach_tool_coverage.py:test_matrix_has_observed_success_case_for_every_available_tool_and_variant`.
-
-### Requirement: CA2 Athlete-message provenance and exact effect scope
-The system SHALL require each mutating dialogue step to reference stored athlete messages including the current message and carry validated target, object/domain scope, bounded period, constraints and remote-write declaration.
+### Requirement: CA2 Exact effect scope of a write call
+The system SHALL require each mutating call to carry a validated `_request` envelope (summary, target, object/domain scope, bounded period, constraints) and to name the objects it changes.
 
 #### Scenario: Grounded local action
-- **WHEN** an athlete-started turn selects a local write with valid user-message IDs and live object scope
-- **THEN** the server binds that operation to its authorized local targets and passes the validated scope to its domain service.
-
-#### Scenario: Forged or absent provenance
-- **WHEN** the action references assistant/provider content, omits the current stored message, or runs with mutations withheld
-- **THEN** the server denies the mutation and preserves athlete records.
+- **WHEN** a write call carries a valid envelope and live object scope
+- **THEN** the server binds the operation to its authorized local targets and passes the validated scope to its domain service.
 
 #### Scenario: Out-of-scope object or period
 - **WHEN** a requested edit names a different target ID or affects dates outside its inclusive authorized period
-- **THEN** scope validation rejects it rather than widening authority from the model's summary.
+- **THEN** scope validation rejects it rather than widening authority from the client's summary.
 
 #### Scenario: Request envelope bounds
-- **WHEN** a mutating dialogue step carries its `_request` envelope (fields and schema bounds in `openspec/COACH_TOOLS.md`, generated)
-- **THEN** the validator also rejects a field set other than the eight required fields (`request_fields`), `source_message_ids` that are not 1 to 24 stored athlete message ids including the current one (`request_provenance`), an unknown `target` (`request_target`), a blank `summary` or one over 2000 characters (`request_summary`), a blank `scope` item or one over 160 characters (`request_scope`), a blank `constraints` item or one over 1000 characters (`request_constraints`), a non-boolean `remote_write` or unknown `sync_scope` (`request_sync`), and a `period` whose ISO dates are not 0 to 730 days apart (`request_period`)
+- **WHEN** a mutating call carries its `_request` envelope (fields and schema bounds in `openspec/COACH_TOOLS.md`, generated)
+- **THEN** the validator rejects a field set other than the required fields, an unknown `target`, a blank or over-long `summary`, scope item or constraint, and a `period` whose ISO dates are not 0 to 730 days apart.
 
-Evidence: `backend/coach/authorization.py:validate_request`, `backend/coach/authorization.py:require_coach_scope`, `backend/coach/authorization.py:dialogue_tools`; `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`.
+Evidence: `backend/coach/authorization.py`, `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`; `tests/test_coach_tool_preparation.py`, `tests/test_coach_scope_boundaries.py`.
 
 ### Requirement: CA3 Direct local writes under the credential's scope
-The system SHALL permit ordinary bounded local changes of a Schreibend MCP credential without an extra UI confirmation, while retaining scope, domain validation and the distinct preview/approval flows, and SHALL deny every write of a Lesend credential.
+The system SHALL permit ordinary bounded local changes of a Schreibend MCP credential without an extra confirmation, while retaining scope and domain validation, and SHALL deny every write of a Lesend credential.
 
 #### Scenario: Reversible local create or edit
-- **WHEN** a Schreibend step makes an ordinary local profile, check-in, competition, equipment, nutrition-diary, template or workout change
-- **THEN** it executes the corresponding local service and returns its actual local result rather than requiring a general save-confirmation button.
+- **WHEN** a Schreibend call makes an ordinary profile, nutrition-diary, template, product or body change
+- **THEN** it executes the corresponding local service and returns its actual local result.
 
-#### Scenario: Unattended or explicitly read-only turn
-- **WHEN** the credential is Lesend (the only level scheduled client runs use) or a former `read_write` one, and the client sends a valid write call
+#### Scenario: Read-only credential
+- **WHEN** the credential is Lesend (the only level scheduled client runs use) or a former `read_write` one, and the client sends a write call
 - **THEN** the gate denies it with `mcp_scope_denied` before any other rule, counts nothing and writes nothing.
 
 #### Scenario: Natural-language interpretation boundary
-- **WHEN** a call arrives with any request summary, paraphrase, correction or instruction
+- **WHEN** a call arrives with any summary, paraphrase or instruction
 - **THEN** the gate reads only the tool, its arguments, the turn's counters and the credential's scope; no text grants, widens or revokes a write.
 
-Evidence: `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`; `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_read_credential_writes_nothing`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_read_credential_writes_nothing`.
+Evidence: `backend/coach/write_gate.py:check_write`, `backend/coach/mcp_writes.py`; `tests/test_coach_write_gate.py`, `tests/test_mcp_writes.py`.
 
 ### Requirement: CA4 Named removing pairs and bulk kinds
-The system SHALL pass a local delete or archive only as a (tool, action) pair `MCP_FULL_DELETES` names, and a whole-plan commit or replacement only for a tool `MCP_FULL_ALLOWED` names for bulk; every other removing spelling, bulk change or unnamed tool SHALL be denied, never confirmed by a model or by wording.
+The system SHALL pass a local delete or archive only as a (tool, action) pair `MCP_FULL_DELETES` names, and a bulk change only for a tool `MCP_FULL_ALLOWED` names for bulk; every other removing spelling, bulk change or unnamed tool SHALL be denied, never confirmed by a model or by wording.
 
 #### Scenario: Small edit versus delete
 - **WHEN** a Schreibend turn updates a few local records
-- **THEN** ordinary edits proceed; an action or status that removes records (`delete`, `archive`, `archived`, its German alias, a `replace`, a forget or clean-up) passes only as a named pair and is otherwise denied with `impact_not_confirmed`.
-
-#### Scenario: Whole plan or a tool's own bulk threshold
-- **WHEN** committing or replacing a whole plan, or a tool's own records in the turn reach its bulk threshold (a gap fill of two products)
-- **THEN** the call passes only for a tool whose entry names the bulk kind, including effects resumed from prior receipts, and is otherwise denied with `impact_not_confirmed`; no count of writes or records in a turn makes any other call bulk. Only calls that did not fail count: a failed write saved nothing, so its records go back to the turn and a corrected retry stays within the original authority.
+- **THEN** ordinary edits proceed; an action that removes records (`delete`, `archive`, a `replace`, a forget or clean-up) passes only as a named pair (`delete_nutrition_entry`, `delete_nutrition_template`) and is otherwise denied with `impact_not_confirmed`.
 
 #### Scenario: Unnamed tool or spelling
 - **WHEN** a tool, action or removing spelling no table names is called, or the credential is Lesend
 - **THEN** the server denies the destructive or bulk call without opening its write transaction, adding a durable effect receipt or claiming a save.
 
-Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/write_gate.py:record_count`, `backend/coach/write_gate.py:check_write`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_delete_tools_are_deletes_that_only_the_named_pairs_pass`, `tests/test_coach_write_gate.py:ImpactTests.test_whole_plan_tools_are_bulk_and_pass_only_with_the_bulk_kind`, `tests/test_coach_write_gate.py:ImpactTests.test_only_a_tools_own_threshold_makes_records_bulk`, `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_failed_write_refunds_its_bulk_records_to_the_retry`; `backend/coach/turn_write_gate.py:CoachTurnWriteGate.settle`.
-
-### Requirement: CA5 Remote writes only as a tool's bounded sync
-The system SHALL write to Intervals.icu or Garmin only through a tool for which `MCP_FULL_ALLOWED` names the remote kind, called by a Schreibend credential, whatever any text says: a sync bound to stored state before it runs, a separate per-step remote target and scope, and no approval card over MCP. No wording grants, widens or revokes it, and a Lesend credential is denied every one.
-
-#### Scenario: Local save only
-- **WHEN** a Schreibend call saves a plan, a competition or a meal without calling a sync tool
-- **THEN** no Intervals.icu or Garmin write follows; a provider refresh remains a provider read rather than a workout push.
-
-#### Scenario: Named sync
-- **WHEN** a Schreibend credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin` or `apply_adaptive_replan` with `sync_illness_to_intervals`
-- **THEN** the step still needs the matching provider target, sync scope and remote-write declaration (CA14); it is bound to the current stored units, payload hashes and manifests and queued in the same turn without a card; the request's own unit tokens bound the units it may push, and only orphan leftovers the server adds gain a token. The turn receipt lists the queued sync and each remote deletion it carries (orphaned Intervals.icu events, deleted competitions, orphaned Garmin workouts), and the turn has no whole-turn undo.
-
-#### Scenario: Remote flag on another tool
-- **WHEN** a call of a tool that `MCP_FULL_ALLOWED` names no remote kind carries `remote_write: true` or the illness sync flag, or the credential is Lesend
-- **THEN** it is denied with `remote_not_requested` or `mcp_scope_denied` and nothing is written or queued.
-
-#### Scenario: Garmin strength push
-- **WHEN** a Schreibend credential calls `push_strength_to_garmin`
-- **THEN** the selected strength or run units are queued with target `garmin` and scope `garmin_sync` without a card, each bound to its stored payload hash, and an explicit removal entry is bound the same way; a call without an upload or removal entry is denied with `remote_garmin_not_requested`; Intervals.icu flags never grant it and a Garmin push never grants an Intervals.icu write.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/proposal_creation.py:_approved_garmin_arguments`
-- `backend/coach/proposal_creation.py:CoachProposalCreationService.create_remote_write`
-- `backend/coach/proposal_creation.py:CoachProposalCreationService.prepare_remote_write`
-- `backend/coach/proposal_creation.py:remote_removal_lines`
-- `backend/coach/sync_tools.py:CoachSyncToolService._push_strength_to_garmin`
-- `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
-- `backend/coach/write_gate.py:_check_garmin_write`
-- `backend/coach/write_gate.py:check_write`
-- `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`
-- `tests/test_coach_sync_tools.py:test_garmin_push_needs_the_garmin_target_scope_and_approved_entries`
-- `tests/test_coach_tool_execution_service.py:test_a_named_illness_sync_runs_the_bound_payload_with_accepted_findings`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_garmin_push_needs_an_entry_and_names_no_other_provider`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
-- `tests/test_coach_tool_coverage.py:test_competition_lifecycle_syncs_only_after_explicit_followup`
-- `tests/test_coach_tool_coverage.py:test_garmin_strength_push_is_bound_to_the_stored_units`
-
-### Requirement: CA6 Session-bound immutable approval contents
-The system SHALL bind a proposal to its session, bounded lifetime and stored payload identity, reject a supplied mismatching payload hash, consume its approval token once, and validate original athlete provenance and frozen remote selections before dispatch.
-
-#### Scenario: Valid approval
-- **WHEN** the owning authenticated session submits a ready unexpired token and matching payload hash
-- **THEN** the system consumes that token once and dispatches the approved action under the original conversation and turn binding.
-
-#### Scenario: Stale, reused or foreign approval
-- **WHEN** a token is expired, consumed, belongs to another session or its payload hash differs
-- **THEN** execution is rejected without silently replacing the proposal with a new effect.
-
-#### Scenario: Selection changed after preview
-- **WHEN** new pending units appear after an all-pending preview, or selected source records changed
-- **THEN** approval remains bound to the previewed manifest and hashes; it does not expand to later additions or overwrite intervening edits.
-
-#### Scenario: Selected Intervals.icu plan sync card
-- **WHEN** the Coach proposes an Intervals.icu plan sync for selected units
-- **THEN** the card is rejected unless every listed unit exists locally, and the stored intent grants the object scope of exactly those units, so approving the card authorizes what the athlete saw; a card-free named sync runs the same binding (CA5), and a model call that skips it grants nothing.
-
-#### Scenario: Unknown execution outcome in the client
-- **WHEN** execute was sent but no definite response arrives
-- **THEN** the client blocks blind repeat execution and rereads proposal status before offering another attempt; a consumed token is treated as an outcome to inspect rather than proof of failure.
-
-#### Scenario: Proposal lifecycle
-- **WHEN** a proposal is created, confirmed, executed or cancelled (request fields, responses and errors are the route contracts of `/api/coach/actions/*` in `docs/api-routes.md`, generated)
-- **THEN** it lives 600 seconds as `preview`, becomes `ready` when the owning session confirms it (a new 32-byte token whose SHA-256 alone is stored; confirming again replaces the unused token), `used` when executed and `cancelled` when cancelled, which clears the token; its public view holds `id`, `action_type` (`undo_change`, `remote_coach_write`, or `local_coach_write` for a meal or product card created before the direct save), `target_system`, `object_ids`, `diff`, `payload_hash`, `expires_at` and `status`, never the payload or the token
-
-#### Scenario: Listing and housekeeping
-- **WHEN** open proposals are listed or a new one is written
-- **THEN** the chat history lists at most 30 unexpired `preview` or `ready` proposals of the session, newest first, and a turn receipt shows an expired open one as expired; expired rows are deleted only when the next proposal is written, and a chat reset cancels the open remote and local write proposals
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/conversation.py:CoachConversationResetService._reset_local`
-- `backend/coach/proposal_creation.py:_approved_remote_arguments`
-- `backend/coach/proposal_creation.py:_card_authorized_intent`
-- `backend/coach/proposal_creation.py:CoachProposalCreationService.create`
-- `backend/coach/proposal_execution.py:CoachProposalExecutionService._consume_action`
-- `backend/coach/proposal_execution.py:CoachProposalExecutionService._load_ready_action`
-- `backend/coach/proposal_execution.py:CoachProposalExecutionService._validate_remote_write_provenance`
-- `backend/coach/proposal_models.py:COACH_ACTION_TTL_SECONDS`
-- `backend/coach/proposal_models.py:coach_action_view`
-- `backend/coach/proposal_read.py:CoachProposalConfirmationService`
-- `public/coach.js:reconcileCoachActionProposal`
-- `tests/frontend-write-safety.test.cjs:a lost execute response keeps the action locked and is not reported as a failed confirmation`
-- `tests/frontend-write-safety.test.cjs:reconcile re-enables a proposal the server still reports as confirmable`
-
-### Requirement: CA7 Idempotent calls and checkpointed rounds
-The system SHALL return cached receipts for repeated identical calls/effects, reject a reused call ID with changed effect, and checkpoint tool-round progress so a turn that is requested again after an interruption does not repeat successful durable writes.
-
-#### Scenario: Same effect with another call ID
-- **WHEN** a non-read tool repeats a successful effect in the same durable turn
-- **THEN** the stored result is replayed rather than executing the write again, marked `replayed: true` with a notice that nothing new was saved, so the Coach reports the change once.
-
-#### Scenario: Changed call or current read
-- **WHEN** the same call ID carries a different effect, or a new call ID reads mutable local state
-- **THEN** the changed call conflicts, while the new read obtains current state rather than an earlier effect-cache result.
-
-#### Scenario: Stale draft or failed effect
-- **WHEN** a cached draft is missing or based on an older planning revision, or an earlier effect failed
-- **THEN** successful-effect replay is not used as proof of a valid current result and the permitted repair path can run.
-
-#### Scenario: Step keys
-- **WHEN** a tool call is executed or fails
-- **THEN** its step in the turn's receipt holds `call_id`, `tool`, `effect_key`, `step_key`, `repair_key`, `scope_repair_key`, `request_binding_key`, `plan_effect_key`, `request` and `result`, and for an executed call `changes`, `record_count` and `record_ids`; `effect_key` hashes the tool, its arguments without `_request`, and the envelope's target, period, constraints, `remote_write`, `sync_scope` and sorted scope, so a reworded summary or other source message ids repeat nothing, and a changed effect under a recorded call id fails with 409 `tool_call_conflict`.
-
-#### Scenario: Round checkpoints
-- **WHEN** a tool round runs
-- **THEN** the receipt gets phase `executing_tools` with `pending_tool_calls` (call id and tool) at the start, the step list and the shrinking pending list after each call, phase `waiting_final_response` once none is pending, and `tool_rounds` after the round; no provider response or tool output is kept for resuming, so an interrupted turn is rebuilt from its original input and these steps (CC3).
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/service.py:dialogue_effect_key`
-- `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_and_record`
-- `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_tool_call`
-- `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`
-- `backend/coach/tool_replay.py:CoachStructuredToolReplayService.lookup`
-- `backend/coach/tool_round_journal.py:CoachStructuredToolRoundJournal`
-- `tests/test_coach_tool_replay.py:test_does_not_replay_effect_for_read_only_tool`
-- `tests/test_coach_tool_replay.py:test_does_not_replay_failed_effect`
-- `tests/test_coach_tool_replay.py:test_does_not_replay_missing_or_stale_draft`
-- `tests/test_coach_tool_replay.py:test_replays_matching_call_id_and_rejects_changed_effect`
-- `tests/test_coach_tool_replay.py:test_replays_successful_mutating_effect_with_different_call_id`
-- `tests/test_coach_tool_round_journal.py`
-- `tests/test_coach_tool_coverage.py:test_nutrition_entries_can_be_saved_read_and_deleted`
-
-### Requirement: CA8 Bounded execution and cancellation boundaries
-The system SHALL bound tool rounds, stop further writes on clarification/cancellation, and preserve completed effects when stopping.
-
-#### Scenario: Clarification or cancellation in a tool round
-- **WHEN** a model requests clarification or cancellation alongside mutation calls
-- **THEN** the paused round cannot apply those writes regardless of ordering, while read-only calls remain available.
-
-#### Scenario: Tool-round budget exhausted
-- **WHEN** the bounded round budget is reached
-- **THEN** tool outputs are still submitted for the final response and unfinished work is reported without resetting the model, losing committed effects or pretending completion.
-
-#### Scenario: Twelve rounds and forty steps
-- **WHEN** the model still requests tools after the 12th round
-- **THEN** those calls are answered with `{"ok": false, "reason": "tool_step_limit_reached", "executed": false}`, the final request is sent with `tool_choice: none` and a notice that nothing further was saved or sent, and the answer ends with "Hinweis: Das Schrittlimit dieser Antwort wurde erreicht; möglicherweise ist nicht alles erledigt. Antworte mit „weiter“, um den Auftrag fortzusetzen."; the pending request stays resumable, and a model that answers after saving in the last round is not marked exhausted
-
-#### Scenario: Invalid, surplus or unoffered call
-- **WHEN** a call id is empty or longer than 200 characters, or the tool is not offered in this turn
-- **THEN** the call fails with `invalid_tool_call` (400) or `tool_scope_denied` (403) and has no effect; calls run one at a time in the order received
-
-#### Scenario: Released turn
-- **WHEN** a tool is called after the turn's command was closed by a stale release or by recovery
-- **THEN** it is not executed and returns `{"ok": false, "status": "not_performed", "reason": "turn_released"}`, checked under the same lock as the release
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/structured_tool_round.py:COACH_TOOL_MAX_ROUNDS`
-- `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService`
-- `backend/coach/tool_call_metadata.py:structured_tool_call_metadata`
-- `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._request_is_paused`
-- `backend/coach/turn_outcome.py:_BUDGET_EXHAUSTED_NOTE`
-- `tests/test_coach_tool_call_metadata.py:test_rejects_tool_outside_allowlist`
-- `tests/test_coach_write_gate.py:test_denied_calls_do_not_count`
-
-### Requirement: CA9 Truthful durable receipts and supported undo
-The system SHALL persist actual tool outcomes and confirmed change references, distinguish local effects, approval-pending actions and sync jobs, and expose whole-turn undo only when every applied effect is fully tracked.
-
-#### Scenario: Successful local change
-- **WHEN** an authorized local write commits
-- **THEN** the final receipt includes its effect and change summary, and the answer reflects the stored result rather than only the model's claim.
-
-#### Scenario: Mixed effect or preview only
-- **WHEN** a turn only stages/previews, awaits approval, or includes effects not fully tracked by history
-- **THEN** its receipt row appears without a whole-turn undo: that undo is offered only when every applied write belongs to the fully tracked tools, which no plan write and not `delete_competition` do; supported individual undo/proposal flows remain distinct.
-
-#### Scenario: Partial failure
-- **WHEN** one effect succeeds and another unresolved step or final provider response fails
-- **THEN** receipts retain successful effects, unresolved failures and queued job identities without treating unrelated success as repair of the failed step.
-
-#### Scenario: Change summary
-- **WHEN** a turn applied writes that changed records
-- **THEN** the assistant message carries `change_summary` `{labels, undoable, undone_at, plan_check_notes?}`: `labels` holds each effect label once in order (plus a line per filled product and the remote deletions of a card-free sync), `undoable` is true only when every applied write is a fully tracked tool (flagged per tool in `openspec/COACH_TOOLS.md`) with change-history references, and `undone_at` stays null until the whole-turn undo restores the changes in one transaction or none; a staged draft, a preview, a call waiting for approval, a cancelled or failed call and an undo that is only proposed add no label
-
-#### Scenario: Plan check notes in the receipt
-- **WHEN** a plan write returned `plan_check_notes`
-- **THEN** the summary keeps for each known finding code only `{code, dates, severity}` (`warning` for a blocking code or evidence severity `warning`, else `notice`) and the client shows "Warnung" or "Hinweis", a German label and an evidence text per code
-
-#### Scenario: Plan check notes on a UI receipt
-- **WHEN** a library "Einplanen", a planned-unit edit, a training plan save or replacement, or an applied replan returned `plan_check_notes`
-- **THEN** its receipt line in the Kalender, the Bibliothek or Pläne shows the same notes ("Warnung" or "Hinweis", label, evidence), so the plan checks are visible without any Coach (#4404 G4); every non-blocking finding code has its German label, so no note is dropped
-
-Evidence: `backend/coach/change_receipts.py:change_summary`, `backend/coach/change_receipts.py:turn_changes`, `backend/coach/change_receipts.py:_FULLY_TRACKED_TOOLS`; `tests/test_coach_change_receipts.py` (complete-effect undo eligibility contracts); `backend/coach/change_receipts.py:_plan_notes`, `public/coach.js:appendMessageChanges`, `public/shared.js:appendPlanNotes`; `tests/test_coach_change_receipts.py:test_a_card_free_sync_lists_its_remote_removals_without_turn_undo`, `tests/coach-turn-undo.test.cjs`.
-
-### Requirement: CA10 Validated repair dependencies and exceptional approvals
-The system SHALL reject malformed tools without partial effects, permit repairs within original authority, prevent remote steps from overtaking unresolved local failures, save meal/product definitions directly with a receipt, and retain the separate undo-preview flow.
-
-#### Scenario: Repairable local validation failure
-- **WHEN** a model corrects invalid arguments or stale local state after rereading current references
-- **THEN** it can retry within the same authorized scope; a successful unrelated object or period does not erase an unresolved failure.
-
-#### Scenario: Local prerequisite failed
-- **WHEN** a requested local plan has not committed successfully
-- **THEN** a dependent created/all-pending push is blocked instead of synchronizing a partial or unintended plan.
-
-#### Scenario: Same tool repairs its failure
-- **WHEN** a later call of the same tool succeeds in the turn
-- **THEN** it repairs an earlier failure when target, period and the set of scope tokens are equal; or when the failure was `request_scope`, `request_object_missing` or `intent_scope_denied` and both calls agree on arguments (without `expected_revision` and per-change payload hashes) and on target, period, constraints, `remote_write` and `sync_scope`; or when the failed step had no validated request and failed with `request_invalid`, `tool_arguments_invalid` or `plan_check_failed`; a `profile_conflict` is repaired only by a success on the same profile fields, and a successful `all_pending` plan sync repairs an earlier failed `selected` or `all_pending` plan sync of the same target
-
-#### Scenario: Patch and replacement
-- **WHEN** `apply_training_patch` failed with `request_invalid`, `tool_arguments_invalid` or `plan_check_failed` and `replace_training_plan` succeeds, or the reverse
-- **THEN** the failure is repaired only when both calls have the same request binding (target, sorted scope, period, sorted constraints, `remote_write`, `sync_scope`) and the same new units (date, sport, name, description, duration, target, rationale and session-focus fields); a patch that edits existing units never matches
-
-#### Scenario: Remote step after a failed local step
-- **WHEN** a call with `remote_write: true` arrives while the turn holds an unresolved failed step of another non-read tool
-- **THEN** it fails with 409 `request_dependency`; a `created` plan sync without a successfully created unit fails with 409 `plan_commit_required`, one whose created units changed since with 409 `planning_revision_conflict`, and an `all_pending` sync without pending units with 409 `no_pending_plan_entries`
-
-#### Scenario: Meal/product definition save
-- **WHEN** the athlete's own message asks the Coach to save a reusable meal or product definition
-- **THEN** it is saved directly without an approval card, shown as a receipt with whole-turn undo (athlete decision on #2339); an unclear request gets a clarification question instead. A card created before this change can still be confirmed until it expires.
-
-#### Scenario: Undo of a change
-- **WHEN** the Coach calls `undo_training_change`
-- **THEN** an undo of a creation, or one requested without `apply`, returns the preview with an `undo_change` proposal card (`confirmation_required` for a creation) and executes nothing; an undo of an update or delete with `apply: true` is applied at once without a card.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/outcomes.py:unresolved_coach_steps`
-- `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`
-- `backend/coach/service.py:dialogue_plan_effect_key`
-- `backend/coach/service.py:dialogue_request_binding_key`
-- `backend/coach/service.py:dialogue_scope_repair_key`
-- `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
-- `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._has_unresolved_steps_before_remote_write`
-- `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService._prepare_plan_sync`
-- `backend/coach/tool_preparation.py:CoachStructuredToolPreparationService.prepare`
-- `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_stays_a_preview`
-- `tests/test_coach_planning_action_tools.py:CoachUndoToolPersistenceTests.test_update_undo_with_apply_still_runs_directly`
-- `tests/test_coach_repair_outcomes.py:test_same_tool_success_only_repairs_same_target_scope_and_period`
-- `tests/test_coach_tool_preparation.py:test_remote_write_is_blocked_by_unresolved_local_failure`
-- `tests/test_coach_tool_coverage.py:test_confirmed_product_is_saved_locally_through_authorized_coach_receipt`
-- `tests/test_coach_tool_coverage.py:test_saved_meals_run_through_authorized_coach_and_receipts`
-
-### Requirement: CA11 Server-side plan checks before Coach plan writes
-The system SHALL check the resulting future plan of every Coach tool write that creates or moves planned units against the plan rules, roll back a write that adds a new or riskier illness_hard finding the athlete did not accept, or a new strength_incomplete, focus_missing, hr_cap_invalid, template_missing or template_mismatch finding (which can never be accepted), and return the other new findings as notes with their evidence strength. Explicit athlete UI/API edits are not checked.
-
-#### Scenario: Checked tools and rules
-- **WHEN** `apply_training_patch`, `replace_training_plan`, `apply_workout_library_plan`, `commit_training_plan` or the approved `apply_adaptive_replan` writes planned units
-- **THEN** the resulting plan is checked for run_spike (planned distance against the longest run of 30 days), load_spike and weekly_load_rise (planned load = duration x intensity^2 per sport, run and ride, against the stored M6 load of completed sessions), load_unknown, back_to_back_hard, strength_hard_same_day, missing_taper, lighter_week_missing, illness_hard, intensity_distribution, leg_strength_before_key_session, leg_strength_frequency and complaint_recurring.
-
-#### Scenario: Recurring complaint note
-- **WHEN** the check-ins report the same body area and side on at least 3 of the last 14 days (today included), or its severity rose by at least 2 points from its first to its latest entry there
-- **THEN** the plan checks return one non-blocking `complaint_recurring` note per area and side naming the days and the severity, every Coach plan write names it among its notes while it holds (it comes from the check-ins, not the write), and the planning brief lists the same complaints under `complaints`; no complaint blocks or changes a plan, since only illness blocks (#3766).
-
-#### Scenario: Load coverage in the planning brief
-- **WHEN** the planning brief is built for planned run and ride units
-- **THEN** it lists per planned week how many of them have a computable planned load (`load_coverage`: `units`, `with_load`), so the Coach names how much the load checks could see; a week with any unknown load is not judged by the weekly rise (#3918)
-
-#### Scenario: Blocking violation
-- **WHEN** a Coach plan write would add an unaccepted illness_hard finding, or a strength_incomplete, focus_missing, hr_cap_invalid, template_missing or template_mismatch finding
-- **THEN** the transaction is rolled back, the tool result is a failure with the findings, and the model may correct the plan and call again in the same turn. For `apply_adaptive_replan` the check wraps only the local apply (its preview and next-message approval rules are unchanged); a block rolls the whole apply back, nothing is applied, the optional Intervals.icu illness sync does not run and the Coach tells the athlete; new notes come back as `plan_check_notes`.
-
-#### Scenario: Missing required fields
-- **WHEN** a Coach plan write creates, moves or changes a unit and adds a strength_incomplete, focus_missing, hr_cap_invalid, template_missing or template_mismatch finding
-- **THEN** the transaction is rolled back and the tool result is a failure with the findings; `accept_plan_findings` cannot waive them. For `apply_adaptive_replan` such a gap passes only on a unit that already had it before the write.
-
-#### Scenario: Notes
-- **WHEN** a Coach plan write adds only run_spike, load_spike, weekly_load_rise, load_unknown, back_to_back_hard, strength_hard_same_day, missing_taper, lighter_week_missing, intensity_distribution, leg_strength_before_key_session, leg_strength_frequency, calendar_load, all_day_event or template_scaled findings
-- **THEN** the write is saved and the result carries them as `plan_check_notes` with evidence strength; a run_spike or load_spike is a notice up to 30 % and a warning beyond.
-
-#### Scenario: All-day events
-- **WHEN** a hard or long planned unit lies on a day with an all-day calendar event
-- **THEN** a soft `all_day_event` note is returned (calendar markers still apply); the `planning_brief` lists all-day events per date with name and training-impact flags (`all_day_events`), and they are never subtracted from any time.
-
-#### Scenario: Load notes
-- **WHEN** a planned run or ride has a computed load (workout steps against the thresholds in the Coach precedence: locally confirmed zone configurations first, then the source-policy provider winners, Garmin values at most 180 days and Wahoo values at most 90 days old; Intervals.icu is never a threshold source; local values do not age)
-- **THEN** it is compared with the highest-load session of its sport in 30 days (the stored card M6 session load that the charts and the Coach context show, a heart-rate based value marked less precise; a session without a stored value has an unknown load), and the planned weekly load per sport with the highest of the last 3-4 known completed weeks (notice above 20 %, a planning convention, no ratio, #3918); a ride is noted only from 30 % above its reference (#3918); four consecutive weeks each with more run and ride time than the week before give a `lighter_week_missing` note; "hard" is the one rule that adaptive replanning and race-proximity and [NO_INTENSITY] calendar checks share ([NO_INTENSITY] also blocks strength that is not explicitly easy) (`session_focus.is_hard`, #2083): a set session focus, then a hard step field, then at least 5 minutes of steps in zone 4+ (a tempo focus, set or derived, is hard with at least 30 minutes in the moderate band, #3918), then a planned intensity of at least 0.85, then only without readable steps a non-negated Z4-Z7 target or a hard word (interval, VO2, threshold/Schwelle, sweet spot, race/Rennen, test, HIIT, Tabata; the word tempo and sprints are not hard); heavy strength uses a set strength intensity first; missing or stale thresholds (no current provider value and no local configuration) or unparsed steps give a load_unknown note, never a number; all are non-blocking, the load notes labelled as extrapolated from distance/volume studies, not directly validated, the weekly rise as a planning convention.
-
-#### Scenario: Intensity distribution
-- **WHEN** the planned run and ride time of a week (low/moderate/high from the workout steps, else for a unit without parseable steps from its numeric planned intensity with the progress-report zone mapping, else from its session focus (recovery, easy, endurance, long low; tempo, sweet_spot, threshold moderate; vo2max, anaerobic, race high) labelled approximate; steps always win; strength excluded, other unknown time reported as uncovered, never as low) lies more than 5 percentage points outside the reference range of the profile's `training_model`
-- **THEN** a non-blocking `intensity_distribution` note with the shares, ranges, evidence and the time per basis (`basis_seconds`: steps, planned_intensity, session_focus) is returned; power and pace band time splits low/moderate at the athlete's own LT1 power (ride) or pace (run) from their steady sessions of the unit's day (a future day: today's), else at the fixed share, and `lt1_basis_seconds` (own_sessions, fixed_share) names that basis (#4526); the load checks of the same plan check (hard and tempo-hard units) split at the same share, read from stored session curves only; the hard-session rule outside a plan check (adaptive replan, calendar checks) keeps the fixed share; recorded sessions keep their stored bands; the intensity or focus fallback gives band time only, never a load number; weeks with less than 2 h or 60 % covered time are not judged, and the `planning_brief` carries the planned distribution. The running week combines its completed run and ride days (zone times of the weekly progress report; completed time without zone times is uncovered) with the remaining planned days, labelled "running week: completed + planned", under the same coverage minimums.
-
-#### Scenario: Leg strength notes
-- **WHEN** a planned strength unit has a leg session focus (`legs`, `full_body`, `plyometrics`, set or keyword-derived), or a completed one has executed strength sets (any leg exercise category is leg, only known non-leg categories are not, which wins over its focus), graded by strength intensity, else planned intensity (heavy from 0.85, moderate from 0.70), else RPE (8, 6), else text, else unknown
-- **THEN** only the number and intensity of leg sessions count (no tonnage, no strength load; strength stays out of the endurance distribution), and non-blocking notes cover heavy leg strength less than 48 h or moderate less than 24 h before a hard or long run/ride, the same gaps the session explanation lists strength by (#3920) (heavy within 6 h of a hard session stays `strength_hard_same_day`), more than 3 leg or more than 2 heavy leg sessions in a week (the running week counts its completed strength days with the planned ones, labelled "running week: completed + planned"), and no leg session in 2+ full planned weeks when the profile or season phase expects strength; the `planning_brief` carries `strength` (sessions, leg sessions, leg sessions by intensity) per planned week and the same counts in completed strength weeks, plus `strength_progress` (per exercise the last six completed sessions with sets and top set, no estimated 1RM, trimmed first among the strength entries). The `planning_brief` also carries `season_phase` (base, build, peak, taper or transition, with weeks to the next A/B race), derived read-only from competition dates and priority by `backend/planning/season.py:target_phase` (the same derivation the strength expectation uses) and `unknown` without an A/B race; the plan playbook chooses volume, intensity, strength frequency and taper emphasis per phase for plan_week, plan_block and adjust_week (`tests/test_planning_season.py:TargetPhaseTests`).
-
-#### Scenario: Planning brief budget and precedence
-- **WHEN** the `planning_brief` would exceed 20,000 characters
-- **THEN** whole entries are dropped in this order: the latest all-day-event days, the latest busy-minute days, planned sessions from the end, planned distribution weeks from the end, strength-progress exercises from the end, planned strength weeks from the end, and the oldest completed weeks last, never the JSON text; `lessons` and `season_phase` stay, an `omitted` note names the dropped counts, and its size appears in the context diagnostics. The plan playbook states the precedence illness, competitions and calendar markers, then science defaults, then the athlete's stated availability, and a deviation needs a reason.
-
-#### Scenario: Rule thresholds
-- **WHEN** the checks judge a plan
-- **THEN** a spike is a notice above +10 % and a warning above +30 % of its 30-day reference; a weekly rise needs at least 3 known weeks among the previous 4; `missing_taper` needs an A or B race (an empty priority counts as B): before an A race the final 14 days of run and ride time, completed before today and planned from today, exceed 80 % of the 14 days before, or a final week from last week on holds no hard session (completed by its intensity factor, planned by the hard rule); before a B race only its last 5 days are compared with the 5 before (B1, A10, #3919); `illness_hard` flags a hard session or one of 90 minutes or more from today to today plus 4 days; `strength_hard_same_day` flags heavy strength and a hard run or ride on one day less than 6 hours apart or without known start times, heavy being a set or structure-derived intensity `heavy`, else a planned intensity of at least 0.85, else the words heavy, schwer or 1-6 RM; `calendar_load` flags a hard unit or one of 90 minutes or more that overlaps an event or lies on a day with 480 or more minutes of timed events, read over 56 days; a planned intensity above 1.5 is read as percent and only finite, non-negative numbers count.
-
-#### Scenario: Weekly rise weeks and strength progress bounds
-- **WHEN** the planned load of an ISO week and sport is compared, or the `planning_brief` carries `strength_progress`
-- **THEN** the week sums its completed sessions up to today and its planned units from today, a session completed today replaces one planned unit of its sport, the baseline is the mean of the known weeks among the previous 4, and a week with a session of unknown load is neither baseline nor judged; `strength_progress` keeps at most 10 exercises (by provider name, else category), newest first, each with at most 6 sessions of one per day, and `longest_run_30d_minutes` is the longest completed run of the last 30 days.
-
-#### Scenario: New or riskier findings
-- **WHEN** the findings before and after a write are compared
-- **THEN** a finding counts when its identity is new or one risk dimension grew (a notice to a warning, a harder or longer illness-time session, more leg or heavy leg sessions, a larger distribution deviation, an overlap or more busy minutes); the identity is the code with its dates and units, except that a taper is one per competition, a weekly rise one per sport and week, a distribution note one per week, a leg-frequency note one per reason and week, `load_unknown` and `no_leg_session` one per plan, and a required finding one per unit content, so an untouched older unit never blocks an unrelated write.
-
-#### Scenario: Failure result, waived and inherited codes
-- **WHEN** a write adds blocking findings
-- **THEN** the answer is 409 `plan_check_failed` "Nicht gespeichert: Der Plan verletzt Planungsregeln (<codes>)." with the findings; a code the caller waives neither blocks nor is reported, and an inherited code passes only for units that already had that finding before the write. Each note carries `code`, `blocking`, `dates`, `message`, `evidence_strength` and `evidence`.
-
-#### Scenario: Illness text source
-- **WHEN** the illness rule reads the reported illness
-- **THEN** it takes, during an approved pause, the newest check-in inside the pause window (the pause text when there is none, none once a check-in reports no complaint), else the newest check-in of the last 2 days up to today; thresholds, illness text, return stage and calendar are read once per write, so before and after compare alike.
-
-#### Scenario: Reference ranges of the training models
-- **WHEN** the planned time of a week is compared with the `training_model`
-- **THEN** the shares of covered time (low, moderate, high) are judged against pyramidal 65-90 %, 8-30 %, 0-12 %; polarized 65-90 %, 0-12 %, 8-30 %; threshold 40-70 %, 25-55 %, 0-15 %; sweet_spot 40-70 %, 30-60 %, 0-12 %; a band counts as deviating only when it lies more than 5 percentage points outside its range, and only a complete week with at least 2 hours of known time, at least 60 % coverage and moderate plus high time of at least 10 % is judged; a unit without steps but with a planned intensity counts as low up to 0.75, moderate up to 1.0 and high above.
-
-#### Scenario: Key sessions and expected strength
-- **WHEN** the leg strength notes look for key sessions
-- **THEN** a key session is a hard run or ride, one with the focus `long`, or the longest run or ride of its sport and week when it lasts at least 90 minutes; a leg session or key session without a known start time counts as close only when the strength unit lies on the day before; strength is expected when the profile field `training_preferences_strength` has text that does not begin with "-", kein, nein, no, none, ohne or nicht, or the phase toward the next A/B race is base or build, and a run of at least 2 consecutive planned weeks from today without a leg or leg-unknown session then gives the `no_leg_session` note once per plan; the session analysis reads the strength sessions of the 48 hours before a start (completed ones first, else planned ones, at most 5, with `hours_before`, `legs` and `intensity`).
-
-#### Scenario: Planning brief contents
-- **WHEN** a planning turn builds the `planning_brief`
-- **THEN** it holds the last 6 non-future weeks, the next 3 competitions, the planned sessions of the next 14 days (at most 40, with focus and origin), the busy minutes and all-day events of the next 35 days, the planned distribution and strength weeks, the strength progress, `season_phase`, the rule summary, `lessons` and `last_tests` (the last test or race per sport within 120 days), within 20,000 characters.
-
-#### Scenario: Acknowledged deviation
-- **WHEN** a plan write of a full MCP credential names `illness_action: override` (CA21) and actually produces a blocking illness_hard finding
-- **THEN** the write is saved and the result carries the finding in `plan_check_notes`; the receipt persists only its safe structured summary, and the override holds for that call only.
-
-#### Scenario: Unconfirmed deviation
-- **WHEN** the write produced a blocking illness_hard finding that `accept_plan_findings` lists and its call names no matching `illness_action`
-- **THEN** nothing is saved and the tool result is a failure with reason `illness_not_confirmed`, whose German message tells the client to ask once and resend with `illness_action: override`, or to save a lighter plan; no wording, classifier or model confirms it. A finding that `accept_plan_findings` does not list fails as `plan_check_failed`.
-
-#### Scenario: Listing without a finding
-- **WHEN** a call lists illness_hard in `accept_plan_findings` but the write produced no blocking illness_hard finding and names no `illness_action`
-- **THEN** no illness decision is asked and the write is saved normally.
-
-#### Scenario: Visible plan notes
-- **WHEN** a successful Coach plan write produces notes
-- **THEN** its change receipt shows their dates, severity and evidence strength without provider text, and the Coach is instructed to justify rather than repeat or contradict them.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._apply_checked`
-- `backend/coach/change_receipts.py:change_summary`
-- `backend/coach/tool_execution_service.py:CoachStructuredToolExecutionService.execute`
-- `backend/planning/brief_budget.py:fit_brief`
-- `backend/planning/intensity_distribution.py:MODEL_RANGES`
-- `backend/planning/intensity_distribution.py:distribution_findings`
-- `backend/planning/leg_strength.py`
-- `backend/planning/leg_strength.py:key_sessions`
-- `backend/planning/leg_strength.py:strength_before`
-- `backend/planning/leg_strength.py:strength_expected`
-- `backend/planning/load_checks.py:completed_load`
-- `backend/planning/load_checks.py:session_spikes`
-- `backend/planning/load_checks.py:unknown_load`
-- `backend/planning/load_checks.py:weekly_rises`
-- `backend/planning/plan_checks.py:check_plan`
-- `backend/planning/plan_checks.py:finding_key`
-- `backend/planning/plan_checks.py:new_findings`
-- `backend/planning/plan_guard_service.py:PlanCheckError`
-- `backend/planning/plan_guard_service.py:PlanGuardService.brief`
-- `backend/planning/plan_guard_service.py:PlanGuardService.verify`
-- `backend/planning/plan_guard_service.py:build_planning_brief`
-- `backend/planning/plan_guard_service.py:recent_illness`
-- `backend/planning/running_week.py`
-- `backend/planning/session_focus.py:is_hard`
-- `backend/planning/unit_intensity.py:intensity_band`
-- `backend/planning/unit_intensity.py:unit_band`
-- `backend/planning/planned_unit_load.py:own_output_share`
-- `public/coach.js:appendMessageChanges`
-- `tests/coach-turn-undo.test.cjs`
-- `tests/test_coach_adaptive_apply.py:AdaptiveApplyPlanGuardTests`
-- `tests/test_coach_change_receipts.py:test_plan_notes_are_safe_and_only_attached_to_successful_writes`
-- `tests/test_coach_write_gate.py:ImpactTests.test_the_only_blocking_plan_code_is_the_illness_the_server_derives`
-- `tests/test_intensity_distribution.py:RunningWeekTests`
-- `tests/test_intensity_distribution.py:test_easy_and_partial_weeks_are_not_judged`
-- `tests/test_intensity_distribution.py:UnitFallbackTests`
-- `tests/test_intensity_distribution.py:test_a_future_unit_takes_todays_own_lt1_and_a_past_one_its_days`
-- `tests/test_intensity_distribution.py`
-- `tests/test_leg_strength.py:RunningWeekTests`
-- `tests/test_leg_strength.py:test_completed_midnight_start_and_the_48_hour_edge`
-- `tests/test_leg_strength.py:test_date_only_plan_counts_only_for_the_day_before`
-- `tests/test_leg_strength.py:test_long_ride_counts_as_key_session`
-- `tests/test_leg_strength.py`
-- `tests/test_load_checks.py:LocalThresholdPrecedenceTests`
-- `tests/test_load_checks.py:SessionSpikeTests.test_reference_is_the_stored_m6_load_not_the_raw_power`
-- `tests/test_load_checks.py`
-- `tests/test_plan_checks.py:test_illness_window_is_the_shared_pause_window`
-- `tests/test_plan_checks.py:test_missing_taper`
-- `tests/test_plan_checks.py:test_strength_hard_same_day`
-- `tests/test_plan_guard_service.py:PlanGuardWriteTests.test_finding_without_confirmation_rolls_back`
-- `tests/test_plan_guard_service.py:PlanGuardWriteTests.test_listing_without_a_finding_does_not_ask`
-- `tests/test_plan_guard_service.py:PlanGuardWriteTests.test_violation_rolls_back_and_returns_findings`
-- `tests/test_plan_guard_service.py:test_all_day_events_are_listed_per_date_and_trimmed_last_day_first`
-- `tests/test_plan_guard_service.py:test_approved_pause_window_keeps_illness_on_days_three_to_five`
-- `tests/test_plan_guard_service.py:test_brief_is_bounded_and_labelled`
-- `tests/test_plan_guard_service.py:test_harder_session_during_illness_blocks_again`
-- `tests/test_plan_guard_service.py:test_inherited_gaps_pass_only_for_units_that_already_had_them`
-- `tests/test_plan_guard_service.py:test_last_completed_test_or_race_per_sport`
-- `tests/test_plan_guard_service.py:test_waived_codes_neither_block_nor_report`
-- `tests/test_session_focus.py:HardRuleTests`
-
-### Requirement: Coach sets the session focus
-The Coach plan and template tools SHALL accept `session_focus` and `strength_intensity`, require them in strict plan payloads, validate them per sport on the server and list upcoming units' focus with its origin in `planning_brief.planned_sessions`.
-
-#### Scenario: Plan write with focus
-- **WHEN** the Coach stages, replaces or changes units with a focus valid for their sport
-- **THEN** the focus is stored and an invalid one rejects the write.
-
-Evidence: `backend/coach/tool_schemas.py`, `backend/planning/plan_guard_service.py`; `tests/test_coach_tool_schemas.py`, `tests/test_session_focus.py`.
-
-### Requirement: Calendar plan notes
-Coach plan writes SHALL report a non-blocking note for a long or hard unit on a heavily occupied day or overlapping an external event. Explicit calendar markers retain their existing enforcement.
-
-#### Scenario: Calendar conflict
-- **WHEN** a Coach plan write introduces a qualifying calendar conflict
-- **THEN** the receipt includes a non-blocking note with safe evidence.
-
-Evidence: `backend/planning/plan_checks.py:check_plan`, `backend/coach/change_receipts.py:change_summary`, `public/shared.js:appendPlanNotes`; `tests/test_plan_guard_service.py:test_calendar_conflict_is_saved_as_note`, `tests/calendar-badges.test.cjs:a planning receipt shows the plan checks' notes the write returned (#4404 G4)`, `tests/coach-turn-undo.test.cjs`, `e2e/coach-plan-notes.spec.js`, `tests/test_plan_checks.py:test_every_note_code_has_a_label_on_the_ui_receipt`.
-
-### Requirement: Plan check in the calendar week
-The calendar SHALL show, under the running week and each coming week with a plan, a "Plan-Prüfung" card with the findings the plan checks raise on the planned units now, read through `GET /api/plan/checks` without any write and without the Coach (#4404 G5).
-
-#### Scenario: Findings of a week
-- **WHEN** the plan checks raise a finding on a day of a running or coming week with a plan
-- **THEN** that week's card names it as a planning receipt does ("Warnung" or "Hinweis", label, the days in that week, evidence); a distribution note belongs to the week of its first day, a finding without days to the running week, whose card shows even without a plan, and a week with a plan but without findings says "Keine Befunde"
-
-#### Scenario: Read fails
-- **WHEN** the read fails
-- **THEN** the card says "Plan-Prüfung gerade nicht verfügbar" and the next calendar state reads again
-
-Evidence: `backend/planning/plan_guard_service.py:PlanGuardService.standing_findings`, `backend/http_api/planning_get.py`, `public/plan-views.js:plannedWeekChecks`, `public/plan-views.js:planCheckFindingsOfWeek`; `tests/test_plan_guard_service.py:test_standing_findings_show_the_plan_as_it_stands`, `tests/test_http_planning_get_routes.py:test_plan_checks_return_the_guard_findings`, `tests/calendar-badges.test.cjs:the week's plan check takes each finding with its days in that week (#4404 G5)`, `e2e/plan-check-week.spec.js`.
-
-### Requirement: Coach structures strength sessions
-The Coach plan and template tools SHALL accept `strength_structure` (strict plan payloads require it, null for free text), validate it on the server, and the plan playbook SHALL give progression rules: heavy strength 2 times per week in base and build, 1 in the competition phase, load or reps rising across weeks, a deload in the lighter week. Heavy and leg checks read the structure-derived intensity before words; only count and intensity of leg sessions are checked, never tonnage.
-
-#### Scenario: Structured strength block
-- **WHEN** the Coach plans weekly strength units with rising %1RM
-- **THEN** each week's `strength_intensity` is derived from its structure and the plan checks use it.
-
-Evidence: `backend/coach/tool_schemas.py`, `backend/coach/playbooks.py`; `tests/test_strength_structure.py`, `tests/test_coach_playbooks.py`.
+Evidence: `backend/coach/write_gate.py:MCP_FULL_ALLOWED`, `backend/coach/write_gate.py:MCP_FULL_DELETES`, `backend/coach/write_gate.py:call_impact`; `tests/test_coach_write_gate.py`.
 
 ### Requirement: Tool-specific bulk threshold
-A Coach write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL pass only for a tool `MCP_FULL_ALLOWED` names for bulk, failing closed like any bulk change. Filling product gaps counts as bulk from two products.
+A write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL pass only for a tool `MCP_FULL_ALLOWED` names for bulk, failing closed like any bulk change. Filling product gaps counts as bulk from two products.
 
 #### Scenario: Several products filled
 - **WHEN** a Schreibend credential fills gaps of two or more products in one call
-- **THEN** it passes as one bulk change with an undo snapshot (#4595), because `fill_nutrition_product_gaps` is named for bulk; a Lesend credential is denied before any write.
+- **THEN** it passes as one bulk change with an undo snapshot (#4595); a Lesend credential is denied before any write.
 
 #### Scenario: One product filled
 - **WHEN** a Schreibend credential fills gaps of one product, also with values from several origins or in a second attempt within the turn
 - **THEN** it is no bulk change, because products count by id; the write still shows a receipt.
 
-Evidence: `backend/coach/tool_specs.py:ToolSpec.bulk_from`, `backend/coach/tool_specs.py:ToolSpec.distinct_records`, `backend/coach/write_gate.py:record_ids`, `backend/coach/write_gate.py:call_impact`, `backend/coach/turn_write_gate.py:CoachTurnWriteGate`; `tests/test_coach_write_gate.py:ImpactTests.test_only_a_tools_own_threshold_makes_records_bulk` (gap scope cases), `tests/test_coach_write_gate.py:ImpactTests.test_a_product_gap_fill_counts_each_product_once_in_the_turn`, `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_a_resumed_gap_fill_counts_each_product_once`.
+Evidence: `backend/coach/write_gate.py:call_impact`, `backend/coach/tool_specs.py:BULK_FROM`; `tests/test_coach_write_gate.py`.
+
+### Requirement: CA5 No remote write through a tool
+The system SHALL perform no remote write through a tool: a call with `remote_write: true` is denied for every credential, a full resync is never started over MCP, and only a normal provider refresh (a read) is offered. The Garmin and Wahoo body pushes run after a body entry commits, under their own rules, never as a tool step.
+
+#### Scenario: Remote flag
+- **WHEN** a call carries `remote_write: true`
+- **THEN** it is denied with `remote_not_requested` and nothing is written or queued.
+
+#### Scenario: Full resync
+- **WHEN** `start_provider_refresh` asks for a full resync
+- **THEN** it is denied with `full_resync_not_requested`; the full resync stays the athlete's own action in the app.
+
+Evidence: `backend/coach/write_gate.py:_check`, `backend/coach/write_gate.py:_check_provider_job`; `tests/test_coach_write_gate.py`.
+
+### Requirement: CA6 Meal and product definitions are saved directly
+The system SHALL save a reusable meal or product definition directly with a receipt and whole-turn undo, without an approval card.
+
+#### Scenario: Definition save
+- **WHEN** a Schreibend call saves a meal template or a product
+- **THEN** it is saved locally, shown as a receipt with whole-turn undo, and an invalid definition is rejected without a partial effect.
+
+Evidence: `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService`; `tests/test_coach_tool_coverage.py:test_confirmed_product_is_saved_locally_through_authorized_coach_receipt`, `tests/test_coach_tool_coverage.py:test_saved_meals_run_through_authorized_coach_and_receipts`.
+
+### Requirement: CA7 Idempotent calls
+The system SHALL return the cached receipt for a repeated identical call and reject a reused call ID with a changed effect.
+
+#### Scenario: Same effect with another call ID
+- **WHEN** a non-read tool repeats a successful effect in the same durable turn
+- **THEN** the stored result is replayed rather than executing the write again, marked `replayed: true` with a notice that nothing new was saved.
+
+#### Scenario: Changed call
+- **WHEN** the same call ID carries a different effect
+- **THEN** the call fails with 409 `tool_call_conflict`.
+
+Evidence: `backend/coach/tool_replay.py`, `backend/coach/tool_call_metadata.py`; `tests/test_coach_tool_replay.py`, `tests/test_coach_tool_call_metadata.py`.
+
+### Requirement: CA9 Truthful durable receipts and supported undo
+The system SHALL persist actual tool outcomes and confirmed change references, distinguish local effects from sync jobs, and expose whole-turn undo only when every applied effect is fully tracked.
+
+#### Scenario: Successful local change
+- **WHEN** an authorized local write commits
+- **THEN** the receipt includes its effect label and change summary.
+
+#### Scenario: Not fully tracked
+- **WHEN** a turn includes an effect that change history does not fully track
+- **THEN** its receipt appears without a whole-turn undo; supported individual undo flows remain distinct.
+
+#### Scenario: Partial failure
+- **WHEN** one effect succeeds and another step fails
+- **THEN** receipts retain the successful effects and the unresolved failure without treating unrelated success as repair of the failed step.
+
+Evidence: `backend/coach/change_receipts.py`, `backend/coach/turn_undo.py`; `tests/test_coach_change_receipts.py`, `tests/test_server_coach_turn_undo.py`.
+
+### Requirement: CA10 Validated repair dependencies
+The system SHALL reject malformed tools without partial effects and permit repairs within the original authority.
+
+#### Scenario: Repairable local validation failure
+- **WHEN** a client corrects invalid arguments or stale local state after rereading current references
+- **THEN** it can retry within the same authorized scope; a successful unrelated object or period does not erase an unresolved failure.
+
+#### Scenario: Undo of a change
+- **WHEN** the client calls `undo_training_change` for a change of its own credential
+- **THEN** a preview binds the current state and an apply with the preview's `confirm` digest restores it atomically (change-history-and-undo).
+
+Evidence: `backend/coach/outcomes.py`, `backend/coach/undo_tools.py`; `tests/test_coach_repair_outcomes.py`, `tests/test_coach_repair_keys.py`.
 
 ### Requirement: CA12 Gate decision order and denial result
 The write gate SHALL decide every non-read tool call in one fixed order and SHALL answer a denied call with a not-performed result that is neither executed nor recorded as a step.
 
 #### Scenario: Decision order
-- **WHEN** a call reaches the gate (after replay lookup and request classification)
-- **THEN** the gate checks in this order: a Lesend credential is `mcp_scope_denied` for every write; an ungated tool (`start_provider_refresh`) is allowed unless it asks for a full resync (`full_resync_not_requested`); a tool without a gate domain is `unknown_tool`; a Garmin push needs an upload or removal entry and a remote kind in `MCP_FULL_ALLOWED` (`remote_garmin_not_requested`); an Intervals.icu write (an Intervals.icu domain tool, `remote_write: true` or the illness sync) needs the tool's remote kind (`remote_not_requested`); a delete, a whole-plan or bulk change, an unnamed action, a cleared decision, the approval of a previewed change and a plan sync's scope pass only as `MCP_FULL_DELETES`, `MCP_FULL_ALLOWED`, `MCP_FULL_ACTIONS` and `MCP_FULL_NO_CLEAR` name them (`impact_not_confirmed`, `approval_not_confirmed`, `mcp_sync_scope`); only then the call counts as a write with its records (counts per tool are in `openspec/COACH_TOOLS.md`); last, a tool whose MCP scope does not offer it is `mcp_scope_denied`, whatever allowed it before
+- **WHEN** a call reaches the gate
+- **THEN** the gate checks in this order: a Lesend credential is `mcp_scope_denied` for every write; an ungated tool (`start_provider_refresh`) is allowed unless it asks for a full resync; a tool without a gate domain is `unknown_tool`; a remote write is `remote_not_requested`; a delete, bulk change or unnamed action passes only as `MCP_FULL_DELETES`, `MCP_FULL_ALLOWED` and `MCP_FULL_ACTIONS` name them (`impact_not_confirmed`); only then the call counts as a write with its records; last, a tool whose MCP scope does not offer it is `mcp_scope_denied`.
 
 #### Scenario: Denial result
 - **WHEN** the gate denies a call
-- **THEN** the client receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` with fixed English text that nothing was saved or sent and the call must be neither repeated nor claimed, followed by the German guidance that names the Pacecraft app; no step is recorded, so the denial becomes neither a failure nor a pending request, and a `coach_write_denied` warning with the tool (or `unknown`), domain and reason is logged
+- **THEN** the client receives `{"ok": false, "status": "not_performed", "reason": "write_not_authorized", "gate_reason": <reason>, "message": <guidance>}` stating that nothing was saved or sent, and no step is recorded.
 
-#### Scenario: Retry of a provider job
-- **WHEN** a sync job failed
-- **THEN** no tool retries it: the athlete retries it from its sync button, and `get_sync_job` reads its status
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/structured_tool_round.py:CoachStructuredToolRoundService._execute_tool_call`
-- `backend/coach/turn_write_gate.py:CoachTurnWriteGate.__init__`
-- `backend/coach/turn_write_gate.py:CoachTurnWriteGate.denial`
-- `backend/coach/write_gate.py:_check_garmin_write`
-- `backend/coach/write_gate.py:check_write`
-- `backend/coach/write_gate.py:record_count`
-- `tests/test_coach_write_gate.py:RegistryCoverageTests.test_every_non_read_registry_tool_is_gated_or_explicitly_ungated`
-- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_full_credential_is_decided_by_the_tables`
-- `tests/test_coach_write_gate.py:NoQuantityLimitTests.test_a_turn_takes_any_number_of_ordinary_writes`
-- `tests/test_coach_turn_write_gate.py:TurnWriteGateTests.test_denial_is_logged_with_tool_domain_and_reason_only`
-
-### Requirement: CA14 Request classification before the write gate
-The system SHALL classify every non-read dialogue call from its validated `_request` and live local state before the gate runs: it decides whether the step is a local action, a remote write or a provider refresh, checks target, sync scope, scope tokens and period, and refuses a mismatch without executing the tool.
-
-#### Scenario: Step kinds
-- **WHEN** a call is classified
-- **THEN** it is a remote write for `start_intervals_plan_sync`, `push_strength_to_garmin`, `sync_competitions`, `apply_adaptive_replan` with `sync_illness_to_intervals`; a provider refresh for `start_provider_refresh`; otherwise a local action; a turn with mutations withheld fails every one with 403 `intent_scope_denied`
-
-#### Scenario: Target and remote declaration
-- **WHEN** the envelope does not fit the step kind
-- **THEN** a remote write without `remote_write: true`, without the writing provider as `target` (Garmin for the Garmin push, the retried job's provider for a retry, else Intervals.icu) or without the scope token `<provider>_sync` fails with 403 `remote_scope_denied` "Für diesen Schritt fehlt der <Provider>-Synchronisierungsauftrag."; `remote_write` that disagrees with the step kind, or a `target` other than `local` on a local action, fails with 403 `request_target` "Das Ziel passt nicht zu diesem Auftragsschritt."; a refresh whose target is no refresh provider or whose scope lacks `<target>_refresh` fails with 403 `request_target` "Der Datenabruf benötigt ein eindeutiges Anbieterziel."; a retry whose target differs from the job's provider fails with 403 `request_target`
-
-#### Scenario: Object tokens
-- **WHEN** the scope tokens are checked
-- **THEN** a token `<kind>:<id>` of the kinds planned_unit, library_workout, training_plan, competition, artifact, adaptive_replan, change, sync_job, nutrition_template or nutrition_product must name an existing row (a nutrition_product is an own product, or for `save_nutrition_product` also a stored database product, whose name, EAN and basis stay refused, #4446; 409 `request_object_missing` "Das ausgewählte Objekt ist nicht mehr verfügbar. Lies den aktuellen Stand erneut."; an archived plan named by `replace_training_plan` fails with 409 `request_object_missing` "Dieser Plan ist archiviert. Wähle den aktuellen Plan oder erstelle einen neuen."); any other token must be one of local_profile, local_plan, local_template, local_competitions, local_checkin, activity_feedback, adaptive_replan, intervals_sync, garmin_sync, wahoo_sync, local_nutrition, local_nutrition_product, local_nutrition_gaps, local_equipment, local_activity_session or `<target>_refresh` for a refresh provider (400 `request_scope` "Der Auftrag enthält einen ungültigen Objektbezug."); the server adds `nutrition_template:<id>` from the `id` argument of the two template tools
-
-#### Scenario: Planning period
-- **WHEN** `apply_training_patch`, `replace_training_plan`, `stage_training_plan`, `commit_training_plan` or `apply_workout_library_plan` is called
-- **THEN** the envelope needs a period that does not end before today (400 `request_period` "Für die Planung fehlt ein gültiger zukünftiger Zeitraum."), its start is moved to today, every new or moved unit date and every changed unit's current date must lie in it (403 `request_period` "Die Änderung liegt außerhalb des beauftragten Zeitraums."), every changed unit needs its own `planned_unit:<id>` token and must exist (404 `request_object_missing` "Die ausgewählte Einheit fehlt."), and a draft to commit must come from an athlete message among the source ids (409 `artifact_conversation_conflict`)
-
-#### Scenario: Sync scope values
-- **WHEN** a plan sync lacks `sync_scope` `created`, `selected` or `all_pending`, a repair is not `selected` with a period, or a Garmin push is not `selected`
-- **THEN** it fails with 400 `request_sync` "Der Umfang der Synchronisierung fehlt." or "Reparatur-Sync benötigt eine Auswahl und einen Zeitraum."; a repair entry outside the period fails with 403 `request_period`, a Garmin entry without `local_id` with 400 `request_scope` "Jede Einheit benötigt ihre local_id."
-
-#### Scenario: Envelope cannot be validated
-- **WHEN** the `_request` check of CA2 fails
-- **THEN** the tool result is 400 `request_invalid` "Der Schritt benötigt einen gültigen Bezug zum aktuellen Auftrag. Prüfe die Werkzeugargumente erneut." with the inner reason as `validation_reason`; the source ids may also name the athlete message that owns a stored plan draft, though it is older than the bounded dialogue
-
-Evidence: `backend/coach/dialogue_action.py:CoachDialogueActionService.classify`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_target`, `backend/coach/dialogue_action.py:CoachDialogueActionService._validate_scope_tokens`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_planning_scope`, `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_sync_scope`, `backend/coach/dialogue_action.py:broad_scope_tokens`, `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`, `tests/test_coach_dialogue_plan_scope.py`.
-
-### Requirement: CA15 Scope token each tool requires
-The system SHALL execute a non-read tool only when its classified scope holds the token its owner requires, and otherwise fail with 403 `intent_scope_denied` before the domain service runs.
-
-#### Scenario: Required tokens
-- **WHEN** a tool executes
-- **THEN** one of the listed tokens must be in the scope (`and` means both): `update_profile` local_profile; `save_checkin` local_checkin; `save_activity_feedback` activity_feedback; `save_competition` `competition:<id>` when the payload names a competition, else local_competitions; `delete_competition` `competition:<id>`; `save_equipment`, `assign_activity_equipment` and `log_equipment_maintenance` local_equipment; the three session tools local_activity_session; the diary tools local_nutrition; `log_nutrition_template` and `delete_nutrition_template` local_nutrition and `nutrition_template:<id>`; `save_nutrition_template` `nutrition_template:<id>` for an existing template, else local_nutrition; `save_nutrition_product` `nutrition_product:<id>` for an existing product, else local_nutrition_product; `fill_nutrition_product_gaps` local_nutrition_gaps
-
-#### Scenario: Planning and history tokens
-- **WHEN** a planning, adaptive or undo tool executes
-- **THEN** `stage_training_plan` needs local_plan; `commit_training_plan` `artifact:<id>`; `replace_training_plan` local_plan or exactly one `training_plan:<id>` (more than one fails with 400 `intent_scope_denied`); `apply_training_patch` `planned_unit:<id>` for each changed unit and local_plan for new units; `manage_training_templates` local_template to create, otherwise `library_workout:<id>` or local_template; `apply_workout_library_plan` `library_workout:<id>` per entry or local_plan; `update_training_plan` `training_plan:<id>`; `preview_adaptive_replan` adaptive_replan; `apply_adaptive_replan` `adaptive_replan:<id>` (and, for the illness sync, target Intervals.icu with intervals_sync); `undo_training_change` `change:<id>`
-
-#### Scenario: Provider tokens
-- **WHEN** a sync or refresh tool executes
-- **THEN** `start_provider_refresh` needs `<target>_refresh`; `start_intervals_plan_sync` intervals_sync plus the unit groups its plan-sync owner derives from the entries; `push_strength_to_garmin` garmin_sync and `planned_unit:<id>` for each entry; `sync_competitions` intervals_sync and local_competitions; `get_sync_job` `sync_job:<id>` unless the job was started in this turn (preparation grants it, see CP6)
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`
-- `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService._nutrition_scope`
-- `backend/coach/athlete_record_tools.py:CoachAthleteRecordToolService.execute`
-- `backend/coach/authorization.py:require_coach_scope`
-- `backend/coach/dialogue_action.py:CoachDialogueActionService._apply_nutrition_object_scope`
-- `backend/coach/library_plan_tools.py`
-- `backend/coach/plan_artifact_tools.py:CoachPlanArtifactToolService.execute`
-- `backend/coach/planning_action_tools.py:CoachPlanningActionToolService.execute`
-- `backend/coach/planning_change_tools.py:CoachPlanningChangeToolService._replace_training_plan`
-- `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
-- `backend/coach/sync_tools.py:CoachSyncToolService.execute`
-- `backend/coach/training_patch.py:CoachTrainingPatchService.apply`
-- `backend/coach/training_template_tools.py`
-- `tests/test_coach_athlete_record_tools.py:test_meal_template_tools_require_operation_and_nutrition_scope`
-- `tests/test_coach_athlete_record_tools.py:test_operation_and_scope_denials_block_each_tool`
-- `tests/test_coach_planning_change_tools.py:test_a_wrong_operation_or_scope_is_rejected_before_any_factory`
-- `tests/test_coach_sync_tools.py:test_garmin_push_needs_the_garmin_target_scope_and_approved_entries`
-
-### Requirement: CA16 What a remote write binds
-The system SHALL bind every Coach remote write to stored local state before it runs: a Schreibend sync call runs without a card, explicit Garmin removals included, within its bounds (athlete, 2026-12-07, #2342), and SHALL execute only the stored arguments, never the model's selection.
-
-#### Scenario: Intervals.icu plan sync
-- **WHEN** a plan sync is prepared
-- **THEN** its entries carry the payload hash of each stored unit; `all_pending` lists the library entries and planned units in sync state local, sync_error, remote_missing or conflict that are not before the export horizon, without live run, strength and outdoor ride units, which Intervals.icu takes no part in (they are not counted in the library sync state either); `created` lists the units created in this turn that Intervals.icu takes; a sync of `selected`, `created` or `changed` units also carries the Intervals.icu events of deleted or replaced units as removals labelled "Wird bei Intervals.icu entfernt"; more than 5,000 rows fail with 409 "Der Plan enthält zu viele Sync-Einheiten für eine Freigabe."; on a card the model's unit tokens are replaced by tokens of exactly the listed units, a card-free run keeps the request's own unit scope and adds tokens only for the server's removals; Intervals.icu takes indoor and virtual ride units only, so units of the turn it leaves out are counted, a turn with nothing left queues no job, and the tool result names the count (`skipped`) and the reason in its message; the job skips any such unit that is selected explicitly without a remote write
-
-#### Scenario: Garmin strength push
-- **WHEN** a Garmin push is prepared
-- **THEN** 1 to 28 distinct existing planned units are required (400 `invalid_job_request` "Wähle 1 bis 28 Einheiten.", 400 "Eine Einheit darf nur einmal ausgewählt werden.", 409 `request_object_missing`), each upload carries its stored payload hash, and Garmin workouts of units that no longer exist are appended as removals up to the 28-entry limit; card rows read "An Garmin", "Von Garmin entfernen" or "Wird bei Garmin entfernt"
-
-#### Scenario: Competition, nutrition and illness-pause syncs
-- **WHEN** one of these syncs is prepared
-- **THEN** the competition sync stores a manifest with a SHA-256 per stored row and lists name, date and sport, a deletion as "Wird bei Intervals.icu entfernt" or "Remote-Wettkampfeintrag löschen", and a row changed since fails with 409 "Der Wettkampfbestand hat sich vor der Freigabe geändert."; the illness-pause sync takes only the adjustment id from the model, requires it to name the latest stored preview with an unapproved pause and stores that pause's dates (409 otherwise)
-
-#### Scenario: Execution of an approved card
-- **WHEN** an approved card executes
-- **THEN** its payload is validated before the token is consumed (every source message is still stored for the same conversation and session and one belongs to the card's turn, else 409); a remote write returns the queue result with `sync_job_ids` and a failure leaves the card `used`, so a new card is needed; a legacy local write returns its result with `status: applied` and a failed validation returns the card to `ready`
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/proposal_creation.py:_adaptive_approval_arguments`
-- `backend/coach/proposal_creation.py:_approved_garmin_arguments`
-- `backend/coach/proposal_creation.py:_approved_plan_sync_arguments`
-- `backend/coach/proposal_creation.py:_check_approval_row_limit`
-- `backend/coach/proposal_creation.py:_competition_approval_details`
-- `backend/coach/proposal_creation.py:_nutrition_approval_arguments`
-- `backend/coach/proposal_creation.py:_with_intervals_leftovers`
-- `backend/coach/proposal_creation.py:CoachProposalCreationService.prepare_remote_write`
-- `backend/coach/proposal_execution.py:CoachProposalExecutionService._dispatch_action`
-- `backend/coach/proposal_execution.py:CoachProposalExecutionService._validate_remote_write_provenance`
-- `tests/test_coach_proposal_creation.py:test_all_pending_plan_approval_freezes_and_displays_pending_entries`
-- `tests/test_coach_proposal_creation.py:test_competition_remote_write_binds_dirty_rows_and_tombstones_to_approval`
-- `tests/test_coach_proposal_creation.py:test_illness_sync_is_built_from_the_stored_preview`
-
-### Requirement: CA17 The answer is corrected against the recorded effects
-The system SHALL correct the model's final text when it disagrees with the turn's recorded effects, and SHALL store only a compact final receipt.
-
-#### Scenario: Save claim without a write
-- **WHEN** the answer says in the first person that something was saved ("ich habe … erfasst, gespeichert, eingetragen, angelegt, hinzugefügt") and the turn recorded no effect, failure, question, waiting approval or incomplete answer
-- **THEN** the text stays and "Hinweis: In dieser Antwort wurde nichts gespeichert. Bitte sende die Anfrage erneut, wenn etwas erfasst werden soll." is appended
-
-#### Scenario: Queued remote job, waiting approval or unresolved failure
-- **WHEN** the turn queued a provider job, waits for a card or holds an unresolved failed step
-- **THEN** the authoritative lines follow the text: "Synchronisationsauftrag <id>: <status>. Remote-Abschluss ist bestätigt|noch nicht bestätigt." for a remote write, and for a waiting card "Die Remote-Änderung wartet auf deine ausdrückliche Freigabe. Prüfe den Aktionsvorschlag, bevor sie ausgeführt wird."; a remote write that is not confirmed completed replaces the model's prose by "Lokal gespeichert beziehungsweise ausgeführt: …" and these lines; an unresolved failure replaces it by "Ein Teil des Auftrags konnte noch nicht ausgeführt werden." (without effects "Der Auftrag konnte noch nicht ausgeführt werden.") with the failure lines and "Gespeichert beziehungsweise beauftragt: …"; a finished read-only refresh keeps the analysis and adds a note when it was partial or limited to the catch-up window
-
-#### Scenario: Incomplete or empty answer
-- **WHEN** the model stopped for length or returned no text
-- **THEN** an incomplete answer gets "Die Antwort wurde nicht abgeschlossen. Bitte den Coach um Fortsetzung bitten." and stays resumable; an empty answer becomes "Ergebnis: " plus the effect labels, or "Die Antwort konnte nicht abgeschlossen werden. Bitte versuche es erneut." without effects
-
-#### Scenario: Compact final receipt
-- **WHEN** a turn finishes
-- **THEN** the stored receipt keeps statuses, identifiers, proposed actions and undo references, cuts text values to 500 characters, id lists to 50 and food lookup results to 24 groups of 3 matches, and holds every full tool result only while the turn is open
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
+Evidence: `backend/coach/write_gate.py:check_write`, `backend/coach/mcp_writes.py:_denied`; `tests/test_coach_write_gate.py`, `tests/test_coach_turn_write_gate.py`.
 
 ### Requirement: CA18 Tool failure result
-The system SHALL turn every failed tool call into a result the model can act on, record it as a failed step, and never pass the text of an unexpected error to the model or the log.
+The system SHALL turn every failed tool call into a result the client can act on, record it as a failed step, and never pass the text of an unexpected error to the client or the log.
 
 #### Scenario: Result shape
 - **WHEN** a tool call fails with an application error
-- **THEN** the result is `{"ok": false, "reason", "error"}` with the error's reason and German message, plus `validation_reason` when it matches `request_[a-z_]{1,72}` `findings` when the error carries a list (a `template_mismatch` finding's evidence names the template's and the unit's structure, and both sports when they differ), and `required_scope` (the scope tokens one of which the call's `_request` lacked) after an `intent_scope_denied`, for the model only; an error without a reason gets `tool_arguments_invalid` for status 400, else `tool_failed`; a value, type or key error becomes `{"ok": false, "reason": "tool_arguments_invalid", "error": "Die Werkzeugargumente sind ungültig. Prüfe das Schema und den aktuellen Zustand und korrigiere den Aufruf."}`
+- **THEN** the result is `{"ok": false, "reason", "error"}` with the error's reason and German message; an error without a reason gets `tool_arguments_invalid` for status 400, else `tool_failed`.
 
-#### Scenario: Unknown or unoffered tool
-- **WHEN** the tool is not offered in this turn or the dispatcher knows no owner
-- **THEN** the result carries `tool_scope_denied` (403 "Dieses Werkzeug steht in diesem Auftrag nicht zur Verfügung.") or `unknown_coach_tool` (400 "Unbekanntes Coach-Werkzeug."); a call denied by the write gate records no step
-
-#### Scenario: Diagnostics
-- **WHEN** a step fails
-- **THEN** the stored step also holds `diagnostic_error` with the error class and at most the last eight application call frames (file, function, line) without message text, and the `coach_tool_failed` log names the tool only when it is a registered tool, else `unknown`
-
-Evidence: `backend/coach/tool_failures.py:CoachStructuredToolFailureService.project`, `backend/coach/tool_dispatch.py`; `tests/test_coach_tool_failures.py:test_non_app_error_uses_generic_text_and_does_not_leak_exception`, `tests/test_coach_tool_dispatch.py:test_unknown_name_has_stable_client_error_without_mutation`.
-
-### Requirement: CA19 Stable reasons of rejected local Coach writes
-The system SHALL apply `update_profile`, `apply_training_patch`, `manage_training_templates`, `apply_workout_library_plan`, `apply_adaptive_replan` and `undo_training_change` as all-or-nothing local changes and SHALL answer a rejected call with the stable reason of the listed rule. Parameters are in `openspec/COACH_TOOLS.md`.
-
-#### Scenario: Profile update
-- **WHEN** `update_profile` carries no change or more changes than the profile has fields, a change that is not exactly `{field, expected_value, value}`, an unknown or read-only field, a field twice, or a value over 4,000 characters
-- **THEN** it fails with 400 `tool_arguments_invalid`; an `expected_value` that differs from the stored value fails with 409 `profile_conflict` "Das Profil wurde inzwischen geändert. Lies es erneut und ergänze den aktuellen Stand." and nothing is applied
-
-#### Scenario: Training patch
-- **WHEN** `apply_training_patch` is called
-- **THEN** `changes` and `workouts` together must hold 1 to 366 items (400 `change_limit` "Der Änderungssatz ist leer oder zu groß."), no unit may repeat (400 `invalid_change`), at most one plan may be named (400 `intent_scope_denied`), `expected_revision` must equal the planning revision (409 `planning_revision_conflict`) and a new unit must not collide with the calendar (409 `plan_date_conflict` "Für den <Datum> besteht ein Kalenderkonflikt."); new units form a plan named by `plan_name`, or "Coach-Plan" when the request has constraints, and the request constraints are stored for that plan and for the plans of changed units, under a named plan only for that plan
-
-#### Scenario: Templates and scheduling
-- **WHEN** `manage_training_templates` or `apply_workout_library_plan` is called
-- **THEN** the first needs 1 to 28 items whose action is create (default), update, archive, restore or delete (400 `template_limit`, 400 `invalid_template_action`); the second refuses a template that lacks strength structure, session focus or a readable heart-rate cap with 409 `library_template_incomplete` naming the template, its id and the missing fields
-
-#### Scenario: Adaptive apply and undo
-- **WHEN** `apply_adaptive_replan` or `undo_training_change` is called
-- **THEN** the adjustment must be the latest stored preview (409 "Bitte zuerst die aktuelle adaptive Planungsvorschau erstellen.") and the call must come from a full ("Schreibend") MCP credential (403 `adaptive_approval_required`); an illness sync without the named Intervals.icu target and `intervals_sync` fails with 403 `intent_scope_denied`; the plan check wraps only the local apply, where findings a unit already had stay notes; an undo of an update or delete with `apply: true` returns the service result (`status: undone`), the undo of a creation or a call without `apply` returns the preview
-
-Evidence: `backend/coach/profile_update.py:CoachProfileUpdateService.apply`, `backend/coach/training_patch.py:CoachTrainingPatchService.apply`, `backend/coach/training_template_tools.py`, `backend/coach/library_plan_tools.py:require_complete_template`, `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService.apply`, `backend/coach/planning_action_tools.py:CoachPlanningActionToolService._undo_training_change`, `tests/test_coach_training_patch.py:test_named_plan_stores_constraints_only_under_that_plan`, `tests/test_coach_adaptive_apply.py:test_without_a_full_mcp_credential_no_preview_is_approved`, `tests/test_coach_planning_action_tools.py:CoachPlanningActionToolServiceTests.test_create_undo_with_apply_stays_a_preview`.
+Evidence: `backend/coach/tool_failures.py`; `tests/test_coach_tool_failures.py`.
 
 ### Requirement: CA20 The credential scope is the one write authority
-The system SHALL treat a Coach tool call over MCP as its own origin (athlete decision 2026-11-30, #4389) and SHALL decide it by the credential's scope and the deterministic guards of the gate alone (D2, #4404): a Lesend credential writes nothing, and a Schreibend one only what the tables of the gate name; there is no stored athlete message, impact classifier, sync wording or other confirmation, and a decision that once depended on one is an explicit denial.
+The system SHALL decide a tool call over MCP by the credential's scope and the deterministic guards of the gate alone: a Lesend credential writes nothing, and a Schreibend one only what the tables of the gate name; there is no stored athlete message, impact classifier or other confirmation, and a decision that once depended on one is an explicit denial.
 
 #### Scenario: Ordinary local write over MCP
 - **WHEN** an MCP call with a `full` credential ("Schreibend", #4519) makes an offered local write
-- **THEN** `check_write` admits it under the credential's scope and the Coach's scope, object, period and plan checks still apply
+- **THEN** `check_write` admits it under the credential's scope and the scope, object and period checks still apply.
 
 #### Scenario: Guard that does not know MCP
-- **WHEN** a call needs a confirmation that no table grants (a delete or archive no pair names, a whole-plan or bulk change of an unnamed tool, an approval, a remote write of an unnamed tool, a full resync)
-- **THEN** the MCP call is denied, so a guard added later fails closed for MCP
+- **WHEN** a call needs a confirmation that no table grants (a delete or archive no pair names, a bulk change of an unnamed tool, a remote write, a full resync)
+- **THEN** the MCP call is denied, so a guard added later fails closed for MCP.
 
 #### Scenario: Tool without an MCP scope
 - **WHEN** a tool spec names no MCP scope
-- **THEN** the tool is not offered over MCP, and the gate denies it last with `mcp_scope_denied`
+- **THEN** the tool is not offered over MCP, and the gate denies it last with `mcp_scope_denied`.
 
-#### Scenario: Profile, thresholds and zones over MCP
-- **WHEN** a `full` credential calls `update_profile`, with or without `thresholds`, or `save_zones` (`save`, `adopt_first_threshold`, `adopt_lt2`) (#4525)
-- **THEN** each is one ordinary profile write of one record, an LT1 clear included; `replace: true` stays a delete that no pair names, and a `read` credential is denied both tools
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/profile_update.py:CoachProfileUpdateService.apply`
-- `backend/coach/tool_specs.py:MCP_SCOPES`
-- `backend/coach/write_gate.py:check_write`
-- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_a_tool_the_scope_does_not_offer_is_denied_after_every_other_check`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_tool_without_the_scope_is_denied_for_a_read_credential`
-- `tests/test_coach_profile_update.py:CoachProfileUpdateTests.test_thresholds_come_only_from_a_schreibend_mcp_call`
-- `tests/test_mcp.py:SurfaceTests.test_a_tool_without_an_mcp_scope_is_never_offered`
-- `tests/test_mcp.py:SurfaceTests.test_unoffered_tools_fail_without_effect`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_read_credential_is_denied_every_write`
-- `tests/test_mcp_writes.py:McpWriteTests.test_zones_are_saved_and_tracked_and_a_replace_stays_in_the_app`
-
-### Requirement: CA21 MCP full authority
-The system SHALL decide a `full` MCP credential's calls by its scope (#4402), against `MCP_FULL_ALLOWED` inside `check_write`: bulk only for planning tools, approval only for `apply_adaptive_replan`, remote only for the 3 sync tools and the illness sync, refresh only for a normal refresh; an unoffered tool is denied, `remote_write` is off elsewhere, a delete, archive or illness decision passes only as named (#4432).
-
-#### Scenario: Allowlist from the tool specs
-- **WHEN** the deny matrix is generated from `TOOL_SPECS`
-- **THEN** every tool is either allowed by name with its kinds or denied, a new tool is denied by default, and Wahoo workout writes and the delete tools are denied
-
-#### Scenario: Whole plan and the one archive
-- **WHEN** a full credential commits or replaces a whole plan or changes more than 7 planning records within its caps
-- **THEN** `check_write` admits it with the plan guard and every request check; a replace names exactly one plan, the one superseded plan it may archive, and every removing action or archived status alias in `apply_training_patch` and `update_training_plan` is denied
-
-#### Scenario: A plan staged over MCP
-- **WHEN** a full credential stages a plan and a credential commits it
-- **THEN** no athlete message is required, the staged plan belongs to the staging credential's MCP conversation, and only that credential commits it (another gets 409 `artifact_conversation_conflict`); the in-app rule is unchanged
-
-#### Scenario: Approval
-- **WHEN** a full credential's `apply_adaptive_replan` names the latest stored preview, at most 30 minutes old and not yet applied, with `approved: true`
-- **THEN** it applies that preview once, syncing its new illness pause on request; ending an approved illness pause or approving the stage of the return after an illness needs the matching `illness_action` (`end_pause`, `approve_return`), else it is refused as before; any other preview or a call without `approved: true` is refused without effect, and records counted in the turn never make it bulk
-
-#### Scenario: Illness over MCP
-- **WHEN** an MCP plan write produces a blocking `illness_hard` finding, or an MCP check-in of any scope would end or shorten an illness the plan guard reads as reported, without a full credential's matching `illness_action`
-- **THEN** it is refused with guidance naming the app (`illness_not_confirmed`, `illness_clear_denied`); a check-in may still set or extend an illness
-
-#### Scenario: Named illness decision
-- **WHEN** a full credential names `illness_action` (`override` on a plan write, `end` or `shorten` on `save_checkin`, `end_pause` or `approve_return` on `apply_adaptive_replan`)
-- **THEN** the server derives the call's illness effect from the stored state before and after it and refuses, rolling it back, a decision the argument does not name or a call without one (`illness_action_mismatch`); the override holds for that call only, and `read_write` or another tool naming it is refused before it runs
-
-#### Scenario: Remote kinds
-- **WHEN** a full credential calls `start_intervals_plan_sync`, `sync_competitions`, `push_strength_to_garmin`, `apply_adaptive_replan` with `sync_illness_to_intervals` (#4432) or `start_provider_refresh`
-- **THEN** only that call's authority stands in for a named Intervals.icu or Garmin sync, its client-set `target`, `remote_write` and `sync_scope` pass the Coach's request checks as in the app, a plan sync is `created` or `selected` and never a repair, the refresh never runs a full resync, and every other tool keeps `remote_write` forced off; `read_write` is denied every sync and refresh
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/adaptive_apply.py:CoachAdaptiveApplyService._require_mcp_approval`
-- `backend/coach/dialogue_plan_scope.py:CoachDialoguePlanScopeService.validate`
-- `backend/coach/mcp_writes.py:McpWriteService._execute`
-- `backend/coach/mcp_writes.py:McpWriteService._illness_effect`
-- `backend/coach/mcp_writes.py:McpWriteService._request`
-- `backend/coach/proposal_validation.py:_validate_remote_coach_write`
-- `backend/coach/tool_specs.py:MCP_SCOPES`
-- `backend/coach/write_gate.py:MCP_FULL_ALLOWED`
-- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
-- `backend/coach/write_gate.py:check_write`
-- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_names_a_fresh_preview_and_ends_no_pause`
-- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_full_mcp_credential_never_changes_an_illness_return_stage`
-- `tests/test_coach_adaptive_apply.py:CoachAdaptiveApplyTests.test_a_named_illness_action_lifts_only_its_own_refusal`
-- `tests/test_coach_dialogue_plan_scope.py:CoachDialoguePlanScopeServiceTests.test_an_mcp_draft_binds_only_to_an_mcp_request_and_is_never_explicit`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_plan_sync_names_its_units_and_never_repairs`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_a_full_refresh_is_a_normal_one_never_a_full_resync`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_an_illness_sync_only_for_full`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_bounded_syncs_pass_only_for_the_full_credential`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
-- `tests/test_coach_write_gate.py:ScopeMatrixTests.test_the_deny_matrix_follows_the_tool_specs`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_the_full_remote_authority_never_reaches_another_tool`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_full_apply_syncs_its_new_illness_pause_with_its_dates`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_override_holds_for_its_own_call_only`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_named_preview_is_approved_once`
-- `tests/test_mcp_writes.py:McpWriteTests.test_a_plan_staged_over_mcp_is_committed_only_by_its_credential`
-- `tests/test_mcp_writes.py:McpWriteTests.test_an_mcp_check_in_never_ends_a_reported_illness`
-- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
-- `tests/test_mcp_writes.py:McpWriteTests.test_the_server_sets_provenance_and_never_a_remote_write`
-
-### Requirement: CA22 Full authority for named removing pairs and illness actions
-The system SHALL let the full MCP authority confirm DELETE impact only for the (tool, action) pairs `MCP_FULL_DELETES` names, and an illness decision only when `illness_action` matches the server-derived effect (#4432). Every other removing spelling or illness decision stays denied for every MCP scope, and a new tool or spelling is denied by default.
-
-#### Scenario: Pair matrix
-- **WHEN** the matrix runs every named pair and every removing alias of the gate (`_REMOVING_ACTIONS`, `_ARCHIVED_STATUSES`, the delete tools, replace, forget, cleanup) against `read_write` and `full`
-- **THEN** only the named pairs pass, and only for `full`; `read` offers no write tool
-
-#### Scenario: A former read_write credential only reads (#4519)
-- **WHEN** a stored `read_write` MCP credential calls a delete, an archive, an illness action or any other write
-- **THEN** it is denied: the credential has no writing authority and its tool list holds the read tools only
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/coach/tool_specs.py:MCP_SCOPES`
-- `backend/coach/write_gate.py:MCP_FULL_DELETES`
-- `backend/coach/write_gate.py:MCP_FULL_ILLNESS_ACTIONS`
-- `tests/test_coach_write_gate.py:McpFullTierTests.test_only_the_named_removing_pairs_pass_and_only_for_full`
-- `tests/test_mcp_writes.py:McpWriteTests.test_only_a_full_credential_names_an_illness_action_on_its_tools`
+Evidence: `backend/coach/write_gate.py:check_write`, `backend/coach/tool_specs.py:MCP_SCOPES`; `tests/test_coach_write_gate.py`, `tests/test_mcp_writes.py`.

@@ -19,11 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROVIDERS = ROOT / "backend" / "providers"
 DOC = ROOT / "docs" / "canonical-field-map.md"
 
-RECORD_MODULES = (
-    "backend.canonical.records",
-    "backend.canonical.activity_detail",
-    "backend.canonical.domain_records",
-)
+RECORD_MODULES = ("backend.canonical.records",)
 
 BACKTICKED = re.compile(r"`([^`\n]+)`")
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")

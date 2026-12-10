@@ -20,14 +20,14 @@ class SyncCommandEndpointTests(unittest.TestCase):
             self.state,
             self.full_resync,
             lambda: "operation-1",
-            {"intervals": 90, "garmin": 30},
+            {"garmin": 30},
             -1,
             provider_configured=lambda provider: True,
         )
 
     def test_body_policy_preserves_bodyless_routes_and_unknown_paths(self):
         self.assertFalse(SyncCommandEndpoint.handles("/api/other"))
-        self.assertFalse(SyncCommandEndpoint.needs_body("/api/weather/sync"))
+        self.assertFalse(SyncCommandEndpoint.needs_body("/api/other"))
         self.assertTrue(SyncCommandEndpoint.needs_body("/api/garmin/full-resync"))
         self.assertFalse(SyncCommandEndpoint.handles("/api/sync/jobs/abc-123/resolve"))
 
@@ -69,11 +69,11 @@ class SyncCommandEndpointTests(unittest.TestCase):
     def test_a_repeated_full_resync_request_is_not_accepted_as_a_new_run(self):
         self.full_resync.start.return_value = {
             "status": "already_running",
-            "source": "wahoo",
+            "source": "garmin",
             "operation_id": "operation-0",
         }
         status, body = self.endpoint.execute(
-            "/api/wahoo/full-resync", {"confirm": "FULL_RESYNC"}
+            "/api/garmin/full-resync", {"confirm": "FULL_RESYNC"}
         )
         self.assertEqual((status, body["status"]), (200, "already_running"))
 
@@ -112,7 +112,7 @@ class SyncCommandEndpointTests(unittest.TestCase):
             ):
                 self.endpoint.execute(
                     "/api/sync/jobs",
-                    {"provider": "intervals", "type": job_type}
+                    {"provider": "garmin", "type": job_type}
                     | ({} if payload is None else {"payload": payload}),
                 )
             self.assertEqual(raised.exception.status, 400)
@@ -123,42 +123,24 @@ class SyncCommandEndpointTests(unittest.TestCase):
         self.queue.enqueue.return_value = {"id": "job-2"}
         self.assertEqual(
             self.endpoint.execute(
-                "/api/sync/jobs", {"provider": "weather", "force": True}
+                "/api/sync/jobs", {"provider": "garmin", "days": 3, "force": True}
             ),
             (202, {"id": "job-2"}),
         )
         self.queue.enqueue.assert_called_once_with(
-            "weather",
-            "refresh",
-            {"force": True},
-            requested_by="user",
-            item_operations=None,
+            "garmin", "refresh", {"days": 3}, requested_by="user"
         )
 
-    def test_a_ui_plan_push_stores_one_job_item_per_entry(self):
-        first, second = "a" * 8 + "-" + "0" * 27, "b" * 8 + "-" + "0" * 27
-        entries = [
-            {"library_workout_id": first, "expected_payload_hash": "1" * 64},
-            {"library_workout_id": second, "expected_payload_hash": "2" * 64},
-            {"library_workout_id": first, "expected_payload_hash": "1" * 64},
-        ]
-        self.queue.enqueue.return_value = {"id": "job-3"}
-        self.endpoint.execute(
-            "/api/sync/jobs",
-            {"provider": "wahoo", "type": "plan_push", "payload": {"entries": entries}},
-        )
-        operations = self.queue.enqueue.call_args.kwargs["item_operations"]
-        self.assertEqual(
-            operations,
-            [
-                {"item_key": first, "operation": "plan_push", "payload_hash": "1" * 64},
-                {
-                    "item_key": second,
-                    "operation": "plan_push",
-                    "payload_hash": "2" * 64,
-                },
-            ],
-        )
+    def test_retired_provider_routes_are_not_sync_routes(self):
+        for path in (
+            "/api/wahoo/sync",
+            "/api/wahoo/full-resync",
+            "/api/weather/sync",
+            "/api/external-calendar/sync",
+            "/api/intervals/competitions/send",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(SyncCommandEndpoint.handles(path))
 
     def test_route_table_is_derived_once_not_per_request(self):
         with patch.object(sync_commands, "_build_path_routes") as build:
@@ -170,7 +152,7 @@ class SyncCommandEndpointTests(unittest.TestCase):
                     self.state,
                     self.full_resync,
                     lambda: "operation-1",
-                    {"intervals": 90, "garmin": 30},
+                    {"garmin": 30},
                     -1,
                     provider_configured=lambda provider: True,
                 )

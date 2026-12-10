@@ -47,7 +47,7 @@ the Coach off as in CI:
 ```text
 AI_COACH_DISPOSABLE_FIXTURE=1 FIXTURE_AUTO_SEED=1 PORT=8095 FIXTURE_APP_DIR=$PWD \
   FIXTURE_DATA_DIR=<scratch>/coach-fixture-data <venv>/bin/python e2e/fixture_runtime.py
-node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route analysis/running \
+node scripts/mockup_capture.mjs --url http://127.0.0.1:8095 --route nutrition/diary \
   --out <png in the temp directory> --width 390 --height 700 --scale 2
 ```
 
@@ -287,7 +287,7 @@ manifest records it because the captures lengthen the timings.
 test repeats without editing tracked files; the manifest records both and marks
 the run focused (#3094). `--today YYYY-MM-DD` gives the fixture's athlete clock
 that date at the real time of day and, for specs built on `e2e/helpers/today.js`
-(the compact calendar week and the fixture UI walk), the browser clock, so a
+(the diary's week view and the fixture UI walk), the browser clock, so a
 weekday-dependent expectation fails on a pinned Monday or Sunday; the manifest
 records the day (#3200). The runner names each selected spec without the
 helper, whose browser keeps the real day (#3410). Without `--today`, a selected spec of the diff that
@@ -470,31 +470,9 @@ the prepared image on every PR.
 
 ## Standard synthetic preview data
 
-Specialized staging/collision tests use `seed_fixture_planning_calendar(today)`
-in a fresh temporary database. It shares the complete seed's planning/calendar
-generation and omits unrelated history. `seed_preview_demo()` remains the
-complete demo seed used by creation, upgrade, repeated-seed, and restart tests;
-startup invokes it only when `FIXTURE_AUTO_SEED=1`.
+`seed_preview_demo()` is the demo seed used by creation, upgrade, repeated-seed and restart tests; startup invokes it only when `FIXTURE_AUTO_SEED=1`.
 
-The disposable fixture runtime exposes `GET /api/fixture/demo` for a reusable,
-mobile-safe preview. It seeds profile, check-ins, nutrition, competitions,
-library workouts, activity details, recovery, body history, Garmin daily
-calories, dated Garmin FTP, calendar marker examples,
-and active, archived, component, zero-target, no-target, and over-target gear.
-All values are synthetic and providers remain blocked; no credentials or live
-athlete data are read. The seed is idempotent and carries a version marker so
-an older demo seed is upgraded in place when the disposable database is reused.
-Version 8 is current. Version 6 added review scenarios on top of the v5 data: a rest day and a sick
-day with illness text in the check-ins, a planned 30-minute Swim unit with
-planned load next to a 20-minute swim at 11:00 and a fitting 30-minute swim at
-18:00 on the same day (activity matching ambiguity), a
-`[NO_INTENSITY]` camp day with a hard planned unit, a weekly `[SHORT_ONLY]`
-series with a 90-minute ride. Upgrades from v5 add these records once; repeated
-seeds and restarts keep the counts stable. Version 7 completes the synthetic
-Garmin history (race predictions, thresholds, readiness, sleep and body battery),
-adds manual nutrition products on gram and millilitre bases (one archived) and
-reusable library templates for Ride, VirtualRide and Run. Version 8 adds one
-distance-based run, "Tempolauf nach Distanz", on the first free day from day 4 on.
+The disposable fixture runtime exposes `GET /api/fixture/demo` for a reusable, mobile-safe preview. It seeds a profile, saved products and meals, a week of diary meals, body history and Garmin daily values (recovery, daily calories, weigh-ins). All values are synthetic and providers remain blocked; no credentials or live athlete data are read. The seed is idempotent and carries a version marker (`preview_demo_seed_version`) so an older demo seed is upgraded in place when the disposable database is reused.
 
 The fixture blocks every provider request, so no real credential is needed.
 
@@ -503,21 +481,10 @@ project when reviewing this preview.
 
 `scripts/demo-container.ps1` builds the image and starts a disposable demo
 container that seeds this data itself on every start (`FIXTURE_AUTO_SEED=1`).
-Restarts keep the seeded data unchanged, including with `-Persist`; the
-explicit `GET /api/fixture/features` and `GET /api/fixture/activity` test seeds
-add their synthetic activities to the existing snapshot instead of replacing
-it. Run it with
+Restarts keep the seeded data unchanged, including with `-Persist`. Run it with
 `powershell -ExecutionPolicy Bypass -File scripts/demo-container.ps1`; add
 `-Persist` to keep the data in a named volume, `-Port`/`-Name` to adjust the
-container, `-HeavyHistory <n>` (1 to 1000) for a large synthetic history with
-full streams for performance checks (seeded once, about 5 minutes for 900),
-`-HeavyWalks <w>` (0 to 5000) and `-HeavyYears <y>` (0 to 20) to add walks
-without streams and spread the history over that many years (the production
-profile: `-HeavyHistory 850 -HeavyWalks 2950 -HeavyYears 6`, #2974; measure
-its view bursts with `python scripts/view_burst.py`, which prints medians with
-min and max, measures only a loopback fixture, #3052, and waits until no
-background stage runs, #3172),
-`-Image <tag>` to run your own local image instead of building and running the
+container, `-Image <tag>` to run your own local image instead of building and running the
 shared `pacecraft:local` (#2957; never pulled, and the fixture code still comes
 from this checkout's `e2e/`), and `-Stop` to remove it again (never its
 volume). `-Name` must start with `demo` or `fixture` (optionally after an

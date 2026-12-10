@@ -184,7 +184,7 @@ Paged reads SHALL use the shared page helper: a page size of 100 by default, at 
 - **WHEN** a server issues a cursor
 - **THEN** it is the URL-safe base64 of compact JSON without padding; an empty, oversized or undecodable cursor is treated as no cursor, and an oversized one is rejected before decoding
 
-Evidence: `backend/pagination.py::api_page_limit`; `backend/pagination.py::encode_page_cursor`; `backend/pagination.py::decode_page_cursor`. Tests: `tests/test_pagination.py::test_page_limit_uses_default_and_bounds`; `tests/test_pagination.py::test_oversize_cursor_is_rejected_before_decoding`; `tests/test_pagination.py::test_invalid_or_empty_cursor_decodes_to_none`; `tests/test_pagination.py::test_cursor_round_trip_preserves_unicode_and_structure`; `tests/test_pagination.py::test_largest_server_issued_cursors_round_trip`.
+Evidence: `backend/pagination.py::api_page_limit`; `backend/pagination.py::encode_page_cursor`; `backend/pagination.py::decode_page_cursor`. Tests.
 
 ### Requirement: Static and API routing boundaries
 

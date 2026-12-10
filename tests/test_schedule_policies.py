@@ -6,28 +6,13 @@ import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from types import SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import Mock
 
-from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
-from backend.runtime.maintenance import MaintenanceGate
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.sync.gates import ProviderResyncGate
-from backend.sync.provider_table import CALENDAR_ID, WEATHER_ID
-from backend.sync.schedule_policies import (
-    CalendarSchedulePolicy,
-    GarminSchedulePolicy,
-    WeatherSchedulePolicy,
-    build_schedule_policies,
-)
-from backend.sync.scheduler import (
-    DailySyncScheduler,
-    DailySyncSchedulerConfig,
-    StartupSyncScheduler,
-    StartupSyncSchedulerConfig,
-)
-from backend.sync.scheduler_wiring import build_sync_schedulers
-from backend.sync.wiring import SyncWindow
+from backend.sync.schedule_policies import GarminSchedulePolicy
+from backend.sync.scheduler import StartupSyncScheduler, StartupSyncSchedulerConfig
 
 
 class _FakePolicy:
@@ -72,17 +57,8 @@ class _Garmin:
     def configured(self) -> bool:
         return self.is_configured
 
-    def details_retry_due(self) -> bool:
-        return self.details_due
-
     def startup_refresh_due(self, change_due) -> bool:
         return True
-
-    def daily_metrics_retry_due(self) -> bool:
-        return self.daily_retry_due
-
-    def sdk_read_overdue(self) -> bool:
-        return self.sdk_overdue
 
     def automatic_sync_window(self, minimum_days: int) -> tuple[int, date | None]:
         self.window_requests.append(minimum_days)
@@ -132,64 +108,6 @@ class _Gate:
         return self.resetting
 
 
-class WeatherSchedulePolicyTests(unittest.TestCase):
-    def make_policy(self, location: str = "Synthetic city") -> WeatherSchedulePolicy:
-        return WeatherSchedulePolicy(cast(Any, _Profile(location)))
-
-    def test_configured_only_with_non_blank_location(self) -> None:
-        self.assertTrue(self.make_policy().configured())
-        self.assertFalse(self.make_policy("   ").configured())
-        self.assertFalse(self.make_policy("").configured())
-
-    def test_a_competition_location_configures_the_job_without_a_profile_one(
-        self,
-    ) -> None:
-        competitions = [True]
-        policy = WeatherSchedulePolicy(
-            cast(Any, _Profile("")), competitions_configured=lambda: competitions[0]
-        )
-        self.assertTrue(policy.configured())
-        competitions[0] = False
-        self.assertFalse(policy.configured())
-
-    def test_never_blocked_without_freshness_check(self) -> None:
-        self.assertFalse(self.make_policy().blocked())
-
-    def test_blocked_while_no_unforced_refresh_is_due(self) -> None:
-        due = [False]
-        policy = WeatherSchedulePolicy(
-            cast(Any, _Profile("Synthetic city")), refresh_due=lambda: due[0]
-        )
-        self.assertTrue(policy.blocked())
-        due[0] = True
-        self.assertFalse(policy.blocked())
-
-    def test_payload_forces_only_on_startup(self) -> None:
-        policy = self.make_policy()
-        self.assertEqual(
-            policy.refresh_payload("daily", "automatic"),
-            {"force": False, "reason": "automatic"},
-        )
-        self.assertEqual(
-            policy.refresh_payload("startup", "startup"),
-            {"force": True, "reason": "startup"},
-        )
-
-
-class CalendarSchedulePolicyTests(unittest.TestCase):
-    def test_configured_follows_build_time_snapshot(self) -> None:
-        self.assertTrue(CalendarSchedulePolicy(enabled=True).configured())
-        self.assertFalse(CalendarSchedulePolicy(enabled=False).configured())
-
-    def test_never_blocked_and_reason_only_payload(self) -> None:
-        policy = CalendarSchedulePolicy(enabled=True)
-        self.assertFalse(policy.blocked())
-        self.assertEqual(policy.refresh_payload("daily", "auto"), {"reason": "auto"})
-        self.assertEqual(
-            policy.refresh_payload("startup", "startup"), {"reason": "startup"}
-        )
-
-
 class GarminSchedulePolicyTests(unittest.TestCase):
     def test_blocked_follows_the_garmin_resync_gate_like_wahoo(self) -> None:
         gate = ProviderResyncGate("Garmin")
@@ -200,40 +118,6 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         self.assertTrue(policy.blocked())
         gate.end_reset()
         self.assertFalse(policy.blocked())
-
-    def test_new_activities_a_rate_limit_left_without_details_make_the_refresh_due(
-        self,
-    ) -> None:
-        # #4755: at the ladder time the refresh runs on its own, whatever the marker or check say.
-        garmin = _Garmin()
-        check = Mock(
-            active=Mock(return_value=True), refresh_due=Mock(return_value=False)
-        )
-        policy = GarminSchedulePolicy(cast(Any, garmin), 7, change_check=check)
-        self.assertFalse(policy.refresh_due(lambda: False))
-        garmin.details_due = True
-        self.assertTrue(policy.refresh_due(lambda: False))
-        check.refresh_due.assert_called_once()
-
-    def test_an_app_start_asks_the_service_with_the_cheap_change_check(self) -> None:
-        # #4765: the service decides on the last success and a rate-limit hold; the
-        # change check is its fallback and never asks the hourly marker.
-        garmin = Mock(details_retry_due=Mock(return_value=False))
-        garmin.startup_refresh_due = lambda change_due: change_due()
-        check = Mock(
-            active=Mock(return_value=True), refresh_due=Mock(return_value=True)
-        )
-        self.assertTrue(
-            GarminSchedulePolicy(garmin, 7, change_check=check).startup_due()
-        )
-        self.assertFalse(check.refresh_due.call_args.args[0]())
-        check.refresh_due.return_value = False
-        self.assertFalse(
-            GarminSchedulePolicy(garmin, 7, change_check=check).startup_due()
-        )
-        self.assertFalse(GarminSchedulePolicy(garmin, 7).startup_due())
-        garmin.details_retry_due.return_value = True
-        self.assertTrue(GarminSchedulePolicy(garmin, 7).startup_due())
 
     def test_a_policy_not_due_at_start_queues_no_start_refresh(self) -> None:
         class StartupGated(_FakePolicy):
@@ -257,23 +141,6 @@ class GarminSchedulePolicyTests(unittest.TestCase):
         queue = _ScheduleQueue()
         _startup({GARMIN_ID: Failing()}, queue).schedule()
         self.assertEqual(queue.refresh_providers().count(GARMIN_ID), 1)
-
-    def test_a_failed_daily_source_is_retried_at_most_hourly(self) -> None:
-        # #4765: the retry the cap on daily reads assumes; the hourly marker paces it.
-        garmin = _Garmin()
-        check = Mock(
-            active=Mock(return_value=True), refresh_due=Mock(return_value=False)
-        )
-        policy = GarminSchedulePolicy(cast(Any, garmin), 7, change_check=check)
-        self.assertFalse(policy.refresh_due(lambda: True))
-        garmin.daily_retry_due = True
-        self.assertFalse(policy.refresh_due(lambda: False))
-        self.assertTrue(policy.refresh_due(lambda: True))
-        # From 11:00 the day's SDK read no longer waits for the night: it is queued.
-        garmin.daily_retry_due = False
-        garmin.sdk_overdue = True
-        self.assertFalse(policy.refresh_due(lambda: False))
-        self.assertTrue(policy.refresh_due(lambda: True))
 
     def test_during_a_refresh_only_an_active_change_check_reads_the_day(self) -> None:
         # #4507: without a Personal API key there is no light read to keep.
@@ -308,46 +175,6 @@ class GarminSchedulePolicyTests(unittest.TestCase):
             policy.refresh_payload("startup", "startup"),
             {"days": 9, "reason": "startup", "end_date": "2025-05-29"},
         )
-
-
-class BuildSchedulePoliciesTests(unittest.TestCase):
-    def test_builds_one_policy_per_built_in_provider(self) -> None:
-        policies = build_schedule_policies(
-            profile=cast(Any, _Profile()),
-            garmin=cast(Any, _Garmin()),
-            calendar_enabled=True,
-            garmin_automatic_sync_days=7,
-        )
-        self.assertEqual(set(policies), {WEATHER_ID, CALENDAR_ID, GARMIN_ID})
-        self.assertTrue(policies[WEATHER_ID].configured())
-        self.assertTrue(policies[CALENDAR_ID].configured())
-        self.assertTrue(policies[GARMIN_ID].configured())
-
-    def test_production_options_reach_their_policies(self) -> None:
-        # Moved from the runtime bindings (#2070): weather waits on its cache,
-        # Wahoo is included when given, Garmin carries its resync gate.
-        due = [False]
-        gate = ProviderResyncGate("Garmin")
-        wahoo = cast(Any, _FakePolicy())
-        policies = build_schedule_policies(
-            profile=cast(Any, _Profile()),
-            garmin=cast(Any, _Garmin()),
-            calendar_enabled=True,
-            garmin_automatic_sync_days=7,
-            garmin_resync_gate=gate,
-            weather_refresh_due=lambda: due[0],
-            wahoo=wahoo,
-        )
-
-        self.assertEqual(set(policies), {WEATHER_ID, CALENDAR_ID, GARMIN_ID, WAHOO_ID})
-        self.assertIs(wahoo, policies[WAHOO_ID])
-        self.assertTrue(policies[WEATHER_ID].blocked())
-        due[0] = True
-        self.assertFalse(policies[WEATHER_ID].blocked())
-        self.assertFalse(policies[GARMIN_ID].blocked())
-        gate.begin_reset()
-        self.addCleanup(gate.end_reset)
-        self.assertTrue(policies[GARMIN_ID].blocked())
 
 
 class _ScheduleQueue:
@@ -406,30 +233,6 @@ class _ScheduleGate:
         yield
 
 
-def _policies(wahoo: _FakePolicy) -> dict[str, Any]:
-    built = build_schedule_policies(
-        profile=cast(Any, _Profile()),
-        garmin=cast(Any, _Garmin()),
-        calendar_enabled=True,
-        garmin_automatic_sync_days=7,
-    )
-    return {**built, WAHOO_ID: wahoo}
-
-
-def _daily(
-    policies: dict[str, Any], queue: _ScheduleQueue, markers: _ScheduleMarkers
-) -> DailySyncScheduler:
-    return DailySyncScheduler(
-        cast(Any, queue),
-        cast(Any, markers),
-        cast(Any, _ScheduleGate()),
-        config=DailySyncSchedulerConfig(
-            auto_update_label="auto-label",
-        ),
-        schedule_policies=policies,
-    )
-
-
 def _startup(policies: dict[str, Any], queue: _ScheduleQueue) -> StartupSyncScheduler:
     return StartupSyncScheduler(
         cast(Any, queue),
@@ -440,125 +243,6 @@ def _startup(policies: dict[str, Any], queue: _ScheduleQueue) -> StartupSyncSche
         ),
         schedule_policies=policies,
     )
-
-
-class WahooScheduleTests(unittest.TestCase):
-    """Wahoo, ranked last, is ordered and gated by its own policy alone."""
-
-    def test_daily_run_schedules_wahoo_last_with_its_payload_and_marker(self) -> None:
-        wahoo = _FakePolicy()
-        queue = _ScheduleQueue()
-        markers = _ScheduleMarkers()
-        _daily(_policies(wahoo), queue, markers).schedule()
-
-        providers = queue.refresh_providers()
-        self.assertEqual(providers[-1], WAHOO_ID)
-        self.assertEqual(providers.count(WAHOO_ID), 1)
-        self.assertIn(WAHOO_ID, markers.checked)
-        self.assertEqual(wahoo.refresh_calls, [("daily", "auto-label")])
-        self.assertEqual(
-            queue.refresh_payload(WAHOO_ID),
-            {"days": 14, "reason": "auto-label", "trigger": "daily"},
-        )
-        self.assertEqual(queue.enqueued[-1]["requested_by"], "scheduler")
-
-    def test_startup_run_schedules_wahoo_last_with_its_payload(self) -> None:
-        wahoo = _FakePolicy()
-        queue = _ScheduleQueue()
-        _startup(_policies(wahoo), queue).schedule()
-
-        self.assertEqual(queue.refresh_providers()[-1], WAHOO_ID)
-        self.assertEqual(queue.enqueued[-1]["provider"], WAHOO_ID)
-        self.assertEqual(wahoo.refresh_calls, [("startup", "startup")])
-        self.assertEqual(
-            queue.refresh_payload(WAHOO_ID),
-            {"days": 14, "reason": "startup", "trigger": "startup"},
-        )
-        self.assertEqual(queue.enqueued[-1]["requested_by"], "startup")
-
-    def test_daily_run_skips_blocked_wahoo(self) -> None:
-        wahoo = _FakePolicy(blocked=True)
-        queue = _ScheduleQueue()
-        _daily(_policies(wahoo), queue, _ScheduleMarkers()).schedule()
-
-        self.assertNotIn(WAHOO_ID, queue.refresh_providers())
-        self.assertEqual(wahoo.refresh_calls, [])
-        self.assertTrue(queue.refresh_providers())
-
-    def test_unconfigured_wahoo_is_skipped_by_both_runs(self) -> None:
-        daily_wahoo = _FakePolicy(configured=False)
-        daily_queue = _ScheduleQueue()
-        daily_markers = _ScheduleMarkers()
-        _daily(_policies(daily_wahoo), daily_queue, daily_markers).schedule()
-        self.assertNotIn(WAHOO_ID, daily_queue.refresh_providers())
-        self.assertNotIn(WAHOO_ID, daily_markers.checked)
-        self.assertEqual(daily_wahoo.refresh_calls, [])
-
-        startup_wahoo = _FakePolicy(configured=False)
-        startup_queue = _ScheduleQueue()
-        _startup(_policies(startup_wahoo), startup_queue).schedule()
-        self.assertFalse(
-            [job for job in startup_queue.enqueued if job["provider"] == WAHOO_ID]
-        )
-        self.assertEqual(startup_wahoo.refresh_calls, [])
-
-    def test_startup_never_enqueues_historical_backfill_for_wahoo(self) -> None:
-        queue = _ScheduleQueue()
-        _startup(_policies(_FakePolicy()), queue).schedule()
-
-        jobs = {(str(job["provider"]), str(job["job_type"])) for job in queue.enqueued}
-        self.assertIn((GARMIN_ID, "historical_backfill"), jobs)
-        self.assertNotIn((WAHOO_ID, "historical_backfill"), jobs)
-
-
-class SchedulerBuilderPolicyTests(unittest.TestCase):
-    """The production builder hands its provider options to the policies."""
-
-    def _schedulers(self, due: list[bool], gate: ProviderResyncGate) -> Any:
-        config = Mock(calendar_ical_url="https://calendar.invalid/feed.ics")
-        wahoo_sync = Mock()
-        wahoo_sync.configured.return_value = True
-        ctx = SimpleNamespace(
-            config=lambda: config,
-            athlete=SimpleNamespace(profile=lambda: _Profile()),
-            garmin=SimpleNamespace(
-                sync_service=lambda: _Garmin(),
-                change_check=lambda: Mock(active=Mock(return_value=False)),
-            ),
-            wahoo=SimpleNamespace(sync_service=lambda: wahoo_sync),
-            sync_job_queue=SimpleNamespace(service=Mock),
-            sync_persistence=SimpleNamespace(daily_markers=Mock, state_repository=Mock),
-            maintenance=MaintenanceGate(),
-        )
-        return build_sync_schedulers(
-            cast(Any, ctx),
-            window=SyncWindow({WAHOO_ID: 84}, -1, 30, date(2020, 1, 1)),
-            weather_sync=lambda: Mock(refresh_due=lambda: due[0]),
-            garmin_resync_gate=gate,
-            wahoo_resync_gate=ProviderResyncGate("Wahoo"),
-            retry_held=lambda _provider: False,
-            sleep=lambda _s: None,
-        )
-
-    def test_daily_and_startup_policies_carry_the_provider_options(self) -> None:
-        due = [False]
-        gate = ProviderResyncGate("Garmin")
-        schedulers = self._schedulers(due, gate)
-        scheduled = {WEATHER_ID, CALENDAR_ID, GARMIN_ID, WAHOO_ID}
-
-        startup = schedulers.startup_scheduler()._policies
-        daily = schedulers.daily_scheduler()._policies
-
-        self.assertEqual(scheduled, set(startup))
-        self.assertEqual(scheduled, set(daily))
-        self.assertTrue(daily[WAHOO_ID].configured())
-        self.assertTrue(daily[WEATHER_ID].blocked())
-        due[0] = True
-        self.assertFalse(daily[WEATHER_ID].blocked())
-        self.assertFalse(daily[GARMIN_ID].blocked())
-        gate.begin_reset()
-        self.addCleanup(gate.end_reset)
-        self.assertTrue(daily[GARMIN_ID].blocked())
 
 
 if __name__ == "__main__":

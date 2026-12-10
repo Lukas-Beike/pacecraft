@@ -19,18 +19,8 @@ async function currentPushSubscription() {
 
 // The per-type switches (#3914), in the server's order of the types; all on by default.
 const PUSH_TYPE_LABELS = Object.freeze({
-  morning_plan: "Tagesplan am Morgen",
   provider_problem: "Probleme mit Anbindungen",
-  upcoming: "Wettkampf, Stufentest, Infekt-Hinweis",
-  new_activity: "Neue Einheit synchronisiert",
-  morning_data: "Morgenwerte verfügbar",
-  checkin: "Check-in erinnern",
-  maintenance: "Wartung fällig",
-  personal_best: "Neue Bestleistung",
-  new_threshold: "Neue Schwelle",
-  missing_feedback: "Feedback fehlt am Abend",
   server_backup: "Server oder Backup",
-  weather: "Wetter für Outdoor-Einheit",
 });
 // The endpoint whose switches are shown or being read, so a repeated render reads them once.
 let pushTypesEndpoint = null;

@@ -10,7 +10,6 @@ from typing import Any
 from backend import change_history, pagination
 from backend.athlete.profile import DEFAULT_PROFILE, audit_view
 from backend.canonical.change_detail import change_detail, detail_line, kind_line
-from backend.db import planning_store
 from backend.errors import AppError
 
 # What the athlete calls a record whose change line has no name of its own.
@@ -77,17 +76,11 @@ class ChangeHistoryService:
         self,
         database_manager: Any,
         profile_repository: Any,
-        zone_service: Any | None = None,
-        feedback_service: Any | None = None,
-        session_corrections: Any | None = None,
         *,
         record_services: Mapping[str, Any] | None = None,
     ):
         self._database_manager = database_manager
         self._profile_repository = profile_repository
-        self._zone_service = zone_service
-        self._feedback_service = feedback_service
-        self._session_corrections = session_corrections
         # Entity type -> service with current(db, id) -> (value, projection).
         self._record_services = dict(record_services or {})
 
@@ -188,39 +181,12 @@ class ChangeHistoryService:
                 )
             except TypeError, json.JSONDecodeError:
                 value = dict(DEFAULT_PROFILE)
-        elif entity_type == "zone_configuration" and self._zone_service is not None:
-            return self._zone_service.current(db, entity_id)
-        elif entity_type == "activity_feedback" and self._feedback_service is not None:
-            return self._feedback_service.current(db, entity_id)
-        elif (
-            entity_type == "activity_session" and self._session_corrections is not None
-        ):
-            return self._session_corrections.current(db, entity_id)
         elif entity_type in self._record_services:
             return self._record_services[entity_type].current(db, entity_id)
         else:
-            value = self._current_record(db, entity_type, entity_id)
-        return value, change_history.audit_projection(entity_type, value)
-
-    @staticmethod
-    def _current_record(
-        db: Any, entity_type: str, entity_id: str
-    ) -> dict[str, Any] | None:
-        if entity_type == "workout_library":
-            row = planning_store.library_row(db, entity_id)
-            return dict(row) if row else None
-        if entity_type == "planned_unit":
-            row = planning_store.planned_unit_row(db, entity_id)
-            return dict(row) if row else None
-        queries = {
-            "competition": "SELECT * FROM competitions WHERE id=?",
-            "training_plan": "SELECT * FROM training_plans WHERE id=?",
-        }
-        query = queries.get(entity_type)
-        if query is None:
+            # A retired training record's change stays listed, never undone (#4866).
             raise AppError(400, "Unbekannte lokale Änderung.")
-        row = db.execute(query, (entity_id,)).fetchone()
-        return dict(row) if row else None
+        return value, change_history.audit_projection(entity_type, value)
 
     @staticmethod
     def target(

@@ -235,7 +235,6 @@ class ProbeTests(unittest.TestCase):
         )
         values = {
             "config": lambda: config,
-            "request": Mock(return_value={}),
             "intervals_get": Mock(),
             "wahoo_status": lambda: {
                 "connected": True,
@@ -252,11 +251,10 @@ class ProbeTests(unittest.TestCase):
 
     def test_every_probe_is_a_single_read(self):
         probes, values, _ = self._probes()
-        for name in ("weather", "intervals", "wahoo", "garmin"):
+        # #4866: the weather has no connection check any more.
+        self.assertEqual({"intervals", "wahoo", "garmin"}, set(probes))
+        for name in ("intervals", "wahoo", "garmin"):
             probes[name].check()
-        calls = values["request"].call_args_list
-        self.assertEqual([call.args[0] for call in calls], ["GET"])
-        self.assertIn("api.open-meteo.com", calls[0].args[1])
         values["intervals_get"].assert_called_once_with("/athlete/i1")
         values["wahoo_user"].assert_called_once_with()
         values["garmin_login"].assert_called_once_with()
@@ -276,10 +274,11 @@ class ProbeTests(unittest.TestCase):
         self.assertNotEqual(before, probes["wahoo"].snapshot()[1])
 
     def test_other_provider_404_is_a_misconfiguration_not_unsupported(self):
-        request = Mock(side_effect=AppError(502, "x", upstream_status=404))
-        probes, _, _ = self._probes(request=request)
+        probes, _, _ = self._probes(
+            wahoo_user=Mock(side_effect=AppError(502, "x", upstream_status=404))
+        )
         self.assertEqual(
-            ProviderConnectionChecks(probes).check("weather")["status"], "misconfigured"
+            ProviderConnectionChecks(probes).check("wahoo")["status"], "misconfigured"
         )
 
     def test_wahoo_grant_without_user_read_is_unsupported_not_rejected(self):
@@ -309,7 +308,7 @@ class ProbeTests(unittest.TestCase):
             wahoo_status=lambda: {"connected": False, "connected_at": None}
         )
         self.assertFalse(probes["wahoo"].snapshot()[0])
-        self.assertTrue(probes["weather"].snapshot()[0])
+        self.assertTrue(probes["intervals"].snapshot()[0])
         config.intervals_athlete_id = ""
         self.assertFalse(probes["intervals"].snapshot()[0])
 

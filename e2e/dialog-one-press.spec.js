@@ -154,17 +154,6 @@ const CASES = [
     },
   },
   {
-    name: "check-in: Speichern",
-    write: ["POST", /\/api\/checkins$/],
-    async open(page) {
-      await page.goto("/#plan/checkin");
-      const dialog = page.locator("#checkinDialog");
-      const field = dialog.getByLabel("Stress (0–10)");
-      await field.fill("6");
-      return { field, button: dialog.getByRole("button", { name: "Speichern" }) };
-    },
-  },
-  {
     name: "body fat dialog: Speichern",
     write: ["PUT", /\/api\/body\/body-fat$/],
     async open(page) {
@@ -173,19 +162,6 @@ const CASES = [
       const field = page.locator("#bodyFatDialogPct");
       await field.fill("23.7");
       return { field, button: page.locator("#bodyFatDialogSave") };
-    },
-  },
-  {
-    name: "competition dialog: Speichern",
-    write: ["PUT", /\/api\/competitions$/],
-    async open(page) {
-      await page.goto("/#plan/season");
-      await page.locator("#competitionAdd").click();
-      const dialog = page.locator("#competitionDialog");
-      const field = dialog.getByLabel("Name");
-      await field.fill("Einmal-Rennen");
-      await dialog.getByLabel("Datum").fill(new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10));
-      return { field, button: dialog.getByRole("button", { name: "Speichern" }) };
     },
   },
   {
@@ -244,20 +220,6 @@ const CASES = [
       return { field, button: page.getByRole("button", { name: "Profil speichern", exact: true }) };
     },
   },
-  {
-    name: "unit editor: Speichern",
-    write: ["POST", /\/api\/library$/],
-    async open(page) {
-      await page.goto("/#plan/library");
-      await page.waitForFunction(() => state.initialStateLoaded);
-      await page.locator("#library").getByRole("button", { name: "+ Einheit" }).click();
-      const dialog = page.locator("#unitEditDialog");
-      const field = dialog.getByLabel("Name", { exact: true });
-      await field.fill("Einmal-Einheit");
-      await dialog.getByRole("button", { name: "+ Schritt" }).click();
-      return { field, button: dialog.locator("button[type=submit]") };
-    },
-  },
 ];
 
 // One raw press at the button's centre; no wait for it to become enabled.
@@ -308,26 +270,7 @@ test("@responsive a refused save focuses the field and keeps its message in the 
   await expect(page.locator("#weightDialogStatus")).toHaveText("");
 });
 
-test("@responsive a hidden invalid field opens its row and still names the problem", async ({ page }, testInfo) => {
-  await page.goto("/#plan/checkin");
-  const dialog = page.locator("#checkinDialog");
-  await expect(dialog).toBeVisible();
-  // A required field inside the collapsed row blocks the save; the row opens and the status line names it.
-  await dialog.evaluate((node) => {
-    const row = node.querySelector("details") || node.querySelector("form").appendChild(Object.assign(document.createElement("details"), { innerHTML: "<summary>Mehr</summary>" }));
-    row.open = false;
-    const input = Object.assign(document.createElement("input"), { required: true, type: "number", ariaLabel: "Pflichtwert" });
-    // Inside a fieldset, which matches :invalid before its control does.
-    const fieldset = document.createElement("fieldset");
-    fieldset.append(input);
-    row.append(fieldset);
-  });
-  await pressOnce(page, dialog.getByRole("button", { name: "Speichern" }), Boolean(testInfo.project.use.hasTouch));
-  await expect(dialog.locator("details").first()).toHaveJSProperty("open", true);
-  await expect(dialog.locator("output.tab-sync-detail")).toContainText("Pflichtwert");
-});
-
-// A form outside a dialog, such as the zone form of Mehr › Profil (its fields sit elsewhere, tied by form=""), has no
+// A form outside a dialog, whose fields sit elsewhere, tied by form="", has no
 // status line: the refusal gets one beside the save button.
 test("@responsive a refused save outside a dialog names the field beside its button", async ({ page }, testInfo) => {
   await page.goto("/#more/profile");

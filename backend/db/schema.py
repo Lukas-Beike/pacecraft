@@ -3,45 +3,27 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
 from contextlib import closing
 from enum import StrEnum
 from typing import Any
 
-from backend.canonical.vocabulary import (
-    ZONE_DETAIL_KINDS,
-    ActivityDetailKind,
-    ActivityDetailOrigin,
-    ActivityLinkKind,
-    ActivityRecordState,
-    ActivitySessionState,
-    ProjectionState,
-    ProviderRecordState,
-)
+from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 35
+CURRENT_SCHEMA_VERSION = 36
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
-# the SQL cannot drift from Python. Open vocabularies (provider, sport,
-# environment, metric, unit, load model, source kind, recording origin) and
-# numeric ranges are validated by backend.canonical before a row is written, so
-# one invalid record is skipped and counted instead of aborting an ingest.
-# tests/test_db_provider_schema.py checks the generated lists and the table shape.
+# the SQL cannot drift from Python. Open vocabularies (provider, metric, unit,
+# source kind) and numeric ranges are validated by backend.canonical before a
+# row is written, so one invalid record is skipped and counted instead of
+# aborting an ingest. tests/test_db_provider_schema.py checks the table shape.
 
 
 def _sql_in_list(enum_type: type[StrEnum]) -> str:
-    return _sql_in_list_of(enum_type.__members__.values())
-
-
-def _sql_in_list_of(members: Iterable[StrEnum]) -> str:
-    return ", ".join(f"'{member.value}'" for member in members)
+    return ", ".join(f"'{member.value}'" for member in enum_type.__members__.values())
 
 
 _PROVIDER_RECORD_STATES = _sql_in_list(ProviderRecordState)
-_ACTIVITY_RECORD_STATES = _sql_in_list(ActivityRecordState)
-_LINK_KINDS = _sql_in_list(ActivityLinkKind)
-_SESSION_STATES = _sql_in_list(ActivitySessionState)
 
 PROVIDER_TABLES_DDL = f"""
     CREATE TABLE provider_records (
@@ -61,58 +43,6 @@ PROVIDER_TABLES_DDL = f"""
     );
     CREATE INDEX idx_provider_records_reprojection ON provider_records(provider, record_kind, mapped_version);
     CREATE INDEX idx_provider_records_observed ON provider_records(provider, record_kind, observed_on);
-    CREATE TABLE activity_sessions (
-        activity_id TEXT PRIMARY KEY CHECK (substr(activity_id, 1, 4) = 'act_' AND length(activity_id) BETWEEN 5 AND 128),
-        primary_provider TEXT NOT NULL CHECK (length(primary_provider) BETWEEN 1 AND 64),
-        primary_provider_activity_id TEXT NOT NULL CHECK (length(primary_provider_activity_id) BETWEEN 1 AND 256),
-        link_kind TEXT NOT NULL DEFAULT 'single' CHECK (link_kind IN ({_LINK_KINDS})),
-        athlete_confirmed INTEGER NOT NULL DEFAULT 0 CHECK (athlete_confirmed IN (0, 1)),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_SESSION_STATES})),
-        merged_into TEXT REFERENCES activity_sessions(activity_id),
-        started_at TEXT NOT NULL,
-        local_date TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        CHECK ((state = 'duplicate') = (merged_into IS NOT NULL))
-    );
-    CREATE INDEX idx_activity_sessions_local_date ON activity_sessions(local_date);
-    CREATE INDEX idx_activity_sessions_merged_into ON activity_sessions(merged_into);
-    CREATE TABLE activity_records (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        provider_activity_id TEXT NOT NULL CHECK (length(provider_activity_id) BETWEEN 1 AND 256),
-        activity_id TEXT REFERENCES activity_sessions(activity_id),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_ACTIVITY_RECORD_STATES})),
-        mapper_version INTEGER NOT NULL,
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT CHECK (source_record_id IS NULL OR length(source_record_id) BETWEEN 1 AND 256),
-        sport TEXT NOT NULL,
-        environment TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        local_date TEXT,
-        duration_s REAL,
-        distance_m REAL,
-        load REAL,
-        load_model TEXT NOT NULL,
-        avg_hr REAL,
-        avg_power REAL,
-        moving_duration_s REAL,
-        elevation_gain_m REAL,
-        intensity_pct REAL,
-        max_hr REAL,
-        normalized_power REAL,
-        avg_cadence REAL,
-        energy_kj REAL,
-        name TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        fetched_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, provider_activity_id)
-    );
-    CREATE INDEX idx_activity_records_local_date ON activity_records(local_date);
-    CREATE INDEX idx_activity_records_activity ON activity_records(activity_id);
-    CREATE INDEX idx_activity_records_started ON activity_records(started_at);
     CREATE TABLE observations (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         natural_key TEXT NOT NULL UNIQUE CHECK (length(natural_key) BETWEEN 1 AND 512),
@@ -181,72 +111,10 @@ NUTRITION_PRODUCTS_DDL = """
     CREATE INDEX idx_nutrition_products_database ON nutrition_products(barcode, fetched_at DESC) WHERE origin <> 'own'
 """
 
-
-# Shared by initialize_schema and the schema-version-7 migration, which rebuilds
-# the table so its stored definition matches this text exactly.
-ACTIVITY_FEEDBACK_TABLE_SQL = """
-    CREATE TABLE activity_feedback (
-        activity_id TEXT PRIMARY KEY,
-        activity_name TEXT NOT NULL DEFAULT '',
-        activity_date TEXT NOT NULL DEFAULT '',
-        notes TEXT NOT NULL DEFAULT '',
-        session_rpe REAL CHECK (session_rpe IS NULL OR (session_rpe >= 0 AND session_rpe <= 10)),
-        deviation_reason TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        provider TEXT
-    )"""
-
-
-# Shared by initialize_schema. The schema-version-16 migration renames the
-# start and duration columns in place, which SQLite rewrites to this exact
-# definition. sport is a canonical Sport value; environment (Environment) and sport_detail (the original
-# sport text kept losslessly when it has no canonical counterpart) are NULL on
-# rows written before schema version 9 or when nothing more is known.
-COMPETITIONS_TABLE_SQL = """
-    CREATE TABLE competitions (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        event_date TEXT NOT NULL,
-        sport TEXT NOT NULL,
-        environment TEXT,
-        sport_detail TEXT,
-        priority TEXT NOT NULL,
-        distance TEXT NOT NULL,
-        target TEXT NOT NULL,
-        course_profile TEXT NOT NULL,
-        notes TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'RACE_B',
-        starts_at_local TEXT,
-        description TEXT NOT NULL DEFAULT '',
-        planned_duration_s INTEGER,
-        intervals_event_id TEXT,
-        external_id TEXT,
-        sync_dirty INTEGER NOT NULL DEFAULT 1,
-        sync_state TEXT NOT NULL DEFAULT 'local',
-        sync_conflict TEXT NOT NULL DEFAULT '',
-        last_synced_at TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )"""
-
-# Shared by initialize_schema and the schema-version-8 migration, which rebuilds
-# the table so its stored definition matches this text exactly. The provider
-# column is NULL for rows written before provider-neutral remote links.
-COMPETITION_SYNC_TOMBSTONES_TABLE_SQL = """
-    CREATE TABLE competition_sync_tombstones (
-        id TEXT PRIMARY KEY,
-        intervals_event_id TEXT,
-        external_id TEXT,
-        created_at TEXT NOT NULL,
-        provider TEXT
-    )"""
-
 # Provider-neutral link between one local entity and its counterpart at one
-# remote provider (schema version 8). It is separate from PROVIDER_TABLES_DDL so
-# the schema-version-6 upgrade keeps creating exactly the version-6 tables. The
-# open vocabularies (entity kind, provider, state) are validated by
-# backend.db.remote_links before a row is written, like the canonical tables.
+# remote provider (schema version 8). The open vocabularies (entity kind,
+# provider, state) are validated by backend.db.remote_links before a row is
+# written, like the canonical tables.
 REMOTE_LINKS_DDL = """
     CREATE TABLE remote_links (
         entity_kind TEXT NOT NULL CHECK (length(entity_kind) BETWEEN 1 AND 64),
@@ -263,338 +131,6 @@ REMOTE_LINKS_DDL = """
         ON remote_links(provider, entity_kind, remote_id) WHERE remote_id IS NOT NULL;
 """
 
-
-# Canonical activity detail (schema version 10): one set per provider activity
-# and detail kind, so every provider keeps its own alternative streams, laps and
-# zone times for the same session. Sets reference their activity record, whose
-# deletion is a tombstone; readers filter on active records and sessions, so the
-# detail of a deleted activity is hidden, not destroyed. Only the closed kind and
-# origin vocabularies are CHECKed; resolution, lap source, boundary source,
-# channel and lap kind are validated by backend.canonical.activity_detail.
-# Stream channels hold zlib-compressed little-endian float64 points (NaN = gap).
-# The analysis row caches values computed for one canonical session.
-# Schema version 22 adds the strength set kind, its ``set_source`` header and
-# the ``activity_strength_sets`` rows.
-_DETAIL_KINDS = _sql_in_list(ActivityDetailKind)
-_DETAIL_ORIGINS = _sql_in_list(ActivityDetailOrigin)
-_ZONE_DETAIL_KINDS = _sql_in_list_of(ZONE_DETAIL_KINDS.values())
-
-ACTIVITY_DETAIL_DDL = f"""
-    CREATE TABLE activity_detail_sets (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        provider_activity_id TEXT NOT NULL CHECK (length(provider_activity_id) BETWEEN 1 AND 256),
-        detail_kind TEXT NOT NULL CHECK (detail_kind IN ({_DETAIL_KINDS})),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        origin TEXT NOT NULL CHECK (origin IN ({_DETAIL_ORIGINS})),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT CHECK (source_record_id IS NULL OR length(source_record_id) BETWEEN 1 AND 256),
-        resolution TEXT CHECK (resolution IS NULL OR length(resolution) BETWEEN 1 AND 32),
-        lap_source TEXT CHECK (lap_source IS NULL OR length(lap_source) BETWEEN 1 AND 32),
-        zone_boundary_source TEXT CHECK (zone_boundary_source IS NULL OR length(zone_boundary_source) BETWEEN 1 AND 32),
-        set_source TEXT CHECK (set_source IS NULL OR length(set_source) BETWEEN 1 AND 32),
-        summary_sha256 TEXT CHECK (summary_sha256 IS NULL OR length(summary_sha256) = 64),
-        content_sha256 TEXT NOT NULL CHECK (length(content_sha256) = 64),
-        fetched_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, provider_activity_id, detail_kind),
-        FOREIGN KEY (provider, provider_activity_id)
-            REFERENCES activity_records(provider, provider_activity_id),
-        CHECK ((detail_kind = 'streams') = (resolution IS NOT NULL)),
-        CHECK ((detail_kind = 'laps') = (lap_source IS NOT NULL)),
-        CHECK ((detail_kind IN ({_ZONE_DETAIL_KINDS})) = (zone_boundary_source IS NOT NULL)),
-        CHECK ((detail_kind = 'strength_sets') = (set_source IS NOT NULL))
-    );
-    CREATE TABLE activity_stream_channels (
-        provider TEXT NOT NULL,
-        provider_activity_id TEXT NOT NULL,
-        detail_kind TEXT NOT NULL DEFAULT 'streams' CHECK (detail_kind = 'streams'),
-        channel TEXT NOT NULL CHECK (length(channel) BETWEEN 1 AND 64),
-        point_count INTEGER NOT NULL CHECK (point_count BETWEEN 1 AND 172800),
-        valid_count INTEGER NOT NULL CHECK (valid_count BETWEEN 0 AND point_count),
-        data BLOB NOT NULL CHECK (typeof(data) = 'blob' AND length(data) BETWEEN 1 AND 4194304),
-        PRIMARY KEY (provider, provider_activity_id, channel),
-        FOREIGN KEY (provider, provider_activity_id, detail_kind)
-            REFERENCES activity_detail_sets(provider, provider_activity_id, detail_kind)
-            ON DELETE CASCADE
-    );
-    CREATE TABLE activity_laps (
-        provider TEXT NOT NULL,
-        provider_activity_id TEXT NOT NULL,
-        detail_kind TEXT NOT NULL DEFAULT 'laps' CHECK (detail_kind = 'laps'),
-        lap_index INTEGER NOT NULL CHECK (lap_index BETWEEN 0 AND 199),
-        kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
-        start_offset_s REAL NOT NULL CHECK (start_offset_s >= 0),
-        end_offset_s REAL NOT NULL CHECK (end_offset_s >= start_offset_s),
-        name TEXT CHECK (name IS NULL OR length(name) BETWEEN 1 AND 200),
-        moving_duration_s REAL,
-        distance_m REAL,
-        avg_hr REAL,
-        max_hr REAL,
-        avg_power REAL,
-        max_power REAL,
-        normalized_power REAL,
-        avg_cadence REAL,
-        avg_speed_mps REAL,
-        elevation_gain_m REAL,
-        load REAL,
-        intensity_pct REAL,
-        max_speed_mps REAL,
-        PRIMARY KEY (provider, provider_activity_id, lap_index),
-        FOREIGN KEY (provider, provider_activity_id, detail_kind)
-            REFERENCES activity_detail_sets(provider, provider_activity_id, detail_kind)
-            ON DELETE CASCADE
-    );
-    CREATE TABLE activity_zone_times (
-        provider TEXT NOT NULL,
-        provider_activity_id TEXT NOT NULL,
-        detail_kind TEXT NOT NULL CHECK (detail_kind IN ({_ZONE_DETAIL_KINDS})),
-        zone_index INTEGER NOT NULL CHECK (zone_index BETWEEN 1 AND 20),
-        seconds REAL NOT NULL CHECK (seconds >= 0),
-        lower_bound REAL,
-        upper_bound REAL,
-        label TEXT CHECK (label IS NULL OR length(label) BETWEEN 1 AND 64),
-        PRIMARY KEY (provider, provider_activity_id, detail_kind, zone_index),
-        FOREIGN KEY (provider, provider_activity_id, detail_kind)
-            REFERENCES activity_detail_sets(provider, provider_activity_id, detail_kind)
-            ON DELETE CASCADE
-    );
-    CREATE TABLE activity_strength_sets (
-        provider TEXT NOT NULL,
-        provider_activity_id TEXT NOT NULL,
-        detail_kind TEXT NOT NULL DEFAULT 'strength_sets' CHECK (detail_kind = 'strength_sets'),
-        set_index INTEGER NOT NULL CHECK (set_index BETWEEN 0 AND 499),
-        set_type TEXT NOT NULL CHECK (length(set_type) BETWEEN 1 AND 16),
-        exercise_category TEXT CHECK (exercise_category IS NULL OR length(exercise_category) BETWEEN 1 AND 64),
-        exercise_name TEXT CHECK (exercise_name IS NULL OR length(exercise_name) BETWEEN 1 AND 64),
-        reps INTEGER CHECK (reps IS NULL OR reps BETWEEN 0 AND 1000),
-        weight_kg REAL CHECK (weight_kg IS NULL OR (weight_kg > 0 AND weight_kg <= 1000)),
-        duration_s REAL CHECK (duration_s IS NULL OR duration_s >= 0),
-        start_offset_s REAL CHECK (start_offset_s IS NULL OR start_offset_s >= 0),
-        workout_step_index INTEGER CHECK (workout_step_index IS NULL OR workout_step_index BETWEEN 0 AND 999),
-        PRIMARY KEY (provider, provider_activity_id, set_index),
-        FOREIGN KEY (provider, provider_activity_id, detail_kind)
-            REFERENCES activity_detail_sets(provider, provider_activity_id, detail_kind)
-            ON DELETE CASCADE
-    );
-    CREATE TABLE activity_detail_analysis (
-        activity_id TEXT PRIMARY KEY REFERENCES activity_sessions(activity_id),
-        analysis_version INTEGER NOT NULL CHECK (analysis_version >= 1),
-        input_sha256 TEXT NOT NULL CHECK (length(input_sha256) = 64),
-        payload TEXT NOT NULL CHECK (json_valid(payload) AND json_type(payload) = 'object'),
-        computed_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-"""
-
-
-# Canonical model extensions (schema version 15). initialize_schema and the
-# schema-version-15 migration execute this same text, ALTER statements included,
-# so new and upgraded databases store identical definitions. Rows keep their
-# provider, source record and mapper version; a reprojection that no longer
-# emits a row retires it (state) instead of deleting it. Zone limits are JSON
-# arrays of ascending upper zone limits, absolute in the metric's canonical unit
-# or as percentages of percent_basis; a local zone configuration has no
-# provider. Open vocabularies and value ranges are validated by
-# backend.canonical before a row is written.
-# activity_feedback.session_id is the session the feedback was written for; a
-# merge never re-points it. merged_into_retained keeps the survivor of a merged
-# session whose deletion had to clear merged_into.
-_PROJECTION_STATES = _sql_in_list(ProjectionState)
-
-CANONICAL_EXTENSIONS_DDL = f"""
-    CREATE TABLE sleep_periods (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        started_at TEXT NOT NULL,
-        ended_at TEXT NOT NULL,
-        wake_date TEXT NOT NULL CHECK (length(wake_date) = 10),
-        timezone TEXT CHECK (timezone IS NULL OR length(timezone) BETWEEN 1 AND 64),
-        kind TEXT NOT NULL CHECK (length(kind) BETWEEN 1 AND 32),
-        reported_duration_s REAL,
-        bounds_method TEXT CHECK (bounds_method IS NULL OR length(bounds_method) BETWEEN 1 AND 64),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, started_at)
-    );
-    CREATE INDEX idx_sleep_periods_wake_date ON sleep_periods(wake_date);
-    CREATE INDEX idx_sleep_periods_source ON sleep_periods(provider, source_record_id);
-    CREATE TABLE zone_configurations (
-        config_key TEXT PRIMARY KEY CHECK (length(config_key) BETWEEN 1 AND 512),
-        provider TEXT CHECK (provider IS NULL OR length(provider) BETWEEN 1 AND 64),
-        sport TEXT CHECK (sport IS NULL OR length(sport) BETWEEN 1 AND 32),
-        metric TEXT NOT NULL CHECK (length(metric) BETWEEN 1 AND 32),
-        environment TEXT CHECK (environment IS NULL OR length(environment) BETWEEN 1 AND 32),
-        valid_from TEXT,
-        valid_until TEXT,
-        threshold REAL,
-        maximum REAL,
-        resting REAL,
-        limits TEXT CHECK (limits IS NULL OR (json_valid(limits) AND json_type(limits) = 'array')),
-        percent_limits TEXT CHECK (percent_limits IS NULL OR (json_valid(percent_limits) AND json_type(percent_limits) = 'array')),
-        percent_basis TEXT CHECK (percent_basis IS NULL OR length(percent_basis) BETWEEN 1 AND 32),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT CHECK (source_record_id IS NULL OR length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER CHECK (mapper_version IS NULL OR mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    CREATE TABLE categorical_observations (
-        natural_key TEXT PRIMARY KEY CHECK (length(natural_key) BETWEEN 1 AND 512),
-        domain TEXT NOT NULL CHECK (length(domain) BETWEEN 1 AND 64),
-        code TEXT NOT NULL CHECK (length(code) BETWEEN 1 AND 64),
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        sport TEXT CHECK (sport IS NULL OR length(sport) BETWEEN 1 AND 32),
-        observed_on TEXT NOT NULL CHECK (length(observed_on) = 10),
-        observed_at TEXT,
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    CREATE INDEX idx_categorical_observations_domain_date ON categorical_observations(domain, observed_on);
-    CREATE INDEX idx_categorical_observations_source ON categorical_observations(provider, source_record_id);
-    CREATE TABLE gear_items (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        gear_id TEXT NOT NULL CHECK (length(gear_id) BETWEEN 1 AND 256),
-        name TEXT CHECK (name IS NULL OR length(name) BETWEEN 1 AND 200),
-        type_label TEXT CHECK (type_label IS NULL OR length(type_label) BETWEEN 1 AND 100),
-        activity_type_label TEXT CHECK (activity_type_label IS NULL OR length(activity_type_label) BETWEEN 1 AND 100),
-        status_label TEXT CHECK (status_label IS NULL OR length(status_label) BETWEEN 1 AND 100),
-        maximum_distance_m REAL,
-        total_distance_m REAL,
-        total_activities INTEGER,
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, gear_id)
-    );
-    CREATE TABLE gear_activity_links (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        gear_id TEXT NOT NULL CHECK (length(gear_id) BETWEEN 1 AND 256),
-        provider_activity_id TEXT NOT NULL CHECK (length(provider_activity_id) BETWEEN 1 AND 256),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, gear_id, provider_activity_id)
-    );
-    CREATE INDEX idx_gear_activity_links_activity ON gear_activity_links(provider, provider_activity_id);
-    CREATE INDEX idx_gear_activity_links_source ON gear_activity_links(provider, source_record_id);
-    ALTER TABLE activity_feedback ADD COLUMN session_id TEXT REFERENCES activity_sessions(activity_id);
-    CREATE INDEX idx_activity_feedback_session ON activity_feedback(session_id);
-    ALTER TABLE activity_sessions ADD COLUMN merged_into_retained TEXT REFERENCES activity_sessions(activity_id) CHECK (merged_into_retained IS NULL OR state = 'deleted')
-"""
-
-
-# Schema version 17: the best power per duration of a provider's power curve and,
-# once per source record, the outcome and window of the fetch that delivered it.
-POWER_CURVE_DDL = f"""
-    CREATE TABLE power_curve_points (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        duration_s INTEGER NOT NULL CHECK (duration_s BETWEEN 1 AND 86400),
-        watts REAL NOT NULL CHECK (watts >= 0),
-        observed_on TEXT NOT NULL CHECK (length(observed_on) = 10),
-        provider_activity_id TEXT CHECK (provider_activity_id IS NULL OR length(provider_activity_id) BETWEEN 1 AND 256),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, duration_s)
-    );
-    CREATE INDEX idx_power_curve_points_source ON power_curve_points(provider, source_record_id);
-    CREATE TABLE power_curve_fetches (
-        provider TEXT NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
-        source_record_id TEXT NOT NULL CHECK (length(source_record_id) BETWEEN 1 AND 256),
-        fetch_status TEXT NOT NULL CHECK (length(fetch_status) BETWEEN 1 AND 64),
-        window_start TEXT CHECK (window_start IS NULL OR length(window_start) = 10),
-        window_end TEXT CHECK (window_end IS NULL OR length(window_end) = 10),
-        source_kind TEXT NOT NULL CHECK (length(source_kind) BETWEEN 1 AND 64),
-        recorded_by TEXT NOT NULL CHECK (length(recorded_by) BETWEEN 1 AND 64),
-        retrieved_at TEXT,
-        label TEXT,
-        details TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(details) AND json_type(details) = 'object'),
-        mapper_version INTEGER NOT NULL CHECK (mapper_version >= 1),
-        state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES})),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (provider, source_record_id)
-    );
-"""
-
-
-# Schema version 18: when the athlete last set the session RPE of a feedback row,
-# so the rating's time after the session end is known (session-RPE load, M1).
-# Rows written before keep NULL: their rating time stays unknown.
-FEEDBACK_RATING_TIME_DDL = """
-    ALTER TABLE activity_feedback ADD COLUMN session_rpe_rated_at TEXT
-"""
-
-
-# Schema version 23: the athlete's own marking of what a session was (training,
-# race, commute, warm-up or cool-down). NULL is no marking: the provider's event
-# type and the competition hint decide. A marking wins over both.
-FEEDBACK_PURPOSE_DDL = """
-    ALTER TABLE activity_feedback ADD COLUMN purpose TEXT CHECK (purpose IS NULL OR purpose IN ('training', 'race', 'commute', 'warmup', 'cooldown'))
-"""
-
-
-# Schema version 24: what measured the heart rate and power of a stream set, and
-# the external sensors its recording named (a JSON array of role, hashed key,
-# connection, manufacturer and product; the serial number is never stored). NULL
-# means the recording did not say, or was mapped before this version.
-STREAM_SENSORS_DDL = """
-    ALTER TABLE activity_detail_sets ADD COLUMN hr_source TEXT CHECK (hr_source IS NULL OR hr_source IN ('chest_strap', 'optical', 'unknown'));
-    ALTER TABLE activity_detail_sets ADD COLUMN power_source TEXT CHECK (power_source IS NULL OR power_source IN ('power_meter', 'trainer', 'estimated', 'unknown'));
-    ALTER TABLE activity_detail_sets ADD COLUMN sensors TEXT CHECK (sensors IS NULL OR (json_valid(sensors) AND json_type(sensors) = 'array'))"""
-
-
-# Schema version 25: the first threshold estimate (DFA-a1) of a chest-strap stream
-# set, a JSON object of estimate in bpm, window count, artifact share, quality and
-# method version. Only the derived result is stored, never the RR intervals. NULL
-# means the recording had no usable estimate, or was mapped before this version.
-STREAM_DFA_DDL = """
-    ALTER TABLE activity_detail_sets ADD COLUMN dfa_alpha1 TEXT CHECK (dfa_alpha1 IS NULL OR (json_valid(dfa_alpha1) AND json_type(dfa_alpha1) = 'object'))"""
-
-
 # Schema version 26: the lookup that asks whether a backfill chain already continued
 # to an end day. A partial expression index over backfill jobs only; no row changes.
 SYNC_JOBS_BACKFILL_INDEX_DDL = """
@@ -602,69 +138,19 @@ SYNC_JOBS_BACKFILL_INDEX_DDL = """
         ON sync_jobs(provider, type, json_extract(payload, '$.end_date'), created_at)
         WHERE requested_by = 'backfill'"""
 
-
 # Schema version 21: the lifecycle of an observation. A sync that maps its owning
 # raw record again (``owner_record_id``, the provider's source record id) and no
 # longer emits it retires the row instead of deleting it; readers serve active
 # rows only. Rows without an owner are never retired.
 OBSERVATION_LIFECYCLE_DDL = f"""
-    ALTER TABLE observations ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_PROJECTION_STATES}));
+    ALTER TABLE observations ADD COLUMN state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ({_sql_in_list(ProjectionState)}));
     ALTER TABLE observations ADD COLUMN owner_record_id TEXT CHECK (owner_record_id IS NULL OR length(owner_record_id) BETWEEN 1 AND 256);
     CREATE INDEX idx_observations_owner ON observations(provider, owner_record_id)"""
 
-
-# Schema version 28: the athlete's training impact per external calendar event.
-# The feed sync deletes and re-inserts every event, so decisions live apart,
-# keyed by the iCalendar UID and the occurrence start; an empty start covers
-# every occurrence of the UID. No event text is stored here.
-CALENDAR_DECISIONS_DDL = """
-    CREATE TABLE external_calendar_decisions (
-        uid TEXT NOT NULL CHECK (length(uid) BETWEEN 1 AND 500),
-        occurrence_start TEXT NOT NULL DEFAULT '' CHECK (length(occurrence_start) <= 40),
-        impact TEXT NOT NULL CHECK (impact IN ('block', 'short', 'easy', 'none')),
-        decided_at TEXT NOT NULL,
-        PRIMARY KEY (uid, occurrence_start)
-    )"""
-
-# Schema version 29: the free-text place of a competition for its race-day
-# weather (#2803); empty means none. Geocoding stays in the weather refresh.
-COMPETITION_LOCATION_DDL = (
-    "ALTER TABLE competitions ADD COLUMN location TEXT NOT NULL DEFAULT '' "
-    "CHECK (length(location) <= 200)"
-)
-
-# Schema version 30: each session's computed curves (#2821), derived data kept
-# across restarts. A row counts only while its fingerprint equals the one of the
-# session's current inputs; otherwise the curves are computed again.
-SESSION_CURVES_DDL = """
-    CREATE TABLE session_curves (
-        activity_id TEXT PRIMARY KEY REFERENCES activity_sessions(activity_id),
-        fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64),
-        payload TEXT NOT NULL CHECK (json_valid(payload) AND json_type(payload) = 'object'),
-        computed_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )"""
-
-# Schema version 31: what the watch recorded beside the streams (#2220). Each lap
-# gains the workout step it belongs to, why it ended, its breathing rate and the
-# device's grade-adjusted speed; a laps set gains the executed workout steps (a
-# JSON array of numbers and enum names, never text) and a streams set the zone
-# basis of the watch (a JSON object). Each header column belongs to its own set
-# kind. NULL means the recording did not say, or was mapped before this version.
-DEVICE_WORKOUT_DDL = """
-    ALTER TABLE activity_laps ADD COLUMN workout_step_index INTEGER CHECK (workout_step_index IS NULL OR workout_step_index BETWEEN 0 AND 999);
-    ALTER TABLE activity_laps ADD COLUMN lap_trigger TEXT CHECK (lap_trigger IS NULL OR length(lap_trigger) BETWEEN 1 AND 32);
-    ALTER TABLE activity_laps ADD COLUMN avg_respiration_rate_brpm REAL;
-    ALTER TABLE activity_laps ADD COLUMN max_respiration_rate_brpm REAL;
-    ALTER TABLE activity_laps ADD COLUMN avg_grade_adjusted_speed_mps REAL;
-    ALTER TABLE activity_detail_sets ADD COLUMN workout_steps TEXT CHECK (workout_steps IS NULL OR (detail_kind = 'laps' AND json_valid(workout_steps) AND json_type(workout_steps) = 'array'));
-    ALTER TABLE activity_detail_sets ADD COLUMN device_zones TEXT CHECK (device_zones IS NULL OR (detail_kind = 'streams' AND json_valid(device_zones) AND json_type(device_zones) = 'object'))"""
-
 # Schema version 32: the diary's meal before and during a session (#3234). Two
 # session slots join the meal types; an entry may carry its drink volume in ml
-# (NULL means not stated, never 0) and, in a session slot only, the local
-# session it belongs to (resolved on read through session merges).
+# (NULL means not stated, never 0). Since schema version 36 no entry belongs to
+# a session (#4866): ``session_id`` stays as a column and is always NULL.
 NUTRITION_LOGS_DDL = """
     CREATE TABLE nutrition_logs (
         id TEXT PRIMARY KEY,
@@ -697,10 +183,52 @@ PRODUCT_SIZES_DDL = """
     ALTER TABLE nutrition_products ADD COLUMN package_amount REAL CHECK (package_amount IS NULL OR (typeof(package_amount) IN ('integer', 'real') AND package_amount > 0));
     ALTER TABLE nutrition_products ADD COLUMN package_unit TEXT CHECK ((package_unit IS NULL) = (package_amount IS NULL) AND (package_unit IS NULL OR package_unit IN ('g', 'ml')))"""
 
-# Schema version 34: the athlete's own feel after a session (#4199), Garmin's
-# five-step scale from 1 (very strong) to 5 (very weak), or NULL (not stated).
-FEEDBACK_FEEL_DDL = """
-    ALTER TABLE activity_feedback ADD COLUMN feel INTEGER CHECK (feel IS NULL OR (typeof(feel) = 'integer' AND feel BETWEEN 1 AND 5))"""
+# Schema version 36: the Coach's tool and action receipts without the retired
+# plan drafts (#4866); ``artifact_id`` keeps the id a receipt once referenced.
+COACH_COMMANDS_DDL = """
+    CREATE TABLE coach_commands (
+        id TEXT PRIMARY KEY,
+        client_turn_id TEXT NOT NULL UNIQUE,
+        conversation_id TEXT,
+        intent TEXT NOT NULL,
+        target_system TEXT NOT NULL,
+        artifact_id TEXT,
+        status TEXT NOT NULL,
+        receipt TEXT,
+        error_class TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )"""
+
+# Schema version 36: the thin feed of Garmin activity summaries the energy model
+# reads (athlete decisions F1/F4, #4866), one row per Garmin activity. Times are
+# UTC ISO (``started_at``) and the athlete's local wall time; durations in s,
+# distances and heights in m, energy in kcal, water in ml; ``high_zone_s`` is
+# the time in heart-rate zones 4 and 5. NULL means Garmin did not report it.
+GARMIN_ACTIVITIES_DDL = """
+    CREATE TABLE garmin_activities (
+        garmin_activity_id TEXT PRIMARY KEY CHECK (length(garmin_activity_id) BETWEEN 1 AND 64),
+        started_at TEXT NOT NULL,
+        started_at_local TEXT,
+        local_date TEXT NOT NULL,
+        sport TEXT NOT NULL CHECK (length(sport) BETWEEN 1 AND 64),
+        environment TEXT,
+        moving_duration_s REAL,
+        elapsed_duration_s REAL,
+        distance_m REAL,
+        elevation_gain_m REAL,
+        avg_hr REAL,
+        avg_power REAL,
+        avg_cadence REAL,
+        steps REAL,
+        step_length_m REAL,
+        energy_kcal REAL,
+        water_estimated_ml REAL,
+        workout_rpe REAL,
+        high_zone_s REAL,
+        fetched_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_garmin_activities_local_date ON garmin_activities(local_date)"""
 
 
 def execute_ddl(db: Any, ddl: str) -> None:
@@ -746,66 +274,6 @@ def _create_schema_statements(db: Any) -> None:
         synced_at TEXT NOT NULL DEFAULT '',
         recent_activity_count INTEGER NOT NULL DEFAULT 0
     );
-     CREATE TABLE workout_library (
-         id TEXT PRIMARY KEY,
-         local_id TEXT NOT NULL UNIQUE,
-         external_id TEXT,
-        payload TEXT NOT NULL,
-        sync_dirty INTEGER NOT NULL DEFAULT 1,
-        sync_state TEXT NOT NULL DEFAULT 'local',
-        sync_error TEXT,
-        last_synced_at TEXT,
-         updated_at TEXT NOT NULL
-     );
-     CREATE TABLE planned_units (
-         id TEXT PRIMARY KEY,
-         local_id TEXT NOT NULL UNIQUE,
-         external_id TEXT,
-         payload TEXT NOT NULL,
-         sync_dirty INTEGER NOT NULL DEFAULT 1,
-         sync_state TEXT NOT NULL DEFAULT 'local',
-         sync_error TEXT,
-         sync_conflict TEXT NOT NULL DEFAULT '',
-         baseline_hash TEXT,
-         last_synced_at TEXT,
-         plan_id TEXT,
-         revision INTEGER NOT NULL DEFAULT 0,
-         tombstone INTEGER NOT NULL DEFAULT 0,
-         command_id TEXT,
-         created_at TEXT NOT NULL,
-         updated_at TEXT NOT NULL
-     );
-    CREATE TABLE planning_state (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        revision INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL
-    );
-    CREATE TABLE coach_plan_artifacts (
-        id TEXT PRIMARY KEY,
-        conversation_id TEXT,
-        client_turn_id TEXT,
-        base_revision INTEGER NOT NULL,
-        status TEXT NOT NULL CHECK (status IN ('draft', 'committed', 'superseded')),
-        payload TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    CREATE INDEX idx_coach_plan_artifacts_conversation
-        ON coach_plan_artifacts(conversation_id, created_at DESC);
-    CREATE TABLE coach_commands (
-        id TEXT PRIMARY KEY,
-        client_turn_id TEXT NOT NULL UNIQUE,
-        conversation_id TEXT,
-        intent TEXT NOT NULL,
-        target_system TEXT NOT NULL,
-        artifact_id TEXT,
-        status TEXT NOT NULL,
-        receipt TEXT,
-        error_class TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        FOREIGN KEY (artifact_id) REFERENCES coach_plan_artifacts(id)
-    );
     CREATE TABLE sync_jobs (
         id TEXT PRIMARY KEY,
         provider TEXT NOT NULL,
@@ -850,46 +318,6 @@ def _create_schema_statements(db: Any) -> None:
         updated_at TEXT NOT NULL,
         PRIMARY KEY (provider, stream)
     );
-    """
-        + COMPETITIONS_TABLE_SQL
-        + """;
-    CREATE TABLE training_plans (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        goal TEXT NOT NULL,
-        start_date TEXT NOT NULL,
-        end_date TEXT NOT NULL,
-        status TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    CREATE TABLE athlete_checkins (
-        checkin_date TEXT PRIMARY KEY,
-        soreness INTEGER,
-        stress INTEGER,
-        motivation INTEGER,
-        session_rpe INTEGER,
-        day_form TEXT NOT NULL DEFAULT '',
-        illness TEXT NOT NULL DEFAULT '',
-        pain TEXT NOT NULL DEFAULT '',
-        available_minutes INTEGER,
-        availability_notes TEXT NOT NULL DEFAULT '',
-        notes TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    """
-        + ACTIVITY_FEEDBACK_TABLE_SQL
-        + ";\n"
-        + COMPETITION_SYNC_TOMBSTONES_TABLE_SQL
-        + """;
-    CREATE TABLE plan_adjustments (
-        id TEXT PRIMARY KEY,
-        payload TEXT NOT NULL,
-        status TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        applied_at TEXT
-    );
     CREATE TABLE change_history (
         id TEXT PRIMARY KEY,
         entity_type TEXT NOT NULL,
@@ -918,48 +346,6 @@ def _create_schema_statements(db: Any) -> None:
     );
     CREATE INDEX idx_provider_refresh_created_at ON provider_refresh_history(started_at DESC);
     CREATE INDEX idx_provider_refresh_area ON provider_refresh_history(provider, area, started_at DESC);
-    CREATE TABLE public_event_sources (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        url TEXT NOT NULL UNIQUE,
-        last_sync_at TEXT,
-        last_error TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    );
-    CREATE TABLE public_event_candidates (
-        id TEXT PRIMARY KEY,
-        source_id TEXT NOT NULL,
-        uid TEXT NOT NULL,
-        name TEXT NOT NULL,
-        event_date TEXT NOT NULL,
-        sport TEXT NOT NULL,
-        distance TEXT NOT NULL DEFAULT '',
-        location TEXT NOT NULL DEFAULT '',
-        url TEXT NOT NULL DEFAULT '',
-        description TEXT NOT NULL DEFAULT '',
-        imported_competition_id TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        UNIQUE(source_id, uid),
-        FOREIGN KEY(source_id) REFERENCES public_event_sources(id) ON DELETE CASCADE
-    );
-    CREATE TABLE external_calendar_events (
-        id TEXT PRIMARY KEY,
-        uid TEXT NOT NULL,
-        name TEXT NOT NULL,
-        event_date TEXT NOT NULL,
-        start_local TEXT NOT NULL,
-        end_local TEXT NOT NULL,
-        duration_minutes INTEGER NOT NULL,
-        all_day INTEGER NOT NULL DEFAULT 0,
-        training_relevant INTEGER NOT NULL DEFAULT 1,
-        no_intensity INTEGER NOT NULL DEFAULT 0,
-        short_only INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL,
-        no_training INTEGER NOT NULL DEFAULT 0,
-        UNIQUE(uid, start_local)
-    );
     CREATE TABLE nutrition_templates (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -982,37 +368,14 @@ def _create_schema_statements(db: Any) -> None:
         """
     )
     execute_ddl(db, NUTRITION_PRODUCTS_DDL)
-    db.execute(
-        "CREATE UNIQUE INDEX idx_workout_library_external_id ON workout_library(external_id) WHERE external_id IS NOT NULL"
-    )
-    db.execute(
-        "CREATE UNIQUE INDEX idx_planned_units_local_id ON planned_units(local_id)"
-    )
-    db.execute(
-        "CREATE INDEX idx_planned_units_external_id ON planned_units(external_id)"
-    )
-    db.execute(
-        "CREATE INDEX idx_planned_units_date ON planned_units(json_extract(payload, '$.date'))"
-    )
-
     execute_ddl(db, PROVIDER_TABLES_DDL)
     execute_ddl(db, REMOTE_LINKS_DDL)
-    execute_ddl(db, ACTIVITY_DETAIL_DDL)
-    execute_ddl(db, CANONICAL_EXTENSIONS_DDL)
-    execute_ddl(db, POWER_CURVE_DDL)
-    execute_ddl(db, FEEDBACK_RATING_TIME_DDL)
     execute_ddl(db, OBSERVATION_LIFECYCLE_DDL)
-    execute_ddl(db, FEEDBACK_PURPOSE_DDL)
-    execute_ddl(db, STREAM_SENSORS_DDL)
-    execute_ddl(db, STREAM_DFA_DDL)
     execute_ddl(db, SYNC_JOBS_BACKFILL_INDEX_DDL)
-    execute_ddl(db, CALENDAR_DECISIONS_DDL)
-    execute_ddl(db, COMPETITION_LOCATION_DDL)
-    execute_ddl(db, SESSION_CURVES_DDL)
-    execute_ddl(db, DEVICE_WORKOUT_DDL)
     execute_ddl(db, NUTRITION_LOGS_DDL)
     execute_ddl(db, PRODUCT_SIZES_DDL)
-    execute_ddl(db, FEEDBACK_FEEL_DDL)
+    execute_ddl(db, COACH_COMMANDS_DDL)
+    execute_ddl(db, GARMIN_ACTIVITIES_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

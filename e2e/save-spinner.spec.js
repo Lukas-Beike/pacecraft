@@ -67,25 +67,3 @@ test("@responsive saving a weight shows the saving state", async ({ page }) => {
   await expect(page.locator("#weightDialogStatus")).toContainText("Testfehler beim Speichern.");
 });
 
-test("@responsive saving a check-in shows the saving state", async ({ page }) => {
-  // The reminder's link opens today's form.
-  await page.goto("/#plan/checkin");
-  const dialog = page.locator("#checkinDialog");
-  await expect(dialog).toBeVisible();
-  await dialog.getByLabel("Stress (0–10)").fill("6");
-  const writes = await holdWrites(page, /\/api\/checkins$/, "POST");
-  await expectSavingButton(dialog.getByRole("button", { name: /Speichern|Speichert…/ }), writes, "Speichern");
-  await expect(dialog).toContainText("Testfehler beim Speichern.");
-});
-
-test("@responsive saving a unit shows the saving state", async ({ page }) => {
-  await page.goto("/#plan/library");
-  await page.waitForFunction(() => state.initialStateLoaded);
-  await page.locator("#library").getByRole("button", { name: "+ Einheit" }).click();
-  const dialog = page.locator("#unitEditDialog");
-  await dialog.getByLabel("Name", { exact: true }).fill("Spinner-Einheit");
-  await dialog.getByRole("button", { name: "+ Schritt" }).click();
-  const writes = await holdWrites(page, /\/api\/library$/, "POST");
-  await expectSavingButton(dialog.locator("button[type=submit]"), writes, "Speichern");
-  await expect(dialog).toContainText("Testfehler beim Speichern.");
-});

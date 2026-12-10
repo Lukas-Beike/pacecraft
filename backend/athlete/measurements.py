@@ -23,7 +23,3 @@ def is_finite_number(value: Any) -> TypeGuard[float | int]:
         and not isinstance(value, bool)
         and math.isfinite(value)
     )
-
-
-def is_positive_number(value: Any) -> bool:
-    return is_finite_number(value) and value > 0

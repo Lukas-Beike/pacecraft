@@ -4,7 +4,7 @@
 
 Preserve durable athlete state through encrypted creation, bounded transactions, supported schema upgrades and restarts.
 
-Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v33 (production's since 2.1.51) are accepted by their digests; the current schema is v34; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
+Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v35 (production's since 2.3.0 is v35) are accepted by their digests; the current schema is v36; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
 
 ## Requirements
 
@@ -179,11 +179,11 @@ The database manager SHALL block new leases, wait for active operations and clos
 Evidence: `backend/db/manager.py::DatabaseManager.restore_drain`; `backend/db/manager.py::DatabaseHolder`. Tests: `tests/test_db_manager.py`.
 
 ### Requirement: Canonical extension upgrade preservation
-The extended schema SHALL preserve all athlete records, feedback, snapshots, tombstones, plans, sessions, settings, conversations, usage and sync state. Supported populated upgrades, injected-failure rollback, same-build restart and encrypted backup/restore SHALL be verified from the baseline (the frozen v26 fixture, release 2.0.5) and from a database at the released production schema.
+The extended schema SHALL preserve all athlete records, snapshots, tombstones, settings and sync state, except the named exceptions (v35 Coach conversations, v36 training tables, #4866). Populated upgrades, injected-failure rollback, same-build restart and encrypted backup/restore SHALL be verified from the baseline (frozen v26) and from the released production schema.
 
 #### Scenario: Populated baseline
 - **WHEN** the frozen baseline schema is populated and opened
-- **THEN** existing identities, values, relationships and sync markers survive and new canonical structures satisfy their validation rules.
+- **THEN** existing identities, values, relationships and sync markers of the kept tables survive and new canonical structures satisfy their validation rules.
 
 #### Scenario: Upgrade fails partway
 - **WHEN** an injected failure interrupts a supported migration
@@ -191,13 +191,13 @@ The extended schema SHALL preserve all athlete records, feedback, snapshots, tom
 
 #### Scenario: Encrypted restart and backup
 - **WHEN** an opened temporary SQLCipher baseline database is restarted and restored through the supported backup workflow
-- **THEN** encryption stays enabled and old plus new canonical records and relationships remain available.
+- **THEN** encryption stays enabled and the kept records and relationships remain available.
 
 #### Scenario: Unknown or newer shape
 - **WHEN** a database has an unsupported version, unrecognized shape or mismatched version/shape pair
 - **THEN** initialization rejects it without deleting, resetting or partially modifying it.
 
-Evidence: `backend/db/migrations.py`; `tests/test_db_encrypted_upgrade_matrix.py::test_the_encrypted_baseline_reaches_the_live_schema_like_the_plain_one`, `tests/test_db_encrypted_upgrade_matrix.py::test_a_failing_upgrade_leaves_the_encrypted_database_unchanged`, `tests/test_db_encrypted_upgrade_matrix.py::test_the_baseline_restarts_unchanged_and_needs_its_key`, `tests/test_db_encrypted_upgrade_matrix.py::test_an_encrypted_backup_at_the_baseline_restores_the_same_rows`, `tests/test_database_restore_validation.py::test_validate_accepts_a_populated_baseline_backup`.
+Evidence: `backend/db/migrations.py`; `tests/test_db_migrations.py`, `tests/test_db_encrypted_upgrade_matrix.py`.
 
 ### Requirement: Retired schema rejection
 
@@ -210,62 +210,35 @@ The database SHALL reject schema versions older than the baseline v26 (releases 
 Evidence: `backend/db/migrations.py::migrate_schema`, `backend/db/schema_history.py::OLDEST_SUPPORTED_SCHEMA_VERSION`; `tests/test_db_migrations.py::test_older_or_newer_database_file_is_refused_at_startup_byte_identical`, `tests/test_db_migrations.py::test_older_or_newer_schema_version_is_rejected_without_modification`, `tests/test_change_history.py::test_planning_field_names_before_schema_v16_are_not_translated`.
 
 ### Requirement: Closed value columns of the current schema
+The current schema SHALL key `garmin_activities` by a 1 to 64 character Garmin activity id with a 1 to 64 character sport, require a start time, local date and fetch time, keep every other column nullable, and SHALL serve the backfill-continuation lookup from the partial index `idx_sync_jobs_backfill_end`.
 
-The current schema SHALL check each closed value column to its vocabulary or JSON shape (each nullable), SHALL require the parent detail set of a strength set row, and SHALL serve the backfill-continuation lookup from the partial index `idx_sync_jobs_backfill_end`. Release 2.0.5 upgrades older schemas to these columns with NULL values.
-
-#### Scenario: Value outside the vocabulary
-- **WHEN** `activity_feedback.purpose` is written outside training, race, commute, warmup and cooldown, `activity_detail_sets.hr_source` outside chest_strap, optical and unknown, `power_source` outside power_meter, trainer, estimated and unknown, `sensors` as anything but a JSON array, `dfa_alpha1` as anything but a JSON object, `workout_steps` as anything but a JSON array of a laps set, `device_zones` as anything but a JSON object of a streams set, or `activity_laps.workout_step_index` outside 0 to 999 or `lap_trigger` outside 1 to 32 characters
+#### Scenario: Invalid activity row
+- **WHEN** a `garmin_activities` row has an empty or over-long id or sport
 - **THEN** the database rejects the write.
 
-#### Scenario: Orphan strength set and continuation lookup
-- **WHEN** a strength set row names no detail set, or the backfill-continuation lookup runs
-- **THEN** the insert is rejected, and the lookup's query plan reads `idx_sync_jobs_backfill_end`.
+#### Scenario: Continuation lookup
+- **WHEN** the backfill-continuation lookup runs
+- **THEN** its query plan reads `idx_sync_jobs_backfill_end`.
 
-Evidence: `backend/db/schema.py`; `tests/test_db_provider_schema.py::test_closed_value_columns_accept_only_their_values`, `tests/test_strength_sets.py::test_the_schema_requires_the_set_source_and_a_parent_set`, `tests/test_sync_jobs.py::test_backfill_continuation_lookup_reads_its_index_on_the_live_schema`.
+Evidence: `backend/db/schema.py`; `tests/test_db_migrations.py`.
 
 ### Requirement: Released schemas enter the chain by their digests
-A database of a released later schema, v27 (since 2.1.2), v28 (since 2.1.10), v29 (since 2.1.17) or v30 (since 2.1.20), SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction. The v29, v30 and v31 (#2220) steps SHALL run from frozen copies of their DDL.
+A database of a released later schema, v27 (since 2.1.2) up to v35 (since 2.3.0), SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
 
-#### Scenario: Populated v28 database
-- **WHEN** a v28 database with competitions and calendar decisions is opened by this build
-- **THEN** it reaches the exact current schema, every original column value of every table is unchanged, and each competition has an empty `competitions.location` (at most 200 characters, never NULL).
+#### Scenario: Populated v35 database
+- **WHEN** a v35 database with training tables and rows is opened by this build
+- **THEN** one transaction drops the 30 training tables children first, rebuilds `coach_commands` without its foreign key to `coach_plan_artifacts` with every row and column, creates `garmin_activities`, deletes the retired key/value keys and prefixes, the retired observation metrics, the raw provider records of every kind but Garmin health, the remote links of every kind but the body values and the session link of every nutrition log, removes the training fields from the stored profile, and keeps every other row unchanged.
 
-#### Scenario: Failing v29 step
-- **WHEN** the v29 step fails after its DDL ran
-- **THEN** the database keeps version 28, its shape and every row, and a later start upgrades it.
+#### Scenario: Failing v36 step
+- **WHEN** the v36 step fails at any point
+- **THEN** the database keeps version 35, its shape and every row, and a later start upgrades it; the existing backup gate ensures a verified pre-migration copy first.
 
 #### Scenario: Restart and backups after the upgrade
-- **WHEN** an upgraded database restarts with the same build, or a v28 backup is restored
-- **THEN** the restart changes nothing, and the restored backup is upgraded to the current schema with its competitions and an empty location.
+- **WHEN** an upgraded database restarts with the same build, or a v35 backup is restored
+- **THEN** the restart changes nothing, and the restored backup is upgraded to the current schema.
 
-#### Scenario: Populated v29 database
-- **WHEN** a v29 database with sessions and located competitions is opened by this build
-- **THEN** it reaches the exact current schema, every original row is unchanged, and `session_curves` is empty and accepts only a 64-character fingerprint, a JSON object payload and a stored session.
+#### Scenario: Frozen v35 shape
+- **WHEN** the frozen v35 shape is compared
+- **THEN** it equals the schema reference of releases 2.3.0 to 2.3.5, and the chain runs v34, v35, then the current schema.
 
-#### Scenario: Failing v30 step
-- **WHEN** the v30 step fails after its DDL ran
-- **THEN** the database keeps version 29, its shape and every row, and a later start upgrades it.
-
-#### Scenario: Populated v30 database
-- **WHEN** a v30 database with sessions, detail sets, laps and a stored curve is opened by this build
-- **THEN** it reaches the exact current schema, every original row is unchanged, the new lap columns (`workout_step_index`, `lap_trigger`, `avg_respiration_rate_brpm`, `max_respiration_rate_brpm`, `avg_grade_adjusted_speed_mps`) and detail set columns (`workout_steps`, `device_zones`) are NULL, and each detail set column accepts only its own set kind and JSON type.
-
-#### Scenario: Failing v31 step
-- **WHEN** the v31 step fails after its DDL ran
-- **THEN** the database keeps version 30, its shape and every row, and a later start upgrades it.
-
-Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
-- `backend/db/migrations.py:_competition_location`
-- `backend/db/migrations.py:_session_curves`
-- `backend/db/migrations.py:_device_workout`
-- `backend/db/schema_history.py`
-- `tests/test_database_restore_validation.py::test_validate_accepts_a_populated_baseline_backup`
-- `tests/test_db_migrations.py::test_encrypted_released_database_upgrades_and_restarts_with_its_rows`
-- `tests/test_db_migrations.py::test_failing_step_rolls_back_the_released_database_and_a_retry_succeeds`
-- `tests/test_db_migrations.py::test_frozen_v28_shape_is_v27_after_its_decision_step`
-- `tests/test_db_migrations.py::test_populated_v28_database_gains_an_empty_location_with_every_row`
-- `tests/test_db_migrations.py::test_frozen_v29_shape_is_v28_after_its_location_step`
-- `tests/test_db_migrations.py::test_populated_v29_database_gains_an_empty_curve_table_with_every_row`
-- `tests/test_db_migrations.py::test_frozen_v30_shape_is_v29_after_its_curve_step`
-- `tests/test_db_migrations.py::test_populated_v30_database_gains_empty_watch_workout_columns_with_every_row`
-- `tests/test_db_migrations.py::test_upgraded_database_restarts_with_the_same_build_unchanged`
+Evidence: `backend/db/migrations.py:_retire_training`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v35_training_goes_and_every_kept_row_stays`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_training_step_failing_at_any_point_leaves_v35_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v35_shape_is_v34_after_its_coach_conversation_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_baseline_reaches_v36_with_foreign_keys_on`.

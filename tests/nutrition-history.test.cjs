@@ -52,11 +52,11 @@ test("a diary card marks an estimated meal and its button flips the flag", async
   const receipts = [];
   const opened = [];
   const status = { textContent: "" };
-  const ctx = extractFunctions("nutrition.js", ["nutritionMealTitle", "NUTRITION_MEAL_LABELS", "NUTRITION_SOURCE_LABELS", "nutritionCard", "nutritionEstimateChip", "nutritionDeleteButton", "nutritionEditButton", "markNutritionEstimate"], {
+  const ctx = extractFunctions("nutrition.js", ["nutritionMealTitle", "NUTRITION_MEAL_LABELS", "NUTRITION_STORED_MEAL_LABELS", "NUTRITION_SOURCE_LABELS", "nutritionCard", "nutritionEstimateChip", "nutritionDeleteButton", "nutritionEditButton", "markNutritionEstimate"], {
     h, document: { querySelector: () => status },
     messageActionButton: (icon, label) => h("button", { "aria-label": label }, icon), openNutritionMealEdit: (item) => opened.push(item.id),
     createStatusChip: (label) => h("span", null, label),
-    nutritionBasisLabel: () => "", nutritionSessionBlock: () => null, nutritionComponentDetails: () => null,
+    nutritionBasisLabel: () => "", nutritionComponentDetails: () => null,
     nutritionNumber: (value) => String(value), AppFormat: { number: String },
     deleteNutritionEntry() {}, requestConfirmation: async () => true,
     api: async (path, options) => { calls.push([path, JSON.parse(options.body)]); return { change: { id: "c1" } }; },
@@ -86,6 +86,30 @@ test("a diary card marks an estimated meal and its button flips the flag", async
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["/api/nutrition/entry/estimate", { id: "m1", estimate_uncertain: true }]]);
   assert.equal(resets, 1, "the energy table reads again");
   assert.deepEqual(JSON.parse(JSON.stringify(receipts)), [["Als geschätzt markiert.", "c1"]]);
+});
+
+// #4866: meals stored as before or during a session keep their label and type; no new entry gets them.
+test("a stored session meal keeps its label and stays selectable only in its own edit", async () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const labels = extractFunctions("nutrition.js", ["NUTRITION_MEAL_LABELS", "NUTRITION_STORED_MEAL_LABELS", "nutritionMealTitle"]);
+  assert.equal(labels.nutritionMealTitle({ meal_type: "pre_session", logged_at: "2026-11-16T07:00:00" }), "07:00 · Vor der Einheit");
+  assert.equal(labels.nutritionMealTitle({ meal_type: "during_session", logged_time_known: false }), "Während der Einheit");
+  assert.equal(labels.NUTRITION_MEAL_LABELS.pre_session, undefined, "never offered for a new entry");
+  const options = async (mealType) => {
+    const type = h("select");
+    const node = () => ({ textContent: "" });
+    const edit = extractFunctions("nutrition-meal-edit.js", ["openNutritionMealEdit"], {
+      h, api: async () => ({ components: [], revision: "r1" }), state: { sessionGeneration: 1 },
+      document: { querySelector: () => node() }, nutritionMealTitle: () => "", setSaving() {},
+      nutritionMealEditNodes: () => ({ type, subtitle: node(), status: node(), estimate: node(), save: node(), root: node() }),
+      renderNutritionMealEdit() {}, showAccessibleDialog() {}, nutritionComponentOrigin: () => "",
+      NUTRITION_MEAL_LABELS: labels.NUTRITION_MEAL_LABELS, NUTRITION_STORED_MEAL_LABELS: labels.NUTRITION_STORED_MEAL_LABELS,
+    });
+    await edit.openNutritionMealEdit({ id: "m1", meal_type: mealType, meal_date: "2026-11-16", logged_at: "2026-11-16T07:00:00" });
+    return type.children.map(textOf);
+  };
+  assert.deepEqual(await options("pre_session"), ["Frühstück", "Mittagessen", "Abendessen", "Snack", "Vor der Einheit"]);
+  assert.deepEqual(await options("dinner"), ["Frühstück", "Mittagessen", "Abendessen", "Snack"]);
 });
 
 test("weekly chart averages observed days independently and preserves empty weeks", () => {
@@ -123,7 +147,7 @@ test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty 
   const markValueMissing = (node, text = "nicht erfasst") => { node.textContent = text; node.missing = true; return node; };
   const setValueWithUnit = (node, text) => { node.textContent = text; };
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const verlauf = extractFunctions("analysis.js", ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "verlaufGoalDistance"], { h, nutritionHistoryPeriod: "28d" });
+  const verlauf = extractFunctions(["body-charts.js", "energy.js"], ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "verlaufGoalDistance"], { h, nutritionHistoryPeriod: "28d" });
   const ctx = extractFunctions("nutrition.js", BALANCE, {
     h, markValueMissing, setValueWithUnit, nutritionExpenditureDate: (date) => date.split("-").reverse().join("."),
     AppFormat: { number: (value) => Math.round(value).toLocaleString("de-DE") }, formatWhole: (value) => String(value),
@@ -240,27 +264,3 @@ test("the diary date names its weekday and a BLS source its short name", () => {
   assert.equal(ctx.nutritionFoodSource("Open Food Facts"), "Open Food Facts");
 });
 
-test("a diary write shows its Garmin line and follows a running push by its entry (#4802)", () => {
-  const follows = [];
-  const polls = [];
-  const ctx = extractFunctions("nutrition.js", ["appendMealGarminLine"], {
-    h: (_tag, className) => ({ className }),
-    bodyPushTargets: (state) => (state ? { garmin: { running: "running", pending: "failed", sent: "done" }[state] } : {}),
-    renderBodyPushLine: () => {},
-    bodyPushFollows: follows,
-    BODY_PUSH_FOLLOW_MS: 120000,
-    SYNC_POLL_ACTIVE_MS: 1000,
-    scheduleSyncPoll: (ms) => polls.push(ms),
-  });
-  const appended = [];
-  const status = { append: (node) => appended.push(node) };
-  ctx.appendMealGarminLine(status, { entry: { id: "e1", remote_garmin: "running" } });
-  assert.equal(appended.length, 1);
-  assert.deepEqual([follows[0].day, follows[0].meal, follows[0].inline], ["e1", true, true]);
-  assert.deepEqual(polls, [1000]);
-  // A delete names its entry; without a Garmin login there is no line.
-  ctx.appendMealGarminLine(status, { deleted_id: "e2", remote_garmin: "pending" });
-  ctx.appendMealGarminLine(status, { entry: { id: "e3" } });
-  assert.equal(appended.length, 2);
-  assert.equal(follows.length, 1);
-});

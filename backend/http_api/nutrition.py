@@ -41,12 +41,9 @@ class NutritionGetRoutes:
         meal_library_service: Callable[[], NutritionMealLibraryService],
         local_now: Callable[[], datetime],
         macro_context: Callable[[str], tuple[Any, Any]] | None = None,
-        session_fuelling: Callable[[dict[str, list[str]]], dict[str, Any]]
-        | None = None,
         energy_goal: Callable[[], str] | None = None,
     ) -> None:
         self._energy_goal = energy_goal
-        self._session_fuelling = session_fuelling
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
         self._local_now = local_now
@@ -55,7 +52,6 @@ class NutritionGetRoutes:
     def _day_summary(self, date_param: str) -> dict[str, Any]:
         diary = self._diary_service()
         summary = diary.sync_status.get_day_summary(date_param)
-        diary.with_sessions(summary)
         if self._macro_context is None:
             return summary
         try:
@@ -137,62 +133,7 @@ class NutritionGetRoutes:
                 self._components,
             ),
         ]
-        if self._session_fuelling is not None:
-            routes.append(
-                Route(
-                    "GET",
-                    "/api/nutrition/session-fuelling",
-                    Access.SESSION,
-                    self._fuelling,
-                )
-            )
         return routes
-
-    def _fuelling(self, handler: Any, request: RouteRequest) -> None:
-        """Drinking and carbohydrates for a long planned run or ride (#2804).
-
-        Request: query `sport` (`run`, `ride`), `environment` (`indoor` and
-        `virtual` are indoors, anything else outdoors), `date` (YYYY-MM-DD) and `duration_s` (planned
-        seconds, up to 24 h); no body.
-
-        Response: 200 with `status` `not_long` (another sport or under 60 min)
-        or `ready` with `duration_s`, `forecast_c` (cached forecast, outdoors),
-        `sweat_rate` (`l_per_h`, `sessions`, `similar`, `temperature_c`; null
-        without own data), `drinking` (`l_per_h`, `total_l`, `max_l_per_h`,
-        `within_loss_share` with the expected `loss_l` when the loss stays
-        within 2 % of body weight, `sodium_g_per_l`, or `generic_l_per_h` without own data),
-        `drinking_source`, `carbohydrates`, `carbohydrate_source` and
-        `weight`. It reads stored data only and fetches nothing. With `session_id`
-        (and `date`, the day the session started) in the query instead: the
-        intake logged for that performed session, facts only: `session_id`,
-        `duration_s`, `during` (`entries`, `carbs_g`, `carbs_g_per_h`, `advised`
-        step, `notable` true only when the rate is more than 20 % below the
-        advised lower bound, `volume_ml` and `ml_per_h` with an entry without ml
-        counted as 0 ml, `entries_without_volume` naming how many;
-        unknown values are `null`, never 0), `before` (list of `carbs_g`,
-        `minutes_before`), `after` (list of `carbs_g`, `minutes_after`) and
-        `items` (the entries behind them: `side`, `description`, `carbs_g`,
-        `volume_ml`, before, during, then after). An
-        entry of any meal type counts by its time: before up to 4 hours ahead of
-        the start, during from start to end (both included), after up to 2 hours
-        past the end; one inside another session's window belongs to that one, and one after a session and before another is listed for both with `shared` true.
-
-        Errors: 400 `invalid_session_fuelling` "Ungültige Angaben für die
-        Verpflegungsempfehlung." for a missing or invalid query value; 404
-        `session_not_found` "Einheit nicht gefunden." for an unknown, hidden or
-        deleted `session_id`.
-        """
-        assert self._session_fuelling is not None
-        query = request.query
-        if query.get("session_id"):
-            handler.send_json(
-                200,
-                self._diary_service().session_intake(
-                    query["session_id"][0], (query.get("date") or [""])[0]
-                ),
-            )
-            return
-        handler.send_json(200, self._session_fuelling(query))
 
     def _yazio(self, handler: Any, _request: RouteRequest) -> None:
         """Last local Yazio authentication check, without contacting Yazio.
@@ -266,13 +207,8 @@ class NutritionGetRoutes:
         `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
         `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
         `energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
-        `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`) and, when Garmin's
-        food log of the day holds foods the app did not write, `garmin_food_log`
-        (`entries`, `entry_count`, `app_entries_left_out`, `source`); a
-        macro total is `null` unless every entry reports it. `sessions` lists the
-        day's sessions (`id`, `sport`, `started_at_local`, `elapsed_duration_s`); each
-        `pre_session`/`during_session` entry carries `session`, its attached
-        session or `null`. `macro_ranges` maps
+        `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
+        macro total is `null` unless every entry reports it. `macro_ranges` maps
         `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
         calendar allow it.
 
@@ -320,7 +256,6 @@ class NutritionPostRoutes:
                     (f"{NUTRITION_ENTRY_PATH}/delete", self._delete),
                     (f"{NUTRITION_ENTRY_PATH}/add-product", self._add_product),
                     (f"{NUTRITION_ENTRY_PATH}/components", self._edit_components),
-                    (f"{NUTRITION_ENTRY_PATH}/session", self._set_session),
                     (f"{NUTRITION_ENTRY_PATH}/estimate", self._set_estimate),
                     ("/api/nutrition/refresh", self._refresh),
                     (TEMPLATES_PATH, self._save_template),
@@ -456,9 +391,7 @@ class NutritionPostRoutes:
         `meal_type` (`breakfast`, `lunch`, `dinner`, `snack`, `pre_session`,
         `during_session`; default derived from the time, never a session slot),
         `volume_ml` (drink volume above 0 up to 10000, absent when not stated),
-        `session_id` (only for a session slot: a session of that day, else the
-        server attaches the one session or the unique match by time and leaves
-        the entry unattached when it is ambiguous),`source` (`manual`, `voice`, `photo`, `coach`; anything else is
+        `source` (`manual`, `voice`, `photo`, `coach`; anything else is
         `manual`), `packaging_label` (`true` marks label values), `food_ingredients`
         (list of `{food_id, amount, unit}`) or `product_id` with `amount` and `unit`
         (nutrients calculated from the saved product). `components` is a list of 1 to 20
@@ -708,30 +641,6 @@ class NutritionPostRoutes:
         with change_history.collect_changes() as changes:
             entry = self._diary_service().correct_meal(
                 str(payload.get("id") or ""), {"estimate_uncertain": flag}
-            )
-        handler.send_json(200, {"ok": True, "entry": entry, **_change(changes)})
-
-    def _set_session(self, handler: Any, _request: RouteRequest) -> None:
-        """Attach a "Vor/Während der Einheit" entry to the session the athlete chose.
-
-        Request: JSON body `{"id": string, "session_id": string}`; `id` is the entry id,
-        `session_id` an active session of the entry's day, the day before or after.
-
-        Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
-        undo reference. The choice is kept: a later refresh never changes it.
-
-        Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
-        400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
-        „Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
-        "session_id ist erforderlich." for an empty `session_id`.
-        """
-        payload = _read_object(handler)
-        session_id = str(payload.get("session_id") or "").strip()
-        if not session_id:
-            raise AppError(400, "session_id ist erforderlich.")
-        with change_history.collect_changes() as changes:
-            entry = self._diary_service().correct_meal(
-                str(payload.get("id") or ""), {"session_id": session_id}
             )
         handler.send_json(200, {"ok": True, "entry": entry, **_change(changes)})
 

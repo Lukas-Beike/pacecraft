@@ -83,7 +83,6 @@ test("UI strings use one German vocabulary", () => {
   for (const [name, source] of sources) {
     for (const text of forbidden) assert.ok(!source.includes(text), `${name} contains "${text}"`);
   }
-  assert.ok(!/"Load\b|`Load\b/.test(read("plan-views.js")), "plan-views.js labels the load as Load");
 });
 
 test("the manifest matches the app colours and the downloads use the Pacecraft name", () => {
@@ -98,7 +97,7 @@ test("the manifest matches the app colours and the downloads use the Pacecraft n
 });
 
 test("only the kept explanations remain as helper texts", () => {
-  for (const text of ["nicht das Passwort", "Bestätigungscode geschickt", "CC BY 4.0", "nur mit demselben App-Passwort wiederhergestellt"]) {
+  for (const text of ["nicht das Passwort", "Bestätigungscode geschickt", "nur mit demselben App-Passwort wiederhergestellt"]) {
     assert.ok(index.includes(text), `${text} must stay`);
   }
   for (const text of ["Leer = Standard-Obergrenzen", "Optional, aus Labortest", "-1 lädt alle", "0 = keine vergangene Woche", "Wähle die Balance", "Thinking Level steuert", "in Coach-Anfragen an OpenAI eingehen"]) {
@@ -120,5 +119,5 @@ test("top-level names are unique across the scripts index.html loads", () => {
       }
     }
   }
-  assert.ok(owners.has("renderPlanned") && owners.has("h"));
+  assert.ok(owners.has("renderProfile") && owners.has("h"));
 });

@@ -10,16 +10,10 @@ from backend.canonical.vocabulary import (
     GARMIN_ID,
     INTERVALS_ID,
     WAHOO_ID,
-    ProviderId,
-    RemoteEntityKind,
 )
-from backend.db import planning_store
-from backend.db.remote_links import RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.sync.cursors import read_cursor, write_cursor
-from backend.sync.intervals_state import INTERVALS_OUTPUT_OK_KEY, latest_stamp
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
-from backend.sync.provider_table import CALENDAR_ID
 from backend.sync.refresh import settle_interrupted_refreshes
 
 # Owner of the stored last-sync, daily-marker and full-resync key names; they
@@ -28,10 +22,6 @@ _LAST_SYNC_KEYS: Final = MappingProxyType(
     {
         GARMIN_ID: ("last_garmin_sync_at", "last_garmin_error"),
         WAHOO_ID: ("last_wahoo_sync_at", "last_wahoo_sync_error"),
-        CALENDAR_ID: (
-            "last_external_calendar_sync_at",
-            "last_external_calendar_sync_error",
-        ),
         INTERVALS_ID: ("last_competition_sync_at", "last_competition_sync_error"),
     }
 )
@@ -91,8 +81,7 @@ def settle_interrupted_sync_state(db: Any, now: str) -> None:
     Runs with the start-up invariants, at start and on a restored database:
     full resyncs left running, provider refreshes left running (#2707), a
     Garmin operation left running,
-    which a later Garmin push holding its lock would show live (#2706), and
-    library units a push left "syncing", offered again as push errors.
+    which a later Garmin push holding its lock would show live (#2706).
     """
     key_values = KeyValueRepository(lambda: now)
     for running_key, status_key in resync_reset_keys():
@@ -109,9 +98,6 @@ def settle_interrupted_sync_state(db: Any, now: str) -> None:
             "'sync_operation_progress', 'sync_operation_message')",
             (now,),
         )
-    planning_store.reset_interrupted_syncs(
-        db, now, "Die Übertragung wurde unterbrochen."
-    )
 
 
 class SyncStateRepository:
@@ -162,25 +148,6 @@ class SyncStateRepository:
         with self._database_manager.unit_of_work() as db:
             self._key_value_repository.set(db, f"{source}_sync_days", str(days))
         return days
-
-    def adopt_intervals_export_time(self) -> None:
-        """Stamp the newest Intervals.icu export of a release without stamps, once.
-
-        Plan and competition links synced before the output stamps existed are the
-        only record of that export; an existing stamp is never replaced.
-        """
-        with self._database_manager.unit_of_work() as db:
-            if self._key_value_repository.get(db, INTERVALS_OUTPUT_OK_KEY):
-                return
-            newest = latest_stamp(
-                *RemoteLinkRepository().synced_times(
-                    db,
-                    ProviderId.INTERVALS.value,
-                    (RemoteEntityKind.PLANNED_UNIT, RemoteEntityKind.COMPETITION),
-                )
-            )
-            if newest:
-                self._key_value_repository.set(db, INTERVALS_OUTPUT_OK_KEY, newest)
 
     def cursor(self, provider: str, stream: str) -> dict[str, Any]:
         with self._database_manager.reader() as db:

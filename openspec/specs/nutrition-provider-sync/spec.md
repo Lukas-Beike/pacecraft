@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Describe the rule that nutrition is never sent to a provider and the scoped Garmin nutrition refreshes, re-validated against application revision `d1beefd77`. Requirements document inspected implementation and tests, not a completed live-provider conformance run. Local diary and totals are specified by `nutrition-diary-and-targets`; client request races by `view-refresh-and-client-state`.
+Describe the rule that nutrition is never sent to a provider (the Garmin diary-meal mirror of #4802 was removed, #4866) and the scoped Garmin nutrition refreshes, re-validated against application revision `d1beefd77`. Requirements document inspected implementation and tests, not a completed live-provider conformance run. Local diary and totals are specified by `nutrition-diary-and-targets`; client request races by `view-refresh-and-client-state`.
 
 ## Requirements
 
 ### Requirement: Nutrition is never sent to a provider
-The system SHALL NOT send nutrition to Intervals.icu or any other provider, except the Garmin food-log mirror (#4802, below): no Coach tool, no HTTP route, no sync job type and no scheduler queues a nutrition export, and the Coach answers a request to send nutrition by saying that nutrition stays local (athlete decision, #4031). Diary reads, edits, product lookup and view refresh stay local, and entries already written to a provider earlier are left as they are.
+The system SHALL NOT send nutrition to Intervals.icu, Garmin or any other provider: no Coach tool, no HTTP route, no sync job type and no scheduler queues a nutrition export, and the Coach answers a request to send nutrition by saying that nutrition stays local (athlete decisions #4031 and 2026-12-09, #4866). Diary reads, edits, product lookup and view refresh stay local, and entries written to a provider by an earlier release are left as they are.
 
 #### Scenario: No nutrition job
 - **WHEN** a client posts a `nutrition_sync` job for any provider to `/api/sync/jobs`, or a job of that type is queued directly
@@ -22,31 +22,6 @@ The system SHALL NOT send nutrition to Intervals.icu or any other provider, exce
 - **THEN** they stay as stored and nothing reads or writes them for an export; the table is left for a later schema change.
 
 Evidence: `backend/sync/jobs.py::JOB_TYPES`, `backend/coach/tool_specs.py`, `backend/coach/prompt.py`; `tests/test_sync_jobs.py`, `tests/test_http_sync_commands.py`.
-
-### Requirement: Diary meals mirror to Garmin's food log
-With a Garmin SDK login set up, saving, changing or removing a diary meal SHALL mark it pending in the same transaction and then write, replace or delete its one Garmin quick add after the commit, through the Garmin write session and never during Garmin's rate-limit pause (athlete, 2026-12-07, #4802). Only a Garmin log the app linked SHALL ever be deleted.
-
-#### Scenario: Save and change
-- **WHEN** a meal is saved, then its kcal changes
-- **THEN** Garmin holds one quick add with its name, kcal and macros in the meal of its type at its time, and after the change the old log is deleted and the new one added.
-
-#### Scenario: Not sendable
-- **WHEN** a meal has 0 kcal and no macros
-- **THEN** nothing is sent.
-
-#### Scenario: Waiting meals
-- **WHEN** a push fails, Garmin's pause holds, the login cannot write now, or a change is undone
-- **THEN** the meal stays pending and the next Garmin refresh retries it (5 per refresh, 30 days); that refresh also sends the unlinked meals of the last 7 days once.
-
-#### Scenario: Receipt line
-- **WHEN** a meal is saved or removed with a Garmin login set up
-- **THEN** the answer names `remote_garmin` and the receipt shows the weight's Garmin line, followed through `body_push.garmin_meals` until it reads saved or failed and retried.
-
-#### Scenario: Log the app did not write
-- **WHEN** an add's answer was lost and the day holds no single quick add with its time, kcal and name
-- **THEN** nothing is linked and nothing is deleted.
-
-Evidence: `backend/sync/garmin_nutrition_push.py:GarminNutritionPushService`, `backend/nutrition/diary.py:NutritionDiaryService`; `tests/test_garmin_nutrition_push.py`.
 
 ### Requirement: Nutrition refresh reads only its selected source and dates
 The system SHALL accept explicit refreshes for diary, week, body, or products and restrict each to its owned data. Week/body refreshes SHALL accept only fourteen or eighty-four days and reject future end dates and unsupported payload fields.

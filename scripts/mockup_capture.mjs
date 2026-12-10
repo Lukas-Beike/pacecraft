@@ -1,12 +1,12 @@
 // One app-style mockup from the disposable demo fixture (#3820).
 //
-//   node scripts/mockup_capture.mjs --url http://127.0.0.1:<port> --route analysis/running
+//   node scripts/mockup_capture.mjs --url http://127.0.0.1:<port> --route nutrition/body
 //     --out <png in the temp directory> [--inject - < script.js]
 //     [--width 412] [--height <one viewport instead of the full page>] [--scale 1|2|3] [--theme light|dark] [--selector <css>] [--wait-for <css>]
 //
 // Starts from `scripts/demo-container.ps1`: logs in with the demo's published fake
 // password, opens the route, runs the optional inject script in the page (the app's
-// own globals such as `h`, `analysisChart` and `analysisChartGroup` draw the new
+// own globals such as `h` and `analysisChart` draw the new
 // part), hides the bottom navigation and the notices, and writes the page or the
 // selected element as a PNG. Only a loopback address is accepted, so it never
 // reaches the connected app. Exit 0 written, 1 capture failed, 2 bad input.

@@ -8,7 +8,6 @@ from pathlib import Path
 
 from backend.canonical.labels import SPORT_LABELS_DE, sport_label_de
 from backend.canonical.vocabulary import (
-    POSITION_CHANNELS,
     CategoricalDomain,
     Environment,
     LoadModel,
@@ -20,7 +19,6 @@ from backend.canonical.vocabulary import (
     SleepKind,
     SourceKind,
     Sport,
-    StreamChannel,
     ZoneConfigurationMetric,
     ZonePercentBasis,
 )
@@ -164,27 +162,11 @@ class CanonicalVocabularyTests(unittest.TestCase):
                 "height": "cm",
                 "zone2_pace": "m/s",
                 "indoor_ftp": "W",
-                "session_load": "load",
-                "intensity_factor": "%",
-                "efficiency_factor": "ratio",
-                "variability_index": "ratio",
-                "mechanical_work": "kJ",
-                "aerobic_decoupling": "%",
-                "body_battery_before_sleep": "score",
-                "morning_body_battery": "score",
-                "activity_weather_temperature": "C",
-                "activity_weather_apparent_temperature": "C",
-                "activity_weather_humidity": "%",
-                "activity_weather_wind_speed": "m/s",
-                "activity_weather_precipitation": "mm",
-                "activity_weather_wind_direction": "deg",
-                "activity_weather_headwind": "m/s",
                 "skinfold_chest": "mm",
                 "skinfold_abdomen": "mm",
                 "skinfold_thigh": "mm",
                 "skinfold_triceps": "mm",
                 "skinfold_suprailiac": "mm",
-                "first_threshold_hr": "bpm",
             },
             {kind.value: kind.unit for kind in MetricKind},
         )
@@ -206,18 +188,6 @@ class CanonicalVocabularyTests(unittest.TestCase):
         for kind in MetricKind:
             with self.subTest(kind=kind.name):
                 self.assertRegex(kind.value, SNAKE_CASE)
-
-    def test_every_stream_channel_has_a_coverage_label(self) -> None:
-        """The detail view names each channel it counts; the key never shows (#3933)."""
-        source = (ROOT / "public" / "activity-details.js").read_text(encoding="utf-8")
-        start = source.index("const COVERAGE_LABELS = {")
-        body = source[source.index("{", start) + 1 : source.index("};", start)]
-        labelled = {entry.split(":")[0].strip() for entry in body.split(",")}
-        hidden = {StreamChannel.TIME_S, *POSITION_CHANNELS}
-        missing = {
-            channel.value for channel in StreamChannel if channel not in hidden
-        } - labelled
-        self.assertEqual(missing, set())
 
     def test_every_sport_has_a_german_label(self) -> None:
         self.assertEqual(set(Sport), set(SPORT_LABELS_DE))

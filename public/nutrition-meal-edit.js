@@ -48,7 +48,10 @@ async function openNutritionMealEdit(item) {
   nodes.estimate.textContent = item.estimate_uncertain ? "Markierung entfernen" : "Als geschätzt markieren";
   // A save still running from an earlier open keeps no spinner on the reopened dialog (#4268).
   setSaving(nodes.save, false);
-  nodes.type.replaceChildren(...Object.entries(NUTRITION_MEAL_LABELS).map(([value, label]) => h("option", { value }, label)));
+  // A stored type no new entry gets stays selectable for its own meal.
+  nodes.type.replaceChildren(...Object.entries(NUTRITION_STORED_MEAL_LABELS)
+    .filter(([value]) => value in NUTRITION_MEAL_LABELS || value === item.meal_type)
+    .map(([value, label]) => h("option", { value }, label)));
   renderNutritionMealEdit();
   showAccessibleDialog(nodes.root);
 }
@@ -262,7 +265,7 @@ async function saveNutritionMealEdit() {
   // The change is saved; a failed reload still shows its receipt, and the diary reads again on the next refresh.
   const reload = () => { resetEnergy(); return loadNutrition({ preserve: true }); };
   await reload().catch(() => {});
-  showNutritionReceipt(document.querySelector("#nutritionStatus"), "Mahlzeit geändert.", result.change, reload, result);
+  showNutritionReceipt(document.querySelector("#nutritionStatus"), "Mahlzeit geändert.", result.change, reload);
 }
 
 document.querySelector(".nutrition-meal-edit .edit-meal")?.addEventListener("input", changeNutritionMealField);

@@ -199,7 +199,7 @@ class SyncPublicStateService:
             provider_freshness = self._provider_freshness_service.current(
                 profile=self._profile_service.get(),
                 garmin_has_core_error=bool(
-                    self._garmin_sync_state_service.core_error_entries()
+                    self._garmin_sync_state_service.error_entries()
                 ),
                 garmin_tokenstore_exists=garmin_tokens_connected(
                     self._get_value, self._config.garmin_tokenstore

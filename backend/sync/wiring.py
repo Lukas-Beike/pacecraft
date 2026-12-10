@@ -13,26 +13,18 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from backend.app.context import AppContext
-from backend.canonical.vocabulary import GARMIN_ID, WAHOO_ID
+from backend.canonical.vocabulary import GARMIN_ID
 from backend.runtime import clock as runtime_clock
 from backend.runtime import events as runtime_events
 from backend.sync import freshness, job_outcomes, jobs, observation, queue, refresh
 from backend.sync import worker as sync_worker
-from backend.sync.adaptive import IllnessPauseSyncService
-from backend.sync.authority import PlanningAuthorityService
 from backend.sync.commands import (
     GarminSynchronousRefresh,
     ProviderRefreshCommandService,
     SynchronousRefresh,
-    WahooSynchronousRefresh,
 )
-from backend.sync.conflict_commands import SyncConflictCommandService
 from backend.sync.daily import DailySyncMarkerService
-from backend.sync.garmin_personal_status import sdk_write_ready
 from backend.sync.gates import resetting_providers
-from backend.sync.plan_commands import PlanPushCommandService
-from backend.sync.plan_repair import PlanRepairManifestService
-from backend.sync.plan_selection import StructuredPlanSyncService
 from backend.sync.state import SyncStateRepository
 
 PROVIDER_REFRESH_RETRY_BASE_SECONDS = 15 * 60
@@ -79,13 +71,7 @@ class SyncWorkerServices:
 
 @dataclass(frozen=True)
 class SyncCommandServices:
-    illness_pause: Callable[[], IllnessPauseSyncService]
     provider_refresh: Callable[[], ProviderRefreshCommandService]
-    conflicts: Callable[[], SyncConflictCommandService]
-    plan_push: Callable[[], PlanPushCommandService]
-    authority: Callable[[], PlanningAuthorityService]
-    structured_plan_sync: Callable[[], StructuredPlanSyncService]
-    repair_manifest: Callable[[], PlanRepairManifestService]
 
 
 def _utc_datetime() -> datetime:
@@ -200,98 +186,28 @@ def build_sync_worker(
 def build_sync_commands(
     ctx: AppContext,
     *,
-    intervals_client: Callable[[], Any],
     synchronous_refreshes: Callable[[], Mapping[str, SynchronousRefresh]],
-    after_refresh: Callable[[Mapping[str, Any]], None],
-    training_change_limit: int,
 ) -> SyncCommandServices:
-    """Fresh command services over the shared sync and planning owners.
+    """Fresh command services over the shared sync owners.
 
-    The composition root passes the Intervals.icu client lookup (tests replace the
-    transport it names), the inline refreshes, the derived-data hook and the Coach
-    change limit, so this domain imports neither the executor wiring nor Coach.
+    The composition root passes the inline refreshes, so this domain imports
+    neither the executor wiring nor Coach.
     """
-
-    utc_now = runtime_clock.utc_now
-
-    def today() -> Any:
-        return ctx.clock.now().date()
-
-    def illness_pause() -> IllnessPauseSyncService:
-        return IllnessPauseSyncService(
-            ctx.config(),
-            intervals_client(),
-            adaptive_replan_apply_service=ctx.planning.adaptive_apply(),
-            competition_service=ctx.planning.competition(),
-            adaptive_replan_preview_service=(
-                ctx.planning_workflows.adaptive_replan_preview_service()
-            ),
-            redactor=ctx.redactor,
-            today=today,
-        )
 
     def provider_refresh() -> ProviderRefreshCommandService:
         return ProviderRefreshCommandService(
-            ctx.sync_job_queue.service(), synchronous_refreshes(), after_refresh
+            ctx.sync_job_queue.service(), synchronous_refreshes(), lambda _job: None
         )
 
-    def conflicts() -> SyncConflictCommandService:
-        return SyncConflictCommandService(ctx.planning.competition())
-
-    def plan_push() -> PlanPushCommandService:
-        def garmin_writable() -> bool:
-            with ctx.database().reader() as db:
-                return sdk_write_ready(
-                    ctx.config(), lambda key: ctx.key_values.get(db, key)
-                )
-
-        return PlanPushCommandService(ctx.sync_job_queue.service(), garmin_writable)
-
-    def authority() -> PlanningAuthorityService:
-        return PlanningAuthorityService(
-            ctx.database(),
-            ctx.workout_library_sync.sync_state_service(),
-            ctx.planning_revision,
-            utc_now,
-            local_today=today,
-        )
-
-    def structured_plan_sync() -> StructuredPlanSyncService:
-        return StructuredPlanSyncService(
-            ctx.database(), authority(), plan_push(), training_change_limit
-        )
-
-    def repair_manifest() -> PlanRepairManifestService:
-        return PlanRepairManifestService(ctx.database(), authority())
-
-    return SyncCommandServices(
-        illness_pause,
-        provider_refresh,
-        conflicts,
-        plan_push,
-        authority,
-        structured_plan_sync,
-        repair_manifest,
-    )
+    return SyncCommandServices(provider_refresh)
 
 
 def coach_synchronous_refreshes(
     ctx: AppContext, window: SyncWindow
 ) -> dict[str, SynchronousRefresh]:
-    """Return the inline refreshes a waiting Coach request runs (Garmin, Wahoo)."""
-    all_sync_days = window.all_sync_days
-    state = ctx.sync_persistence.state_repository()
+    """Return the inline refresh a waiting MCP request runs (Garmin only)."""
     return {
         GARMIN_ID: GarminSynchronousRefresh(
-            ctx.garmin.sync_service(),
-            ctx.morning_body_battery_service(),
-            all_sync_days,
-        ),
-        WAHOO_ID: WahooSynchronousRefresh(
-            ctx.wahoo.sync_service(),
-            all_sync_days,
-            stored_days=lambda: state.sync_period(
-                WAHOO_ID, window.sync_period_defaults, all_sync_days
-            ),
+            ctx.garmin.sync_service(), window.all_sync_days
         ),
     }

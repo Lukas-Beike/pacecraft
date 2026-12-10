@@ -1,4 +1,4 @@
-"""One-off Garmin wellness history backfill (#1730).
+"""One-off Garmin history backfill (#1730).
 
 Synthetic payloads shaped after the sanitized 2026-11-03 SDK and Personal API
 answers; temporary SQLite and fake clients only, no Garmin account or token.
@@ -25,7 +25,6 @@ from backend.providers.garmin_wellness_history import (
     WellnessHistoryHooks,
     WellnessSourcePaused,
     collect_wellness_history,
-    has_night_values,
 )
 from backend.sync.executor import GarminSyncJobOwner, HistoricalSyncJobOwner
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
@@ -51,72 +50,11 @@ def _skippable(error: BaseException) -> bool:
 HOOKS = WellnessHistoryHooks(skippable=_skippable)
 
 
-def _night_dto(day: str, spo2: float = 95.0) -> dict[str, Any]:
-    return {
-        "id": 1,
-        "calendarDate": day,
-        "sleepTimeSeconds": 25_000,
-        "averageSpO2Value": spo2,
-        "lowestSpO2Value": 84,
-        "averageRespirationValue": 14.0,
-        "avgHeartRate": 48.0,
-        "sleepScores": {"overall": {"value": 81}},
-    }
-
-
-def _bare_night(day: str, seconds: int) -> dict[str, Any]:
-    return {"calendarDate": day, "values": {"totalSleepTimeInSeconds": seconds}}
-
-
-def _battery_report(
-    day: str, charged: int = 60, drained: int = 55, samples: int = 3
-) -> dict[str, Any]:
-    """One Body Battery report row shaped after the range answer."""
-    midday = int(datetime.fromisoformat(f"{day}T12:00:00+00:00").timestamp() * 1000)
-    return {
-        "date": day,
-        "charged": charged,
-        "drained": drained,
-        "bodyBatteryValuesArray": [
-            [midday + index * 180_000, 40 + index] for index in range(samples)
-        ],
-    }
-
-
 class SdkClient:
-    """The SDK shape: the sleep range carries statistics only."""
+    """A client answering the daily summary range and the weigh-in range."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
-        self.failing_night: str | None = None
-        self.night_error: Exception = ValueError("night unreadable")
-
-    def get_sleep_daily(self, start: str, end: str) -> list[dict[str, Any]]:
-        self.calls.append(("get_sleep_daily", (start, end)))
-        return [
-            _bare_night("2021-03-01", 1),
-            _bare_night("2021-03-02", 2),
-            # Outside the window: never read again or stored.
-            _bare_night("2021-02-27", 3),
-        ]
-
-    def get_sleep_data(self, day: str) -> dict[str, Any]:
-        self.calls.append(("get_sleep_data", (day,)))
-        if day == self.failing_night:
-            raise self.night_error
-        return {
-            "dailySleepDTO": _night_dto(day),
-            "wellnessEpochSPO2DataDTOList": [{"spo2Reading": 93}],
-            "restingHeartRate": 45,
-        }
-
-    def get_hrv_data_range(self, start: str, end: str) -> Any:
-        self.calls.append(("get_hrv_data_range", (start, end)))
-        return {
-            "hrvSummaries": [
-                {"calendarDate": "2021-03-01", "lastNightAvg": 57, "weeklyAvg": 54}
-            ]
-        }
 
     def get_daily_summaries(self, start: str, end: str) -> dict[str, Any]:
         self.calls.append(("get_daily_summaries", (start, end)))
@@ -129,15 +67,6 @@ class SdkClient:
                 {"calendarDate": "2021-03-02", "heartRate": {"restingValue": 0}},
             ]
         }
-
-    def get_body_battery(self, start: str, end: str) -> list[dict[str, Any]]:
-        self.calls.append(("get_body_battery", (start, end)))
-        return [
-            _battery_report("2021-03-01", charged=61, drained=52),
-            _battery_report("2021-03-02", charged=47, drained=44),
-            # Outside the window: never stored.
-            _battery_report("2021-02-27"),
-        ]
 
     def get_weigh_ins(self, start: str, end: str) -> dict[str, Any]:
         self.calls.append(("get_weigh_ins", (start, end)))
@@ -156,21 +85,6 @@ class SdkClient:
         }
 
 
-class PersonalClient(SdkClient):
-    """The Personal API shape: wrapped range nights already carry night values."""
-
-    def get_sleep_daily(self, start: str, end: str) -> list[dict[str, Any]]:
-        self.calls.append(("get_sleep_daily", (start, end)))
-        return [
-            {"calendarDate": day, "dailySleepDTO": _night_dto(day)}
-            for day in ("2021-03-01", "2021-03-02")
-        ]
-
-
-def _night_reads(client: SdkClient) -> list[tuple[Any, ...]]:
-    return [args for name, args in client.calls if name == "get_sleep_data"]
-
-
 class CollectorTests(unittest.TestCase):
     def collect(
         self, client: Any, hooks: WellnessHistoryHooks = HOOKS
@@ -179,50 +93,7 @@ class CollectorTests(unittest.TestCase):
             client, START, END, external_call=_external_call, hooks=hooks
         )
 
-    def test_sdk_statistics_nights_are_read_as_full_night_elements(self) -> None:
-        client = SdkClient()
-        payload = self.collect(client)
-
-        self.assertEqual(_night_reads(client), [("2021-03-01",), ("2021-03-02",)])
-        self.assertEqual(
-            payload["sleep"],
-            [
-                {"calendarDate": day, "dailySleepDTO": _night_dto(day)}
-                for day in ("2021-03-01", "2021-03-02")
-            ],
-        )
-        self.assertEqual(payload["skipped_sources"], [])
-
-    def test_personal_range_nights_with_night_values_need_no_night_read(self) -> None:
-        client = PersonalClient()
-        payload = self.collect(client)
-
-        self.assertEqual(_night_reads(client), [])
-        self.assertEqual(len(payload["sleep"]), 2)
-
-    def test_nights_with_stored_night_values_are_not_read_again(self) -> None:
-        client = SdkClient()
-        self.collect(
-            client,
-            WellnessHistoryHooks(
-                skippable=_skippable, needs_night=lambda day: day != "2021-03-01"
-            ),
-        )
-
-        self.assertEqual(_night_reads(client), [("2021-03-02",)])
-
-    def test_resting_heart_rate_comes_from_the_daily_summaries(self) -> None:
-        payload = self.collect(SdkClient())
-
-        self.assertEqual(
-            payload["resting_hr"],
-            [{"calendarDate": "2021-03-01", "restingHeartRate": 46.0}],
-        )
-        self.assertEqual(
-            [row["calendarDate"] for row in payload["hrv"]], ["2021-03-01"]
-        )
-
-    def test_daily_summaries_and_body_battery_are_read_in_ranges_of_at_most_31_days(
+    def test_daily_summaries_are_read_in_ranges_of_at_most_31_days(
         self,
     ) -> None:
         client = SdkClient()
@@ -234,26 +105,13 @@ class CollectorTests(unittest.TestCase):
             hooks=HOOKS,
         )
 
-        for call in ("get_daily_summaries", "get_body_battery"):
-            with self.subTest(call=call):
-                self.assertEqual(
-                    [args for name, args in client.calls if name == call],
-                    [
-                        ("2021-01-01", "2021-01-31"),
-                        ("2021-02-01", "2021-03-03"),
-                        ("2021-03-04", "2021-03-31"),
-                    ],
-                )
-
-    def test_body_battery_keeps_only_reports_inside_the_window(self) -> None:
-        payload = self.collect(SdkClient())
-
         self.assertEqual(
-            [row["date"] for row in payload["body_battery"]],
-            ["2021-03-01", "2021-03-02"],
-        )
-        self.assertEqual(
-            payload["provider_sync"]["pagination"]["body_battery"], {"records": 2}
+            [args for name, args in client.calls if name == "get_daily_summaries"],
+            [
+                ("2021-01-01", "2021-01-31"),
+                ("2021-02-01", "2021-03-03"),
+                ("2021-03-04", "2021-03-31"),
+            ],
         )
 
     def test_a_range_without_weigh_ins_is_no_record(self) -> None:
@@ -267,18 +125,9 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(payload["weight"], [])
         self.assertEqual(payload["provider_sync"]["pagination"]["weight"]["records"], 0)
 
-    def test_a_skippable_night_failure_keeps_its_range_row(self) -> None:
-        client = SdkClient()
-        client.failing_night = "2021-03-02"
-        payload = self.collect(client)
-
-        self.assertEqual(payload["sleep"][1], _bare_night("2021-03-02", 2))
-        self.assertTrue(has_night_values(payload["sleep"][0]))
-        self.assertEqual(payload["skipped_sources"], [])
-
     def test_a_skippable_source_failure_skips_only_that_source(self) -> None:
         client = SdkClient()
-        client.get_hrv_data_range = lambda *_: "not a range"  # type: ignore[method-assign]
+        client.get_daily_summaries = lambda *_: "not a range"  # type: ignore[method-assign,assignment]
         failures: list[str] = []
         payload = self.collect(
             client,
@@ -288,19 +137,11 @@ class CollectorTests(unittest.TestCase):
             ),
         )
 
-        self.assertEqual(payload["skipped_sources"], ["hrv"])
-        self.assertNotIn("hrv", payload)
+        self.assertEqual(payload["skipped_sources"], ["daily_stats"])
+        self.assertNotIn("daily_stats", payload)
         # A skipped source leaves the shared capability pause state alone.
         self.assertEqual(failures, [])
-        self.assertIn("resting_hr", payload)
-
-    def test_a_retryable_failure_ends_the_read(self) -> None:
-        client = SdkClient()
-        client.failing_night = "2021-03-02"
-        client.night_error = RuntimeError("rate limited")
-
-        with self.assertRaises(RuntimeError):
-            self.collect(client)
+        self.assertIn("weight", payload)
 
     def test_a_retryable_source_failure_counts_toward_the_pause(self) -> None:
         client = SdkClient()
@@ -308,7 +149,7 @@ class CollectorTests(unittest.TestCase):
         def fail(*_: Any) -> Any:
             raise RuntimeError("rate limited")
 
-        client.get_hrv_data_range = fail  # type: ignore[method-assign,assignment]
+        client.get_daily_summaries = fail  # type: ignore[method-assign,assignment]
         failures: list[str] = []
 
         with self.assertRaises(RuntimeError):
@@ -319,44 +160,7 @@ class CollectorTests(unittest.TestCase):
                     capability_failure=lambda source, _error: failures.append(source),
                 ),
             )
-        self.assertEqual(failures, ["hrv"])
-
-    def test_a_failing_body_battery_read_is_skipped_and_counted(self) -> None:
-        client = SdkClient()
-
-        def fail(*_: Any) -> Any:
-            raise RuntimeError("server error")
-
-        client.get_body_battery = fail  # type: ignore[method-assign,assignment]
-        failures: list[str] = []
-
-        payload = self.collect(
-            client,
-            WellnessHistoryHooks(
-                skippable=_skippable,
-                capability_failure=lambda source, _error: failures.append(source),
-            ),
-        )
-
-        self.assertEqual(failures, ["body_battery"])
-        self.assertEqual(payload["skipped_sources"], ["body_battery"])
-        self.assertNotIn("body_battery", payload)
-        self.assertIn("sleep", payload)
-        self.assertIn("weight", payload)
-
-    def test_a_paused_body_battery_is_skipped_without_a_call(self) -> None:
-        client = SdkClient()
-
-        payload = self.collect(
-            client,
-            WellnessHistoryHooks(
-                skippable=_skippable,
-                capability_allowed=lambda source: source != "body_battery",
-            ),
-        )
-
-        self.assertEqual(payload["skipped_sources"], ["body_battery"])
-        self.assertIn("sleep", payload)
+        self.assertEqual(failures, ["daily_stats"])
 
     def test_a_paused_source_ends_the_read_before_any_call(self) -> None:
         client = SdkClient()
@@ -366,7 +170,7 @@ class CollectorTests(unittest.TestCase):
                 client,
                 WellnessHistoryHooks(
                     skippable=_skippable,
-                    capability_allowed=lambda source: source != "sleep",
+                    capability_allowed=lambda source: source != "daily_stats",
                 ),
             )
         self.assertEqual(client.calls, [])
@@ -403,17 +207,15 @@ class _Reader:
         self.client = client
         self.paused = paused
 
-    def fetch_wellness_history(
-        self, start: date, end: date, *, needs_night: Any
-    ) -> dict[str, Any]:
+    def fetch_wellness_history(self, start: date, end: date) -> dict[str, Any]:
         if self.paused:
-            raise WellnessSourcePaused("sleep")
+            raise WellnessSourcePaused("daily_stats")
         return collect_wellness_history(
             self.client,
             start,
             end,
             external_call=_external_call,
-            hooks=WellnessHistoryHooks(skippable=_skippable, needs_night=needs_night),
+            hooks=WellnessHistoryHooks(skippable=_skippable),
         )
 
 
@@ -510,87 +312,23 @@ class ServiceTests(unittest.TestCase):
             },
         )
 
-    def test_backfill_adds_night_values_resting_hr_hrv_and_weight(self) -> None:
+    def test_backfill_adds_the_daily_summaries_and_the_weight(self) -> None:
         result = self.service(SdkClient()).backfill(2, END)
 
         self.assertEqual(result["status"], "ok")
         self.assertEqual(result["start"], "2021-03-01")
-        metrics = self.metrics("2021-03-01")
-        for metric, value in (
-            ("spo2", 95.0),
-            ("spo2_lowest", 84.0),
-            ("respiration_rate", 14.0),
-            ("sleeping_hr", 48.0),
-            ("resting_hr", 46.0),
-            ("hrv_rmssd", 57.0),
-            ("weight", 90.0),
-        ):
-            with self.subTest(metric=metric):
-                self.assertEqual(metrics.get(metric), value)
+        self.assertEqual(self.metrics("2021-03-01")["weight"], 90.0)
         self.assertEqual(
             self.cursors.writes, [("garmin", "wellness_history", "2021-03-01")]
         )
         self.assertEqual(self.coordination.released, 1)
-
-    def test_backfill_stores_body_battery_history_and_its_totals(self) -> None:
-        result = self.service(SdkClient()).backfill(2, END)
-
-        self.assertEqual(result["written"]["body_battery"], 2)
-        stored = garmin_store.read_item(self.db, "body_battery", "2021-03-01")
-        self.assertEqual(stored, _battery_report("2021-03-01", charged=61, drained=52))
-        self.assertIsNone(garmin_store.read_item(self.db, "body_battery", "2021-02-27"))
-        metrics = self.metrics("2021-03-01")
-        self.assertEqual(metrics["body_battery_charged"], 61.0)
-        self.assertEqual(metrics["body_battery_drained"], 52.0)
-        self.assertEqual(self.metrics("2021-03-02")["body_battery_charged"], 47.0)
-
-    def test_a_repeated_backfill_run_writes_no_body_battery_again(self) -> None:
-        self.service(SdkClient()).backfill(2, END)
-        records = self.record_count()
-        observations = self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[
-            0
-        ]
-
-        result = self.service(SdkClient()).backfill(2, END)
-
-        self.assertNotIn("body_battery", result["written"])
-        self.assertEqual(self.record_count(), records)
-        self.assertEqual(
-            self.db.execute("SELECT COUNT(*) FROM observations").fetchone()[0],
-            observations,
-        )
-
-    def test_a_stored_partial_body_battery_report_gets_the_completed_one(self) -> None:
-        self.store({"body_battery": [_battery_report("2021-03-01", 5, 3, samples=1)]})
-        self.assertEqual(self.metrics("2021-03-01")["body_battery_charged"], 5.0)
-
-        self.service(SdkClient()).backfill(2, END)
-
-        self.assertEqual(self.metrics("2021-03-01")["body_battery_charged"], 61.0)
-        self.assertEqual(self.metrics("2021-03-01")["body_battery_drained"], 52.0)
-        active = self.db.execute(
-            "SELECT COUNT(*) FROM observations WHERE metric = 'body_battery_charged' "
-            "AND observed_on = '2021-03-01' AND state = 'active'"
-        ).fetchone()[0]
-        self.assertEqual(active, 1)
 
     def test_stored_days_stay_untouched_and_nothing_is_deleted(self) -> None:
         stored_summary = {
             "calendarDate": "2021-03-01",
             "heartRate": {"restingValue": 50},
         }
-        stored_resting = {"calendarDate": "2021-03-01", "restingHeartRate": 52}
-        stored_night = {
-            "calendarDate": "2021-03-02",
-            "dailySleepDTO": _night_dto("2021-03-02", spo2=91.0),
-        }
-        self.store(
-            {
-                "daily_stats": [stored_summary],
-                "resting_hr": [stored_resting],
-                "sleep": [stored_night],
-            }
-        )
+        self.store({"daily_stats": [stored_summary]})
         before = self.record_count()
         client = SdkClient()
 
@@ -601,25 +339,6 @@ class ServiceTests(unittest.TestCase):
             garmin_store.read_item(self.db, "daily_stats", "2021-03-01"),
             stored_summary,
         )
-        self.assertEqual(
-            garmin_store.read_item(self.db, "resting_hr", "2021-03-01"),
-            stored_resting,
-        )
-        # A stored night that already has night values keeps them, unread.
-        self.assertEqual(
-            garmin_store.read_item(self.db, "sleep", "2021-03-02"), stored_night
-        )
-        self.assertEqual(self.metrics("2021-03-02")["spo2"], 91.0)
-        self.assertEqual(_night_reads(client), [("2021-03-01",)])
-
-    def test_a_stored_night_without_night_values_gains_the_full_night(self) -> None:
-        self.store({"sleep": [_bare_night("2021-03-01", 25_000)]})
-
-        self.service(SdkClient()).backfill(2, END)
-
-        stored = garmin_store.read_item(self.db, "sleep", "2021-03-01")
-        self.assertTrue(has_night_values(stored))
-        self.assertEqual(self.metrics("2021-03-01")["spo2"], 95.0)
 
     def test_weigh_ins_merge_into_the_stored_envelope(self) -> None:
         recent = {
@@ -650,19 +369,6 @@ class ServiceTests(unittest.TestCase):
 
         self.assertNotIn("weight", result["written"])
         self.assertEqual(self.weight_rows(), stored)
-
-    def test_a_retryable_failure_fails_the_chunk_and_keeps_the_cursor(self) -> None:
-        client = SdkClient()
-        client.failing_night = "2021-03-02"
-        client.night_error = RuntimeError("rate limited")
-        before = self.record_count()
-
-        with self.assertRaises(RuntimeError):
-            self.service(client).backfill(2, END)
-
-        self.assertEqual(self.cursors.writes, [])
-        self.assertEqual(self.record_count(), before)
-        self.assertEqual(self.coordination.released, 1)
 
     def test_a_paused_source_fails_the_chunk_as_rate_limited(self) -> None:
         with self.assertRaises(AppError) as raised:
@@ -749,7 +455,6 @@ class ExecutorTests(unittest.TestCase):
         owner = GarminSyncJobOwner(
             historical_sync=historical,
             garmin_sync_service=cast(Any, _Unused()),
-            morning_body_battery_service=cast(Any, _Unused()),
             garmin_fixture_loader=cast(Any, _Unused()),
             all_sync_days=-1,
             wellness_history_service=wellness,

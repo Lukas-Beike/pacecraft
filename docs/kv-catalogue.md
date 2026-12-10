@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-135 keys and 29 key patterns; `<value>` stands for a value the code computes.
+152 keys and 13 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -25,107 +25,100 @@ read. A new key needs no entry: it appears here when its write is added.
 | `<value>_full_resync_running` | backend/sync/full_resync.py:FullResyncStateStore.finish<br>backend/sync/full_resync.py:FullResyncStateStore.start | - | no | - | - |
 | `<value>_full_resync_status` | backend/sync/full_resync.py:FullResyncStateStore.finish<br>backend/sync/full_resync.py:FullResyncStateStore.start | - | no | - | - |
 | `<value>_sync_days` | backend/sync/state.py:SyncStateRepository.set_sync_period | - | yes | - | - |
-| `activity_routes` | backend/activities/route_store.py:save_index | backend/activities/route_store.py:clear_routes | yes | - | - |
-| `activity_routes_state` | backend/sync/activity_routes.py:ActivityRoutesStage._save | backend/activities/route_store.py:clear_routes | yes | - | - |
-| `activity_weather_state` | backend/sync/activity_weather.py:ActivityWeatherStage._save | - | yes | - | - |
+| `activity_routes` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `activity_routes_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `activity_weather_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `anthropic_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `anthropic_usage` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `calendar_weather_history` | backend/weather/service.py:WeatherCacheStore.store_refresh | - | yes | - | - |
-| `canonical_backfill_state` | backend/sync/canonical_backfill.py:CanonicalBackfill._save | - | yes | - | - |
+| `calendar_full_resync_running` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `calendar_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `calendar_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `calendar_weather_history` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `canonical_backfill_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `canonical_coverage:<value>` | backend/sync/canonical_coverage_store.py:CanonicalCoverageStore.persist | - | yes | - | - |
-| `cap_origin_backfill_state` | backend/sync/cap_origin_backfill.py:CapOriginBackfill._save | - | yes | - | - |
+| `cap_origin_backfill_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `chat_generation` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `checkin_complaints:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
-| `checkin_day_status:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
-| `checkin_symptoms:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
-| `checkin_tags:<value>` | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | backend/athlete/checkins.py:CheckinService._restore<br>backend/athlete/checkins.py:CheckinService._write | yes | - | - |
 | `claude_models` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `coach_automatic_sessions` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `coach_automatic_turn_counts` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `coach_automatic_turns` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `coach_pending_request` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `coach_plan_constraints:<value>` | backend/coach/training_patch.py:CoachTrainingPatchService._store_constraints<br>backend/planning/replacement_service.py:StructuredTrainingPlanReplacementService._copy_constraints | - | yes | - | - |
-| `competition_tombstone:<value>` | backend/db/repositories.py:CompetitionRepository.add_tombstone<br>backend/db/repositories.py:CompetitionRepository.clear_tombstone_label | backend/db/repositories.py:CompetitionRepository.clear_tombstone_label<br>backend/db/snapshot_rows.py:drop_unnamed_labels | yes | - | - |
-| `competition_weather` | backend/weather/competition_forecast.py:CompetitionWeather.refresh | - | yes | - | - |
+| `competition_weather` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `database_backup_automatic_failure` | backend/backup/wiring.py:build_backup.record_failure | - | yes | - | - |
 | `database_backup_last` | backend/backup/database.py:DatabaseBackupService.record_delivered | - | yes | - | - |
 | `diagnostic_capture_entries` | backend/db/migrations.py:_v35_captures<br>backend/observability.py:DiagnosticCapture.__init__ | - | yes | - | - |
-| `equipment:<value>` | backend/athlete/equipment.py:EquipmentService.save<br>backend/athlete/equipment.py:_insert_initial_garmin_item<br>backend/athlete/equipment.py:_refresh_garmin_distances<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `equipment_assignment:<value>` | backend/athlete/equipment.py:EquipmentService.assign<br>backend/athlete/equipment.py:_write_rule_chunk<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment.py:EquipmentService.assign<br>backend/athlete/equipment_history.py:EquipmentRuleApplyHistory.restore_in_transaction<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `equipment_maintenance:<value>` | backend/athlete/equipment.py:EquipmentService.maintain<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `equipment_planned:<value>` | backend/athlete/equipment.py:EquipmentService._assign_planned<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `equipment_rule:<value>` | backend/athlete/equipment.py:EquipmentService.save_rule<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `equipment_rule_apply:<value>` | backend/athlete/equipment.py:EquipmentService._apply_rule<br>backend/athlete/equipment_history.py:_EquipmentRecordHistory._write | backend/athlete/equipment_history.py:_EquipmentRecordHistory._delete | yes | - | - |
-| `first_threshold_seed_state` | backend/sync/first_threshold_seed.py:FirstThresholdSeed._save | - | yes | - | - |
-| `fit_inventory` | backend/sync/stream_backfill.py:count_fit_file | - | yes | - | - |
-| `fit_value_probe` | - | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval.run_batch | yes | - | - |
-| `garmin_activity_detail_backfill` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._save_backfill_state<br>backend/sync/garmin_activity_details.py:GarminActivityDetailService._store_records | - | yes | - | - |
-| `garmin_app_workout_cleanup` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_cleanup | - | yes | - | - |
-| `garmin_auto_off` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._prune_left_off<br>backend/sync/garmin_strength_push.py:_mark_left_off | - | yes | - | - |
-| `garmin_auto_send` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_auto | - | yes | - | - |
+| `first_threshold_seed_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `fit_inventory` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `fit_value_probe` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_activity_detail_backfill` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_app_workout_cleanup` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_auto_off` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_auto_send` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_body_push_counts` | backend/sync/garmin_body_push.py:GarminBodyPushService._count | - | yes | - | - |
 | `garmin_calls_<value>` | backend/sync/garmin_call_counts.py:GarminCallCounts._flush | backend/sync/garmin_call_counts.py:GarminCallCounts._flush | yes | - | - |
-| `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_<value>` | backend/sync/garmin.py:GarminSyncStateService._migrate_legacy_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability__rate_limited_until` | backend/sync/garmin.py:GarminSyncStateService._extend_rate_limit | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_capability_illness_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_capability_nutrition_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_capability_sleep_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
-| `garmin_detail_fallback` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_fallback | - | yes | - | - |
-| `garmin_detail_issue_kinds` | backend/sync/garmin_activity_details.py:GarminActivityDetailService._count_issues | - | yes | - | - |
-| `garmin_equipment_initialized` | backend/athlete/equipment.py:EquipmentService.sync_garmin_snapshot | - | yes | - | - |
+| `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_illness_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_nutrition_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_sleep_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_detail_fallback` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_detail_issue_kinds` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_equipment_initialized` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_full_resync_running` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
 | `garmin_full_resync_status` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
-| `garmin_illness_push_counts` | backend/sync/garmin_illness_push.py:GarminIllnessPushService._count | - | yes | - | - |
+| `garmin_illness_push_counts` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_last_rate_limit_at` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure | - | yes | - | - |
-| `garmin_metric_export_enabled` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
-| `garmin_metric_export_fields` | backend/sync/metric_export_consent.py:store_fields | - | yes | - | - |
-| `garmin_nutrition_backfill_done` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._backfill_ids | - | yes | - | - |
-| `garmin_nutrition_meals_shape` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._keep_shape | - | yes | - | - |
-| `garmin_nutrition_push_counts` | backend/sync/garmin_nutrition_push.py:GarminNutritionPushService._store | - | yes | - | - |
+| `garmin_metric_export_enabled` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_metric_export_fields` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_nutrition_backfill_done` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_nutrition_meals_shape` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_nutrition_push_counts` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_oauth_tokens` | backend/sync/garmin_login.py:GarminTokenStore.store<br>backend/sync/garmin_login.py:GarminTokenStore.write_back | backend/sync/garmin_login.py:GarminTokenStore.clear | no | - | - |
-| `garmin_own_cleanup` | backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save<br>backend/sync/garmin_own_cleanup.py:GarminOwnCleanup._save_run | - | yes | - | - |
+| `garmin_own_cleanup` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_personal_key_rejected` | backend/sync/garmin.py:GarminSyncStateService.record_personal_key_result | backend/provider_credentials.py:ProviderCredentialService._reset_replaced_personal_key | yes | - | - |
-| `garmin_rating_backfill_state` | - | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval.run_batch | yes | - | - |
-| `garmin_run_sent:<value>` | backend/sync/garmin_strength_push.py:GarminStrengthPushService._save_link | - | yes | - | - |
-| `garmin_sdk_skipped` | backend/sync/garmin.py:GarminSyncStateService.clear_sdk_skipped<br>backend/sync/garmin.py:GarminSyncStateService.record_sdk_skipped | backend/sync/garmin_login.py:GarminTokenStore.store | yes | - | - |
-| `garmin_sdk_threshold_failures` | backend/sync/garmin.py:GarminSyncStateService._track_threshold_reads | - | yes | - | - |
-| `garmin_sleep_first_push` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._first_link<br>backend/sync/garmin_sleep_push.py:GarminSleepPushService.changed | - | yes | - | - |
-| `garmin_sleep_push_counts` | backend/sync/garmin_sleep_push.py:GarminSleepPushService._bump | - | yes | - | - |
-| `garmin_sleep_temperature_keys` | backend/sync/garmin_sleep_keys.py:SleepKeyRecorder.observe | - | yes | - | - |
-| `garmin_state` | backend/db/garmin_store.py:write_state | - | no | - | - |
+| `garmin_rating_backfill_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_sdk_skipped` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_sdk_threshold_failures` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_sleep_first_push` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_sleep_push_counts` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_sleep_temperature_keys` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `garmin_state` | backend/db/garmin_store.py:write_state<br>backend/db/migrations.py:_v36_garmin_state | - | no | - | - |
 | `garmin_sync_status` | backend/sync/garmin_service.py:GarminSyncLifecycleState.set_sync_status | - | no | - | - |
-| `garmin_threshold_store_state` | backend/sync/garmin_threshold_store.py:GarminThresholdStore._save | - | yes | - | - |
+| `garmin_threshold_store_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_tokenstore_state` | backend/privacy.py:PrivacyDeleteService.delete<br>backend/sync/garmin_login.py:GarminTokenStore.clear | backend/sync/garmin_login.py:GarminTokenStore.store<br>backend/sync/garmin_login.py:GarminTokenStore.write_back | no | - | rewritten |
-| `gps_tracks_enabled` | backend/privacy.py:PrivacyDeleteService.delete<br>backend/privacy.py:PrivacyDeleteService.set_gps_tracks | - | yes | - | rewritten |
+| `gps_tracks_enabled` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `idempotency:<value>` | backend/http_api/idempotency.py:IdempotencyStore.store | backend/http_api/idempotency.py:IdempotencyStore.store | yes | - | - |
-| `infection_hint_dismissed` | backend/athlete/checkins.py:CheckinService.dismiss_infection_hint | backend/athlete/checkins.py:CheckinService.dismiss_infection_hint | yes | - | - |
-| `intervals_competition_sync_failure` | backend/sync/competitions.py:CompetitionSyncService._record_failure<br>backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
-| `intervals_last_output_failed_at` | backend/sync/executor.py:IntervalsJobAdapter.execute | - | yes | - | - |
-| `intervals_last_output_ok_at` | backend/sync/executor.py:IntervalsJobAdapter.execute<br>backend/sync/state.py:SyncStateRepository.adopt_intervals_export_time | - | yes | - | - |
+| `infection_hint_dismissed` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `intervals_calendar_window` | backend/nutrition/training_calendar.py:IntervalsCalendar._store | - | yes | - | - |
+| `intervals_competition_sync_failure` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `intervals_full_resync_running` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `intervals_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `intervals_last_output_failed_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `intervals_last_output_ok_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `intervals_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `last_chat_reset_at` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `last_coach_ai_provider` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `last_competition_sync_at` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
-| `last_competition_sync_error` | backend/sync/competitions.py:CompetitionSyncService.sync | - | yes | - | - |
-| `last_external_calendar_sync_at` | backend/sync/external_calendar.py:ExternalCalendarSyncService._sync_locked | - | yes | - | - |
-| `last_external_calendar_sync_error` | backend/sync/external_calendar.py:ExternalCalendarSyncService._record_error<br>backend/sync/external_calendar.py:ExternalCalendarSyncService._sync_locked | - | yes | - | - |
-| `last_external_calendar_sync_skipped` | backend/sync/external_calendar.py:ExternalCalendarSyncService._sync_locked | - | yes | - | - |
-| `last_garmin_error` | backend/performance/morning_battery_service.py:MorningBatteryStore.clear_body_battery_errors<br>backend/sync/garmin.py:GarminSyncStateService.persist_error<br>backend/sync/garmin.py:GarminSyncStateService.persist_payload<br>backend/sync/garmin.py:GarminSyncStateService.set_error_entries | - | yes | - | - |
-| `last_garmin_metric_export_status` | backend/sync/garmin_service.py:GarminSyncLifecycleState.record_metric_export_status<br>backend/sync/metric_export.py:MetricExportService.record_status | - | no | - | - |
+| `last_competition_sync_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_competition_sync_error` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_external_calendar_sync_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_external_calendar_sync_error` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_external_calendar_sync_skipped` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_garmin_error` | backend/sync/garmin.py:GarminSyncStateService.persist_error<br>backend/sync/garmin.py:GarminSyncStateService.persist_payload<br>backend/sync/garmin.py:GarminSyncStateService.set_error_entries | - | yes | - | - |
+| `last_garmin_metric_export_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
 | `last_garmin_sync_at` | backend/sync/garmin.py:GarminSyncStateService.persist_payload | - | yes | - | - |
-| `last_library_push_at` | backend/sync/library.py:WorkoutLibrarySyncStateService.finish | - | yes | - | - |
-| `last_library_sync_error` | backend/sync/library.py:WorkoutLibrarySyncStateService.finish | - | yes | - | - |
+| `last_library_push_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_library_sync_error` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `last_sync_error` | backend/sync/garmin_login.py:GarminTokenStore.clear<br>backend/sync/status.py:SyncOperationStateWriter._set_values | - | yes | - | - |
-| `last_wahoo_sync_at` | backend/sync/wahoo_sync.py:WahooSyncService._sync_locked | - | yes | - | - |
-| `last_wahoo_sync_error` | backend/sync/wahoo_sync.py:WahooSyncService._record_error<br>backend/sync/wahoo_sync.py:WahooSyncService._sync_locked | - | yes | - | - |
-| `local_load_state` | backend/sync/local_load.py:LocalLoadStage._save | - | yes | - | - |
-| `local_load_strength_gaps` | backend/sync/local_load.py:LocalLoadStage.run_batch | - | yes | - | - |
+| `last_wahoo_sync_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `last_wahoo_sync_error` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `local_load_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `local_load_strength_gaps` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `mcp_credentials` | backend/coach/mcp_credentials.py:McpCredentialStore._save | backend/backup/restore_validation.py:DatabaseRestoreValidationService.validate<br>backend/coach/mcp_credentials.py:McpCredentialStore._save | no | - | - |
 | `mcp_snapshot:<value>` | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | backend/coach/mcp_snapshots.py:McpSnapshotStore.store | yes | - | - |
 | `mcp_write_state` | backend/coach/mcp_snapshots.py:McpSnapshotStore.forget_removed<br>backend/coach/mcp_writes.py:McpWriteService._record<br>backend/coach/mcp_writes.py:McpWriteService.cancel_jobs | - | yes | - | - |
-| `metric_export_baseline:intervals:<value>` | backend/sync/metric_export.py:MetricExportService._record | - | yes | - | - |
-| `morning_body_battery_history` | backend/performance/morning_battery_service.py:MorningBatteryStore.persist | - | yes | - | - |
+| `morning_body_battery_history` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `morning_checkin_attempt_count` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `morning_checkin_attempted` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `morning_checkin_attempted_at` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
@@ -138,16 +131,15 @@ read. A new key needs no entry: it appears here when its write is added.
 | `openai_rate_limits` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `openai_usage` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
-| `provider_credentials` | backend/db/migrations.py:_v35_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | backend/db/migrations.py:_v35_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
+| `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/migrations.py:_v36_profile<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
+| `provider_credentials` | backend/db/migrations.py:_v35_credentials<br>backend/db/migrations.py:_v36_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | backend/db/migrations.py:_v35_credentials<br>backend/db/migrations.py:_v36_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
 | `push_counts` | backend/push/service.py:PushService.settle | - | yes | - | - |
 | `push_preferences` | backend/push/service.py:PushService.set_preferences | - | yes | - | - |
 | `push_seeded` | backend/push/service.py:PushService.seed | - | yes | - | - |
 | `push_sent` | backend/push/service.py:PushService.claim<br>backend/push/service.py:PushService.seed<br>backend/push/service.py:PushService.settle | - | yes | - | - |
 | `push_subscriptions` | backend/push/service.py:PushService.settle<br>backend/push/service.py:PushService.subscribe<br>backend/push/service.py:PushService.unsubscribe | - | no | - | - |
 | `push_vapid_private_key` | backend/push/service.py:PushService._private_key | - | no | - | - |
-| `race_caffeine:<value>` | backend/planning/race_caffeine.py:RaceCaffeineService.restore_in_transaction<br>backend/planning/race_caffeine.py:RaceCaffeineService.save | backend/planning/race_caffeine.py:RaceCaffeineService.remove<br>backend/planning/race_caffeine.py:RaceCaffeineService.restore_in_transaction | yes | - | - |
-| `rating_backfill_removal_state` | backend/sync/rating_backfill_removal.py:RatingBackfillRemoval._save | - | yes | - | - |
+| `rating_backfill_removal_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `selected_ai_provider` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `selected_model` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `selected_model_nutrition` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
@@ -157,14 +149,17 @@ read. A new key needs no entry: it appears here when its write is added.
 | `selected_thinking_level` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `selected_thinking_level_nutrition` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `selected_thinking_level_planning` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
-| `session_analysis_state` | backend/sync/session_analysis_stage.py:SessionAnalysisStage._save | - | yes | - | - |
-| `session_metrics_state` | backend/sync/session_metrics.py:SessionMetricsStage._save | - | yes | - | - |
-| `session_rebundle_state` | backend/sync/session_rebundle.py:SessionRebundle._save | - | yes | - | - |
-| `stream_backfill_state:garmin` | backend/sync/stream_backfill.py:StreamBackfillService._write<br>backend/sync/stream_backfill.py:StreamBackfillService.rearm | - | yes | - | - |
-| `stream_backfill_state:wahoo` | backend/sync/stream_backfill.py:StreamBackfillService._write<br>backend/sync/stream_backfill.py:StreamBackfillService.rearm | - | yes | - | - |
+| `session_analysis_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `session_metrics_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `session_rebundle_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `stream_backfill_state:garmin` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `stream_backfill_state:wahoo` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `sync_<value>_last_attempt_at` | backend/sync/daily.py:mark_daily_sync_attempt | - | yes | - | - |
-| `sync_calendar_last_success_at` | backend/sync/daily.py:mark_daily_sync | - | yes | - | - |
+| `sync_calendar_last_attempt_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `sync_calendar_last_success_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `sync_garmin_last_success_at` | backend/sync/daily.py:mark_daily_sync | - | yes | - | - |
+| `sync_intervals_last_attempt_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `sync_intervals_last_success_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `sync_operation_finished_at` | backend/sync/garmin_service.py:GarminSyncLifecycleState.record_sync_finished | - | yes | - | - |
 | `sync_operation_id` | backend/sync/status.py:SyncOperationStateWriter._set_values | - | yes | - | - |
 | `sync_operation_message` | backend/sync/state.py:settle_interrupted_sync_state<br>backend/sync/status.py:SyncOperationStateWriter._set_values | - | yes | - | - |
@@ -172,22 +167,44 @@ read. A new key needs no entry: it appears here when its write is added.
 | `sync_operation_progress` | backend/sync/state.py:settle_interrupted_sync_state<br>backend/sync/status.py:SyncOperationStateWriter._set_values | - | yes | - | - |
 | `sync_operation_started_at` | backend/sync/garmin_service.py:GarminSyncLifecycleState.record_sync_started | - | yes | - | - |
 | `sync_operation_status` | backend/sync/state.py:settle_interrupted_sync_state<br>backend/sync/status.py:SyncOperationStateWriter._set_values | - | no | - | - |
-| `sync_wahoo_last_success_at` | backend/sync/daily.py:mark_daily_sync | - | yes | - | - |
-| `threshold_offer_dismissals` | backend/performance/second_threshold_service.py:SecondThresholdService.dismiss_offer | - | yes | - | - |
-| `threshold_zone_preview:<value>:<value>` | backend/athlete/threshold_change.py:ThresholdChange._write_zones | backend/athlete/threshold_change.py:ThresholdChange.adopt_zones | yes | - | - |
-| `wahoo_activity_detail_state` | backend/sync/wahoo_activity_details.py:WahooActivityDetailImport._save_state | - | yes | - | - |
-| `wahoo_full_resync_running` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
-| `wahoo_full_resync_status` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
+| `sync_wahoo_last_attempt_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `sync_wahoo_last_success_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `sync_weather_last_attempt_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `sync_weather_last_success_at` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `threshold_offer_dismissals` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `wahoo_activity_detail_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `wahoo_full_resync_running` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `wahoo_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
 | `wahoo_oauth_state` | backend/sync/wahoo_connection.py:WahooConnectionService.start_authorization | backend/sync/wahoo_connection.py:WahooConnectionService._consume_state<br>backend/sync/wahoo_connection.py:WahooConnectionService._delete | no | - | - |
 | `wahoo_oauth_tokens` | backend/sync/wahoo_connection.py:WahooConnectionService._store_grant | backend/sync/wahoo_connection.py:WahooConnectionService._delete | no | - | - |
+| `wahoo_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `wahoo_weight_push` | backend/sync/wahoo_weight_push.py:WahooWeightPushService._store | - | yes | - | - |
-| `weather_cache` | backend/weather/cache.py:invalidate_for_location_change<br>backend/weather/service.py:WeatherCacheStore.store_refresh | - | no | - | - |
-| `weather_failure` | backend/weather/cache.py:invalidate_for_location_change<br>backend/weather/service.py:WeatherCacheStore.store_failure<br>backend/weather/service.py:WeatherCacheStore.store_refresh | - | yes | - | - |
-| `workout_library_archive_purged` | backend/planning/library_service.py:WorkoutLibraryService.purge_archived | - | yes | - | - |
+| `weather_cache` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `weather_failure` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `weather_full_resync_running` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `weather_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
+| `weather_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `workout_library_archive_purged` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 
 - every key is deleted by `backend/privacy.py:PrivacyDeleteService.delete`
 - `garmin_capability_` is deleted by prefix by `backend/providers/garmin_capability.py:clear_capability_state`
 - `mcp_snapshot:` is deleted by prefix by `backend/coach/mcp_snapshots.py:McpSnapshotStore.store`
+- `checkin_complaints:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `checkin_day_status:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `checkin_symptoms:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `checkin_tags:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `coach_plan_constraints:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `competition_tombstone:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment_assignment:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment_maintenance:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment_planned:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment_rule:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `equipment_rule_apply:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `garmin_run_sent:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `metric_export_baseline:intervals:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `race_caffeine:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
+- `threshold_zone_preview:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
 - `idempotency:` is deleted by prefix by `backend/http_api/idempotency.py:IdempotencyStore.store`
 - `nutrition_product_cleanup:` is deleted by prefix by `backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs`
 - `garmin_calls_` is deleted by prefix by `backend/sync/garmin_call_counts.py:GarminCallCounts._flush`

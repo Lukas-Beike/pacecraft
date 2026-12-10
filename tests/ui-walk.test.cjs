@@ -95,7 +95,6 @@ test("ui walk reports errors per view and compares load times with the previous 
   const result = {
     loadMs: { "phone coach": 800, "phone plan": 1200 },
     errors: { "phone login": 1, "phone coach": 0, "phone plan": 2, "phone other": 0 },
-    calendar: { phone: ["month", "next week"] },
     marks: { cache: "pacecraft-new", assetVersions: ["a"] },
     logout: { phone: 200 },
     measure: walk.LOAD_MEASURE,
@@ -116,20 +115,16 @@ test("ui walk reports errors per view and compares load times with the previous 
   assert.ok(lines.includes("FAIL phone plan 1200 ms, 2 error(s)"));
   assert.ok(lines.includes("FAIL phone login 1 error(s)"));
   assert.ok(!lines.some((line) => line.includes("phone other")));
-  assert.ok(lines.includes("info calendar phone: month, next week"));
   assert.ok(lines.includes("ok logout phone 200"));
   const compared = walk.compareLines(result, { measure: walk.LOAD_MEASURE, marks: { cache: "pacecraft-old" }, loadMs: { "phone coach": 700 } });
   assert.deepEqual(compared, ["info service-worker cache changed since the previous walk", "info load phone coach 800 ms (was 700 ms)"]);
   assert.deepEqual(walk.compareLines(result, null), []);
 });
 
-test("ui walk checks the week review under the running calendar week, not in Analyse (#3298)", async () => {
+test("ui walk covers only Ernährung and Mehr", async () => {
   const walk = await load();
-  assert.ok(!walk.STEPS.some((step) => step.view === "analysis" && /Woche/.test(step.name)), "Analyse has no week tab since #3319");
-  // The first calendar step, while the calendar still shows today: later steps select other weeks.
-  const review = walk.STEPS.find((step) => step.view === "plan");
-  assert.equal(review.name, "Kalender: Wochenrückblick");
-  assert.match(review.ready, /\.week-review\[data-this-week="true"\] \.week-review-tile/);
+  assert.deepEqual(walk.VIEWS, ["nutrition", "more"]);
+  for (const step of walk.STEPS) assert.ok(walk.VIEWS.includes(step.view), step.name);
 });
 
 test("ui walk steps press only opening controls and name the feature they cover (#3009)", async () => {
@@ -138,7 +133,7 @@ test("ui walk steps press only opening controls and name the feature they cover 
   assert.equal(new Set(names).size, names.length);
   for (const step of walk.STEPS) {
     assert.ok(step.covers && step.ready && walk.STEP_KINDS.includes(step.kind), step.name);
-    for (const selector of [...(step.pre || []), ...(step.opens || []), ...(step.post || []), ...(step.seek ? [step.seek, step.unseek] : []), ...(step.each ? [step.each] : [])]) {
+    for (const selector of [...(step.pre || []), ...(step.opens || []), ...(step.post || []), ...(step.each ? [step.each] : [])]) {
       assert.ok(walk.isOpener(selector), `${step.name}: ${selector}`);
       assert.ok(!walk.refusedLabel(selector), `${step.name}: ${selector}`);
     }
@@ -161,7 +156,7 @@ test("ui walk skips a step whose since is newer than the running release", async
   assert.deepEqual(walk.releaseSkip(step, "1.9.20"), { status: "skip", ms: 0, why: "not in 1.9.20", release: true });
   for (const running of ["2.2.12", "2.10.0", null]) assert.equal(walk.releaseSkip(step, running), null, running);
   assert.equal(walk.releaseSkip({ name: "Alt" }, "2.2.11"), null);
-  const lines = walk.reportLines({ loadMs: {}, errors: {}, calendar: {}, marks: null, steps: { "phone Neu": { status: "skip", ms: 0, why: "not in 2.2.11", covers: "#1" } } });
+  const lines = walk.reportLines({ loadMs: {}, errors: {}, marks: null, steps: { "phone Neu": { status: "skip", ms: 0, why: "not in 2.2.11", covers: "#1" } } });
   assert.ok(lines.includes("info phone Neu skipped: not in 2.2.11"));
   // A walk against an older release (a rollback) neither waits to retry nor reports a FAIL.
   let waited = 0;
@@ -210,7 +205,7 @@ test("ui walk stops when its checkout is not the deployed release", async () => 
 test("ui walk reports each step and flags one that passed before and is skipped now (#3009)", async () => {
   const walk = await load();
   const result = {
-    loadMs: {}, errors: {}, calendar: {}, marks: null, measure: walk.LOAD_MEASURE,
+    loadMs: {}, errors: {}, marks: null, measure: walk.LOAD_MEASURE,
     steps: {
       "phone Kalender: Details": { status: "ok", ms: 200, covers: "#2258" },
       "phone Kalender: Zonenbalken": { status: "skip", ms: 0, why: "no stored data", covers: "#2258" },
@@ -317,27 +312,6 @@ test("ui walk refuses a file, link or hard link at a fixed name instead of follo
   }
 });
 
-test("the walk waits while the curve build runs and prints only its state word (2.1.28)", async () => {
-  const walk = await load();
-  const reads = [];
-  const page = (states) => ({
-    request: { get: async (url) => { reads.push(url); const status = url === "/api/diagnostics" ? states.shift() : null; return { ok: () => true, json: async () => ({ curve_build: { status }, secret: "never printed" }) }; } },
-    waitForTimeout: async () => {},
-  });
-  const ready = await walk.waitForCurves(page(["building", "building", "ready"]), 60000, 1);
-  assert.equal(ready.status, "ready");
-  // "pending" until the first all-time read: the walk makes that read once and waits for the build.
-  reads.length = 0;
-  assert.equal((await walk.waitForCurves(page(["pending", "pending", "building", "ready"]), 60000, 1)).status, "ready");
-  assert.equal(reads.filter((url) => url === "/api/analysis/power-profiles").length, 1);
-  // Bounded: a build that never ends stops the wait at the cap.
-  assert.equal((await walk.waitForCurves(page(Array(50).fill("building")), 0, 1)).status, "building");
-  // Anything but a state word is reported as unknown.
-  assert.equal((await walk.waitForCurves(page(["<b>x</b>"]), 60000, 1)).status, "unknown");
-  const lines = walk.reportLines({ loadMs: {}, errors: {}, calendar: {}, marks: null, curves: ready });
-  assert.ok(lines.includes(`info curve build ready, waited ${ready.waited} s before the walk`));
-});
-
 test("a step that passed before and skips now is retried once before it is a FAIL (#3540)", async () => {
   const walk = await load();
   const waits = [];
@@ -348,7 +322,7 @@ test("a step that passed before and skips now is retried once before it is a FAI
   const warm = await walk.retriedStep(runs({ status: "skip", why: "no data" }, { status: "ok", ms: 50 }), before, wait);
   assert.deepEqual(waits, [walk.RETRY_WAIT_MS]);
   assert.equal(warm.status, "ok");
-  const result = { loadMs: {}, errors: {}, calendar: {}, marks: { assetVersions: [] }, steps: { "phone Kalender: Wochenrückblick": warm } };
+  const result = { loadMs: {}, errors: {}, marks: { assetVersions: [] }, steps: { "phone Kalender: Wochenrückblick": warm } };
   const lines = [...walk.reportLines(result), ...walk.compareLines(result, { steps: { "phone Kalender: Wochenrückblick": before } })];
   assert.ok(lines.includes(`info phone Kalender: Wochenrückblick retried once after ${walk.RETRY_WAIT_MS / 1000} s: first skipped (no data)`));
   assert.ok(!lines.some((line) => line.startsWith("FAIL")));

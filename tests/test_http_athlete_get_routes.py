@@ -5,146 +5,44 @@ from unittest.mock import Mock
 
 from support import dispatch_route
 
-from backend.errors import AppError
-from backend.http_api.athlete_get import AthleteGetRoutes, RaceReadinessGetRoutes
-from backend.http_api.route_table import Access
-from backend.http_api.threshold_estimates_get import ThresholdEstimatesGetRoutes
+from backend.http_api.athlete_get import AthleteGetRoutes
 
 
 class AthleteGetRoutesTests(unittest.TestCase):
     def setUp(self) -> None:
         self.handler = Mock()
-        self.performance = Mock()
         self.profile = Mock()
-        self.competitions = Mock()
-        self.feedback = Mock()
-        self.factories = {
-            "performance": Mock(return_value=self.performance),
-            "profile": Mock(return_value=self.profile),
-            "competitions": Mock(return_value=self.competitions),
-            "feedback": Mock(return_value=self.feedback),
-        }
+        self.body_history = Mock(return_value={"version": 1})
+        self.factories = {"profile": Mock(return_value=self.profile)}
         self.routes = AthleteGetRoutes(
-            self.factories["performance"],
-            self.factories["profile"],
-            self.factories["competitions"],
-            self.factories["feedback"],
+            self.factories["profile"], body_history=self.body_history
         )
 
-    def test_zones_need_the_zone_service(self) -> None:
-        self.assertFalse(dispatch_route(self.routes, self.handler, "/api/zones"))
-        zones = Mock()
-        zones.read.return_value = {"configurations": []}
-        routes = AthleteGetRoutes(
-            self.factories["performance"],
-            self.factories["profile"],
-            self.factories["competitions"],
-            self.factories["feedback"],
-            Mock(return_value=zones),
-        )
-        self.assertTrue(dispatch_route(routes, self.handler, "/api/zones"))
-        self.handler.send_json.assert_called_once_with(200, {"configurations": []})
-
-    def test_threshold_estimates_read_one_window_for_a_session(self) -> None:
-        estimates = Mock()
-        estimates.read.side_effect = lambda weeks: {"weeks": weeks}
-        routes = ThresholdEstimatesGetRoutes(lambda: estimates)
-        (route,) = routes.routes()
-        self.assertEqual(
-            ("GET", "/api/thresholds/estimates", Access.SESSION, True),
-            (route.method, route.path, route.access, route.heavy),
-        )
-        for path, weeks in (
-            ("/api/thresholds/estimates", 8),
-            ("/api/thresholds/estimates?weeks=12", 12),
-            ("/api/thresholds/estimates?weeks=6", 6),
-            # Not a number: the service refuses the window it is given.
-            ("/api/thresholds/estimates?weeks=eight", 0),
+    def test_the_body_history_reads_the_base_or_one_longer_period(self) -> None:
+        for path, days in (
+            ("/api/body/history", None),
+            ("/api/body/history?days=365", 365),
+            ("/api/body/history?days=x", -1),
         ):
-            with self.subTest(path):
-                self.handler.reset_mock()
-                self.assertTrue(dispatch_route(routes, self.handler, path))
-                self.handler.send_json.assert_called_once_with(200, {"weeks": weeks})
-
-    def test_race_plan_reads_one_competition_and_rejects_unknown_ids(self) -> None:
-        path = "/api/competitions/race%201/race-plan"
-        self.assertFalse(dispatch_route(self.routes, self.handler, path))
-        plans = {"race 1": {"competition_id": "race 1"}}
-        routes = AthleteGetRoutes(
-            self.factories["performance"],
-            self.factories["profile"],
-            self.factories["competitions"],
-            self.factories["feedback"],
-            race_plan=plans.get,
-        )
-        self.assertTrue(dispatch_route(routes, self.handler, path))
-        self.handler.send_json.assert_called_once_with(
-            200, {"ok": True, "race_plan": {"competition_id": "race 1"}}
-        )
-        with self.assertRaises(AppError) as raised:
-            dispatch_route(routes, self.handler, "/api/competitions/other/race-plan")
-        self.assertEqual(
-            (404, "competition_not_found"),
-            (raised.exception.status, raised.exception.reason),
-        )
-
-    def test_race_readiness_reads_one_competition_and_passes_unknown_ids_on(
-        self,
-    ) -> None:
-        path = "/api/competitions/race%201/readiness"
-        self.assertFalse(dispatch_route(self.routes, self.handler, path))
-
-        def readiness(competition_id: str) -> dict:
-            if competition_id != "race 1":
-                raise AppError(404, "Unbekannt.", reason="unknown_competition")
-            return {"status": "ok", "season": {"phase": "taper", "weeks_to_go": 1}}
-
-        routes = RaceReadinessGetRoutes(readiness)
-        self.assertTrue(dispatch_route(routes, self.handler, path))
-        self.handler.send_json.assert_called_once_with(
-            200,
-            {
-                "ok": True,
-                "readiness": {
-                    "status": "ok",
-                    "season": {"phase": "taper", "weeks_to_go": 1},
-                },
-            },
-        )
-        with self.assertRaises(AppError) as raised:
-            dispatch_route(routes, self.handler, "/api/competitions/other/readiness")
-        self.assertEqual(
-            (404, "unknown_competition"),
-            (raised.exception.status, raised.exception.reason),
-        )
-
-    def test_each_route_preserves_its_response_payload(self) -> None:
-        self.performance.performance_state.return_value = {"metrics": {"ftp": 250}}
-        self.profile.get.return_value = {"name": "Test Athlete"}
-        self.competitions.list.return_value = [{"name": "Test Race"}]
-        self.feedback.feedback_state.return_value = {"feedback": []}
-        cases = (
-            ("/api/performance", {"metrics": {"ftp": 250}}),
-            (
-                "/api/profile",
-                {
-                    "profile": {"name": "Test Athlete"},
-                    "competitions": [{"name": "Test Race"}],
-                },
-            ),
-            ("/api/feedback", {"feedback": []}),
-        )
-        for path, expected_payload in cases:
             with self.subTest(path=path):
                 self.handler.reset_mock()
+                self.body_history.reset_mock()
                 self.assertTrue(dispatch_route(self.routes, self.handler, path))
-                self.handler.send_json.assert_called_once_with(200, expected_payload)
-        self.competitions.list.assert_called_once_with(limit=100)
+                self.body_history.assert_called_once_with(days)
+                self.handler.send_json.assert_called_once_with(200, {"version": 1})
+        routes = AthleteGetRoutes(self.factories["profile"])
+        self.assertFalse(dispatch_route(routes, self.handler, "/api/body/history"))
+
+    def test_each_route_preserves_its_response_payload(self) -> None:
+        self.profile.get.return_value = {"name": "Test Athlete"}
+        self.assertTrue(dispatch_route(self.routes, self.handler, "/api/profile"))
+        self.handler.send_json.assert_called_once_with(
+            200, {"profile": {"name": "Test Athlete"}}
+        )
 
     def test_unknown_route_returns_false_without_resolving_any_factory(self) -> None:
-        self.assertFalse(
-            dispatch_route(self.routes, self.handler, "/api/not-an-athlete-read")
-        )
+        for path in ("/api/not-an-athlete-read", "/api/performance", "/api/feedback"):
+            self.assertFalse(dispatch_route(self.routes, self.handler, path))
         for factory in self.factories.values():
             factory.assert_not_called()
         self.handler.send_json.assert_not_called()

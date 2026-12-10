@@ -61,6 +61,7 @@ function loadPublicScript(files, globals = {}) {
 // Runs only the named function declarations or consts of a public file (top level, or directly
 // inside a wrapping IIFE) and publishes each name as a property of the returned context.
 function extractFunctions(file, names, globals = {}) {
+  if (Array.isArray(file)) return extractFromFiles(file, names, globals);
   provideElementHelpers(file, globals);
   const source = readPublic(file);
   const found = new Map();
@@ -76,6 +77,25 @@ function extractFunctions(file, names, globals = {}) {
   const code = [...nodes.map((node) => source.slice(node.start, node.end)), ...names.map((name) => `globalThis.${name} = ${name};`)];
   const context = contextFor(globals);
   new vm.Script(code.join("\n"), { filename: file }).runInContext(context); // NOSONAR: test-only, runs code cut from the repository's own public/ files.
+  return context;
+}
+
+// The same, for names spread over several files (one shared context): each file runs the names it declares.
+function extractFromFiles(files, names, globals) {
+  const context = contextFor(globals);
+  const declared = new Set();
+  for (const file of files) {
+    const own = [];
+    traverse(babelParse(readPublic(file), file, false), {
+      FunctionDeclaration: (item) => { if (!item.parentPath.scope.parent?.parent && names.includes(item.node.id?.name)) own.push(item.node.id.name); },
+      VariableDeclaration: (item) => { if (!item.parentPath.scope.parent?.parent) for (const { id } of item.node.declarations) if (names.includes(id.name)) own.push(id.name); },
+    });
+    const fresh = own.filter((name) => !declared.has(name));
+    fresh.forEach((name) => declared.add(name));
+    if (fresh.length) extractFunctions(file, fresh, context);
+  }
+  const missing = names.filter((name) => !declared.has(name));
+  if (missing.length) throw new Error(`${files.join(", ")} declare no ${missing.join(", ")}`);
   return context;
 }
 

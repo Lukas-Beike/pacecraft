@@ -45,7 +45,6 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.sync_jobs = Mock()
         self.sync_wake = Mock()
         self.diagnostics_suspended = Mock()
-        self.canonical_backfill_start = Mock()
         self.logger = Mock()
         self.calls: list[str] = []
         # Each recovery copy is named one second after the last, as real
@@ -95,9 +94,6 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
             self.calls.append("diagnostics-discard")
 
         self.diagnostics_suspended.side_effect = suspended
-        self.canonical_backfill_start.side_effect = lambda: self.calls.append(
-            "backfill-start"
-        )
         self.service = DatabaseRestoreService(
             RestoreDependencies(
                 profile_mutation_coordinator=threading.RLock(),
@@ -110,7 +106,6 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 config=DatabaseRestoreConfig(self.data_dir, self.database_path),
                 redact=lambda message: "redacted" if message else "",
                 diagnostics_suspended=self.diagnostics_suspended,
-                canonical_backfill_start=self.canonical_backfill_start,
                 logger=self.logger,
                 refresh_credentials=lambda: self.calls.append("credentials-refresh"),
             )
@@ -147,7 +142,6 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
                 "diagnostics-discard",
                 "credentials-refresh",
                 "sync-resume",
-                "backfill-start",
                 "sync-wake",
             ],
         )
@@ -166,9 +160,7 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.assertEqual(self.service.restore(b"replacement database")["status"], "ok")
 
         resumed = self.calls.index("sync-resume")
-        self.assertEqual(
-            self.calls[resumed + 1 : resumed + 3], ["coach-end", "backfill-start"]
-        )
+        self.assertEqual(self.calls[resumed + 1 : resumed + 2], ["coach-end"])
         sql = db.execute.call_args.args[0]
         self.assertIn("status IN ('queued', 'running')", sql)
         self.assertIn("NOT LIKE 'mcp:%'", sql)
@@ -281,17 +273,13 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         self.assertFalse((self.data_dir / "staged.db").exists())
         self.validation.validate.assert_not_called()
 
-    def test_restore_restarts_the_canonical_backfill_worker_once_after_the_swap(
-        self,
-    ) -> None:
-        # The worker may already have exited (done or failed) before the restore.
+    def test_a_restore_discards_the_diagnostics_once_after_the_swap(self) -> None:
         self.service.restore(b"replacement database")
 
-        self.canonical_backfill_start.assert_called_once_with()
         self.diagnostics_suspended.assert_called_once_with()
         self.assertEqual(self.calls.count("diagnostics-discard"), 1)
 
-    def test_invalid_backup_neither_restarts_backfill_nor_discards_diagnostics(
+    def test_an_invalid_backup_keeps_the_diagnostics(
         self,
     ) -> None:
         self.validation.validate.side_effect = AppError(400, "invalid backup")
@@ -299,7 +287,6 @@ class DatabaseRestoreServiceTests(unittest.TestCase):
         with self.assertRaises(AppError):
             self.service.restore(b"replacement database")
 
-        self.canonical_backfill_start.assert_not_called()
         self.assertNotIn("diagnostics-discard", self.calls)
 
     def test_chunked_upload_restores_like_whole_bytes(self) -> None:

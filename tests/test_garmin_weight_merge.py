@@ -21,7 +21,7 @@ from backend.providers.garmin import (
     GarminCollectionOptions,
     collect_garmin_data,
 )
-from backend.sync.garmin import WEIGHT_REFETCH_DAYS, GarminPayloadService
+from backend.sync.garmin import GarminPayloadService
 from backend.sync.garmin_snapshot_writer import (
     NUTRITION_SOURCES,
     GarminSnapshotWriter,
@@ -72,6 +72,9 @@ class _Client:
                 if start <= day <= end
             ]
         }
+
+
+LONG_READ_DAYS = 182
 
 
 class WeightMergeTests(unittest.TestCase):
@@ -125,31 +128,8 @@ class WeightMergeTests(unittest.TestCase):
                 )
             ]
 
-    def marker(self) -> dict[str, Any]:
-        with self.database.reader() as db:
-            return garmin_store.weight_origin_counts(db, 0)
-
-    def test_the_6_month_reread_runs_once_and_counts_its_days(self) -> None:
-        self.assertTrue(self.service.weight_refetch_due())
-        client = _Client({OLD: 1, RECENT: 2})
-
-        self.sync(client, WEIGHT_REFETCH_DAYS)
-
-        start = (TODAY - timedelta(days=WEIGHT_REFETCH_DAYS - 1)).isoformat()
-        self.assertEqual(client.calls, [(start, TODAY.isoformat())])
-        self.assertFalse(self.service.weight_refetch_due())
-        self.assertEqual(
-            (self.marker()["refetch_state"], self.marker()["refetch_added_days"]),
-            ("finished", 2),
-        )
-        # A later regular read keeps the marker and the older weigh-in.
-        self.sync(_Client({RECENT: 2}))
-        self.assertFalse(self.service.weight_refetch_due())
-        self.assertEqual(self.marker()["refetch_added_days"], 2)
-        self.assertEqual(self.weight_days(), [OLD, RECENT])
-
     def test_a_regular_read_keeps_weigh_ins_outside_its_window(self) -> None:
-        self.sync(_Client({OLD: 1, RECENT: 2}), WEIGHT_REFETCH_DAYS)
+        self.sync(_Client({OLD: 1, RECENT: 2}), LONG_READ_DAYS)
         self.sync(_Client({RECENT: 2}))
 
         with self.database.reader() as db:
@@ -160,7 +140,7 @@ class WeightMergeTests(unittest.TestCase):
 
     def test_a_weigh_in_deleted_in_garmin_inside_the_window_goes(self) -> None:
         # The answer still holds another weigh-in of the window: a full answer.
-        self.sync(_Client({OLD: 1, RECENT: 2}), WEIGHT_REFETCH_DAYS)
+        self.sync(_Client({OLD: 1, RECENT: 2}), LONG_READ_DAYS)
         self.sync(_Client({OLD: 1, LATEST: 3}))
 
         with self.database.reader() as db:
@@ -176,7 +156,7 @@ class WeightMergeTests(unittest.TestCase):
         self.assertEqual(self.weight_days(), [RECENT, LATEST])
 
     def test_an_orphan_of_an_earlier_envelope_heals_on_the_next_sync(self) -> None:
-        self.sync(_Client({OLD: 1, RECENT: 2}), WEIGHT_REFETCH_DAYS)
+        self.sync(_Client({OLD: 1, RECENT: 2}), LONG_READ_DAYS)
         self.sync(_Client({OLD: 1, LATEST: 3}), without_window=True)
         self.assertEqual(self.weight_days(), [OLD, RECENT, LATEST])
 
@@ -185,7 +165,7 @@ class WeightMergeTests(unittest.TestCase):
         self.assertEqual(self.weight_days(), [OLD, LATEST])
 
     def test_an_orphan_heals_on_a_targeted_weight_refresh(self) -> None:
-        self.sync(_Client({OLD: 1, RECENT: 2}), WEIGHT_REFETCH_DAYS)
+        self.sync(_Client({OLD: 1, RECENT: 2}), LONG_READ_DAYS)
         self.sync(_Client({OLD: 1, LATEST: 3}), without_window=True)
         start = TODAY - timedelta(days=WEIGHT_READ_DAYS - 1)
         with self.database.reader() as db:
@@ -205,7 +185,7 @@ class WeightMergeTests(unittest.TestCase):
 
     def test_an_answer_without_weigh_ins_changes_nothing(self) -> None:
         # It cannot be told from a partial Garmin failure (#3718).
-        self.sync(_Client({OLD: 1, RECENT: 2}), WEIGHT_REFETCH_DAYS)
+        self.sync(_Client({OLD: 1, RECENT: 2}), LONG_READ_DAYS)
         self.sync(_Client({OLD: 1}))
 
         with self.database.reader() as db:
@@ -213,18 +193,6 @@ class WeightMergeTests(unittest.TestCase):
         summaries = stored[0]["dailyWeightSummaries"]
         self.assertEqual({row["summaryDate"] for row in summaries}, {OLD, RECENT})
         self.assertEqual(self.weight_days(), [OLD, RECENT])
-
-    def test_an_empty_reread_stays_due(self) -> None:
-        self.sync(_Client({}), WEIGHT_REFETCH_DAYS)
-
-        self.assertTrue(self.service.weight_refetch_due())
-        self.assertEqual(self.marker()["refetch_state"], "pending")
-
-    def test_a_failed_reread_stays_due(self) -> None:
-        self.sync(_Client({OLD: 1}, fail=True), WEIGHT_REFETCH_DAYS)
-
-        self.assertTrue(self.service.weight_refetch_due())
-        self.assertEqual(self.marker()["refetch_state"], "pending")
 
 
 if __name__ == "__main__":

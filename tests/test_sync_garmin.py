@@ -6,6 +6,7 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from support import temp_database
@@ -31,11 +32,8 @@ from backend.sync.garmin import (
     GARMIN_CAPABILITY_FAILURE_LIMIT,
     GarminFixtureLoader,
     GarminSyncStateService,
-    _daily_metrics_retry_due,
-    _keep_daily_state,
     collection_complete,
     merge_sources,
-    normalize_fixture_sleep_dates,
 )
 from backend.sync.garmin_service import _wellness_hooks
 from backend.sync.garmin_snapshot_writer import GarminSnapshotWriter
@@ -54,7 +52,6 @@ BASE_CONFIG = Config(
     garmin_password="",
     garmin_tokenstore="",
     garmin_fixture_path="",
-    calendar_ical_url="",
     app_password="",
     secure_cookies=False,
     data_retention_days=-1,
@@ -78,23 +75,10 @@ def _write_fixture(root: Path, path: Path, value: object) -> Path:
     return path
 
 
-_DAY_ANSWERS = {
+_DAY_ANSWERS: dict[str, Any] = {
     "get_activities_by_date": [],
-    "get_sleep_daily": [],
-    "get_hrv_data_range": [],
     "get_user_summary": {},
-    "get_heart_rates": {},
-    "get_training_status": {},
-    "get_daily_training_status": {},
-    "get_training_four_week_load_balance": {},
-    "get_training_readiness": {},
-    "get_race_predictions": {},
-    "get_personal_record": {},
-    "get_max_metrics_range": {},
-    "get_heart_rate_zones": {},
-    "get_cycling_ftp": {},
     "get_weigh_ins": {},
-    "get_sync_timestamp": "2026-09-20T10:00:00",
 }
 
 
@@ -208,7 +192,7 @@ class GarminFixtureLoaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             fixture = {
-                "sleep": [{"calendarDate": "2026-09-18", "sleepScore": 80}],
+                "daily_stats": [{"calendarDate": "2026-09-18"}],
                 "source": "original",
                 "synced_at": "old",
             }
@@ -219,7 +203,7 @@ class GarminFixtureLoaderTests(unittest.TestCase):
                 copied = loader.load(2)
             self.assertEqual(fixture["source"], "original")
             self.assertEqual(fixture["synced_at"], "old")
-            self.assertEqual(fixture["sleep"][0]["calendarDate"], "2026-09-18")
+            self.assertEqual(fixture["daily_stats"][0]["calendarDate"], "2026-09-18")
             copied["source"] = "changed"
             self.assertEqual(fixture["source"], "original")
 
@@ -229,7 +213,6 @@ class GarminFixtureLoaderTests(unittest.TestCase):
             self.assertEqual(all_days["synced_at"], UTC_NOW)
             self.assertEqual(all_days["errors"], [])
             self.assertEqual(all_days["source"], "fixture")
-            self.assertEqual(all_days["sleep"][0]["calendarDate"], TODAY.isoformat())
 
             one_day = loader.load(0)
             self.assertEqual(one_day["start"], TODAY.isoformat())
@@ -258,139 +241,43 @@ class GarminFixtureLoaderTests(unittest.TestCase):
             )
 
 
-class GarminSleepDateNormalizationTests(unittest.TestCase):
-    def test_recursive_latest_date_shift_and_invalid_dates(self):
-        fixture = {
-            "nested": [
-                {"calendarDate": "2026-09-18T00:00:00", "summaryDate": "not-a-date"},
-                {"child": {"summaryDate": "2026-09-19", "calendarDate": "2026-02-30"}},
-            ]
-        }
-        normalized = normalize_fixture_sleep_dates(fixture, TODAY)
-
-        self.assertEqual(normalized["nested"][0]["calendarDate"], "2026-09-19")
-        self.assertEqual(normalized["nested"][0]["summaryDate"], "not-a-date")
-        self.assertEqual(normalized["nested"][1]["child"]["summaryDate"], "2026-09-20")
-        self.assertEqual(normalized["nested"][1]["child"]["calendarDate"], "2026-02-30")
-        self.assertEqual(fixture["nested"][0]["calendarDate"], "2026-09-18T00:00:00")
-
-    def test_no_valid_dates_returns_original_value(self):
-        fixture = [{"calendarDate": "invalid", "nested": [{"summaryDate": None}]}]
-        self.assertIs(normalize_fixture_sleep_dates(fixture, TODAY), fixture)
-
-
 class GarminMergeTests(unittest.TestCase):
-    def test_a_failed_daily_source_is_retried_at_most_three_times_after_another_error(
-        self,
-    ):
-        # #4765: a rate limit waits for its ladder step; any other error is retried
-        # hourly, three times a day, then the next morning.
-        today = date(2026, 9, 20)
-        day = today.isoformat()
-        state = {"provider_sync": {"daily_metrics_retry": ["readiness"]}}
-        self.assertTrue(_daily_metrics_retry_due(state, today))
-        sync = state["provider_sync"]
-        sync["daily_metrics_retry_other"] = True
-        self.assertTrue(_daily_metrics_retry_due(state, today))
-        sync["daily_metrics_attempts"] = {"on": day, "count": 3}
-        self.assertFalse(_daily_metrics_retry_due(state, today))
-        # A rate-limited source has no cap, and the next day starts again.
-        sync["daily_metrics_retry_other"] = False
-        self.assertTrue(_daily_metrics_retry_due(state, today))
-        sync["daily_metrics_retry_other"] = True
-        self.assertTrue(_daily_metrics_retry_due(state, today + timedelta(days=1)))
-        self.assertFalse(_daily_metrics_retry_due({}, today))
-
-        # A same-day re-read after such an error counts as one retry.
-        previous = {
-            "daily_metrics_on": day,
-            "daily_metrics_retry": ["readiness"],
-            "daily_metrics_retry_other": True,
-            "daily_metrics_attempts": {"on": day, "count": 1},
-        }
-        run = {"daily_metrics_on": day}
-        _keep_daily_state(run, previous, today)
-        self.assertEqual(run["daily_metrics_attempts"], {"on": day, "count": 2})
-        morning = {"daily_metrics_on": day}
-        _keep_daily_state(
-            morning, {**previous, "daily_metrics_on": "2026-09-19"}, today
-        )
-        self.assertEqual(morning["daily_metrics_attempts"], {"on": day, "count": 1})
-
-    def test_merge_freshness_collections_metrics_morning_and_start(self):
+    def test_merge_freshness_collections_metrics_and_start(self):
         previous = {
             "source_freshness": {
-                "sleep": {
+                "daily_stats": {
                     "freshness": "current",
                     "fetched_at": "old",
-                    "observed_at": "2026-09-18",
+                    "observed_at": "2026-09-15",
                     "extra": "kept only when stale",
                 },
-                "hrv": {
-                    "freshness": "current",
-                    "fetched_at": "old",
-                    "observed_at": "2026-09-17",
-                    "extra": "retained",
-                },
-                "body_battery": {"freshness": "current", "fetched_at": "old"},
                 "weight": {
                     "freshness": "current",
                     "fetched_at": "old",
                     "observed_at": "2026-09-16",
                 },
             },
-            "sleep": [{"id": 1, "calendarDate": "2026-09-18"}],
-            "hrv": [{"id": 2, "calendarDate": "2026-09-17"}],
-            "body_battery": [{"id": 3, "calendarDate": "2026-09-16"}],
             "activities": [{"activityId": 10, "startTimeLocal": "2026-09-10T10:00:00"}],
             "daily_stats": [{"calendarDate": "2026-09-15"}],
-            "readiness": {"calendarDate": "2026-09-18", "score": 60},
-            "cycling_ftp": {"calendarDate": "2026-09-16", "watts": 280},
             "weight": {"calendarDate": "2026-09-16", "kg": 70},
-            "max_metrics": {"watts": 400},
-            "morning_body_battery": {"date": "2026-09-19", "value": 72},
             "start": "2026-08-01",
         }
         payload = {
             "synced_at": UTC_NOW,
-            "errors": [
-                {"source": "daily_stats", "message": "synthetic"},
-                {"source": "cycling_ftp", "message": "synthetic"},
-            ],
+            "errors": [{"source": "daily_stats", "message": "synthetic"}],
             "provider_sync": {
                 "pagination": {
-                    "sleep": {"complete": False},
                     "activities": {"complete": True},
                     "daily_stats": {"complete": True},
-                    "readiness": {"complete": True},
-                    "cycling_ftp": {"complete": True},
                 }
             },
-            "sleep": [{"id": 2, "calendarDate": "2026-09-20"}],
-            "body_battery": [],
             "activities": [{"activityId": 11, "startTimeLocal": "2026-09-19T10:00:00"}],
             "daily_stats": [{"calendarDate": "2026-09-20"}],
-            "heart_rate_zones": {"calendarDate": "2026-09-20", "zones": [1, 2]},
-            "readiness": {"calendarDate": "2026-09-20", "score": 80},
-            "cycling_ftp": {"calendarDate": "2026-09-20", "watts": 300},
             "start": "2026-09-01",
         }
 
         merge_sources(payload, previous, frozenset(previous))
 
-        self.assertEqual([item["id"] for item in payload["sleep"]], [2])
-        self.assertEqual(payload["source_freshness"]["sleep"]["freshness"], "partial")
-        self.assertEqual(payload["source_freshness"]["sleep"]["fetched_at"], UTC_NOW)
-        self.assertEqual(
-            payload["source_freshness"]["sleep"]["observed_at"], "2026-09-20"
-        )
-        self.assertNotIn("hrv", payload)
-        self.assertEqual(payload["source_freshness"]["hrv"]["freshness"], "stale")
-        self.assertEqual(payload["source_freshness"]["hrv"]["extra"], "retained")
-        self.assertEqual(payload["body_battery"], [])
-        self.assertEqual(
-            payload["source_freshness"]["body_battery"]["freshness"], "stale"
-        )
         self.assertEqual(len(payload["activities"]), 1)
         self.assertEqual(
             payload["source_freshness"]["activities"]["freshness"], "current"
@@ -400,22 +287,10 @@ class GarminMergeTests(unittest.TestCase):
             payload["source_freshness"]["daily_stats"]["freshness"], "partial"
         )
         self.assertEqual(
-            payload["heart_rate_zones"], {"calendarDate": "2026-09-20", "zones": [1, 2]}
-        )
-        self.assertEqual(
-            payload["source_freshness"]["readiness"]["freshness"], "current"
-        )
-        self.assertEqual(payload["cycling_ftp"]["watts"], 300)
-        self.assertEqual(
-            payload["source_freshness"]["cycling_ftp"]["freshness"], "partial"
+            payload["source_freshness"]["daily_stats"]["fetched_at"], UTC_NOW
         )
         self.assertNotIn("weight", payload)
         self.assertEqual(payload["source_freshness"]["weight"]["freshness"], "stale")
-        self.assertNotIn("max_metrics", payload)
-        self.assertEqual(
-            payload["source_freshness"]["max_metrics"]["freshness"], "stale"
-        )
-        self.assertNotIn("morning_body_battery", payload)
         self.assertEqual(payload["start"], "2026-08-01")
 
     def test_collection_completion_truth_table(self):
@@ -482,42 +357,6 @@ class GarminSyncStateServiceTests(unittest.TestCase):
     def _set(self, key, value):
         with self.manager.unit_of_work() as db:
             self.key_values.set(db, key, value)
-
-    def test_sdk_threshold_failure_counts_syncs_in_a_row(self):
-        failed = {"errors": [{"source": "cycling_ftp", "message": "x"}]}
-        for _ in range(2):
-            self.service._track_threshold_reads(failed)
-        self.assertIsNone(self.service.sdk_threshold_failure())
-        # A refresh that skips the daily threshold reads keeps the count.
-        self.service._track_threshold_reads({"errors": [], "steps": []})
-        self.service._track_threshold_reads(failed)
-        self.assertEqual(
-            self.service.sdk_threshold_failure(),
-            {"reason": "requests_failed", "at": UTC_NOW},
-        )
-        self.service._track_threshold_reads({"errors": [], "cycling_ftp": {}})
-        self.assertIsNone(self.service.sdk_threshold_failure())
-        # A read the rate-limit wait held back made no request (#4760).
-        held = {"errors": [{"source": "cycling_ftp", "message": "x", "skipped": True}]}
-        for _ in range(3):
-            self.service._track_threshold_reads(held)
-        self.assertIsNone(self.service.sdk_threshold_failure())
-        for _ in range(3):
-            self.service._track_threshold_reads(failed)
-        self.assertEqual(
-            self.service.sdk_threshold_failure(),
-            {"reason": "requests_failed", "at": UTC_NOW},
-        )
-        self.service._track_threshold_reads({"errors": [], "running_threshold": {}})
-        self.assertIsNone(self.service.sdk_threshold_failure())
-        self.assertFalse(self._get("garmin_sdk_threshold_failures"))
-
-    def test_skipped_sdk_login_freezes_thresholds_at_once(self):
-        self.service.record_sdk_skipped("mfa_required")
-        self.assertEqual(
-            self.service.sdk_threshold_failure(),
-            {"reason": "mfa_required", "at": UTC_NOW},
-        )
 
     def test_persist_error_redacts_secrets_and_truncates_to_1000_characters(self):
         self.service.persist_error("synthetic-password " + "x" * 1100)
@@ -765,20 +604,11 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self._record("sleep", limited, 2)
         self.assertFalse(self.service.capability_allowed("sleep"))
 
-    def test_a_paused_sdk_detail_part_leaves_the_other_parts_allowed(self):
-        limited = AppError(429, "synthetic", reason="rate_limited")
-        self._record("activity_power_zones", limited, 3)
-
-        self.assertFalse(self.service.capability_allowed("activity_power_zones"))
-        for part in ("activity_details", "activity_splits", "activity_fit"):
-            self.assertTrue(self.service.capability_allowed(part))
-
     def test_clear_capability_state_drops_every_pause_and_only_pauses(self):
         limited = AppError(429, "synthetic", reason="rate_limited")
         self._record("activities", limited, 3)
         self._record(WELLNESS_BACKFILL_PREFIX + "sleep", limited, 3)
-        self._set("garmin_sdk_threshold_failures", '{"count":2}')
-        self._set("garmin_sdk_skipped", "{}")
+        self._set("garmin_last_rate_limit_at", '{"count":2}')
 
         self.service.clear_capability_state()
 
@@ -786,20 +616,19 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self.assertTrue(self.service.capability_allowed("wellness_backfill_sleep"))
         self.assertIsNone(self._get("garmin_capability_activities"))
         self.assertIsNone(self._get("garmin_capability_wellness_backfill_sleep"))
-        self.assertEqual(self._get("garmin_sdk_threshold_failures"), '{"count":2}')
-        self.assertEqual(self._get("garmin_sdk_skipped"), "{}")
+        self.assertEqual(self._get("garmin_last_rate_limit_at"), '{"count":2}')
 
     def test_wellness_backfill_failures_leave_the_regular_sync_state_alone(self):
         limited = AppError(429, "synthetic", reason="rate_limited")
 
         class Client:
-            def get_sleep_daily(self, *_args):
+            def get_daily_summaries(self, *_args):
                 raise limited
 
         def call(_service, _operation, fetch, _details):
             return fetch()
 
-        hooks = _wellness_hooks(self.service, lambda _day: True)
+        hooks = _wellness_hooks(self.service)
         for _ in range(GARMIN_CAPABILITY_FAILURE_LIMIT):
             with self.assertRaises(AppError):
                 collect_wellness_history(
@@ -818,34 +647,35 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                 hooks=hooks,
             )
 
-        self.assertTrue(self.service.capability_allowed("sleep"))
-        self.assertEqual(self.service.capability_state("sleep"), {})
-        self.assertIsNone(self._get("garmin_capability_sleep"))
-        self.assertFalse(self.service.capability_allowed("wellness_backfill_sleep"))
+        self.assertTrue(self.service.capability_allowed("daily_stats"))
+        self.assertEqual(self.service.capability_state("daily_stats"), {})
+        self.assertIsNone(self._get("garmin_capability_daily_stats"))
+        self.assertFalse(
+            self.service.capability_allowed("wellness_backfill_daily_stats")
+        )
 
     def test_regular_sync_failures_leave_the_wellness_backfill_alone(self):
         limited = AppError(429, "synthetic", reason="rate_limited")
-        self._record("sleep", limited, 3)
+        self._record("daily_stats", limited, 3)
 
-        hooks = _wellness_hooks(self.service, lambda _day: True)
+        hooks = _wellness_hooks(self.service)
 
-        self.assertFalse(self.service.capability_allowed("sleep"))
-        self.assertTrue(hooks.capability_allowed("sleep"))
+        self.assertFalse(self.service.capability_allowed("daily_stats"))
+        self.assertTrue(hooks.capability_allowed("daily_stats"))
 
     def test_error_entries_filter_non_dicts_and_preserve_compact_unicode_json(self):
         raw_errors = [
-            {"source": "body_battery", "message": "morgens"},
+            {"source": "weight", "message": "morgens"},
             "malformed",
-            {"source": "sleep", "message": "Fehler ä"},
+            {"source": "daily_stats", "message": "Fehler ä"},
         ]
         self.service.set_error_entries(raw_errors)
 
         self.assertEqual(self.service.error_entries(), [raw_errors[0], raw_errors[2]])
-        self.assertEqual(self.service.core_error_entries(), [raw_errors[2]])
         self.assertEqual(
             self._get("last_garmin_error"),
-            '[{"source":"body_battery","message":"morgens"},"malformed",'
-            '{"source":"sleep","message":"Fehler ä"}]',
+            '[{"source":"weight","message":"morgens"},"malformed",'
+            '{"source":"daily_stats","message":"Fehler ä"}]',
         )
         self._set("last_garmin_error", "[not json")
         self.assertEqual(self.service.error_entries(), [])
@@ -855,7 +685,7 @@ class GarminSyncStateServiceTests(unittest.TestCase):
     def test_payload_result_counts_records_fetched_by_this_run(self):
         pagination = {
             "activities": {"windows": 1, "records": 2, "complete": True},
-            "sleep": {"windows": 1, "records": 1, "complete": True},
+            "daily_stats": {"windows": 1, "records": 1, "complete": True},
             "unrelated": {"records": 50},
         }
         payload = {
@@ -906,8 +736,6 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                     "unchanged": 0,
                     "skipped_invalid": 1,
                     "deleted": 0,
-                    "linked": 0,
-                    "split": 0,
                     "retired": 0,
                 },
                 "source": "fixture",
@@ -1023,15 +851,7 @@ class GarminSyncStateServiceTests(unittest.TestCase):
                 ),
             )
 
-        day_reads = {
-            "get_user_summary",
-            "get_heart_rates",
-            "get_training_status",
-            "get_daily_training_status",
-            "get_training_readiness",
-            "get_weigh_ins",
-            "get_sync_timestamp",
-        }
+        day_reads = {"get_user_summary", "get_weigh_ins"}
 
         def run(failing=None):
             client = _DayClient(failing)
@@ -1044,9 +864,7 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self.assertEqual(calls.count("get_user_summary"), 1)
         self.assertEqual(day_reads & set(calls), {"get_user_summary"})
         errors = {error["source"]: error for error in payload["errors"]}
-        self.assertTrue(
-            {"daily_stats", "resting_hr", "training_status", "weight"} <= set(errors)
-        )
+        self.assertTrue({"daily_stats", "weight"} <= set(errors))
         self.assertEqual(len(errors), len(payload["errors"]))
         self.assertNotIn("skipped", errors["daily_stats"])
         self.assertTrue(errors["weight"]["skipped"])
@@ -1077,15 +895,12 @@ class GarminSyncStateServiceTests(unittest.TestCase):
         self.assertEqual(service.capability_state("daily_stats"), {})
         self.assertIsNone(service.rate_limit_until())
         # A 429 on a later read stops the reads after it, not the ones before.
-        calls, _payload = run("get_training_status")
-        self.assertEqual(
-            day_reads & set(calls),
-            {"get_user_summary", "get_heart_rates", "get_training_status"},
-        )
+        calls, _payload = run("get_weigh_ins")
+        self.assertEqual(day_reads & set(calls), {"get_user_summary", "get_weigh_ins"})
         self.assertEqual(service.rate_limit_until(), self.now + timedelta(minutes=15))
 
     def test_a_read_inside_a_read_records_its_429_once(self):
-        # #4760: the gear read calls two reads of its own; the error passes up.
+        # #4760: a read that calls another read records its 429 once; the error passes up.
         failures = []
         gate = RateLimitGate(
             lambda _provider, _source, fetch, _details: fetch(),

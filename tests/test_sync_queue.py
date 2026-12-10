@@ -140,7 +140,9 @@ class SyncJobQueueServiceTests(SyncQueueFixtureMixin, unittest.TestCase):
 
         self.daily_sync_markers.reset_mock()
         self.service.enqueue("garmin", "refresh", {"days": 2}, requested_by="user")
-        self.service.enqueue("weather", "refresh", {}, requested_by="scheduler")
+        self.service.enqueue(
+            "garmin", "wellness_backfill", {}, requested_by="scheduler"
+        )
         self.daily_sync_markers.mark_attempt.assert_not_called()
 
     def test_resolve_validates_payload_missing_state_and_success(self):
@@ -228,9 +230,13 @@ class SyncQueueBuilderTests(SyncQueueFixtureMixin, unittest.TestCase):
 
 
 class RefreshJobGateTests(unittest.TestCase):
-    def test_provider_without_refresh_job_type_rejects_refresh_requests(self):
-        with self.assertRaisesRegex(JobValidationError, "Unsupported job type."):
-            validate_job_request("intervals", "refresh", {})
+    def test_a_retired_provider_rejects_refresh_requests(self):
+        for provider in ("intervals", "wahoo", "weather", "calendar"):
+            with (
+                self.subTest(provider=provider),
+                self.assertRaisesRegex(JobValidationError, "Unsupported provider."),
+            ):
+                validate_job_request(provider, "refresh", {})
 
 
 if __name__ == "__main__":

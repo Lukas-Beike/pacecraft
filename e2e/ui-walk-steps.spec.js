@@ -4,7 +4,7 @@ const { pathToFileURL } = require("node:url");
 
 // #3009: the post-release walk fails a step whose chart or panel is empty, and presses nothing but opening controls.
 const PAGE = `<main>
-  <nav><a id="tab-a" href="#a" data-analysis-segment="a" aria-current="page">A</a></nav>
+  <nav><a id="tab-a" href="#a" data-nutrition-segment="a" aria-current="page">A</a></nav>
   <section id="good"><svg viewBox="0 0 10 10" width="100" height="100"><path d="M0 0 L10 10"/></svg><p id="banned">Temperatur</p></section>
   <section id="bare"><svg viewBox="0 0 10 10" width="100" height="100"><line x1="0" y1="0" x2="9" y2="9"/></svg></section>
   <section id="figures">12,5 km</section>
@@ -67,37 +67,12 @@ test("a step waits until the app's data load ends before it checks the view", as
   expect((await runStep(page, { name: "x", covers: "test", ready: "#late .v", kind: "numbers" }, 300)).status).toBe("ok");
 });
 
-test("a seek step passes a week whose units lack the element and pages back to where it started", async ({ page }) => {
+test("a step whose candidates lack the element is skipped when optional and fails when required", async ({ page }) => {
   const { runStep } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "ui_walk.mjs")).href);
-  // 2.1.26: the week's units had no fuelling advice; a unit two weeks on has it.
-  await page.setContent(`<p id="week">0</p>
-    <button type="button" aria-label="Nächste Woche" onclick="week.textContent = +week.textContent + 1; show()">›</button>
-    <button type="button" aria-label="Vorherige Woche" onclick="week.textContent = +week.textContent - 1; show()">‹</button>
-    <details class="planned-entry is-planned"><summary>Di</summary><p class="f"></p></details>
-    <script>function show() { document.querySelector(".f").textContent = week.textContent === "2" ? "0,5 l" : ""; }</script>`);
-  const step = { name: "x", covers: "test", each: ".planned-entry.is-planned > summary", ready: ".planned-entry[open] .f", kind: "numbers", optional: true };
-  expect(await runStep(page, step, 300)).toMatchObject({ status: "skip", why: "none of 1 has it" });
-  const later = { ...step, seek: 'button[aria-label="Nächste Woche"]', unseek: 'button[aria-label="Vorherige Woche"]' };
-  expect((await runStep(page, later, 300)).status).toBe("ok");
-  await expect(page.locator("#week")).toHaveText("0");
-});
-
-test("a seek step stops at a disabled paging control, and a required step does not page past an empty unit", async ({ page }) => {
-  const { runStep } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "ui_walk.mjs")).href);
-  // The calendar pages four weeks ahead; here one, then "Nächste Woche" is disabled.
-  await page.setContent(`<p id="week">0</p>
-    <button type="button" aria-label="Nächste Woche" onclick="week.textContent = 1; this.disabled = true; document.querySelector('.f').textContent = '0,5 l'">›</button>
-    <button type="button" aria-label="Vorherige Woche" onclick="week.textContent = 0">‹</button>
-    <details class="planned-entry is-planned"><summary>Di</summary><p class="f"></p></details>`);
-  const step = { name: "x", covers: "test", each: ".planned-entry.is-planned > summary", ready: ".planned-entry[open] .f", kind: "numbers", seek: 'button[aria-label="Nächste Woche"]', unseek: 'button[aria-label="Vorherige Woche"]' };
-  // Required: the shown week's unit is empty, which stays a finding instead of a later unit passing.
+  await page.setContent(`<details class="c"><summary>Mo</summary><p class="f"></p></details>`);
+  const step = { name: "x", covers: "test", each: "details.c > summary", ready: "details.c[open] .f", kind: "numbers" };
+  expect(await runStep(page, { ...step, optional: true }, 300)).toMatchObject({ status: "skip", why: "none of 1 has it" });
   expect(await runStep(page, step, 300)).toMatchObject({ status: "fail", why: "missing or empty" });
-  await expect(page.locator("#week")).toHaveText("0");
-  // Optional: it pages on, and the disabled control ends the search without a failure.
-  await page.locator('button[aria-label="Nächste Woche"]').evaluate((button) => { button.disabled = false; });
-  await page.locator(".f").evaluate((cell) => { cell.textContent = ""; });
-  await page.locator('button[aria-label="Nächste Woche"]').evaluate((button) => { button.onclick = () => { week.textContent = 1; button.disabled = true; }; });
-  expect(await runStep(page, { ...step, optional: true }, 300)).toMatchObject({ status: "skip", why: "none of 2 has it" });
 });
 
 test("an element is waited for while the view shows it is loading", async ({ page }) => {
@@ -106,32 +81,6 @@ test("an element is waited for while the view shows it is loading", async ({ pag
   await page.setContent(`<section class="panel active"><div class="loading-state" aria-busy="true">lädt</div><p id="gear" hidden>Schuh 1</p></section>
     <script>setTimeout(() => { document.querySelector(".loading-state").remove(); document.querySelector("#gear").hidden = false; }, 1500);</script>`);
   expect((await runStep(page, { name: "x", covers: "test", ready: "#gear", kind: "text" }, 300)).status).toBe("ok");
-});
-
-test("a fuelling read still running is waited for past the candidate cap", async ({ page }) => {
-  const { runStep } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "ui_walk.mjs")).href);
-  // 2.1.37: "Verpflegung" took 2008-2075 ms against the 2 s candidate cap (#3298).
-  await page.setContent(`<section class="panel active"><details class="planned-entry is-planned"><summary>Lauf</summary>
-    <section class="planned-fuelling" data-state="loading"><output>Verpflegung wird berechnet …</output></section></details></section>
-    <script>document.querySelector(".planned-entry > summary").addEventListener("click", () => setTimeout(() => {
-      const section = document.querySelector(".planned-fuelling");
-      section.dataset.state = "ready";
-      section.textContent = "60 g Kohlenhydrate pro Stunde";
-    }, 3000));</script>`);
-  const step = { name: "x", covers: "test", each: ".planned-entry:is(.is-planned, .is-today) > summary", ready: ".planned-entry[open] .planned-fuelling", kind: "numbers", optional: true };
-  expect((await runStep(page, step)).status).toBe("ok");
-});
-
-test("a seek step pages back to a week with a completed unit, a step without seek does not", async ({ page }) => {
-  const { runStep } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "ui_walk.mjs")).href);
-  // A Monday: the shown week has no completed unit; the week before has one.
-  const week = `<button type="button" aria-label="Vorherige Woche" onclick="document.querySelector('#before').hidden = false">‹</button>
-    <section id="before" hidden><details class="planned-entry is-completed"><summary>So</summary><p class="d">5 km</p></details></section>`;
-  const step = { name: "x", covers: "test", each: ".planned-entry.is-completed > summary", ready: ".planned-entry[open] .d", kind: "numbers" };
-  await page.setContent(week);
-  expect(await runStep(page, step, 300)).toMatchObject({ status: "skip", why: "no such session" });
-  await page.setContent(week);
-  expect((await runStep(page, { ...step, seek: 'button[aria-label="Vorherige Woche"]' }, 300)).status).toBe("ok");
 });
 
 test("the changelog step passes on an entry of only Technik changes and not on an entry without changes", async ({ page }) => {
@@ -147,8 +96,8 @@ test("the changelog step passes on an entry of only Technik changes and not on a
 
 test("an optional step's skip names what the page showed instead of its element", async ({ page }) => {
   const { runStep, STEPS } = await import(pathToFileURL(path.join(__dirname, "..", "scripts", "ui_walk.mjs")).href);
-  // The week review step skipped on a phone walk without saying why (2.2.23): the card is gone, failed, or loads.
-  const { saw } = STEPS.find((step) => step.name === "Kalender: Wochenrückblick");
+  // A step skipped without saying why (2.2.23): the card is gone, failed, or loads.
+  const saw = [["still loading", ".week-review .loading-state"], ["nicht verfügbar", ".week-review[data-failed]"], ["plan line instead", ".planned-week > .planned-week-totals"], ["card missing", null]];
   const step = { name: "x", covers: "test", ready: ".week-review-tile", kind: "numbers", optional: true, saw };
   const week = (card) => `<section class="planned-week">${card}</section>`;
   const cases = {

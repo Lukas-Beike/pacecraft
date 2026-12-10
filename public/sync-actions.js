@@ -52,51 +52,16 @@ async function garminRateLimitLine() {
   return rateLimitedLine(coachProviderLabel(garmin), entry?.next_retry_at, { timeZone: state.data?.profile?.timezone });
 }
 
-function syncExternalCalendar() {
-  return runAction($("#externalCalendarSyncButton"), async () => {
-    const job = await runSyncJob("/api/external-calendar/sync", "{}", "Kalender-Synchronisierung fehlgeschlagen.");
-    return `Kalender ${partially(job)}synchronisiert`;
-  }, { lock: { externalCalendar: true }, busyText: "Synchronisierung läuft…", idleText: "Synchronisieren" });
-}
-
-function syncWeather() {
-  return runAction($("#weatherSyncButton"), async () => {
-    const job = await runSyncJob("/api/weather/sync", "{}", "Wetter-Synchronisierung fehlgeschlagen.");
-    return job.status === "partial" ? "Open-Meteo teilweise aktualisiert" : "Open-Meteo-Wetter aktualisiert";
-  }, { lock: { weather: true }, busyText: "Wetter wird aktualisiert…", pulse: true, rerender: true });
-}
-
-function syncWahoo() {
-  return runAction($("#wahooSyncButton"), async () => {
-    const job = await runSyncJob("/api/wahoo/sync", "{}", "Wahoo-Synchronisierung fehlgeschlagen.", true);
-    return `Wahoo ${partially(job)}synchronisiert`;
-  }, { lock: { wahoo: true }, busyText: "Synchronisierung läuft…", rerender: true });
-}
-
-// The athlete's press approves the competition set it shows; the server queues the one competition job.
-function sendCompetitions() {
-  return runAction($("#competitionSendButton"), async () => {
-    const job = await runSyncJob("/api/intervals/competitions/send", "{}", "Wettkämpfe konnten nicht gesendet werden.", true);
-    return `Wettkämpfe ${partially(job)}gesendet`;
-  }, { lock: { competitions: true }, busyText: "Wird gesendet …", rerender: true });
-}
-
 function fullResyncButtonSelector(source) {
   return `#${source}FullResyncButton`;
 }
 
-// A full resync re-reads from the provider; locally it removes only the units the provider dropped.
+// A full resync re-reads from the provider; locally it removes only the records the provider dropped.
+// Garmin reads its whole history, so the athlete types the provider name before it starts.
 function fullResyncConfirmation(source, providerLabel) {
-  if (source === providerIds().wahoo) {
-    return {
-      title: `${providerLabel} vollständig neu synchronisieren?`,
-      message: `Die ${providerLabel}-Einheiten der letzten 90 Tage werden erneut aus ${providerLabel} geladen. Lokale Daten bleiben erhalten; nur in ${providerLabel} gelöschte Einheiten werden auch hier entfernt. ${providerLabel} wird nicht verändert.`,
-    };
-  }
-  // Garmin reads its whole history, so the athlete types the provider name before it starts.
   return {
     title: `${providerLabel}-Daten vollständig neu laden?`,
-    message: `Alle ${providerLabel}-Daten werden erneut aus ${providerLabel} geladen. Lokale Daten bleiben erhalten; nur in ${providerLabel} gelöschte Einheiten werden auch hier entfernt. ${providerLabel} wird nicht verändert.`,
+    message: `Alle ${providerLabel}-Daten werden erneut aus ${providerLabel} geladen. Lokale Daten bleiben erhalten; nur in ${providerLabel} gelöschte Einträge werden auch hier entfernt. ${providerLabel} wird nicht verändert.`,
     expectedText: providerLabel,
   };
 }
@@ -119,7 +84,7 @@ async function fullResync(source) {
   })) return;
   const stateKey = `${source}Full`;
   state.localSync[stateKey] = true;
-  renderFullResyncControls(source);
+  renderFullResyncControls();
   try {
     const started = await api(`/api/${source}/full-resync`, { method: "POST", body: JSON.stringify({ confirm: "FULL_RESYNC" }) });
     if (started.status === "already_running") toast(`${providerLabel} läuft bereits`);
@@ -149,7 +114,7 @@ function settleFullResync(source) {
   if (resync) resync.running = false;
   // The regular sync buttons are disabled while the flag is set; redraw them too.
   renderSettings(state.data || {});
-  renderFullResyncControls(source);
+  renderFullResyncControls();
 }
 
 async function trackFullResync(source, operationId) {
@@ -173,7 +138,7 @@ async function waitForFullResync(source) {
       const { outcome, ...current } = resync;
       if (state.data?.provider_resync) state.data.provider_resync[source] = current;
       if (!resync.running) return resync;
-      renderFullResyncControls(source);
+      renderFullResyncControls();
     } catch {
       failures += 1;
       if (failures >= FULL_RESYNC_POLL_FAILURES) throw new Error("Der Resync-Status ist nicht erreichbar. Er läuft auf dem Server weiter.");
@@ -182,11 +147,32 @@ async function waitForFullResync(source) {
   }
 }
 
-// One path for both providers: label, disabled state and pulse follow the running state.
-function renderFullResyncControls(source) {
-  const data = state.data || {};
-  if (source === providerIds().wahoo) renderWahooSyncControls(data, wahooConnectionView(data));
-  else renderGarminFullResync(data);
+// The button's label, disabled state and pulse follow the running state.
+function renderFullResyncControls() {
+  renderGarminFullResync(state.data || {});
+}
+
+function renderGarminFullResync(data, garmin = data?.garmin || {}) {
+  const fullResync = data?.provider_resync?.garmin || {};
+  const fullRunning = Boolean(fullResync.running || state.localSync.garminFull);
+  const usable = Boolean(garmin.available && garmin.configured);
+  const fullButton = $("#garminFullResyncButton");
+  if (fullButton) {
+    renderFullResyncButton(fullButton, {
+      running: fullRunning,
+      blocked: !usable || Boolean(data?.garmin_sync?.running || state.localSync.garmin),
+      idleLabel: "Lokale Daten neu laden",
+    });
+  }
+  const fullStatus = $("#garminFullResyncStatus");
+  if (!fullStatus || !usable) return;
+  fullStatus.classList.toggle("error", Boolean(fullResync.last_error));
+  let statusText = "";
+  if (fullRunning && fullResync.status) statusText = fullResync.status;
+  else if (fullResync.last_error) statusText = fullResync.last_error;
+  else if (fullResync.last_resync_at) statusText = `Letzter vollständiger Resync: ${formatTime(fullResync.last_resync_at)}`;
+  fullStatus.textContent = statusText;
+  resumeFullResync(providerIds().garmin);
 }
 
 // job.error_detail is the DTO's one redacted cause (an item's detail, failed items first); items stay as the fallback.
@@ -194,20 +180,6 @@ function providerJobErrorDetail(job) {
   const details = (Array.isArray(job?.items) ? job.items : []).filter((item) => typeof item?.error_detail === "string" && item.error_detail);
   const actionable = details.find((item) => providerErrorIsNonRetryable(item.error_class)) || details.find((item) => item.status === "failed");
   return actionable?.error_detail || job?.error_detail || "";
-}
-
-// Calendar refresh: reloads the local calendar and also runs the shared calendar sync when one is set up.
-function bindPlanRefresh() {
-  const refresh = AppViewRefresh.create({
-    api: (path, options) => (path === "local" ? Promise.resolve({ status: "local" }) : api(path, options)),
-    waitForJob: (...args) => waitForSyncJob(...args),
-    getRoute: () => state.route,
-    getRequest: () => ({ path: state.data?.external_calendar?.configured ? "/api/external-calendar/sync" : "local", body: {} }),
-    reload: () => load(),
-    button: $("#planRefreshButton"),
-    status: $("#planRefreshStatus"),
-  });
-  $("#planRefreshButton").addEventListener("click", () => void refresh());
 }
 
 async function waitForSyncJob(jobId) {

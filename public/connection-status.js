@@ -83,14 +83,13 @@ function garminSourceLines(garmin, sdkConnected) {
   const lines = [];
   const key = garmin?.personal_api;
   // Nothing set up: the chip says so, and two lines repeating "nicht eingerichtet" add nothing (#3936 M-03).
-  if (!key?.configured && !sdkConnected && !garmin?.sdk_skipped) return lines;
+  if (!key?.configured && !sdkConnected) return lines;
   if (key?.configured) {
     const label = GARMIN_KEY_LINES[key.state] || "gespeichert";
     const until = key.state === "valid" && key.expires_on ? `${label} bis ${globalThis.AppFormat?.date?.(key.expires_on) ?? key.expires_on}` : label;
     lines.push({ label: "API-Schlüssel", text: until });
   } else lines.push({ label: "API-Schlüssel", text: "nicht eingerichtet" });
-  if (garmin?.sdk_skipped) lines.push({ label: "Garmin-Anmeldung", text: "erneuern" });
-  else lines.push({ label: "Garmin-Anmeldung", text: sdkConnected ? "aktiv" : "nicht eingerichtet" });
+  lines.push({ label: "Garmin-Anmeldung", text: sdkConnected ? "aktiv" : "nicht eingerichtet" });
   return lines;
 }
 

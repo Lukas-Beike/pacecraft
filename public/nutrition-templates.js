@@ -57,7 +57,7 @@ async function nutritionTemplateChanged(message, change, result) {
   const status = nutritionTemplateStatus();
   const reload = async () => { await loadNutritionTemplates(); resetEnergy(); await loadNutrition({ preserve: true }); };
   await reload().catch(() => {});
-  showNutritionReceipt(status, message, change, reload, result);
+  showNutritionReceipt(status, message, change, reload);
 }
 
 // One small dialog: a title, fields, and the buttons of the action; the dialog removes itself on close.
@@ -73,7 +73,7 @@ function nutritionTemplateDialog(title, fields, ...buttons) {
   return { dialog, form, status };
 }
 
-const nutritionMealTypeSelect = (value = "") => h("select", { name: "meal_type" }, [h("option", { value: "" }, "Automatisch"), ...Object.entries(NUTRITION_MEAL_LABELS).filter(([key]) => !key.includes("session")).map(([key, label]) => h("option", { value: key, selected: key === value }, label))]);
+const nutritionMealTypeSelect = (value = "") => h("select", { name: "meal_type" }, [h("option", { value: "" }, "Automatisch"), ...Object.entries(NUTRITION_MEAL_LABELS).map(([key, label]) => h("option", { value: key, selected: key === value }, label))]);
 
 // What the form shows as the day, time and type of a logged meal; empty fields are left out.
 function nutritionTemplateMealFields(form) {

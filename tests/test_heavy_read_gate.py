@@ -90,7 +90,7 @@ class HeavyReadGateTests(unittest.TestCase):
         # (#3125): the read ends at send_json, and the release happens once.
         gate = HeavyReadGate(wait_s=5.0)
         handler: Any = RequestHandler.__new__(RequestHandler)
-        handler.path = "/api/performance"
+        handler.path = "/api/body/history"
         free_while_sending: list[bool] = []
 
         def sending(*_: Any) -> None:
@@ -103,7 +103,7 @@ class HeavyReadGateTests(unittest.TestCase):
                 [
                     Route(
                         "GET",
-                        "/api/performance",
+                        "/api/body/history",
                         Access.SESSION,
                         lambda request_handler, _request: request_handler.send_json(
                             200, {}
@@ -115,7 +115,7 @@ class HeavyReadGateTests(unittest.TestCase):
             heavy_read_gate=gate,
             response_transport=SimpleNamespace(send_json=sending),
         )
-        handler._get("/api/performance")
+        handler._get("/api/body/history")
         self.assertEqual(free_while_sending, [True])
         self.assertIsNone(handler._release_heavy_read)
         with gate.held() as release:  # a release inside the read frees it at once
@@ -131,7 +131,7 @@ class HeavyReadGateTests(unittest.TestCase):
             with self.subTest(error=error.__name__):
                 gate = HeavyReadGate(wait_s=5.0)
                 handler: Any = RequestHandler.__new__(RequestHandler)
-                handler.path = "/api/performance"
+                handler.path = "/api/body/history"
                 auth = Mock(require_auth=Mock(return_value={}))
 
                 def send(*_: Any, error: type[OSError] = error) -> None:
@@ -143,7 +143,7 @@ class HeavyReadGateTests(unittest.TestCase):
                         [
                             Route(
                                 "GET",
-                                "/api/performance",
+                                "/api/body/history",
                                 Access.SESSION,
                                 send,
                                 heavy=True,
@@ -169,7 +169,7 @@ class HeavyReadGateTests(unittest.TestCase):
                 inside.wait(5)
                 threading.Timer(0.2, release.set).start()
                 with self.assertRaises(error):
-                    handler._get("/api/performance")
+                    handler._get("/api/body/history")
                 first.join(5)
                 with gate.held():
                     pass
@@ -195,9 +195,9 @@ class HeavyReadGateTests(unittest.TestCase):
         self.assertEqual(heavy, HEAVY_READ_ROUTES)
         # Joining or leaving the list is a decision: any mismatch is refused.
         for method, route, flag in (
-            ("POST", "/api/performance", True),
+            ("POST", "/api/body/history", True),
             ("GET", "/api/unlisted", True),
-            ("GET", "/api/performance", False),
+            ("GET", "/api/body/history", False),
         ):
             with (
                 self.subTest(method=method, route=route),

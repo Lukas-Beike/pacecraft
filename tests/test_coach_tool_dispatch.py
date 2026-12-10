@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 import unittest
+from typing import Any
 from unittest.mock import Mock
 
 from backend.coach.tool_dispatch import CoachToolDispatchService
@@ -11,48 +12,29 @@ from backend.errors import AppError
 class CoachToolDispatchServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.owners = {
-            name: Mock()
-            for name in (
-                "read",
-                "profile",
-                "athlete",
-                "artifact",
-                "changes",
-                "templates",
-                "library",
-                "sync",
-                "actions",
-            )
+            name: Mock() for name in ("read", "profile", "athlete", "sync", "undo")
         }
         self.factories = {
             name: Mock(return_value=self.owners[name])
-            for name in ("read", "profile", "athlete", "library", "sync")
+            for name in ("read", "profile", "athlete", "sync")
         }
-        for name in ("read", "athlete", "artifact", "changes", "sync", "actions"):
+        for name in ("read", "athlete", "sync", "undo"):
             self.owners[name].execute.return_value = None
         self.service = CoachToolDispatchService(
             self.factories["read"],
             self.factories["profile"],
             self.factories["athlete"],
-            self.owners["artifact"],
-            self.owners["changes"],
-            self.owners["templates"],
-            self.factories["library"],
             self.factories["sync"],
-            self.owners["actions"],
+            self.owners["undo"],
         )
         self.intent = {"operation": "synthetic"}
         self.job_ids: list[str] = []
 
-    def execute(
-        self, name: str, arguments: dict | None = None, **kwargs: object
-    ) -> dict:
+    def execute(self, name: str, arguments: dict | None = None, **kwargs: Any) -> dict:
         return self.service.execute(
             name,
             arguments or {},
             intent=self.intent,
-            conversation_id="conversation-1",
-            client_turn_id="turn-1",
             session_csrf_hash="csrf-1",
             sync_job_ids=self.job_ids,
             **kwargs,
@@ -75,54 +57,11 @@ class CoachToolDispatchServiceTests(unittest.TestCase):
             {"changes": []}, self.intent
         )
         self.assertEqual(
-            self.execute("save_checkin", {"payload": {}}), {"ok": True, "saved": 1}
+            self.execute("save_nutrition_entry", {"payload": {}}),
+            {"ok": True, "saved": 1},
         )
         self.owners["athlete"].execute.assert_any_call(
-            "save_checkin", {"payload": {}}, self.intent
-        )
-
-    def test_artifact_routes_conversation_and_turn_identity(self) -> None:
-        self.owners["artifact"].execute.return_value = {
-            "ok": True,
-            "artifact_id": "a-1",
-        }
-
-        self.assertEqual(
-            self.execute("stage_training_plan", {"payload": {}})["artifact_id"], "a-1"
-        )
-        self.owners["artifact"].execute.assert_called_once_with(
-            "stage_training_plan",
-            {"payload": {}},
-            self.intent,
-            "conversation-1",
-            "turn-1",
-        )
-
-    def test_planning_change_routes_intent(self) -> None:
-        self.owners["changes"].execute.return_value = {"ok": True, "replaced": 1}
-
-        self.assertEqual(
-            self.execute("replace_training_plan", {"payload": {}})["replaced"], 1
-        )
-        self.owners["changes"].execute.assert_called_once_with(
-            "replace_training_plan", {"payload": {}}, self.intent
-        )
-
-    def test_template_and_library_plan_routes(self) -> None:
-        self.owners["templates"].execute.return_value = {"ok": True, "saved": 2}
-        self.owners["library"].execute.return_value = {"ok": True, "planned": 1}
-
-        self.assertEqual(
-            self.execute("manage_training_templates", {"templates": []})["saved"], 2
-        )
-        self.owners["templates"].execute.assert_called_once_with(
-            {"templates": []}, self.intent
-        )
-        self.assertEqual(
-            self.execute("apply_workout_library_plan", {"entries": []})["planned"], 1
-        )
-        self.owners["library"].execute.assert_called_once_with(
-            {"entries": []}, self.intent
+            "save_nutrition_entry", {"payload": {}}, self.intent
         )
 
     def test_sync_receives_same_job_list_and_cancellation_event(self) -> None:
@@ -143,21 +82,14 @@ class CoachToolDispatchServiceTests(unittest.TestCase):
             cancel_event=event,
         )
 
-    def test_planning_action_receives_session_binding(self) -> None:
-        self.owners["actions"].execute.return_value = {
-            "ok": True,
-            "proposed_action": {},
-        }
+    def test_undo_receives_session_binding(self) -> None:
+        self.owners["undo"].execute.return_value = {"ok": True, "undone": 1}
 
-        self.assertIn(
-            "proposed_action",
-            self.execute("undo_training_change", {"change_id": "c-1"}),
+        self.assertEqual(
+            self.execute("undo_training_change", {"change_id": "c-1"})["undone"], 1
         )
-        self.owners["actions"].execute.assert_called_once_with(
-            "undo_training_change",
-            {"change_id": "c-1"},
-            self.intent,
-            "csrf-1",
+        self.owners["undo"].execute.assert_called_once_with(
+            "undo_training_change", {"change_id": "c-1"}, self.intent, "csrf-1"
         )
 
     def test_unknown_name_has_stable_client_error_without_mutation(self) -> None:
@@ -170,9 +102,7 @@ class CoachToolDispatchServiceTests(unittest.TestCase):
         )
         for name in self.factories.keys() - {"read", "athlete"}:
             self.factories[name].assert_not_called()
-        for name in ("artifact", "changes", "templates"):
-            self.owners[name].execute.assert_not_called()
-        self.owners["actions"].execute.assert_called_once()
+        self.owners["undo"].execute.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -13,7 +13,6 @@ import unittest
 import zipfile
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,19 +21,13 @@ from unittest.mock import Mock, patch
 # The repository root, for running this file as a script with --write.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import remote_reconcilers
 import snapshot_seed
 from garmin_support import save_garmin
 from server_test_support import ServerTestCase, create_test_session, server
-from support import canonical_backfill_stopped, isolated_server
+from support import isolated_server
 
 from backend import privacy as privacy_module
-from backend.coach import limits as coach_limits
-from backend.db.repositories import (
-    CheckinRepository,
-    CompetitionRepository,
-    ProfileRepository,
-)
+from backend.db.repositories import ProfileRepository
 from backend.db.schema import (
     CURRENT_DATABASE_INDEXES,
     CURRENT_DATABASE_SCHEMA,
@@ -53,10 +46,8 @@ from backend.http_api.bootstrap_state import (
 from backend.http_api.export_streams import ExportStreamTransport
 from backend.http_api.readiness import ReadinessService
 from backend.http_api.response_transport import STREAM_CHUNK_BYTES
-from backend.runtime import clock as runtime_clock
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync import queue as sync_queue
-from backend.weather import cache as weather_cache
 
 SERVER_PHRASE = "synthetic server phrase"
 
@@ -181,19 +172,11 @@ class ServerDatabaseTests(ServerTestCase):
         first_http_client = server.PROVIDER_TRANSPORT.json_http_client()
         self.assertIs(server.PROVIDER_TRANSPORT.json_http_client(), first_http_client)
         first_refresh_tracker = server.PROVIDER_SYNC.refresh_tracker()
-        first_weather_service = server.WEATHER.service()
-        self.assertIs(server.WEATHER.service(), first_weather_service)
-        first_morning_service = server.morning_body_battery_service()
-        self.assertIs(server.morning_body_battery_service(), first_morning_service)
         server.database_manager.reset()
 
         second_refresh_tracker = server.PROVIDER_SYNC.refresh_tracker()
-        second_weather_service = server.WEATHER.service()
-        second_morning_service = server.morning_body_battery_service()
 
         self.assertIsNot(second_refresh_tracker, first_refresh_tracker)
-        self.assertIsNot(second_weather_service, first_weather_service)
-        self.assertIsNot(second_morning_service, first_morning_service)
         # The shared transport holds no database state and outlives the manager.
         self.assertIs(server.PROVIDER_TRANSPORT.json_http_client(), first_http_client)
 
@@ -294,33 +277,6 @@ class ServerDatabaseTests(ServerTestCase):
             repository.set(db, "repository-test", "second")
             self.assertEqual(repository.get(db, "repository-test"), "second")
 
-    def test_checkin_repository_preserves_upsert_and_date_order_contract(self):
-        repository = CheckinRepository(lambda: "2026-09-01T00:00:00+00:00")
-        older = {
-            "checkin_date": "2026-08-30",
-            "soreness": 2,
-            "stress": 3,
-            "motivation": 4,
-            "session_rpe": 5,
-            "day_form": "good",
-            "illness": "",
-            "pain": "",
-            "available_minutes": 60,
-            "availability_notes": "",
-            "notes": "older",
-        }
-        newer = dict(older, checkin_date="2026-08-31", notes="newer")
-        with server.database_manager().unit_of_work() as db:
-            repository.upsert(db, older)
-            repository.upsert(db, newer)
-            repository.upsert(db, dict(newer, notes="updated"))
-            rows = repository.list(db)
-        self.assertEqual(
-            [row["checkin_date"] for row in rows], ["2026-08-31", "2026-08-30"]
-        )
-        self.assertEqual(rows[0]["notes"], "updated")
-        self.assertEqual(rows[0]["created_at"], "2026-09-01T00:00:00+00:00")
-
     def test_profile_repository_preserves_serialized_profile_contract(self):
         repository = ProfileRepository(
             server.KeyValueRepository(lambda: "2026-09-01T00:00:00+00:00")
@@ -332,118 +288,6 @@ class ServerDatabaseTests(ServerTestCase):
             self.assertIsInstance(repository.get(db), str)
             repository.set(db, payload)
             self.assertEqual(repository.get(db), payload)
-
-    def test_competition_repository_preserves_order_and_full_row_lookup_contract(self):
-        saved = server.PLANNING_DATA.competition().save(
-            {
-                "name": "Repository race",
-                "event_date": "2026-09-20",
-                "sport": "Run",
-                "priority": "A",
-                "distance": "10 km",
-            }
-        )
-        repository = CompetitionRepository()
-        with server.database_manager().unit_of_work() as db:
-            rows = repository.list(db)
-            row = repository.get(db, saved["competition"]["id"])
-        self.assertEqual(rows[0]["name"], "Repository race")
-        self.assertEqual(row["event_date"], "2026-09-20")
-        self.assertEqual(row["sync_state"], "local")
-
-    def test_training_plan_repository_preserves_create_and_newest_first_contract(self):
-        repository = server.TrainingPlanRepository()
-        with server.database_manager().unit_of_work() as db:
-            repository.create(
-                db,
-                "plan-old",
-                "Old",
-                "Base",
-                "2026-09-01",
-                "2026-09-07",
-                "draft",
-                "2026-09-01T00:00:00+00:00",
-            )
-            repository.create(
-                db,
-                "plan-new",
-                "New",
-                "Build",
-                "2026-09-08",
-                "2026-09-14",
-                "planned",
-                "2026-09-02T00:00:00+00:00",
-            )
-            repository.update(
-                db,
-                "plan-old",
-                "Renamed",
-                "Updated",
-                "2026-09-02",
-                "2026-09-09",
-                "active",
-                "2026-09-02T01:00:00+00:00",
-            )
-            rows = repository.list(db)
-            updated = repository.get(db, "plan-old")
-        self.assertEqual([row["id"] for row in rows], ["plan-new", "plan-old"])
-        self.assertEqual(rows[0]["status"], "planned")
-        self.assertEqual(updated["name"], "Renamed")
-        with server.database_manager().unit_of_work() as db:
-            repository.delete(db, "plan-old")
-            self.assertIsNone(repository.get(db, "plan-old"))
-
-    def test_plan_adjustment_repository_preserves_preview_lookup_and_status_contract(
-        self,
-    ):
-        repository = server.PlanAdjustmentRepository()
-        payload = json.dumps(
-            {"changes": [], "message": "No changes"}, ensure_ascii=False
-        )
-        with server.database_manager().unit_of_work() as db:
-            repository.create_preview(
-                db, "adjustment-test", payload, "2026-09-01T00:00:00+00:00"
-            )
-            self.assertEqual(repository.latest(db)["id"], "adjustment-test")
-            self.assertEqual(repository.get(db, "adjustment-test")["status"], "preview")
-            repository.mark_applied(
-                db, "adjustment-test", payload, "applied", "2026-09-01T01:00:00+00:00"
-            )
-            self.assertEqual(repository.get(db, "adjustment-test")["status"], "applied")
-
-    def test_activity_feedback_repository_preserves_upsert_delete_and_order_contract(
-        self,
-    ):
-        repository = server.ActivityFeedbackRepository(
-            lambda: "2026-09-01T00:00:00+00:00"
-        )
-        older = {
-            "activity_id": "activity-old",
-            "activity_name": "Run",
-            "activity_date": "2026-08-30",
-            "notes": "older",
-        }
-        newer = {
-            "activity_id": "activity-new",
-            "activity_name": "Ride",
-            "activity_date": "2026-08-31",
-            "notes": "newer",
-        }
-        with server.database_manager().unit_of_work() as db:
-            repository.upsert(db, older)
-            repository.upsert(db, newer)
-            repository.upsert(db, dict(newer, notes="updated"))
-            rows = repository.list(db)
-            self.assertEqual(
-                next(row for row in rows if row["activity_id"] == "activity-new")[
-                    "notes"
-                ],
-                "updated",
-            )
-            repository.delete(db, "activity-new")
-            self.assertEqual(
-                [row["activity_id"] for row in repository.list(db)], ["activity-old"]
-            )
 
     def test_local_public_state_reuses_request_database_connections(self):
         backend = (
@@ -484,8 +328,6 @@ class ServerDatabaseTests(ServerTestCase):
             field.name: Mock()
             for field in dataclasses.fields(PublicBootstrapDependencies)
             if field.name.endswith(("_service", "_reader", "_repository"))
-            or field.name
-            in {"local_calendar_events", "planning_state", "intervals_public_state"}
         }
         service = PublicBootstrapService(
             PublicBootstrapDependencies(
@@ -494,18 +336,14 @@ class ServerDatabaseTests(ServerTestCase):
                 config=SimpleNamespace(
                     garmin_tokenstore=str(Path("missing-garmin-tokenstore")),
                     intervals_api_key="",
-                    calendar_ical_url="",
                     wahoo_configured=False,
                 ),
                 app_name="Pacecraft",
                 app_version="test",
                 key_values=key_values,
                 diagnostic_capture=Mock(),
-                workout_library_sync_running=lambda: False,
-                external_calendar_window_days=14,
-                sync_period_defaults={"intervals": 90, "garmin": 30},
+                sync_period_defaults={"garmin": 30},
                 all_sync_days=3650,
-                local_date=lambda: datetime(2026, 9, 23, tzinfo=UTC).date(),
             )
         )
         # A restore swaps the manager after the service was built.
@@ -533,7 +371,7 @@ class ServerDatabaseTests(ServerTestCase):
         def library_status(token):
             connection.request(
                 "GET",
-                "/api/library?limit=1",
+                "/api/profile",
                 headers={"Cookie": f"ic_session={token}"},
             )
             response = connection.getresponse()
@@ -590,7 +428,7 @@ class ServerDatabaseTests(ServerTestCase):
 
                             status, payload = library_status(switched_token)
                             self.assertEqual(status, 200)
-                            self.assertIn("workouts", payload)
+                            self.assertIn("profile", payload)
                             self.assertIs(connection.sock, keep_alive_socket)
                         finally:
                             server.database_manager.reset()
@@ -609,65 +447,24 @@ class ServerDatabaseTests(ServerTestCase):
     def archive_lines(archive, name):
         return [json.loads(line) for line in archive.read(name).splitlines() if line]
 
-    def test_privacy_export_contains_archived_and_provider_state_without_sessions_or_credentials(
+    def test_privacy_export_contains_provider_state_without_sessions_or_credentials(
         self,
     ):
-        archived = remote_reconcilers.library_reconciler(server).reconcile(
-            [
-                {
-                    "id": "remote-template-1",
-                    "name": "Archived template",
-                    "type": "Ride",
-                    "description": "- 60m 60% local",
-                    "duration_minutes": 60,
-                }
-            ]
-        )[0]
-        server.PLANNING_DATA.workout_library().update(
-            archived["id"], {"action": "archive"}
-        )
         save_garmin({"source": "Garmin", "days": []})
-        server.key_value_service().set(
-            weather_cache.CACHE_KEY, json.dumps({"query": "Berlin", "forecast": {}})
-        )
         server.key_value_service().set(
             "calendar_display", json.dumps({"past_weeks": 2, "future_weeks": 6})
         )
         server.key_value_service().set("openai_conversation_id", "conv-test")
-        with server.database_manager().unit_of_work() as db:
-            db.execute(
-                "INSERT INTO competition_sync_tombstones(intervals_event_id, external_id, created_at) VALUES (?, ?, ?)",
-                ("event-1", "external-1", runtime_clock.utc_now()),
-            )
-            db.execute(
-                "INSERT INTO plan_adjustments(id, payload, status, created_at, applied_at) VALUES (?, ?, ?, ?, ?)",
-                (
-                    "adjustment-1",
-                    json.dumps({"reason": "test"}),
-                    "preview",
-                    runtime_clock.utc_now(),
-                    None,
-                ),
-            )
         with self.privacy_archive() as archive:
             names = set(archive.namelist())
-            library = self.archive_lines(archive, "workout_library.jsonl")
             garmin = json.loads(archive.read("garmin_snapshot.json"))
-            weather = json.loads(archive.read("weather_cache.json"))
             state = json.loads(archive.read("application_state.json"))
-            tombstones = self.archive_lines(
-                archive, "competition_sync_tombstones.jsonl"
-            )
-            adjustments = self.archive_lines(archive, "plan_adjustments.jsonl")
             export_text = b"".join(archive.read(name) for name in names).decode("utf-8")
-        self.assertTrue(
-            any(item["payload"].get("name") == "Archived template" for item in library)
-        )
         self.assertEqual(garmin["source"], "Garmin")
-        self.assertEqual(weather["query"], "Berlin")
         self.assertEqual(state["calendar_display"]["future_weeks"], 6)
-        self.assertEqual(tombstones[0]["external_id"], "external-1")
-        self.assertEqual(adjustments[0]["id"], "adjustment-1")
+        # Pacecraft plans no training and reads no weather (#4866).
+        self.assertNotIn("planning.json", names)
+        self.assertNotIn("weather_cache.json", names)
         self.assertNotIn("sessions.jsonl", names)
         self.assertNotIn("test-openai-key", export_text)
         self.assertNotIn("test-intervals-key", export_text)
@@ -680,7 +477,7 @@ class ServerDatabaseTests(ServerTestCase):
             "profile", json.dumps({"name": "Private profile"})
         )
         server.key_value_service().set("garmin_snapshot", "{")
-        server.key_value_service().set(weather_cache.CACHE_KEY, "{")
+        server.key_value_service().set("weather_cache", "{")
         server.key_value_service().set("ordinary_state", "{")
         server.key_value_service().set("job_running", "true")
         server.key_value_service().set("job_status", "done")
@@ -688,63 +485,16 @@ class ServerDatabaseTests(ServerTestCase):
         with self.privacy_archive() as archive:
             state = json.loads(archive.read("application_state.json"))
             garmin = json.loads(archive.read("garmin_snapshot.json"))
-            weather = json.loads(archive.read("weather_cache.json"))
 
         self.assertNotIn("profile", state)
         self.assertNotIn("garmin_snapshot", state)
-        self.assertNotIn(weather_cache.CACHE_KEY, state)
+        # The retired weather cache stays out (#4866).
+        self.assertNotIn("weather_cache", state)
         self.assertNotIn("job_running", state)
         self.assertNotIn("job_status", state)
         self.assertEqual(state["ordinary_state"], "{")
-        self.assertEqual(garmin, {"activities": []})
-        self.assertEqual(weather, {})
-
-    def test_privacy_json_projection_uses_composed_local_clock(self):
-        fixed_local_time = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
-        with (
-            patch.object(
-                server.ATHLETE_CLOCK, "now", return_value=fixed_local_time
-            ) as local_clock,
-            self.privacy_archive() as archive,
-        ):
-            planning = json.loads(archive.read("planning.json"))
-
-        self.assertEqual(planning["season"]["as_of"], "2026-01-02")
-        self.assertGreaterEqual(local_clock.call_count, 1)
-
-    def test_privacy_export_has_every_checkin_and_library_record(self):
-        for offset in range(20):
-            server.ATHLETE_DATA.checkin().save(
-                {
-                    "checkin_date": (
-                        date(2026, 9, 7) - timedelta(days=offset)
-                    ).isoformat(),
-                    "notes": "Synthetic",
-                }
-            )
-        with server.database_manager().unit_of_work() as db:
-            db.executemany(
-                "INSERT INTO workout_library(id,local_id,payload,updated_at) VALUES (?,?,?,?)",
-                [
-                    (
-                        str(i),
-                        str(i),
-                        json.dumps({"id": str(i), "name": "Synthetic"}),
-                        runtime_clock.utc_now(),
-                    )
-                    for i in range(1001)
-                ],
-            )
-        with self.privacy_archive() as archive:
-            self.assertEqual(
-                len(archive.read("athlete_checkins.jsonl").splitlines()), 20
-            )
-            self.assertEqual(
-                len(archive.read("workout_library.jsonl").splitlines()), 1001
-            )
-            self.assertEqual(
-                json.loads(archive.read("manifest.json"))["status"], "complete"
-            )
+        # Activities are in garmin_activities.jsonl, not the snapshot (#4866).
+        self.assertEqual(garmin, {})
 
     def test_privacy_export_zip_streams_collections_and_contains_complete_manifest(
         self,
@@ -763,13 +513,8 @@ class ServerDatabaseTests(ServerTestCase):
         with server.database_manager().unit_of_work() as db:
             db.execute(
                 "INSERT INTO remote_links(entity_kind, local_id, provider, remote_id, "
-                "sync_state) VALUES ('competition', '1', 'intervals', 'event-1', 'synced')"
-            )
-            db.execute(
-                "INSERT INTO competition_sync_tombstones(intervals_event_id, "
-                "external_id, created_at, provider) VALUES "
-                "('event-2', 'external-2', ?, 'intervals')",
-                (runtime_clock.utc_now(),),
+                "sync_state) VALUES ('body_composition', '2026-09-01', 'garmin', "
+                "'weight-1', 'synced')"
             )
         temporary = server.PRIVACY.archive_export_service().create_file()
         try:
@@ -777,7 +522,7 @@ class ServerDatabaseTests(ServerTestCase):
                 names = set(archive.namelist())
                 manifest = json.loads(archive.read("manifest.json"))
                 self.assertEqual(manifest["format"], "intervals-coach-privacy-export")
-                self.assertEqual(manifest["format_version"], 25)
+                self.assertEqual(manifest["format_version"], 26)
                 self.assertEqual(manifest["status"], "complete")
                 self.assertIn("snapshots.jsonl", names)
                 self.assertIn("remote_links.jsonl", names)
@@ -786,15 +531,8 @@ class ServerDatabaseTests(ServerTestCase):
                     for line in archive.read("remote_links.jsonl").splitlines()
                 ]
                 self.assertEqual(len(links), 1)
-                self.assertEqual(links[0]["remote_id"], "event-1")
-                self.assertEqual(links[0]["provider"], "intervals")
-                tombstones = [
-                    json.loads(line)
-                    for line in archive.read(
-                        "competition_sync_tombstones.jsonl"
-                    ).splitlines()
-                ]
-                self.assertEqual(tombstones[0]["provider"], "intervals")
+                self.assertEqual(links[0]["remote_id"], "weight-1")
+                self.assertEqual(links[0]["provider"], "garmin")
                 self.assertIn("profile.json", names)
                 self.assertNotIn("sessions.jsonl", names)
                 self.assertEqual(
@@ -811,9 +549,7 @@ class ServerDatabaseTests(ServerTestCase):
                 )
                 state = json.loads(archive.read("application_state.json"))
                 self.assertTrue(
-                    {"profile", "garmin_snapshot", weather_cache.CACHE_KEY}.isdisjoint(
-                        state
-                    )
+                    {"profile", "garmin_snapshot", "weather_cache"}.isdisjoint(state)
                 )
                 snapshots = [
                     json.loads(line)
@@ -1118,9 +854,11 @@ class ServerDatabaseTests(ServerTestCase):
     def test_privacy_delete_rolls_back_earlier_table_deletes_on_sql_failure(self):
         with server.database_manager().unit_of_work() as db:
             db.execute(
-                "INSERT INTO activity_feedback(activity_id, notes, created_at, "
-                "updated_at) VALUES ('act-1', 'Synthetic private note', "
-                "'2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z')"
+                "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, "
+                "description, kcal, created_at, updated_at) VALUES ('meal-1', "
+                "'2026-09-01', '2026-09-01T08:00:00Z', 'breakfast', "
+                "'Synthetic private meal', 400, '2026-09-01T00:00:00Z', "
+                "'2026-09-01T00:00:00Z')"
             )
         snapshot_seed.save_snapshot(
             server.SYNC_PERSISTENCE.state_repository(),
@@ -1146,9 +884,9 @@ class ServerDatabaseTests(ServerTestCase):
                 db.execute("DROP TRIGGER synthetic_privacy_abort")
         with server.database_manager().unit_of_work() as db:
             self.assertGreater(
-                db.execute(
-                    "SELECT COUNT(*) AS count FROM activity_feedback"
-                ).fetchone()["count"],
+                db.execute("SELECT COUNT(*) AS count FROM nutrition_logs").fetchone()[
+                    "count"
+                ],
                 0,
             )
             self.assertGreater(
@@ -1324,55 +1062,6 @@ class ServerDatabaseTests(ServerTestCase):
                     self.assertNotEqual(row["token_hash"], token)
                     self.assertNotEqual(row["csrf_hash"], csrf)
 
-    def test_local_library_template_can_be_edited_archived_restored_and_deleted(self):
-        entry = server.PLANNING_DATA.workout_library().create_local_entry(
-            {
-                "sport": "Ride",
-                "name": "Lokale Vorlage",
-                "description": "- 45m 60% Easy ride",
-                "duration_minutes": 45,
-            }
-        )
-        updated = server.PLANNING_DATA.workout_library().update(
-            entry["id"],
-            {
-                "action": "update",
-                "name": "Neue Vorlage",
-                "description": "- 45m 55% Recovery ride",
-            },
-        )
-        self.assertEqual(updated["library_entry"]["name"], "Neue Vorlage")
-        self.assertEqual(
-            server.PLANNING_DATA.workout_library().list()[0]["name"], "Neue Vorlage"
-        )
-        server.PLANNING_DATA.workout_library().update(
-            entry["id"], {"action": "archive"}
-        )
-        self.assertEqual(server.PLANNING_DATA.workout_library().list(), [])
-        self.assertTrue(
-            server.PLANNING_DATA.workout_library().list(include_archived=True)[0][
-                "archived"
-            ]
-        )
-        server.PLANNING_DATA.workout_library().update(
-            entry["id"], {"action": "restore"}
-        )
-        self.assertEqual(len(server.PLANNING_DATA.workout_library().list()), 1)
-        server.PLANNING_DATA.workout_library().update(entry["id"], {"action": "delete"})
-        self.assertEqual(
-            server.PLANNING_DATA.workout_library().list(include_archived=True), []
-        )
-
-    def test_training_change_tool_schema_exposes_complete_plan_limit(self):
-        tool = next(
-            tool
-            for tool in server.COACH_DIALOGUE_TOOLS
-            if tool["name"] == "apply_training_patch"
-        )
-        changes = tool["parameters"]["properties"]["changes"]
-        self.assertEqual(changes["minItems"], 0)
-        self.assertEqual(changes["maxItems"], coach_limits.COACH_TRAINING_CHANGE_LIMIT)
-
     @unittest.skipUnless(
         server.SQLCIPHER_AVAILABLE,
         "SQLCipher ist in dieser Testumgebung nicht verfügbar.",
@@ -1381,11 +1070,7 @@ class ServerDatabaseTests(ServerTestCase):
         password = "test-password-123"
         with tempfile.TemporaryDirectory() as temp_root:
             data_dir = Path(temp_root) / "data"
-            # The restore starts the backfill worker: it stops before the reset.
-            with (
-                isolated_server(server, data_dir, app_password=password),
-                canonical_backfill_stopped(server),
-            ):
+            with isolated_server(server, data_dir, app_password=password):
                 server.key_value_service().set("restore-marker", "preserved")
                 with server.database_manager().unit_of_work() as db:
                     db.execute(
@@ -1460,8 +1145,6 @@ class ServerDatabaseTests(ServerTestCase):
             isolated_server(
                 server, Path(directory), app_password="synthetic-password-123"
             ),
-            # The restore starts the backfill worker: it stops before the reset (#2927).
-            canonical_backfill_stopped(server),
         ):
             job = server.SYNC_JOB_QUEUE.service().enqueue(
                 "garmin", "refresh", {"days": 1}
