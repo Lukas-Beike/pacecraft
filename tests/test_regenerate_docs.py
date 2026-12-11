@@ -84,6 +84,28 @@ class RegenerateDocsTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn("stale: openspec/COACH_TOOLS.md", err.getvalue())
 
+    def test_the_bootstrap_contract_is_regenerated_and_checked_with_the_docs(self):
+        # #4871: a bootstrap change left docs/bootstrap-contract.md stale; the check
+        # said "unchanged" and CI failed. Its writer is the test that renders it.
+        (command,) = (
+            command
+            for command, writes in regenerate_docs.GENERATORS
+            if writes == ("docs/bootstrap-contract.md",)
+        )
+        self.assertEqual(
+            command[1:],
+            [
+                "tests/test_server_database.py",
+                "--write",
+                "ServerDatabaseTests.test_bootstrap_contract_is_current",
+            ],
+        )
+        self.assertTrue((regenerate_docs.ROOT / "docs/bootstrap-contract.md").is_file())
+        self.assertIn(
+            "bootstrap-contract.md",
+            (regenerate_docs.ROOT / "tests/test_server_database.py").read_text("utf-8"),
+        )
+
     def test_the_node_modules_link_lives_only_for_the_run(self):
         self.assertEqual(self.main("old\n", "--check", str(self.tree))[0], 0)
         self.assertFalse(os.path.lexists(self.tree / "node_modules"))
