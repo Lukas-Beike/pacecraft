@@ -538,7 +538,7 @@ function deviceSession(request) {
     cancelBootstrapRetry() {},
     disconnectStateEvents() {}, resetNutritionView() {}, clearAnalysisReportCache() {},
     showAccessibleDialog() {}, renderConnectivityStatus() {}, renderMaintenanceStatus() {},
-    retryBootstrapAuth() {}, showAppShellLoading() {},
+    retryBootstrapAuth() {}, showAppShellLoading() {}, runCaptureShortcut() {},
     confirmDiscardChanges: async () => true, requestConfirmation: async () => true,
     outboxLossNote: () => "", clearOutbox: async () => {},
     toast() {}, setLoginError(message) { harness.loginErrors.push(message); },

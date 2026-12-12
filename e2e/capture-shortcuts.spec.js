@@ -27,6 +27,17 @@ for (const [name, hash, dialog, title] of SHORTCUTS) {
   });
 }
 
+// The stored view shows before the session check; an expired session must not open the sheet behind the login (Gitar on #4918).
+test("@responsive a shortcut waits for the session: no sheet opens behind the login", async ({ page }) => {
+  await page.goto("/#nutrition/body");
+  await expect.poll(() => page.evaluate(() => Boolean(state.data) && state.loadPromise === null)).toBe(true);
+  await page.evaluate(() => saveStateSnapshot());
+  await page.route("**/api/auth/status", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ authenticated: false }) }));
+  await page.goto("/?capture=weight#nutrition/body");
+  await expect(page.locator("#loginDialog")).toBeVisible();
+  await expect(page.locator("#weightDialog")).toBeHidden();
+});
+
 test("an unknown shortcut opens the start screen only", async ({ page }) => {
   await page.goto("/?capture=other#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
