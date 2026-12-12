@@ -560,6 +560,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "food_database_entry",
                 # An entered weight or body fat of one day (#3640).
                 "body_entry",
+                # The race fuelling plan of one race day (#4913).
+                "race_fuelling_plan",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

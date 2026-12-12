@@ -19,6 +19,20 @@ from backend.providers.canonical_plans import current_observation_mapper_version
 
 # Schema v26, release 2.0.5: the only baseline, kept as a frozen fixture.
 BASELINE_FIXTURE = Path(__file__).with_name("fixtures") / "schema_v26.sql.txt"
+# The released steps from the baseline: the first n reach schema v26 + n.
+RELEASED_STEPS = (
+    migrations._canonical_products,
+    migrations._calendar_decisions,
+    migrations._competition_location,
+    migrations._session_curves,
+    migrations._device_workout,
+    migrations._session_fuelling,
+    migrations._product_sizes,
+    migrations._feedback_feel,
+    migrations._retire_coach_conversations,
+    # v36, production's since 3.0.0, before the race plans of #4913.
+    migrations._retire_training,
+)
 
 
 def service(data_dir: Path, **overrides: object) -> DatabaseRestoreValidationService:
@@ -216,27 +230,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
                 if version in (31, 32, 33, 34, 35, 36):
-                    for step in (
-                        migrations._canonical_products,
-                        migrations._calendar_decisions,
-                        migrations._competition_location,
-                        migrations._session_curves,
-                        migrations._device_workout,
-                        # v32, production's since 2.1.28, before the product sizes.
-                        *([migrations._session_fuelling] if version >= 32 else []),
-                        # v33, production's since 2.1.51, before the session feel.
-                        *([migrations._product_sizes] if version >= 33 else []),
-                        # v34, production's since 2.2.28, before the deletion.
-                        *([migrations._feedback_feel] if version >= 34 else []),
-                        # v35, production's since 2.3.0, before the training removal.
-                        *(
-                            [migrations._retire_coach_conversations]
-                            if version >= 35
-                            else []
-                        ),
-                        # v36, production's since 3.0.0, before the race plans.
-                        *([migrations._retire_training] if version == 36 else []),
-                    ):
+                    for step in RELEASED_STEPS[: version - 26]:
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")
                 if version in (33, 35):
