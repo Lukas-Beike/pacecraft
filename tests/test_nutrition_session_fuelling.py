@@ -137,6 +137,16 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found["r1"]["during"], [])
         self.assertEqual(found["r2"]["during"], [linked])
 
+    def test_a_link_to_an_activity_that_left_the_list_counts_by_time(self) -> None:
+        linked = entry(
+            "2026-12-06T10:00:00",
+            "during_session",
+            session_id="gone",
+            session_chosen=True,
+        )
+        found = sf.assign([self.RUN], [linked])
+        self.assertEqual(found["r1"]["during"], [linked])
+
     def test_one_session_values(self) -> None:
         during = [
             entry(

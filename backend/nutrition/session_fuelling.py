@@ -118,8 +118,9 @@ def _places(
     entry: Mapping[str, Any], windows: Mapping[str, Window | None]
 ) -> list[tuple[str, str]]:
     """``(session id, side)`` of every session one entry belongs to."""
-    if entry.get("session_chosen"):
-        linked = str(entry.get("session_id") or "")
+    linked = str(entry.get("session_id") or "")
+    # A chosen link wins; one whose activity left the list counts by time again.
+    if entry.get("session_chosen") and (not linked or linked in windows):
         chosen = "during" if entry.get("meal_type") == "during_session" else "before"
         return [(linked, chosen)] if linked else []
     moment = _known_time(entry)
