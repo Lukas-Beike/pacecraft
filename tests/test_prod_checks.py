@@ -226,6 +226,74 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
 
+    def test_wahoo_is_judged_by_its_push_outcome_never_by_sync_age(self):
+        # #4940: Wahoo is only written to, so its last sync moves with a weight save
+        # alone. A healthy connection with a 54 h old sync is ok; a failed push fails;
+        # Garmin, still read, keeps the age check.
+        old = (datetime.now(UTC) - timedelta(hours=54)).isoformat()
+        now = datetime.now(UTC)
+
+        healthy = prod_diagnostics.freshness_lines(
+            prod_diagnostics.extract(
+                {
+                    "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                    "wahoo_weight_push": {
+                        "sent": 19,
+                        "failed": 0,
+                        "last_outcome": "sent",
+                    },
+                },
+                now,
+            )
+        )
+        self.assertEqual([("ok", "provider wahoo last push sent")], healthy)
+        for outcome in (
+            "scope_missing",
+            "http_4xx",
+            "http_5xx",
+            "throttled",
+            "error",
+            "stopped",
+        ):
+            with self.subTest(outcome=outcome):
+                failed = prod_diagnostics.freshness_lines(
+                    prod_diagnostics.extract(
+                        {
+                            "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                            "wahoo_weight_push": {"last_outcome": outcome},
+                        },
+                        now,
+                    )
+                )
+                self.assertEqual(
+                    [("FAIL", f"provider wahoo last push {outcome}")], failed
+                )
+        for push, word in (
+            ({"last_outcome": None}, "never"),
+            ({"last_outcome": "off"}, "off"),
+            ({"status": "unavailable"}, "never"),
+            (None, "never"),
+        ):
+            with self.subTest(push=push):
+                quiet = prod_diagnostics.freshness_lines(
+                    prod_diagnostics.extract(
+                        {
+                            "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                            "wahoo_weight_push": push,
+                        },
+                        now,
+                    )
+                )
+                self.assertEqual([("info", f"provider wahoo last push {word}")], quiet)
+        # A read provider is still judged by its age.
+        stale = prod_diagnostics.freshness_lines(
+            prod_diagnostics.extract(
+                {"sync": {"providers": {"garmin": {"last_sync_at": old}}}}, now
+            )
+        )
+        self.assertEqual("FAIL", stale[0][0])
+        self.assertIn("provider garmin last sync 54.", stale[0][1])
+
     def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
         # #4471: by day with a key, once the day cadence ran 40 minutes (since
         # 05:00 or the restart), today's summary read over 30 minutes ago or not
@@ -285,7 +353,7 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("ok schema 27", text)
         self.assertIn("FAIL sync last_error set: True", text)
         self.assertIn("ok provider garmin last sync", text)
-        self.assertIn("info provider wahoo last sync never", text)
+        self.assertIn("info provider wahoo last push never", text)
         # #4457: a report without the section (before the release) is only info.
         self.assertIn("info Garmin day steps: no section", text)
         # #4471: a report without the change check section is only info.
