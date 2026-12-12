@@ -50,6 +50,7 @@ that added a row conflicted on it (#4092).
 | Nutrition | Create, edit or delete a saved meal | Produkte "Gespeicherte Mahlzeiten" `GET /api/nutrition/templates`, `POST /api/nutrition/templates`, `POST /api/nutrition/templates/from-entry`, `POST /api/nutrition/templates/delete` | `save_nutrition_template`, `delete_nutrition_template` | receipt, undo | both | |
 | Nutrition | Race fuelling plan (read the race week, save the plan) | Tagebuch "Rennwoche" `GET /api/nutrition/race-week`, `POST /api/nutrition/race-plan` | `read_nutrition` (`race`), `save_race_fuelling_plan` | receipt, undo | both | |
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
+| Nutrition | Delete a race fuelling plan | Tagebuch "Rennwoche" editor `POST /api/nutrition/race-plan/delete` | — | delete confirmation, undo | UI only | |
 | Nutrition | Log a frequent meal or the day before's meals again | Tagebuch row `GET /api/nutrition/frequent`, `POST /api/nutrition/entry/relog` | — | receipt, undo | UI only | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
 | Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |

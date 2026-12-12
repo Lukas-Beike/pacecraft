@@ -382,7 +382,13 @@ class NutritionPostRoutes:
                         "/api/nutrition/race-plan",
                         Access.SESSION_CSRF,
                         self._save_race_plan,
-                    )
+                    ),
+                    Route(
+                        "POST",
+                        "/api/nutrition/race-plan/delete",
+                        Access.SESSION_CSRF,
+                        self._delete_race_plan,
+                    ),
                 ]
                 if self._race_plan is not None
                 else []
@@ -419,6 +425,24 @@ class NutritionPostRoutes:
             saved = self._race_plan().save(payload)
         change = _change(changes, "race_fuelling_plan").get("change")
         handler.send_json(200, {"ok": True, "plan": saved["plan"], "change": change})
+
+    def _delete_race_plan(self, handler: Any, _request: RouteRequest) -> None:
+        """Remove the fuelling plan of one race day, in the app only (#4913).
+
+        Request: JSON body `{"race_date": "YYYY-MM-DD"}`. No MCP tool deletes a plan.
+
+        Response: 200 `{"ok": true, "deleted", "change"}` with the removed plan and
+        the undo reference that puts it back.
+
+        Errors: 400 `invalid_race_plan` for a bad date; 404 `race_plan_not_found`.
+        """
+        if self._race_plan is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            deleted = self._race_plan().delete(payload.get("race_date"))
+        change = _change(changes, "race_fuelling_plan").get("change")
+        handler.send_json(200, {"ok": True, "deleted": deleted, "change": change})
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:
         """Re-check every product in the background; gaps fill, known values stay.

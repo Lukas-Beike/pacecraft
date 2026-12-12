@@ -216,12 +216,26 @@ async function saveNutritionRacePlan(form, read) {
   }
 }
 
+// Deleting a plan stays in the app (athlete, #4913): confirmed, then the receipt's undo puts it back.
+async function deleteNutritionRacePlan(form, plan) {
+  const status = form.querySelector(".nutrition-race-status");
+  if (!await requestConfirmation(`Der Verpflegungsplan für ${plan.race_name} wird gelöscht.`, { title: "Verpflegungsplan löschen?", danger: true, confirmLabel: "Löschen" })) return;
+  try {
+    const result = await api(`${NUTRITION_RACE_PLAN_PATH}/delete`, { method: "POST", body: JSON.stringify({ race_date: plan.race_date }) });
+    await refreshNutritionRace().catch(() => {});
+    showNutritionReceipt(document.querySelector("#nutritionStatus"), "Verpflegungsplan gelöscht.", result.change, () => refreshNutritionRace().catch(() => {}));
+  } catch (error) {
+    status.textContent = `Verpflegungsplan konnte nicht gelöscht werden: ${error.message}`;
+  }
+}
+
 // The editor takes the place of the card's plan section.
 function openNutritionRaceEditor(read) {
   const plan = read.plan;
   const rows = h("div", "nutrition-race-steps", (plan?.items?.length ? plan.items : [null]).map(nutritionRaceStepRow));
   const add = h("button", { type: "button", className: "secondary-button" }, "+ Schritt");
   const cancel = h("button", { type: "button", className: "secondary-button" }, "Abbrechen");
+  const remove = plan ? messageActionButton("trash", "Verpflegungsplan löschen") : null;
   const form = h("form", { className: "nutrition-race-plan", noValidate: true },
     h("h4", null, plan ? "Verpflegungsplan bearbeiten" : "Verpflegungsplan anlegen"),
     h("div", "nutrition-race-fields",
@@ -229,8 +243,9 @@ function openNutritionRaceEditor(read) {
       h("label", null, "Dauer", h("input", { type: "text", name: "duration", placeholder: "3:30", value: plan?.duration_s ? nutritionRaceHourMinute(plan.duration_s) : "" }))),
     h("div", { className: "nutrition-race-labels", "aria-hidden": "true" }, h("span", null, "Minute"), h("span", null, "Produkt"), h("span", null, "KH g"), h("span")),
     rows,
-    h("div", "nutrition-race-actions", add, h("button", { type: "submit", className: "push-button" }, "Speichern"), cancel),
+    h("div", "nutrition-race-actions", add, h("button", { type: "submit", className: "push-button" }, "Speichern"), cancel, remove),
     h("output", "tab-sync-detail nutrition-race-status"));
+  remove?.addEventListener("click", () => { void deleteNutritionRacePlan(form, plan); });
   add.addEventListener("click", () => { const row = nutritionRaceStepRow(); rows.append(row); row.querySelector("input").focus(); });
   cancel.addEventListener("click", () => drawNutritionRace(nutritionRaceRead));
   form.addEventListener("submit", (event) => { event.preventDefault(); void saveNutritionRacePlan(form, read); });

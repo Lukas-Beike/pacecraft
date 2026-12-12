@@ -393,6 +393,34 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(raised.exception.status, 400)
         self.assertIsNone(self.stored())
 
+    def test_the_app_deletes_a_plan_and_undo_puts_it_back(self) -> None:
+        # Athlete (#4913): in the app only, with a receipt and undo; no MCP tool.
+        self.service.save(PLAN)
+        routes = NutritionPostRoutes(Mock(), Mock(), race_plan=lambda: self.service)
+
+        def delete(payload: Any) -> Mock:
+            handler = Mock()
+            handler.read_json.return_value = payload
+            dispatch_route(
+                routes, handler, "/api/nutrition/race-plan/delete", method="POST"
+            )
+            return handler
+
+        answer = delete({"race_date": PLAN["race_date"]}).send_json.call_args.args[1]
+        self.assertEqual(answer["deleted"]["race_name"], "Marathon")
+        self.assertIsNone(self.stored())
+        self.undo_changes([answer["change"]])
+        stored = self.stored()
+        assert stored is not None
+        self.assertEqual(len(stored["items"]), 5)
+        for bad, status in (
+            ({"race_date": "2027-05-01"}, 404),
+            ({"race_date": "x"}, 400),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(AppError) as raised:
+                delete(bad)
+            self.assertEqual(raised.exception.status, status)
+
     def test_mcp_tool_needs_the_race_plan_scope(self) -> None:
         tools = CoachAthleteRecordToolService(
             nutrition_services=Mock(race_plan=lambda: self.service)
