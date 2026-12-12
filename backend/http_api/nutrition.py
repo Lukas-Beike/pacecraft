@@ -475,6 +475,7 @@ class NutritionPostRoutes:
             deleted = self._race_plan().delete(payload.get("race_date"))
         change = _change(changes, "race_fuelling_plan").get("change")
         handler.send_json(200, {"ok": True, "deleted": deleted, "change": change})
+
     def _save_session_tolerance(self, handler: Any, _request: RouteRequest) -> None:
         """Store the gut tolerance of one fuelled session, replacing its mark (#4925).
 
