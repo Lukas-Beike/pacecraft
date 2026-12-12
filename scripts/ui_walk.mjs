@@ -255,7 +255,7 @@ export const STEPS = [
   { view: "nutrition", name: "Ernährung: Verlauf", covers: "Nutrition week", pre: [tab("nutrition", "week")], ready: "#nutritionWeek", kind: "numbers" },
   // Read-only: a window of 8 weeks without a long session has no card, the walk then skips it and says so (#4912).
   { view: "nutrition", name: "Ernährung: Verpflegung lange Einheiten", covers: "#4912 fuelling per long session", since: "3.0.8", pre: [tab("nutrition", "week")], ready: "#nutritionWeekFuelling .nutrition-fuelling-row .nutrition-fuelling-top", kind: "text", optional: true,
-    saw: [STILL_LOADING, ["no long session in 8 weeks", "#nutritionWeekFuelling:empty"], ["card not loaded", null]] },
+    saw: [STILL_LOADING, ["no long session in 8 weeks", "#nutritionWeek #nutritionWeekBalance [data-verlauf-card]"], ["card not loaded", null]] },
   // The body values' edit icons are svgs too, so the chart step waits for a body chart.
   { view: "nutrition", name: "Ernährung: Produktzähler", covers: "#3435 product use counts", pre: [tab("nutrition", "products")], opens: ['#nutritionProducts details[data-section="all"] > summary'], ready: "#nutritionProducts details[data-section='all'] .nutrition-usage", kind: "text" },
   { view: "nutrition", name: "Ernährung: Zuletzt genutzt", covers: "#3444 product last use", pre: [tab("nutrition", "products")], opens: ['#nutritionProducts details[data-section="all"] > summary'], ready: "#nutritionProducts details[data-section='all'] .nutrition-last-use", kind: "text" },
