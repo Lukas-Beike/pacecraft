@@ -98,7 +98,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # keeps no training and reads no weather (#4866).
 # Version 27 adds race_fuelling_plans.jsonl, the stored race fuelling plans
 # (schema v37, #4913).
-PRIVACY_EXPORT_FORMAT_VERSION = 27
+# Version 28 adds session_tolerance.jsonl, the gut tolerance of fuelled sessions
+# (schema v38, #4925).
+PRIVACY_EXPORT_FORMAT_VERSION = 28
 
 
 class PrivacyArchiveExportService:
@@ -435,6 +437,7 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "nutrition_templates",
             "nutrition_products",
             "race_fuelling_plans",
+            "session_tolerance",
         )
     ),
     (

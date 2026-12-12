@@ -32,6 +32,8 @@ RELEASED_STEPS = (
     migrations._retire_coach_conversations,
     # v36, production's since 3.0.0, before the race plans of #4913.
     migrations._retire_training,
+    # v37, production's since 3.0.9, before the gut tolerance of #4925.
+    migrations._race_fuelling_plans,
 )
 
 
@@ -190,7 +192,8 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
         # current schema with their diary entry and weight; each older one
         # loses its conversations, its competition and its session note.
         # v36 is production's since 3.0.0, before the race plans of #4913.
-        for version in (26, 28, 31, 32, 33, 34, 35, 36, CURRENT_SCHEMA_VERSION):
+        # v37 is production's since 3.0.9, before the gut tolerance of #4925.
+        for version in (26, 28, 31, 32, 33, 34, 35, 36, 37, CURRENT_SCHEMA_VERSION):
             with self.subTest(version=version):
                 self.assert_backup_upgrades(version)
 
@@ -229,7 +232,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'weight', 72.5, 'kg', 'athlete_entered', 'manual', NULL, "
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
-                if version in (31, 32, 33, 34, 35, 36):
+                if version in (31, 32, 33, 34, 35, 36, 37):
                     for step in RELEASED_STEPS[: version - 26]:
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")

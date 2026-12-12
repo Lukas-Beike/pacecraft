@@ -195,14 +195,15 @@ class PrivacyExportProviderTests(ProviderDataFixture):
 
     def test_format_version_lists_the_kept_provider_files_only(self):
         # Format 26 (#4866): the training tables' files go, the Garmin feed comes;
-        # format 27 adds the race fuelling plans (#4913).
-        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 27)
+        # format 27 adds the race fuelling plans (#4913), format 28 the gut
+        # tolerance of fuelled sessions (#4925).
+        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 28)
         self.assertLessEqual(set(PROVIDER_FILES), PRIVACY_EXPORT_JSONL_FILES)
         self.assertFalse(set(RETIRED_FILES) & PRIVACY_EXPORT_JSONL_FILES)
         with self.export() as archive:
             manifest = json.loads(archive.read("manifest.json"))
             names = set(archive.namelist())
-        self.assertEqual(manifest["format_version"], 27)
+        self.assertEqual(manifest["format_version"], 28)
         self.assertLessEqual(set(PROVIDER_FILES), set(manifest["jsonl_files"]))
         self.assertLessEqual(set(PROVIDER_FILES), names)
         self.assertFalse(set(RETIRED_FILES) & names)
