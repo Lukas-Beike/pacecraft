@@ -27,6 +27,15 @@ _MACROS: Final = ("carbs_g", "protein_g", "fat_g")
 _BODY: Final = ("weight_kg", "body_fat_pct")
 
 
+def validated_days(days: Any) -> int:
+    """The period of a pack read (``weeks``, ``sources``): one of ``REVIEW_DAYS``."""
+    if type(days) is not int or days not in REVIEW_DAYS:
+        raise AppError(
+            400, "days muss 28, 91, 182 oder 365 sein.", reason="invalid_pack_request"
+        )
+    return days
+
+
 def week_start(day: date) -> date:
     """The Monday of ``day``: a Verlauf week is a calendar week (#3930)."""
     return day - timedelta(days=day.weekday())
@@ -172,10 +181,7 @@ def read_weekly_review(
     availability: Callable[[int], Mapping[str, dict[str, Any] | None]],
 ) -> dict[str, Any]:
     """The weekly review of the last ``days`` closed days from the app's reads."""
-    if type(days) is not int or days not in REVIEW_DAYS:
-        raise AppError(
-            400, "days muss 28, 91, 182 oder 365 sein.", reason="invalid_pack_request"
-        )
+    days = validated_days(days)
     key = f"{days}d"
     summary = week_summary(days)
     view = energy_view(None, key)
