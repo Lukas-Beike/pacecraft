@@ -13,7 +13,7 @@ import statistics
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from typing import Any, Final
 
 from backend.athlete.measurements import finite_float
@@ -86,27 +86,54 @@ def _line_at_latest(points: Sequence[tuple[date, float]]) -> float:
     return mean_y - sxy / sxx * mean_x
 
 
+def _reading_order(observation: Observation, index: int) -> tuple[int, float]:
+    """A reading's rank within its day, lowest first (#4927): a timed reading
+    by its instant (a naive one read as UTC), before every untimed one, which
+    rank by read order from the last."""
+    at = getattr(observation, "observed_at", None)
+    if at is None:
+        return (1, -float(index))
+    aware = at if at.tzinfo is not None else at.replace(tzinfo=UTC)
+    return (0, aware.timestamp())
+
+
+def _keep_first(
+    held: dict[date, tuple[tuple[int, float], float]],
+    observation: Observation,
+    index: int,
+    value: float,
+) -> None:
+    """Keep ``value`` for its day when it ranks first so far (``_reading_order``)."""
+    order = _reading_order(observation, index)
+    day = observation.observed_on
+    if day not in held or order <= held[day][0]:
+        held[day] = (order, value)
+
+
 def sourced(
     observations: Iterable[Observation], app: Mapping[date, float] | None = None
 ) -> tuple[dict[date, tuple[float, str]], dict[str, set[date]]]:
     """Per day the value and its source (``app`` or ``garmin``), and per
-    provider the days whose values were dropped. Within a source the last one
-    read wins; an entered one wins over a profile value of its day."""
+    provider the days whose values were dropped. Within a source the day's
+    earliest timed reading wins, so a morning weigh-in is not replaced by a
+    later one (athlete decision, #4927); among untimed ones the last read; an
+    entered one wins over a profile value of its day."""
     days = {day: (value, APP_SOURCE) for day, value in (app or {}).items()}
-    garmin: dict[date, float] = {}
+    entered: dict[date, tuple[tuple[int, float], float]] = {}
+    garmin: dict[date, tuple[tuple[int, float], float]] = {}
     dropped: dict[str, set[date]] = {}
-    for o in observations:
+    kept = {None: entered, ProviderId.GARMIN: garmin}
+    for index, o in enumerate(observations):
         value = finite_float(o.value.value)
         if value is None or value <= 0 or o.sport is not None:
             continue
         provider = o.provenance.provider
-        if provider is None:
-            days[o.observed_on] = (value, APP_SOURCE)
-        elif provider is ProviderId.GARMIN:
-            garmin[o.observed_on] = value
-        else:
+        if (held := kept.get(provider)) is not None:
+            _keep_first(held, o, index, value)
+        elif provider is not None:
             dropped.setdefault(provider.value, set()).add(o.observed_on)
-    for day, value in garmin.items():
+    days.update((day, (value, APP_SOURCE)) for day, (_, value) in entered.items())
+    for day, (_, value) in garmin.items():
         if day in days:
             dropped.setdefault(ProviderId.GARMIN.value, set()).add(day)
         else:

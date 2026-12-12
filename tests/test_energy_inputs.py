@@ -576,6 +576,28 @@ class StepLengthTests(unittest.TestCase):
 
 
 class StoreAdapterTests(unittest.TestCase):
+    def test_the_earliest_timed_weigh_in_sets_the_day(self) -> None:
+        # #4927: a morning weigh-in and one after a run on one day; read in
+        # either order, the morning's counts; an untimed one never replaces a
+        # timed one, and the counts still see both readings.
+        morning = datetime(2026, 9, 1, 6, 30, tzinfo=UTC)
+        readings = [
+            replace_ns(weigh(DAY1, 72.0), observed_at=morning),
+            replace_ns(weigh(DAY1, 70.9), observed_at=morning.replace(hour=11)),
+            weigh(DAY1, 71.5),
+        ]
+        for order in (readings, readings[::-1]):
+            with self.subTest(reversed=order is not readings):
+                self.assertEqual({DAY1: 72.0}, body_records.weighins(order))
+        self.assertEqual(
+            {"days": 1, "timed_days": 0, "spread_days": 1},
+            body_records.weighin_counts(readings)["multi_days"],
+        )
+        # An entered weight still wins its day over Garmin's morning reading.
+        self.assertEqual(
+            {DAY1: 71.2}, body_records.weighins([*readings, weigh(DAY1, 71.2, None)])
+        )
+
     def test_weighins_keep_the_last_positive_value_per_day(self) -> None:
         observations = [
             weigh(DAY1, 70.4),
