@@ -1500,6 +1500,28 @@ class WeekScheduleTests(unittest.TestCase):
         self.assertEqual(1, check["week"]["protected_days"])
         self.assertIsInstance(check["week"]["capped"], bool)
 
+    def test_next_weeks_protection_leaves_a_sunday_week_alone(self) -> None:
+        # #4932: on Sunday 2026-10-04 a key session on Tuesday protects next
+        # Monday. The week shown keeps "none" with or without the plan read;
+        # the plan's Monday takes no deficit.
+        sunday = DAY3 + timedelta(days=1)
+        source = replace(
+            sources(),
+            profile=lambda: LOSE,
+            key_units=lambda _db, _start, _end: [
+                planned("2026-10-06", "Intervalle", session_focus="vo2max")
+            ],
+        )
+        for plan in (False, True):
+            view = read_energy_view(None, source, DAY3, sunday, plan=plan)
+            with self.subTest(plan=plan):
+                self.assertEqual(
+                    {"none"},
+                    {d["reason"]["kind"] for d in view["goal"]["week"]["days"]},
+                )
+        days = read_energy_view(None, source, DAY3, sunday, plan=True)["plan_days"]
+        self.assertEqual(("2026-10-05", 0), (days[1]["date"], days[1]["deficit_kcal"]))
+
 
 # #3555: a share of 0.80, 28 % of it from the measurements.
 MEASURED = StoredEnergy(
@@ -3033,6 +3055,33 @@ class ExpectedTotalTests(unittest.TestCase):
             ]
         )
         self.assertIsNone(read([], SCENARIO_END)["tomorrow_expected_total_kcal"])
+
+    def test_the_plan_prices_today_to_plus_three_like_tomorrow(self) -> None:
+        # #4932: four planned values give plan_days; +2 and +3 are priced as
+        # tomorrow is, and without "lose" no day carries a deficit.
+        view = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
+            planned_kcal=(177.0, 0.0, 177.0, None),
+        )  # fmt: skip
+        days = view["plan_days"]
+        self.assertEqual(
+            [(self.TODAY + timedelta(days=n)).isoformat() for n in range(4)],
+            [d["date"] for d in days],
+        )
+        self.assertEqual(
+            [2524, 2347, 2524, None], [d["expected_total_kcal"] for d in days]
+        )
+        self.assertEqual(view["expected_total_kcal"], days[0]["expected_total_kcal"])
+        self.assertEqual([None] * 4, [d["deficit_kcal"] for d in days])
+        self.assertNotIn("plan_days", self.view(177.0))
+        # With "lose", each day takes its week's deficit; with no protected
+        # day that is the set 500 kcal.
+        lose = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
+            goal={"energy_goal": "lose", "energy_goal_kcal": "500"},
+            planned_kcal=(0.0, 0.0, 0.0, 0.0), protected={},
+        )  # fmt: skip
+        self.assertEqual([500] * 4, [d["deficit_kcal"] for d in lose["plan_days"]])
 
     def test_the_goal_stays_on_the_total_so_far(self) -> None:
         goal = {"energy_goal": "lose", "energy_goal_kcal": "500"}

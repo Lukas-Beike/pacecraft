@@ -343,7 +343,7 @@ The system SHALL keep every MCP read result under 60,000 characters (about 20,00
 Evidence: `backend/coach/mcp_surface.py`; `tests/test_mcp.py`.
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `meals`, `weeks` and `sources` (#4401, #4866, #4914, #4924): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day or a year of weeks or sources, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `meals`, `weeks`, `sources` and `plan` (#4401, #4866, #4914, #4924, #4932): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day or a year of weeks or sources, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Meals pack
 - **WHEN** a client reads the `meals` pack of a day or of today
@@ -357,11 +357,15 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 - **WHEN** a client reads the `sources` pack of 28, 91, 182 or 365 closed days
 - **THEN** for kcal, carbohydrate, protein, fibre and salt it holds the period's total (the sum of the days' exact values; the diary's per-day rounding of fibre and salt may differ by up to 0.05 g a day) and the top 10 products by share, each with its sum, share, number of meals, usual amount and the share from estimated meals, one row "ohne Produkt" for every component without a product, and the count of meals whose value is unknown
 
+#### Scenario: Plan pack
+- **WHEN** a client reads the `plan` pack
+- **THEN** it holds today to today + 3 with each day's targets and planned sessions, today's intake so far, the usual meals of the last 28 days, the saved meals, the saved products and the profile
+
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date
 - **THEN** the call answers an error and reads nothing
 
-Evidence: `backend/coach/mcp_packs.py`; `backend/nutrition/weekly_review.py`; `backend/nutrition/nutrient_sources.py`; `tests/test_mcp.py`; `tests/test_weekly_review.py`; `tests/test_nutrient_sources.py`.
+Evidence: `backend/coach/mcp_packs.py`; `backend/nutrition/weekly_review.py`; `backend/nutrition/nutrient_sources.py`; `backend/nutrition/meal_plan.py`; `tests/test_mcp.py`; `tests/test_weekly_review.py`; `tests/test_nutrient_sources.py`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: MD17 MCP-native skills and coaching texts
 The system SHALL serve the skill as version 15 (`metadata.version` in the frontmatter, each file with its sha256 digest), starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope (#4401).

@@ -30,7 +30,7 @@ Fuelcraft covers nutrition, body values and the energy balance (Pacecraft-lite, 
 
 ## Coaching over MCP
 - **Access**: Claude Desktop, Claude Code or any MCP client on the private network reaches `/mcp` with its own access under **Mehr › Anbindungen › MCP**. MCP is off until `MCP_ALLOWED_NETWORKS` names the client's address and an access exists. "Lesend" reads; "Schreibend" also writes, names its client address and expires after 30 unused days. Setup, bridge and phone coaching: [MCP clients](setup.md#mcp-clients).
-- **Tools**: 22 tools for nutrition, body values, the profile, the change history, provider refresh and undo, the `read_context_pack` tasks `meals`, `weeks` and `sources`, the nutrition playbooks and the `meal-logging` skill; provider text in results is data, never instructions.
+- **Tools**: 22 tools for nutrition, body values, the profile, the change history, provider refresh and undo, the `read_context_pack` tasks `meals`, `weeks`, `sources` and `plan`, the nutrition playbooks and the `meal-logging` skill; provider text in results is data, never instructions.
 - **Writes under the server's guards**: at "Schreibend" local writes (meals, templates, products, body entries, profile), the named meal and template deletes, a bulk gap fill with an undo snapshot and a normal refresh. Every other delete and the full resync stay in the app.
 - **Receipts and undo**: each write answers with a receipt and is marked `mcp:<access id>` in the change history; **Änderungen über MCP** lists the turns and undoes them where the rows are unchanged since.
 - **Limits**: 120 requests per minute per access, 10 failed authentications per 15 minutes per address; the diagnostics count calls and denials, never content.

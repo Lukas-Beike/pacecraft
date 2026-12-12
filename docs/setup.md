@@ -201,7 +201,7 @@ API: `GET /api/settings/mcp`, `POST /api/settings/mcp`, `POST /api/settings/mcp/
 - **Claude Code:** the same command in a `.mcp.json` of a dedicated folder, locked down as below.
 
 **What is offered.** The local read tools with their own schemas: `read_coach_context` (sections `durable_profile`, `body`, `nutrition_products`, `mcp_changes`, `source_policy`), `read_profile`, `list_change_history`, `read_nutrition` (day, range of up to 31 days, `energy`), `list_incomplete_nutrition_products`, `lookup_food` and `calculate_food_nutrition` (30 calls per hour, "Schreibend" only) and `get_sync_job`.
-The pack `read_context_pack` has the tasks `meals`, `weeks` and `sources`, and the nutrition playbook is `get_coaching_playbook`.
+The pack `read_context_pack` has the tasks `meals`, `weeks`, `sources` and `plan`, and the nutrition playbook is `get_coaching_playbook`.
 Training, plans, the calendar and session analysis are not offered; they live in Intervals.icu.
 Playbooks, prompts and the skill `meal-logging` (version 14) are the Coach's own texts with a short MCP note, never athlete data.
 The skill starts with its context pack, and these texts are reference data that let no tool do more than the server allows.
@@ -234,6 +234,9 @@ The totals equal the sum of the days' exact values: a meal's stored totals are r
 The diary rounds each day's fibre and salt, so its day totals can differ by up to 0.05 g a day.
 Fibre and salt add the values frozen with the meals.
 `estimated_pct` counts a meal the athlete flagged as estimated and a component of kind estimate, so a meal logged by the Coach, a photo or voice from products or databases is no estimate.
+The task `plan` prepares meal suggestions for today to today + 3 (#4932): each day's kcal target (the expected day total priced as "Morgen inkl. Plan" with the energy goal's change, a "lose" day's deficit from its week's schedule), its carbohydrate, protein and fat ranges and the protein target of 2 g/kg, the planned Intervals.icu sessions with 1-4 g/kg carbohydrates 1-4 hours before a long session (as the session fuelling list counts it, #4912), the staged grams per hour during it and the 2 hours after it (with 1.0-1.2 g/kg per hour for 4 hours only before a second session within 8 hours), today's intake so far, the meals of the last 28 days grouped with count, usual meal type, time, amount, nutrients, fibre and energy shares, and the saved meals.
+A portion suits the window before a session (`pre_session.fits`) with at least 50 % of its energy from carbohydrate, at most 25 % from fat and from protein and at most 8 g fibre (athlete decision); it decides on the known values and names the missing ones.
+The app suggests nothing itself.
 The playbook kind `nutrition` maps to it.
 The pack names the tools that read more, so start every meal task with it.
 A pack stays under 58,000 characters.

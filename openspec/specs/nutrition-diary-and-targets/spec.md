@@ -464,6 +464,19 @@ An entry with a known time SHALL count by its time, whatever its meal type: befo
 
 Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/session_fuelling.py::entry_sessions`, `backend/nutrition/sync_status.py::_add_sessions`, `backend/nutrition/diary.py::NutritionDiaryService._linked`, `public/nutrition.js::nutritionSessionBlock`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::a diary card names the session of a slot entry and links the one the athlete picks`.
 
+### Requirement: Meal plan facts
+The system SHALL read, for today to today + 3, each day's kcal target (priced as tomorrow's, with the goal's deficit of that day), its macro ranges and 2 g/kg protein target, its planned Intervals.icu sessions with fuelling windows, today's intake so far, and the meals of the last 28 days grouped with count, usual type, time, amount, nutrients, fibre and energy shares (#4932). The app plans nothing itself.
+
+#### Scenario: A usual meal before a session
+- **WHEN** a usual meal takes 60 % of its energy from carbohydrate, 10 % from fat and 15 % from protein and its fibre is unknown
+- **THEN** it suits the window before a session (at least 50 % carbohydrate, at most 25 % fat and protein, at most 8 g fibre) and names the fibre as missing.
+
+#### Scenario: Windows around planned sessions
+- **WHEN** a 2 h ride starts at 08:00 and another at 17:00
+- **THEN** the first ride, long as the session fuelling list counts it (#4912), has 1-4 g/kg carbohydrates 1-4 h before it, the staged g/h during it and a window to 12:00 after it with 1.0-1.2 g/kg per hour until 14:00; the second, with no session within 8 h after it, has the window without a gram target.
+
+Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

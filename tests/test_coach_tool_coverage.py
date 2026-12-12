@@ -1069,6 +1069,28 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(2, sources["nutrients"]["fiber_g"]["meals_unknown"])
         self.assertTrue(pack["projection"]["complete"])
 
+    def test_the_plan_pack_reads_the_real_wiring(self):
+        # #4932: today to today + 3, yesterday's meal among the usual ones.
+        today = server.ATHLETE_CLOCK.now().date()
+        server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": (today - timedelta(days=1)).isoformat(),
+                "meal_type": "lunch",
+                "description": "Reis mit Huhn",
+                "kcal": 650,
+            }
+        )
+        pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
+        facts = pack["facts"]
+        self.assertEqual(
+            [(today + timedelta(days=n)).isoformat() for n in range(4)],
+            [day["date"] for day in facts["days"]],
+        )
+        self.assertEqual("Reis mit Huhn", facts["usual_meals"][0]["name"])
+        self.assertEqual(
+            ["durable_profile", "nutrition_products"], sorted(facts["context"])
+        )
+
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
         # one it stays yesterday, and a future day is refused like the route.
