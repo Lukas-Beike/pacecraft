@@ -116,6 +116,15 @@ def competition_days(window: Mapping[str, Any], start: date, end: date) -> list[
     ]
 
 
+def a_race_days(window: Mapping[str, Any], start: date, end: date) -> list[date]:
+    """The A race days from ``start`` to ``end`` inside the window (#4913)."""
+    return [
+        date.fromisoformat(row["date"])
+        for row in _in_days(window["races"], start, end)
+        if row["priority"] == "A"
+    ]
+
+
 def next_race(window: Mapping[str, Any], day: date) -> tuple[date, str] | None:
     """The day and name of the next A race from ``day`` on, inside the window."""
     races = [

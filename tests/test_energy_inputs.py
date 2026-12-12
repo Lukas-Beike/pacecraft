@@ -103,6 +103,10 @@ class EnergyInputsReaderTests(unittest.TestCase):
         self.assertEqual((first.flagged_kcal, second.flagged_kcal), (0.0, 900.0))
         self.assertIsNone(third.intake_kcal)
         self.assertEqual((first.weight_kg, second.weight_kg), (70.0, None))
+        # #4913 (athlete F10): a weigh-in that holds loading water is no tissue.
+        loading = replace(sources(), water_days=lambda _db, _s, _e: {DAY1})
+        watered, _ = read_energy_inputs(None, loading, DAY1, DAY3)
+        self.assertIsNone(watered.days[DAY1].weight_kg)
         # Run: 70 kg x 10,000 m x 3.6 J/kg/m / 4,184 = 602.294 kcal. NEAT: step
         # 0.415 x 1.80 = 0.747 m; 10,000 - 2 x 85 x 50 = 1,500 steps; 70 x 1,500 x
         # 0.747 x 2.01 = 157,654.35 J plus floors 82,404 J = 57.375 kcal.

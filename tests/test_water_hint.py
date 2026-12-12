@@ -180,6 +180,15 @@ class WaterHintTests(unittest.TestCase):
         # Without this morning's weigh-in there is nothing to explain.
         self.assertIsNone(water_hint_for_today(days, None, DAY, None))
 
+    def test_a_loading_day_names_the_loading_water_whatever_the_step(self) -> None:
+        # #4913 (athlete F10): no kilogram figure, and the trend leaves the day out.
+        hint = water_hint_for_today({}, None, DAY, 72.0, loading=True)
+        assert hint is not None
+        self.assertEqual(hint["causes"], ["carb_loading"])
+        self.assertNotRegex(str(hint["coach_note"]), r"\d")
+        self.assertIn("Gewichtstrend", str(hint["coach_note"]))
+        self.assertIsNone(water_hint_for_today({}, None, DAY, None, loading=True))
+
     def test_the_coachs_sentence_follows_the_direction_and_the_causes(self) -> None:
         both = coach_note("up", ("salt", "carbs"))
         self.assertIn(

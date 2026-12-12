@@ -34,6 +34,11 @@ from backend.nutrition.session_fuelling import (
 ENTITY_TYPE: Final = "race_fuelling_plan"
 LOADING_G_PER_KG: Final = (10, 12)
 LOADING_DAYS: Final = 2
+# The loading water stays until this many days after the race (athlete F10):
+# 1 g glycogen binds about 3 g water (Olsson & Saltin 1970).
+WATER_DAYS_AFTER: Final = 3
+# How far a race day reaches into a range: its loading before, its water after.
+LOADING_REACH: Final = timedelta(days=max(LOADING_DAYS, WATER_DAYS_AFTER))
 MEAL_G_PER_KG: Final = (1, 4)
 # The pre-race meal lies 1 to 4 hours before the start.
 MEAL_HOURS: Final = (4, 1)
@@ -148,6 +153,23 @@ def validated_plan(payload: Any, today: date) -> dict[str, Any]:
         ),
         "items": sorted((_item(item) for item in items), key=lambda i: i["minute"]),
     }
+
+
+def loading_water_days(
+    race_days: Iterable[date], start: date, end: date
+) -> set[date]:
+    """The days from ``start`` to ``end`` that hold loading water: from the
+    first loading day before a race to ``WATER_DAYS_AFTER`` days after it."""
+    found: set[date] = set()
+    for race in race_days:
+        first = race - timedelta(days=LOADING_DAYS)
+        last = race + timedelta(days=WATER_DAYS_AFTER)
+        found.update(
+            first + timedelta(days=n)
+            for n in range((last - first).days + 1)
+            if start <= first + timedelta(days=n) <= end
+        )
+    return found
 
 
 def plan_g_per_h(plan: Mapping[str, Any]) -> float | None:

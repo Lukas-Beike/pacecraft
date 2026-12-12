@@ -196,6 +196,21 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(week["advised"]["step"], "high")
         self.assertEqual(week["rehearsal"]["status"], "rehearsed")
 
+    def test_loading_water_runs_from_the_first_loading_day_to_three_days_after(
+        self,
+    ) -> None:
+        # Athlete F10 (#4913): race on the 25th, loading from the 23rd, water to the 28th.
+        days = rp.loading_water_days(
+            [date(2027, 4, 25)], date(2027, 4, 20), date(2027, 4, 27)
+        )
+        self.assertEqual(
+            sorted(days), [date(2027, 4, d) for d in range(23, 28)]
+        )
+        self.assertEqual(
+            rp.loading_water_days([date(2027, 4, 25)], date(2027, 5, 1), date(2027, 5, 9)),
+            set(),
+        )
+
     def test_without_race_or_plan_there_is_no_race(self) -> None:
         manager = temp_database(self, "no_race.db", schema=True)
         with manager.reader() as db:

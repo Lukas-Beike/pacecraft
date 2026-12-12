@@ -95,6 +95,9 @@ test("body overview: the newest own body fat with its source, weight with its so
   assert.match(hintText(), /Wahrscheinlich Wasser: gestern viele Kohlenhydrate$/);
   reads.energy = { water_hint: { date: "2026-11-16", direction: "down", causes: ["carbs_after_session"] } };
   assert.match(hintText(), /Wahrscheinlich Wasser: gestern wenig Kohlenhydrate nach langer Einheit$/);
+  // #4913: loading water around a race is named and left out of the trend.
+  reads.energy = { water_hint: { date: "2026-11-16", direction: "up", causes: ["carb_loading"] } };
+  assert.match(hintText(), /Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend$/);
   reads.energy = { water_hint: { date: "2026-11-10", direction: "up", causes: ["salt"] } };
   assert.equal(hintText(), "GewichtGarmin Connect · 2026-11-16", "a hint of another weigh-in says nothing");
   // Without an energy read the body view starts it; with one it does not.

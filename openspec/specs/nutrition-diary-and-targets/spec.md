@@ -438,6 +438,15 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
+### Requirement: Loading water is no tissue
+The energy model SHALL leave out the weigh-ins from the first loading day, 2 days before an A race of the calendar or a stored plan's race, to 3 days after it: the weight line, the deficit, the loss rate and the race-day projection do not read their water as tissue (athlete F10, #4913). This morning's weigh-in on such a day carries the hint `carb_loading` without a kilogram figure.
+
+#### Scenario: Weigh-ins around a race
+- **WHEN** the race is on the 25th
+- **THEN** the weigh-ins of the 23rd to the 28th count in no weight line, and the weight row shows "Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend".
+
+Evidence: `backend/nutrition/race_plan.py::loading_water_days`, `backend/nutrition/energy_inputs.py::read_energy_inputs`, `backend/nutrition/water_hint.py::water_hint_for_today`; `tests/test_nutrition_race_plan.py`, `tests/test_energy_inputs.py`, `tests/test_water_hint.py`.
+
 ### Requirement: Fuelling of long sessions
 The system SHALL read, for every Garmin activity of the last 8 weeks of at least 90 minutes, and every shorter one with a linked entry, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` serve it (#4912).
 

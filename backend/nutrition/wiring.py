@@ -23,7 +23,7 @@ from backend.athlete.body_records import (
 )
 from backend.athlete.profile import profile_body_fat_history, profile_weight_history
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
-from backend.db import garmin_activity_store
+from backend.db import garmin_activity_store, race_plan_store
 from backend.db.key_value import KeyValueService
 from backend.db.manager import kept_until_change
 from backend.db.repositories import (
@@ -62,7 +62,12 @@ from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
-from backend.nutrition.race_plan import RaceFuellingPlanService, read_race_week
+from backend.nutrition.race_plan import (
+    LOADING_REACH,
+    RaceFuellingPlanService,
+    loading_water_days,
+    read_race_week,
+)
 from backend.nutrition.session_fuelling import read_long_session_fuelling
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
@@ -115,6 +120,10 @@ class PlannedCalendar:
     )
     next_race: Callable[[Any, date], tuple[date, str] | None] = field(
         default=lambda _db, _day: None
+    )
+    # The A race days of a range, for the loading water (#4913).
+    a_race_days: Callable[[date, date], Collection[date]] = field(
+        default=lambda _start, _end: ()
     )
     training_day: Callable[[date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _day: ()
@@ -172,6 +181,7 @@ def intervals_planned_calendar(
             intervals.window(), s, e
         ),
         next_race=lambda _db, day: calendar_rules.next_race(intervals.window(), day),
+        a_race_days=lambda s, e: calendar_rules.a_race_days(intervals.window(), s, e),
         training_day=training_day,
         workouts=lambda day: calendar_rules.day_workouts(intervals.window(), day),
     )
@@ -470,6 +480,15 @@ def build_nutrition(
             key_units=calendar.key_units,
             competition_days=calendar.competition_days,
             next_race=calendar.next_race,
+            # Loading water around a race is no tissue (athlete F10, #4913).
+            water_days=lambda db, s, e: loading_water_days(
+                {
+                    *race_plan_store.race_days(db, s - LOADING_REACH, e + LOADING_REACH),
+                    *calendar.a_race_days(s - LOADING_REACH, e + LOADING_REACH),
+                },
+                s,
+                e,
+            ),
         )
 
     def yesterdays_periods(days: int) -> tuple[date, EnergyInputs | None]:

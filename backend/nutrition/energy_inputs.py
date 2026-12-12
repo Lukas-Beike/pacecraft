@@ -132,6 +132,11 @@ class EnergySources:
     next_race: Callable[[Any, date], tuple[date, str] | None] = field(
         default=lambda _db, _day: None
     )
+    # The days whose weigh-ins hold the water of carbohydrate loading around a
+    # race: no tissue, so the weight line leaves them out (athlete F10, #4913).
+    water_days: Callable[[Any, date, date], Collection[date]] = field(
+        default=lambda _db, _start, _end: ()
+    )
 
 
 # A session this long makes a low carbohydrate day show on the scale (#4047).
@@ -609,7 +614,12 @@ def read_energy_inputs(
     # so the weights reach back as far: each reading has its weight (Gitar).
     lookback = start - timedelta(days=RESTING_LOOKBACK_DAYS)
     grace_end = end + timedelta(days=BODY_GRACE_DAYS)
-    weights = dict(sources.weights(db, lookback, end))
+    water = set(sources.water_days(db, lookback, end))
+    weights = {
+        day: kg
+        for day, kg in sources.weights(db, lookback, end).items()
+        if day not in water
+    }
     trend = weight_trend(weights)
     body = EnergyInputs(
         days={},
