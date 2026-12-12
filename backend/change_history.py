@@ -341,6 +341,8 @@ _FIELD_LIMITS = {
     "equipment_rule": 20_000,
     # Every removed product row of one cleanup run, so undo restores them (#3444).
     "nutrition_product_cleanup": 4_000_000,
+    # Up to 60 steps with two texts of 200 characters each, JSON-escaped (#4913).
+    "race_fuelling_plan": 200_000,
 }
 _DEFAULT_FIELD_LIMIT = 4000
 # A local zone configuration; its entity id is the configuration key.

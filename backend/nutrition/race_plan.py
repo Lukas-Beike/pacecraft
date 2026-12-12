@@ -53,16 +53,24 @@ def _number(value: Any, low: float, high: float, name: str) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _refuse(f"{name} muss eine Zahl sein.")
-    if not math.isfinite(value) or not low <= value <= high:
+    try:
+        number = float(value)
+    except OverflowError:
+        number = math.inf
+    if not math.isfinite(number) or not low <= number <= high:
         raise _refuse(f"{name} liegt außerhalb von {low} bis {high}.")
-    return float(value)
+    return number
 
 
 def _text(value: Any, name: str, *, required: bool) -> str | None:
     if value is None and not required:
         return None
-    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 200:
-        raise _refuse(f"{name} braucht 1 bis 200 Zeichen.")
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value.strip()) <= 200
+        or any(ord(char) < 32 for char in value)
+    ):
+        raise _refuse(f"{name} braucht 1 bis 200 Zeichen ohne Steuerzeichen.")
     return value.strip()
 
 
@@ -216,13 +224,22 @@ def _meal(
         begin - timedelta(hours=MEAL_HOURS[0]),
         begin - timedelta(hours=MEAL_HOURS[1]),
     )
+    # A start before 04:00 reaches into the evening before.
     entries = [
         e
-        for e in sources.diary(db, race_day, race_day)
-        if e.get("logged_time_known", True)
-        and first <= wall_clock(e["logged_at"]) <= last
+        for e in sources.diary(db, first.date(), race_day)
+        if (moment := _known_time(e)) is not None and first <= moment <= last
     ]
     return {**meal, **_carbs(entries)}
+
+
+def _known_time(entry: Mapping[str, Any]) -> datetime | None:
+    if not entry.get("logged_time_known", True):
+        return None
+    try:
+        return wall_clock(entry["logged_at"])
+    except KeyError, TypeError, ValueError:
+        return None
 
 
 def read_race_week(
@@ -235,15 +252,20 @@ def read_race_week(
     """The next race: the next A race of the calendar window, else the first
     stored plan from today on; ``race`` is None without either."""
     calendar = next_race(db, today)
-    plan = (
-        race_plan_store.get(db, calendar[0].isoformat())
-        if calendar
-        else race_plan_store.first_from(db, today.isoformat())
-    )
-    if calendar is None and plan is None:
+    stored = race_plan_store.first_from(db, today.isoformat())
+    # A plan stored for an earlier day than the calendar's A race comes first.
+    if stored is not None and (
+        calendar is None or stored["race_date"] < calendar[0].isoformat()
+    ):
+        calendar = None
+    if calendar is not None:
+        race_day, name = calendar
+        plan = race_plan_store.get(db, race_day.isoformat())
+    elif stored is not None:
+        plan = stored
+        race_day, name = date.fromisoformat(plan["race_date"]), plan["race_name"]
+    else:
         return {"race": None}
-    race_day = calendar[0] if calendar else date.fromisoformat(plan["race_date"])  # type: ignore[index]
-    name = calendar[1] if calendar else plan["race_name"]  # type: ignore[index]
     weights = sources.weights(db, today - timedelta(days=90), today)
     weight = weight_on(weights, today)
     loading = []
@@ -290,9 +312,12 @@ class RaceFuellingPlanService:
         self._today = today
 
     def save(self, payload: Any) -> dict[str, Any]:
+        """The stored plan and whether this save changed it (``changed``)."""
         plan = validated_plan(payload, self._today())
         with self._database_manager.unit_of_work() as db:
             before = race_plan_store.get(db, plan["race_date"])
+            if before and all(before[k] == v for k, v in plan.items()):
+                return {"plan": before, "changed": False}
             stored = race_plan_store.put(db, {**plan, "updated_at": self._utc_now()})
             change_history.record_change(
                 db,
@@ -302,7 +327,7 @@ class RaceFuellingPlanService:
                 before,
                 stored,
             )
-        return stored
+        return {"plan": stored, "changed": True}
 
     def current(
         self, db: Any, entity_id: str

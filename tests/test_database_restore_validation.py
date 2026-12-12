@@ -175,7 +175,8 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
         # the training removal of #4866) and a current backup restore into the
         # current schema with their diary entry and weight; each older one
         # loses its conversations, its competition and its session note.
-        for version in (26, 28, 31, 32, 33, 34, 35, CURRENT_SCHEMA_VERSION):
+        # v36 is production's since 3.0.0, before the race plans of #4913.
+        for version in (26, 28, 31, 32, 33, 34, 35, 36, CURRENT_SCHEMA_VERSION):
             with self.subTest(version=version):
                 self.assert_backup_upgrades(version)
 
@@ -214,7 +215,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'weight', 72.5, 'kg', 'athlete_entered', 'manual', NULL, "
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
-                if version in (31, 32, 33, 34, 35):
+                if version in (31, 32, 33, 34, 35, 36):
                     for step in (
                         migrations._canonical_products,
                         migrations._calendar_decisions,
@@ -230,9 +231,11 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                         # v35, production's since 2.3.0, before the training removal.
                         *(
                             [migrations._retire_coach_conversations]
-                            if version == 35
+                            if version >= 35
                             else []
                         ),
+                        # v36, production's since 3.0.0, before the race plans.
+                        *([migrations._retire_training] if version == 36 else []),
                     ):
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")

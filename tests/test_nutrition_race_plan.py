@@ -193,6 +193,25 @@ class ServiceTests(unittest.TestCase):
         self.assertIsNone(stored["target_carbs_g_per_h"])
         self.assertEqual(len(stored["items"]), 5)
 
+    def test_a_long_plan_replaced_and_trimmed_is_undone_with_every_step(self) -> None:
+        # Fable review: a 60-step plan exceeds the default audit field limit.
+        step = {"minute": 1, "product": "Gel " + "x" * 190, "product_id": "p" * 150}
+        long = {**PLAN, "items": [{**step, "minute": n} for n in range(60)]}
+        self.service.save(long)
+        self.undo(lambda: self.service.save({**long, "items": long["items"][:3]}))
+        stored = self.stored()
+        assert stored is not None
+        self.assertEqual(len(stored["items"]), 60)
+
+    def test_an_identical_save_changes_nothing(self) -> None:
+        self.assertTrue(self.service.save(PLAN)["changed"])
+        self.assertFalse(self.service.save(PLAN)["changed"])
+
+    def test_control_characters_and_huge_numbers_are_refused(self) -> None:
+        for change in ({"race_name": "Mara\x00thon"}, {"duration_s": 10**400}):
+            with self.subTest(change=change), self.assertRaises(AppError):
+                rp.validated_plan({**PLAN, **change}, TODAY)
+
     def test_undo_of_a_new_plan_removes_it(self) -> None:
         self.undo(lambda: self.service.save(PLAN))
         self.assertIsNone(self.stored())

@@ -28,6 +28,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "fill_nutrition_product_gaps",
         # Their Garmin and Wahoo writes follow the local value (#3640).
         "save_body_entry",
+        # The race fuelling plan of one race day (#4913).
+        "save_race_fuelling_plan",
     }
 )
 

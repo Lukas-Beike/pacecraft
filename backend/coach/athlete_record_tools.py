@@ -105,7 +105,10 @@ class CoachAthleteRecordToolService:
         if self._race_plan is None:
             raise AppError(500, _NUTRITION_UNAVAILABLE)
         payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
-        return {"ok": True, "plan": self._race_plan().save(payload)}
+        saved = self._race_plan().save(payload)
+        # An identical plan writes nothing: no change for the turn's undo.
+        status = {} if saved["changed"] else {"status": "unchanged"}
+        return {"ok": True, "plan": saved["plan"], **status}
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

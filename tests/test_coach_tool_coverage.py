@@ -1622,6 +1622,27 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             )
         self.assertEqual(["garmin"], [name for name, _ in pushed])
 
+    @covers("save_race_fuelling_plan:success")
+    def test_the_coach_saves_a_race_fuelling_plan_with_its_scope(self):
+        # #4913: one plan per race day, a tracked local write under local_race_plan.
+        plan = {
+            "race_date": "2099-04-25",
+            "race_name": "Marathon",
+            "start_time": "09:30",
+            "duration_s": 12600,
+            "target_carbs_g_per_h": 75,
+            "items": [{"minute": 30, "product": "Gel", "carbs_g": 40}],
+        }
+        saved = self.run_tool(
+            "save_race_fuelling_plan",
+            plan,
+            ["local_race_plan"],
+            message="Speichere meinen Verpflegungsplan für den Marathon.",
+        )
+        self.assertEqual(("Marathon", 75.0), (
+            saved["plan"]["race_name"], saved["plan"]["target_carbs_g_per_h"]
+        ))
+
     @covers("manage_nutrition_products:favorite")
     def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
         # #3958, #4595: Produkte's card and list actions; MCP names only the
