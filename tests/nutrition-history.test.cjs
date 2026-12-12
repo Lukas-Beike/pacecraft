@@ -309,15 +309,18 @@ test("the Verlauf's fuelling card shows each long session's carbohydrates per ho
 const TOLERANCE = ["NUTRITION_SPORTS", "nutritionHourMinute", "nutritionFuellingTitle", "NUTRITION_TOLERANCE_PATH", "NUTRITION_TOLERANCE_MARKS", "NUTRITION_TOLERANCE_SYMPTOMS", "nutritionToleranceSession",
   "nutritionToleranceText", "nutritionToleranceLine", "nutritionToleranceChips", "nutritionTolerancePayload", "openNutritionToleranceDialog", "saveNutritionTolerance", "nutritionProductsCard"];
 
-test("a fuelling row names the gut tolerance and its button says Eintragen or Ändern (#4925)", () => {
-  const ctx = extractFunctions(["nutrition.js", "nutrition-tolerance.js"], TOLERANCE, { document: fakeDocument() });
+test("a fuelling row names the gut tolerance: Eintragen at first, then the pencil (#4925, #4279)", () => {
+  const ctx = extractFunctions(["components.js", "nutrition.js", "nutrition-tolerance.js"], ["messageActionButton", ...TOLERANCE], { document: fakeDocument() });
   assert.equal(ctx.nutritionToleranceText(null), "Magen: noch nicht eingetragen");
   assert.equal(ctx.nutritionToleranceText({ mark: "mild", symptoms: ["nausea", "bloating"] }), "Magen: leichte Probleme · Übelkeit, Völlegefühl/Blähungen");
   assert.equal(ctx.nutritionToleranceText({ mark: "good", symptoms: [] }), "Magen: gut vertragen");
   assert.equal(ctx.nutritionToleranceText({ mark: "stopped", symptoms: ["diarrhoea", "reflux", "stitch"] }), "Magen: Verpflegung abgebrochen · Durchfall/Toilettenpause, Aufstoßen/Sodbrennen, Seitenstechen");
   const line = (tolerance) => { const node = ctx.nutritionToleranceLine({ id: "g1", tolerance }); return [textOf(node.children[0]), textOf(node.children[1]), node.children[1].className]; };
   assert.deepEqual(line(null), ["Magen: noch nicht eingetragen", "Eintragen", "secondary-button"]);
-  assert.deepEqual(line({ mark: "good", symptoms: [] }), ["Magen: gut vertragen", "Ändern", "secondary-button"]);
+  const edit = ctx.nutritionToleranceLine({ id: "g1", tolerance: { mark: "good", symptoms: [] } });
+  assert.equal(textOf(edit.children[0]), "Magen: gut vertragen");
+  assert.equal(edit.children[1].className, "message-action");
+  assert.equal(edit.children[1].title, "Magen-Eintrag ändern");
 });
 
 test("the tolerance dialog offers three levels and five symptoms and sends the choice with the session (#4925)", async () => {

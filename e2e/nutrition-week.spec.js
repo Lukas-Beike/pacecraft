@@ -336,8 +336,8 @@ test("@responsive a fuelling row takes the gut tolerance in a dialog and the pro
   await expect(products.locator("h3")).toHaveText("Verträglichkeit pro Produkt");
   await expect(products.locator("thead th")).toHaveText(["Produkt", "Einheiten", "bis g/h", "gut vertragen"]);
   await expect(products.locator("tbody td")).toHaveText(["Gel Orange", "1", "74", "0 von 1"]);
-  // Ändern opens the stored choice; the level can change, the mark cannot be removed.
-  await stomach.getByRole("button", { name: "Ändern", exact: true }).click();
+  // The pencil opens the stored choice; the level can change, the mark cannot be removed.
+  await stomach.getByRole("button", { name: "Magen-Eintrag ändern", exact: true }).click();
   await expect(dialog.getByLabel("leichte Probleme")).toBeChecked();
   await expect(dialog.getByLabel("Seitenstechen")).toBeChecked();
   await expect(dialog.getByLabel("Durchfall/Toilettenpause")).not.toBeChecked();

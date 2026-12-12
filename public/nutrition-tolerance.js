@@ -13,7 +13,10 @@ function nutritionToleranceText(tolerance) {
 }
 
 function nutritionToleranceLine(session) {
-  const button = h("button", { type: "button", className: "secondary-button" }, session.tolerance ? "Ändern" : "Eintragen");
+  // A row edits with the pencil, never the word (#4279); a first mark is "Eintragen".
+  const button = session.tolerance
+    ? messageActionButton("edit", "Magen-Eintrag ändern")
+    : h("button", { type: "button", className: "secondary-button" }, "Eintragen");
   button.addEventListener("click", () => openNutritionToleranceDialog(session));
   return h("div", "nutrition-fuelling-stomach", h("span", null, nutritionToleranceText(session.tolerance)), button);
 }
