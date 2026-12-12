@@ -190,6 +190,22 @@ class CoachAthleteRecordToolServiceTests(unittest.TestCase):
         self.nutrition.log_template.assert_not_called()
         self.nutrition.delete_template.assert_not_called()
 
+    def test_log_template_passes_cooked_grams_and_portions_unchanged(self):
+        self.nutrition.log_template.return_value = {"id": "entry-1"}
+        intent = {
+            "operation": "log_nutrition_template",
+            "authorization_scope": ["local_nutrition"],
+        }
+        for arguments, portions, cooked in (
+            ({"id": "template-1", "cooked_g": 350}, None, 350),
+            ({"id": "template-1", "portions": 0.25}, 0.25, None),
+        ):
+            with self.subTest(arguments=arguments):
+                self.service.execute("log_nutrition_template", arguments, intent)
+                args, kwargs = self.nutrition.log_template.call_args
+                self.assertEqual(("template-1", portions), args)
+                self.assertEqual(cooked, kwargs["cooked_g"])
+
     def test_existing_template_save_requires_its_template_scope(self):
         self.nutrition.save_template.return_value = {"id": "template-1"}
         with self.assertRaises(AppError) as raised:

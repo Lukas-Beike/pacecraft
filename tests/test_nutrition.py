@@ -501,6 +501,89 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
         self.assertEqual(explicit_entry["meal_type"], "breakfast")
         self.assertEqual(explicit_entry["source"], "coach")
 
+    def test_batch_meal_is_logged_by_cooked_weight_or_share_of_the_pot(self) -> None:
+        pot = {
+            "name": "Chili pot",
+            "description": "Raw ingredients of the whole pot",
+            "kcal": 3330,
+            "carbs_g": 259,
+            "protein_g": 222,
+            "fat_g": 148,
+            "cooked_weight_g": 1850,
+        }
+        template = self.library.save_template(pot)
+        self.assertEqual(template["cooked_weight_g"], 1850)
+        entry = self.service.log_template(template["id"], cooked_g=350)
+        # Worked example: 350 / 1850 of the pot.
+        self.assertAlmostEqual(entry["kcal"], 630, places=6)
+        self.assertAlmostEqual(entry["carbs_g"], 49.0, places=6)
+        self.assertAlmostEqual(entry["protein_g"], 42.0, places=6)
+        self.assertAlmostEqual(entry["fat_g"], 28.0, places=6)
+        self.assertTrue(
+            entry["description"].startswith("Chili pot · 350 g von 1850 g: ")
+        )
+        fraction = self.service.log_template(template["id"], cooked_g="350,5")
+        self.assertIn("350,5 g von 1850 g", fraction["description"])
+        quarter = self.service.log_template(template["id"], 0.25)
+        self.assertEqual(quarter["kcal"], 832)  # 832.5, stored as whole kcal
+        self.assertTrue(
+            quarter["description"].startswith("Chili pot · 0,25 Portionen: ")
+        )
+        # The entry keeps its values when the pot or its weight changes later.
+        self.library.save_template(
+            {"id": template["id"], "kcal": 1000, "cooked_weight_g": 500}
+        )
+        self.assertAlmostEqual(
+            self.service.get_meal(entry["id"])["kcal"], 630, places=6
+        )
+        self.assertIn(
+            "350 g von 1850 g", self.service.get_meal(entry["id"])["description"]
+        )
+
+    def test_batch_meal_refusals_and_cooked_weight_updates(self) -> None:
+        batch = self.library.save_template(
+            {"name": "Pot", "description": "Pot", "kcal": 400, "cooked_weight_g": 800}
+        )
+        plain = self.library.save_template(
+            {"name": "Plain", "description": "Plain", "kcal": 400}
+        )
+        self.assertNotIn("cooked_weight_g", plain)
+        refused = (
+            (plain["id"], {"cooked_g": 100}),
+            (batch["id"], {"cooked_g": 100, "portions": 1}),
+            (batch["id"], {"cooked_g": 0}),
+            (batch["id"], {"cooked_g": -5}),
+            (batch["id"], {"cooked_g": float("nan")}),
+            (batch["id"], {"cooked_g": "viel"}),
+            (batch["id"], {"cooked_g": 16001}),
+        )
+        for template_id, arguments in refused:
+            with self.subTest(arguments=arguments), self.assertRaises(AppError) as err:
+                self.service.log_template(template_id, **arguments)
+            self.assertEqual(err.exception.status, 400)
+        self.assertEqual(
+            self.service.log_template(batch["id"], cooked_g=16000)["kcal"], 8000
+        )
+        for weight in (0, -1, 50001, "viel", True, float("nan")):
+            with (
+                self.subTest(weight=weight),
+                self.assertRaises(AppError) as err,
+            ):
+                self.library.save_template(
+                    {"id": batch["id"], "cooked_weight_g": weight}
+                )
+            self.assertEqual(err.exception.status, 400)
+        self.assertEqual(self.library.get_template(batch["id"])["cooked_weight_g"], 800)
+        # An update without the field keeps it; null clears it.
+        kept = self.library.save_template({"id": batch["id"], "kcal": 900})
+        self.assertEqual(kept["cooked_weight_g"], 800)
+        cleared = self.library.save_template(
+            {"id": batch["id"], "cooked_weight_g": None}
+        )
+        self.assertNotIn("cooked_weight_g", cleared)
+        with self.assertRaises(AppError):
+            self.service.log_template(batch["id"], cooked_g=100)
+
     def test_template_validation_preserves_state(self) -> None:
         template = self.library.save_template(
             {"name": "Snack", "description": "Synthetic snack", "kcal": 500}

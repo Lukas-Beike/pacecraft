@@ -17,10 +17,15 @@ from backend.errors import AppError
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.components import MealComponentCalculator
 from backend.nutrition.food_database import NUTRIENTS, FoodDatabaseService
-from backend.nutrition.models import SESSION_MEAL_TYPES, normalize_nutrition_entry
+from backend.nutrition.models import (
+    SESSION_MEAL_TYPES,
+    normalize_nutrition_entry,
+    nutrition_number,
+)
 
 SAVED_MEAL_NOT_FOUND = "Gespeicherte Mahlzeit nicht gefunden."
 TEMPLATE_ENTITY_TYPE = "nutrition_template"
+MAX_COOKED_WEIGHT_G = 50000
 
 
 def validate_component_payload(payload: dict[str, Any]) -> None:
@@ -34,6 +39,20 @@ def validate_component_payload(payload: dict[str, Any]) -> None:
             400,
             "Komponenten dürfen nicht mit Einzelzutaten, Summenwerten oder clientseitiger Herkunft kombiniert werden.",
         )
+
+
+def _validated_cooked_weight(value: Any) -> float:
+    """The weighed cooked total of a batch meal's whole pot, in grams."""
+    try:
+        grams = nutrition_number(value)
+    except TypeError, ValueError:
+        grams = 0.0
+    if not 0 < grams <= MAX_COOKED_WEIGHT_G:
+        raise AppError(
+            400,
+            "Das gegarte Gesamtgewicht muss eine Zahl größer als 0 und höchstens 50000 g sein.",
+        )
+    return grams
 
 
 class NutritionMealLibraryService:
@@ -246,6 +265,11 @@ class NutritionMealLibraryService:
         template["meal_type_explicit"] = "meal_type" in payload or bool(
             existing and existing.get("meal_type_explicit")
         )
+        # A batch meal's values are the whole pot's; a stored value stays unless
+        # the payload sends null.
+        cooked_weight = values.get("cooked_weight_g")
+        if cooked_weight is not None:
+            template["cooked_weight_g"] = _validated_cooked_weight(cooked_weight)
         template.update(
             id=template_id or uuid.uuid4().hex, name=name, updated_at=self._utc_now()
         )
@@ -354,6 +378,8 @@ class NutritionMealLibraryService:
             "id": entity_id,
             "updated_at": self._utc_now(),
         }
+        if template["cooked_weight_g"] is None:
+            del template["cooked_weight_g"]
         self._validate_template_name(db, template["name"], entity_id, current)
         self._templates.save(db, template)
         return template

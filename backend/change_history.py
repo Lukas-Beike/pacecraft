@@ -216,6 +216,7 @@ NUTRITION_TEMPLATE_FIELDS = (
     "fat_g",
     "source",
     "nutrition_basis",
+    "cooked_weight_g",
 )
 # A saved food product; the update time is not tracked, so a save without a change
 # records nothing. The favorite flag is a display preference and stays out, so
@@ -496,6 +497,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("threshold_estimate",),
     ),
     "first_threshold": (("estimate",),),
+    # #4916: the cooked weight of a batch meal's whole pot.
+    "nutrition_template": (("cooked_weight_g",),),
 }
 
 

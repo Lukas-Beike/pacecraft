@@ -169,6 +169,7 @@ effect `local_write`; gate domain `nutrition`; receipt „Verzehr gespeichert“
 
 - `id` (string)
 - `portions` (number; >0; ≤20)
+- `cooked_g` (number; >0)
 - `meal_date` (string)
 - `meal_time` (string)
 - `volume_ml` (number; >0; ≤10000)
@@ -341,6 +342,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
 - `payload.name`* (string; ≤120 chars)
 - `payload.id` (string)
+- `payload.cooked_weight_g` (number/null; >0; ≤50000)
 - `_request`* (the envelope above)
 
 ### `save_skinfolds`

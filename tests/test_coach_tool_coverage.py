@@ -1108,6 +1108,31 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             message="Ich habe eine halbe Portion gegessen, erfasse sie.",
         )["entry"]
         self.assertEqual(entry["kcal"], 200)
+        pot = self.run_tool(
+            "save_nutrition_template",
+            {
+                "payload": {
+                    "name": "Synthetic pot",
+                    "description": "Raw ingredients of the whole pot",
+                    "kcal": 3330,
+                    "carbs_g": 259,
+                    "protein_g": 222,
+                    "fat_g": 148,
+                    "cooked_weight_g": 1850,
+                }
+            },
+            ["local_nutrition"],
+            message="Ja, speichere diese Mahlzeitvorlage.",
+        )["template"]
+        self.assertEqual(pot["cooked_weight_g"], 1850)
+        eaten = self.run_tool(
+            "log_nutrition_template",
+            {"id": pot["id"], "cooked_g": 350},
+            ["local_nutrition"],
+            message="Ich habe 350 g davon gegessen, erfasse sie.",
+        )["entry"]
+        self.assertAlmostEqual(eaten["kcal"], 630, places=6)
+        self.assertIn("350 g von 1850 g", eaten["description"])
         self.run_tool(
             "delete_nutrition_template",
             {"id": template["id"]},

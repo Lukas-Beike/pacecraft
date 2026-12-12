@@ -269,6 +269,37 @@ class NutritionTemplateHistoryTests(NutritionHistoryCase):
             self.assertEqual(restored[key], saved[key], key)
         self.assertEqual(restored["nutrition_basis"], saved["nutrition_basis"])
 
+    def test_a_cooked_weight_change_is_one_update_and_can_be_undone(self) -> None:
+        saved = self.library.save_template({**TEMPLATE, "cooked_weight_g": 800})
+        _, changes = self.collected(
+            lambda: self.library.save_template(
+                {"id": saved["id"], "cooked_weight_g": 900}
+            )
+        )
+        self.assertEqual(self.library.get_template(saved["id"])["cooked_weight_g"], 900)
+        self.undo(changes)
+        self.assertEqual(self.library.get_template(saved["id"])["cooked_weight_g"], 800)
+        _, changes = self.collected(
+            lambda: self.library.save_template(
+                {"id": saved["id"], "cooked_weight_g": None}
+            )
+        )
+        self.assertNotIn("cooked_weight_g", self.library.get_template(saved["id"]))
+        self.undo(changes)
+        self.assertEqual(self.library.get_template(saved["id"])["cooked_weight_g"], 800)
+        self.assertEqual(
+            [action for _, action in self.history_rows()],
+            ["create", "update", "undo", "update", "undo"],
+        )
+        plain = self.library.save_template({**TEMPLATE, "name": "Plain"})
+        _, changes = self.collected(
+            lambda: self.library.save_template(
+                {"id": plain["id"], "cooked_weight_g": 700}
+            )
+        )
+        self.undo(changes)
+        self.assertNotIn("cooked_weight_g", self.library.get_template(plain["id"]))
+
     def test_undo_of_a_delete_brings_the_meal_back(self) -> None:
         saved = self.library.save_template(TEMPLATE)
         _, changes = self.collected(lambda: self.library.delete_template(saved["id"]))
