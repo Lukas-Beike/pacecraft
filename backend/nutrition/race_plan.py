@@ -6,7 +6,8 @@ of 10-12 g/kg on each of the 2 days before the race and a pre-race meal of
 1-4 g/kg 1-4 h before the start (Thomas, Erdman and Burke 2016); the plan's
 g/h is checked against the duration step of ``session_fuelling`` (up to 120
 g/h, flagged above 90). The plan counts as rehearsed when a run of at least
-90 minutes in the last 8 weeks reached 90 % of its g/h. An MCP client writes
+90 minutes in the last 8 weeks reached 90 % of its g/h and the athlete marked
+it as tolerated (#4925). An MCP client writes
 the plan (``save_race_fuelling_plan``) and so does the app's editor; both go
 through ``RaceFuellingPlanService``. Plan text is untrusted data.
 """
@@ -192,23 +193,37 @@ def plan_g_per_h(plan: Mapping[str, Any]) -> float | None:
 def rehearsal(
     target: float | None, sessions: Sequence[Mapping[str, Any]]
 ) -> dict[str, Any]:
-    """Whether a long run of the last weeks reached 90 % of ``target`` g/h."""
+    """Whether a long run of the last weeks reached 90 % of ``target`` g/h and
+    the athlete marked it ``good`` (#4925). The best run is the highest of the
+    runs that count, else of all runs; ``best_tolerance`` is its mark, ``None``
+    when unmarked."""
     runs = [
-        (s["during"]["carbs_g_per_h"], str(s["started_at_local"])[:10])
+        (
+            s["during"]["carbs_g_per_h"],
+            str(s["started_at_local"])[:10],
+            (s.get("tolerance") or {}).get("mark"),
+        )
         for s in sessions
         if s.get("sport") == "run"
         and (s.get("duration_s") or 0) >= 90 * 60
         and s["during"].get("carbs_g_per_h") is not None
     ]
-    best = max(runs, default=None)
+    counting = [
+        run
+        for run in runs
+        if target is not None
+        and run[0] >= REHEARSED_SHARE * target
+        and run[2] == "good"
+    ]
+    best = max(counting or runs, key=lambda run: run[:2], default=None)
     status = "no_target"
     if target is not None:
-        reached = best is not None and best[0] >= REHEARSED_SHARE * target
-        status = "rehearsed" if reached else "not_rehearsed"
+        status = "rehearsed" if counting else "not_rehearsed"
     return {
         "status": status,
         "best_g_per_h": None if best is None else best[0],
         "best_date": None if best is None else best[1],
+        "best_tolerance": None if best is None else best[2],
         "needed_g_per_h": None
         if target is None
         else round(REHEARSED_SHARE * target, 1),

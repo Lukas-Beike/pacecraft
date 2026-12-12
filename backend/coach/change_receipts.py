@@ -30,6 +30,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "save_body_entry",
         # The race fuelling plan of one race day (#4913).
         "save_race_fuelling_plan",
+        # The gut tolerance of one session (#4925).
+        "save_session_tolerance",
     }
 )
 

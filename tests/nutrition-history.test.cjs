@@ -268,7 +268,8 @@ test("the diary date names its weekday and a BLS source its short name", () => {
 test("the Verlauf's fuelling card shows each long session's carbohydrates per hour against the advised band", () => {
   const document = fakeDocument();
   const { verlaufHead } = extractFunctions("energy.js", ["verlaufHead"], { document });
-  const ctx = extractFunctions("nutrition.js", ["NUTRITION_SPORTS", "nutritionHourMinute", "NUTRITION_FUELLING_SCALE_G", "nutritionFuellingTrack", "nutritionFuellingRow", "renderNutritionFuelling"], { document, verlaufHead });
+  const ctx = extractFunctions(["nutrition.js", "nutrition-tolerance.js"], ["NUTRITION_SPORTS", "nutritionHourMinute", "NUTRITION_FUELLING_SCALE_G", "nutritionFuellingTrack", "nutritionFuellingTitle", "nutritionFuellingRow", "renderNutritionFuelling",
+    "NUTRITION_TOLERANCE_MARKS", "NUTRITION_TOLERANCE_SYMPTOMS", "nutritionToleranceText", "nutritionToleranceLine", "nutritionProductsCard"], { document, verlaufHead });
   const high = { step: "high", low_g: 60, high_g: 120, established_max_g: 90 };
   const session = (extra) => ({ id: "a", sport: "run", started_at_local: "2026-12-06T09:00:00", duration_s: 9060, advised: high, during: { entries: 2, carbs_g_per_h: 74, ml_per_h: 480, sweat_loss_ml_per_h: 910, sodium_mg_per_h: 310 }, before: { entries: 1, carbs_g_per_kg: 1.57, minutes_before: 160 }, ...extra });
   const card = (sessions) => { ctx.renderNutritionFuelling({ weeks: 8, sessions }); return document.querySelector("#nutritionWeekFuelling").children[0]; };
@@ -302,6 +303,86 @@ test("the Verlauf's fuelling card shows each long session's carbohydrates per ho
   const [ninety] = card([session({ during: { entries: 1, carbs_g_per_h: 90 } })]).children.slice(1).flat();
   assert.doesNotMatch(textOf(ninety.children[0]), /gesichert/);
   assert.equal(card([]), undefined, "no card without a session");
+});
+
+// #4925: each fuelling row names the gut tolerance and opens a small dialog; a second card lists it per product.
+const TOLERANCE = ["NUTRITION_SPORTS", "nutritionHourMinute", "nutritionFuellingTitle", "NUTRITION_TOLERANCE_PATH", "NUTRITION_TOLERANCE_MARKS", "NUTRITION_TOLERANCE_SYMPTOMS", "nutritionToleranceSession",
+  "nutritionToleranceText", "nutritionToleranceLine", "nutritionToleranceChips", "nutritionTolerancePayload", "openNutritionToleranceDialog", "saveNutritionTolerance", "nutritionProductsCard"];
+
+test("a fuelling row names the gut tolerance: Eintragen at first, then the pencil (#4925, #4279)", () => {
+  const ctx = extractFunctions(["components.js", "nutrition.js", "nutrition-tolerance.js"], ["messageActionButton", ...TOLERANCE], { document: fakeDocument() });
+  assert.equal(ctx.nutritionToleranceText(null), "Magen: noch nicht eingetragen");
+  assert.equal(ctx.nutritionToleranceText({ mark: "mild", symptoms: ["nausea", "bloating"] }), "Magen: leichte Probleme · Übelkeit, Völlegefühl/Blähungen");
+  assert.equal(ctx.nutritionToleranceText({ mark: "good", symptoms: [] }), "Magen: gut vertragen");
+  assert.equal(ctx.nutritionToleranceText({ mark: "stopped", symptoms: ["diarrhoea", "reflux", "stitch"] }), "Magen: Verpflegung abgebrochen · Durchfall/Toilettenpause, Aufstoßen/Sodbrennen, Seitenstechen");
+  const line = (tolerance) => { const node = ctx.nutritionToleranceLine({ id: "g1", tolerance }); return [textOf(node.children[0]), textOf(node.children[1]), node.children[1].className]; };
+  assert.deepEqual(line(null), ["Magen: noch nicht eingetragen", "Eintragen", "secondary-button"]);
+  const edit = ctx.nutritionToleranceLine({ id: "g1", tolerance: { mark: "good", symptoms: [] } });
+  assert.equal(textOf(edit.children[0]), "Magen: gut vertragen");
+  assert.equal(edit.children[1].className, "message-action");
+  assert.equal(edit.children[1].title, "Magen-Eintrag ändern");
+});
+
+test("the tolerance dialog offers three levels and five symptoms and sends the choice with the session (#4925)", async () => {
+  const document = fakeDocument();
+  const calls = [];
+  const loads = [];
+  const receipts = [];
+  let failure = null;
+  const ctx = extractFunctions(["nutrition.js", "nutrition-tolerance.js"], TOLERANCE, {
+    document,
+    api: async (path, options) => { calls.push([path, JSON.parse(options.body)]); if (failure) throw failure; return { change: { id: "c1" } }; },
+    loadNutritionFuelling: async (isCurrent, fresh) => { loads.push([isCurrent(), fresh]); },
+    showNutritionReceipt: (_status, message, change) => receipts.push([message, change.id]),
+  });
+  let opened = 0;
+  document.querySelector("#nutritionToleranceDialog").showModal = () => { opened += 1; };
+  document.querySelector("#nutritionToleranceDialog").close = () => { opened -= 1; };
+  const session = { id: "g1", sport: "run", started_at_local: "2026-12-06T09:00:00", duration_s: 9060, tolerance: { mark: "mild", symptoms: ["stitch"] } };
+  const open = (found) => {
+    ctx.openNutritionToleranceDialog(found);
+    const inputs = [...document.querySelector("#nutritionToleranceMark .chip-group").children, ...document.querySelector("#nutritionToleranceSymptoms .chip-group").children].map((label) => label.children[0]);
+    document.querySelectorAll = () => inputs;
+    return inputs;
+  };
+  const inputs = open(session);
+  assert.equal(opened, 1);
+  assert.equal(textOf(document.querySelector("#nutritionToleranceTitle")), "Magen · 06.12 · Lauf 2:31 h");
+  assert.deepEqual(inputs.map((input) => [input.type, input.name, input.value, input.checked]), [
+    ["radio", "mark", "good", false], ["radio", "mark", "mild", true], ["radio", "mark", "stopped", false],
+    ["checkbox", "symptoms", "nausea", false], ["checkbox", "symptoms", "stitch", true], ["checkbox", "symptoms", "bloating", false], ["checkbox", "symptoms", "diarrhoea", false], ["checkbox", "symptoms", "reflux", false],
+  ]);
+  assert.deepEqual(inputs.slice(0, 3).map((input) => input.required), [true, true, true], "a level is required");
+  assert.deepEqual([...document.querySelector("#nutritionToleranceMark .chip-group").children, ...document.querySelector("#nutritionToleranceSymptoms .chip-group").children].map((label) => textOf(label)),
+    ["gut vertragen", "leichte Probleme", "Verpflegung abgebrochen", "Übelkeit", "Seitenstechen", "Völlegefühl/Blähungen", "Durchfall/Toilettenpause", "Aufstoßen/Sodbrennen"]);
+  // The athlete picks "abgebrochen" and replaces the symptoms; the save sends the session, the level and the symptoms.
+  [inputs[1].checked, inputs[2].checked, inputs[4].checked, inputs[7].checked] = [false, true, false, true];
+  await ctx.saveNutritionTolerance();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["/api/nutrition/session-tolerance", { garmin_activity_id: "g1", mark: "stopped", symptoms: ["reflux"] }]]);
+  assert.deepEqual([opened, loads, receipts], [0, [[true, true]], [["Magen gespeichert.", "c1"]]], "closed, read again, with a receipt");
+  // A new entry starts without a choice and without symptoms; a failed save keeps the dialog open and says why.
+  assert.deepEqual(open({ ...session, tolerance: null }).map((input) => input.checked), Array(8).fill(false));
+  failure = new Error("Ungültige Verträglichkeit.");
+  await ctx.saveNutritionTolerance();
+  assert.equal(opened, 1);
+  assert.equal(loads.length, 1);
+  assert.equal(textOf(document.querySelector("#nutritionToleranceStatus")), "Ungültige Verträglichkeit.");
+  // Without a level the payload carries none.
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.nutritionTolerancePayload("g2", []))), { symptoms: [], garmin_activity_id: "g2" });
+});
+
+test("the Verlauf lists each product's sessions, highest rate and tolerated sessions (#4925)", () => {
+  const document = fakeDocument();
+  const { verlaufHead } = extractFunctions("energy.js", ["verlaufHead"], { document });
+  const ctx = extractFunctions(["nutrition.js", "nutrition-tolerance.js"], TOLERANCE, { document, verlaufHead });
+  const card = ctx.nutritionProductsCard({ weeks: 8, products: [
+    { name: "Gel Orange", sessions: 4, max_g_per_h: 74.4, good: 3 }, { name: "Banane", sessions: 2, max_g_per_h: null, good: 0 } ] });
+  assert.equal(textOf(card.children[0]), "Verträglichkeit pro Produkt8 Wochen");
+  const table = card.children[1].children[0];
+  assert.deepEqual(table.children[0].children[0].children.map(textOf), ["Produkt", "Einheiten", "bis g/h", "gut vertragen"]);
+  assert.deepEqual(table.children[1].children.map((row) => row.children.map(textOf)), [["Gel Orange", "4", "74", "3 von 4"], ["Banane", "2", "–", "0 von 2"]]);
+  assert.equal(ctx.nutritionProductsCard({ weeks: 8, products: [] }), null);
+  assert.equal(ctx.nutritionProductsCard({ weeks: 8 }), null, "a stored read from before has no table");
 });
 
 // #4912: a session-slot entry names its session, the time rule's marked automatic, and offers the day's activities and "Keine".

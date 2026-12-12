@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 37
+CURRENT_SCHEMA_VERSION = 38
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -245,6 +245,17 @@ RACE_FUELLING_PLANS_DDL = """
         updated_at TEXT NOT NULL
     )"""
 
+# Schema version 38: the athlete's gut tolerance of one fuelled session, keyed by
+# its Garmin activity id (#4925). ``symptoms`` is a JSON array of at most 5 of
+# nausea, stitch, bloating, diarrhoea, reflux.
+SESSION_TOLERANCE_DDL = """
+    CREATE TABLE session_tolerance (
+        garmin_activity_id TEXT PRIMARY KEY CHECK (length(garmin_activity_id) BETWEEN 1 AND 64),
+        mark TEXT NOT NULL CHECK (mark IN ('good', 'mild', 'stopped')),
+        symptoms TEXT NOT NULL CHECK (json_valid(symptoms) AND json_type(symptoms) = 'array' AND json_array_length(symptoms) <= 5),
+        updated_at TEXT NOT NULL
+    )"""
+
 
 def execute_ddl(db: Any, ddl: str) -> None:
     """Run DDL statement by statement inside the caller's transaction.
@@ -392,6 +403,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, COACH_COMMANDS_DDL)
     execute_ddl(db, GARMIN_ACTIVITIES_DDL)
     execute_ddl(db, RACE_FUELLING_PLANS_DDL)
+    execute_ddl(db, SESSION_TOLERANCE_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

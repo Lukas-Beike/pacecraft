@@ -68,9 +68,11 @@ function nutritionRaceNote(read) {
   const target = { high: `Ziel ab 2,5 h: ${range}`, moderate: `Ziel bis 2,5 h: ${range}` }[advised?.step];
   const unsure = rate != null && advised?.established_max_g != null && rate > advised.established_max_g;
   const best = rehearsal?.best_g_per_h == null ? null : `${AppFormat.number(rehearsal.best_g_per_h, { digits: 0 })} g/h`;
+  // A run counts when it reached 90 % of the plan's rate and the athlete marked it "gut vertragen" (#4925).
+  const stomach = NUTRITION_TOLERANCE_MARKS[rehearsal?.best_tolerance] || "Magen noch nicht eingetragen";
   let tried = null;
-  if (rehearsal?.status === "rehearsed") tried = `Erprobt: Lauf ${rehearsal.best_date.slice(8, 10)}.${rehearsal.best_date.slice(5, 7)} mit ${best}`;
-  else if (rehearsal?.status === "not_rehearsed") tried = best ? `Noch nicht erprobt · bisher höchstens ${best}` : "Noch nicht erprobt";
+  if (rehearsal?.status === "rehearsed") tried = `Erprobt: Lauf ${rehearsal.best_date.slice(8, 10)}.${rehearsal.best_date.slice(5, 7)} mit ${best} · ${stomach}`;
+  else if (rehearsal?.status === "not_rehearsed") tried = best ? `Noch nicht erprobt · bisher höchstens ${best} · ${stomach}` : "Noch nicht erprobt";
   return [target, unsure ? "noch nicht gesichert" : null, tried].filter(Boolean).join(" · ");
 }
 

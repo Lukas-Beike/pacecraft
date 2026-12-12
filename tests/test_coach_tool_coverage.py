@@ -1663,6 +1663,38 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             (saved["plan"]["race_name"], saved["plan"]["target_carbs_g_per_h"]),
         )
 
+    @covers("save_session_tolerance:success")
+    def test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope(self):
+        # #4925: one mark per Garmin activity, a tracked local write under
+        # local_nutrition; an unknown activity or mark is refused.
+        store_garmin_activities(
+            server,
+            [
+                {
+                    "activityId": 9001,
+                    "activityName": "Langer Lauf",
+                    "activityType": {"typeKey": "running"},
+                    "startTimeLocal": "2026-09-06 10:00:00",
+                    "duration": 9000.0,
+                    "distance": 25000.0,
+                }
+            ],
+        )
+        saved = self.run_tool(
+            "save_session_tolerance",
+            {
+                "garmin_activity_id": "9001",
+                "mark": "mild",
+                "symptoms": ["stitch", "nausea"],
+            },
+            ["local_nutrition"],
+            message="Beim langen Lauf hatte ich leichte Probleme: Übelkeit und Seitenstechen.",
+        )
+        self.assertEqual(
+            ("mild", ["nausea", "stitch"]),
+            (saved["tolerance"]["mark"], saved["tolerance"]["symptoms"]),
+        )
+
     @covers("manage_nutrition_products:favorite")
     def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
         # #3958, #4595: Produkte's card and list actions; MCP names only the

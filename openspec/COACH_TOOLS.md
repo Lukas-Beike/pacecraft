@@ -41,6 +41,7 @@ and repair details remain with the provider capabilities.
 | `save_nutrition_product` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
+| `save_session_tolerance` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Gut tolerance per session` | `test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope` |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachUndoToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
@@ -363,6 +364,15 @@ effect `local_write`; gate domain `nutrition`; receipt „Verpflegungsplan gespe
 - `items[].carbs_g` (number/null; ≥0; ≤500)
 - `items[].volume_ml` (number/null; ≥0; ≤3000)
 - `items[].sodium_mg` (number/null; ≥0; ≤5000)
+- `_request`* (the envelope above)
+
+### `save_session_tolerance`
+
+effect `local_write`; gate domain `nutrition`; receipt „Verträglichkeit gespeichert“; proposal card „Verträglichkeit speichern“; fully tracked by change history.
+
+- `garmin_activity_id` (string; ≥1 chars; ≤64 chars)
+- `mark` (string; one of `"good"`, `"mild"`, `"stopped"`)
+- `symptoms` (array of string; unique items; each one of `"nausea"`, `"stitch"`, `"bloating"`, `"diarrhoea"`, `"reflux"`)
 - `_request`* (the envelope above)
 
 ### `save_skinfolds`

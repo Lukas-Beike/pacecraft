@@ -22,6 +22,7 @@ _ENTITY_NAMES = {
     "first_threshold": "Erste Schwelle",
     "race_caffeine": "Koffein",
     "race_fuelling_plan": "Verpflegungsplan",
+    "session_tolerance": "Verträglichkeit",
 }
 _SUBJECT_FIELDS = ("name", "description", "race_name")
 _DATE_FIELDS = (

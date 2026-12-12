@@ -31,11 +31,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `37` (`PRAGMA user_version`).
+Schema version: `38` (`PRAGMA user_version`).
 
-Shape digest: `c069b8d8427f00cefa511c4c9f815654ea88dacbce767b1bd9ca48db26629175`.
+Shape digest: `ab45a94cb8b1c0c4367c7f2b0974bf301c34159e1a678986fa3ba43420169ab0`.
 
-18 tables and 19 named indexes, in signature order.
+19 tables and 19 named indexes, in signature order.
 
 ### index `idx_change_history_created_at`
 
@@ -410,6 +410,17 @@ CREATE TABLE remote_links (
     sync_state TEXT NOT NULL CHECK (length(sync_state) BETWEEN 1 AND 64),
     last_synced_at TEXT,
     PRIMARY KEY (entity_kind, local_id, provider)
+);
+```
+
+### table `session_tolerance`
+
+```sql
+CREATE TABLE session_tolerance (
+    garmin_activity_id TEXT PRIMARY KEY CHECK (length(garmin_activity_id) BETWEEN 1 AND 64),
+    mark TEXT NOT NULL CHECK (mark IN ('good', 'mild', 'stopped')),
+    symptoms TEXT NOT NULL CHECK (json_valid(symptoms) AND json_type(symptoms) = 'array' AND json_array_length(symptoms) <= 5),
+    updated_at TEXT NOT NULL
 );
 ```
 

@@ -38,6 +38,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V34,
     SHAPE_SCHEMA_V35,
     SHAPE_SCHEMA_V36,
+    SHAPE_SCHEMA_V37,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1038,6 +1039,22 @@ def _race_fuelling_plans(db: Any) -> None:
     execute_ddl(db, _V37_RACE_FUELLING_PLANS_DDL)
 
 
+# Frozen copy of the v38 gut tolerance table (#4925); the live DDL may change later.
+_V38_SESSION_TOLERANCE_DDL: Final = """
+    CREATE TABLE session_tolerance (
+        garmin_activity_id TEXT PRIMARY KEY CHECK (length(garmin_activity_id) BETWEEN 1 AND 64),
+        mark TEXT NOT NULL CHECK (mark IN ('good', 'mild', 'stopped')),
+        symptoms TEXT NOT NULL CHECK (json_valid(symptoms) AND json_type(symptoms) = 'array' AND json_array_length(symptoms) <= 5),
+        updated_at TEXT NOT NULL
+    )"""
+
+
+def _session_tolerance(db: Any) -> None:
+    """Schema v38: an empty table for the gut tolerance of fuelled sessions
+    (#4925); no stored row changes."""
+    execute_ddl(db, _V38_SESSION_TOLERANCE_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1050,5 +1067,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V33: (SHAPE_SCHEMA_V34, _feedback_feel),
     SHAPE_SCHEMA_V34: (SHAPE_SCHEMA_V35, _retire_coach_conversations),
     SHAPE_SCHEMA_V35: (SHAPE_SCHEMA_V36, _retire_training),
-    SHAPE_SCHEMA_V36: (SHAPE_CURRENT, _race_fuelling_plans),
+    SHAPE_SCHEMA_V36: (SHAPE_SCHEMA_V37, _race_fuelling_plans),
+    SHAPE_SCHEMA_V37: (SHAPE_CURRENT, _session_tolerance),
 }

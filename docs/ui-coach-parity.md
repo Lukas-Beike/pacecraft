@@ -52,6 +52,7 @@ that added a row conflicted on it (#4092).
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
 | Nutrition | Delete a race fuelling plan | Tagebuch "Rennwoche" editor `POST /api/nutrition/race-plan/delete` | — | delete confirmation, undo | UI only | |
 | Nutrition | Log a frequent meal or the day before's meals again | Tagebuch row `GET /api/nutrition/frequent`, `POST /api/nutrition/entry/relog` | — | receipt, undo | UI only | |
+| Nutrition | Mark the gut tolerance of a fuelled session | Verlauf "Verpflegung lange Einheiten" "Eintragen"/"Ändern" `GET /api/nutrition/session-fuelling`, `POST /api/nutrition/session-tolerance` | `read_nutrition` (`sessions`), `save_session_tolerance` | receipt, undo | both | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
 | Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |
 | Products | Edit a product (own or stored database product: nutrients, portion and package size) or fill its missing values one by one | Produkte `PUT /api/nutrition/products` | `save_nutrition_product`, `list_incomplete_nutrition_products` | receipt, undo | both | |

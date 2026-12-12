@@ -92,6 +92,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
+| POST | `/api/nutrition/session-tolerance` | Session + CSRF | after access | Store the gut tolerance of one fuelled session, replacing its mark (#4925). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
@@ -1120,8 +1121,10 @@ best carbohydrate per gram fibre first, at most 10: `name`, `carbs_g`,
 `target_g` and the race-morning entries 4 to 1 h before the plan's
 start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
 (the carbohydrate step of the plan's duration) and `rehearsal`
-(`status` `rehearsed`, `not_rehearsed` or `no_target`, `best_g_per_h`,
-`best_date`, `needed_g_per_h`). Unknown values are `null`, never 0.
+(`status` `rehearsed`, `not_rehearsed` or `no_target`: a run reached 90 %
+of the plan's g/h and was marked `good`; `best_g_per_h`, `best_date`,
+`best_tolerance` the mark of that best run or `null`, `needed_g_per_h`).
+Unknown values are `null`, never 0.
 
 Errors: none beyond the common ones.
 
@@ -1153,7 +1156,10 @@ oder 365 Tage umfassen." (`week`) or "... 14 oder 84 Tage ..." (`body`); 400 "Da
 
 Request: no query.
 
-Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
+Response: 200 `{"ok": true, "weeks", "source", "sessions", "products"}`;
+`products` is the table per product eaten during the listed sessions
+(`name`, `sessions`, `max_g_per_h`, `good`: in how many sessions the
+athlete marked it `good`, #4925); `sessions` are
 the activities of at least 90 minutes, or with a linked entry, from the
 Garmin activity list of the last 8 weeks,
 newest first, each with `id` (the Garmin activity id), `sport`,
@@ -1163,10 +1169,27 @@ newest first, each with `id` (the Garmin activity id), `sport`,
 `entries_without_volume`, `sodium_mg_per_h` from logged salt,
 `sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
 `carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
-`description`, `carbs_g`, `volume_ml`, `linked`). Unknown values are
-`null`, never 0.
+`description`, `carbs_g`, `volume_ml`, `linked`, `products`: each product
+or database food of the entry as `key` and `name`) and `tolerance`
+(`mark` `good`, `mild` or `stopped` and `symptoms`, or `null` unmarked).
+Unknown values are `null`, never 0.
 
 Errors: none beyond the common ones.
+
+### `POST /api/nutrition/session-tolerance`
+
+Request: JSON body `{"garmin_activity_id": string, "mark": "good" | "mild" |
+"stopped", "symptoms": [...]}`; `symptoms` is optional, a list of
+`nausea`, `stitch`, `bloating`, `diarrhoea` and `reflux`. The same mark the
+MCP tool `save_session_tolerance` stores; a mark can be changed, never
+removed.
+
+Response: 200 `{"ok": true, "tolerance", "change"}` with the stored mark
+(`garmin_activity_id`, `mark`, `symptoms`, `updated_at`) and the undo
+reference; `change` is `null` when it was already stored as sent.
+
+Errors: 400 `invalid_tolerance` for an unknown field, mark or symptom,
+400 `session_not_found` for an activity not in the Garmin activity list.
 
 ### `GET /api/nutrition/templates`
 

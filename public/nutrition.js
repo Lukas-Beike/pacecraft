@@ -551,13 +551,18 @@ function nutritionFuellingTrack(perHour, advised, scale = NUTRITION_FUELLING_SCA
   return track;
 }
 
+// "06.12 · Lauf 2:31 h"
+function nutritionFuellingTitle(session) {
+  const start = String(session.started_at_local);
+  return [`${start.slice(8, 10)}.${start.slice(5, 7)}`, `${NUTRITION_SPORTS[session.sport] || "Einheit"} ${nutritionHourMinute(session.duration_s)}`.trim()].join(" · ");
+}
+
 function nutritionFuellingRow(session) {
   const { advised, during, before } = session;
   const perHour = during.carbs_g_per_h;
   const unit = (value, text) => (value == null ? "–" : `${AppFormat.number(value, { digits: 0 })} ${text}`);
   const unsure = perHour != null && advised?.established_max_g != null && perHour > advised.established_max_g;
-  const start = String(session.started_at_local);
-  const title = [`${start.slice(8, 10)}.${start.slice(5, 7)}`, `${NUTRITION_SPORTS[session.sport] || "Einheit"} ${nutritionHourMinute(session.duration_s)}`.trim()].join(" · ");
+  const title = nutritionFuellingTitle(session);
   const sweat = during.sweat_loss_ml_per_h == null ? "" : ` (Garmin-Schweiß ${AppFormat.number(during.sweat_loss_ml_per_h, { digits: 0 })})`;
   const drunk = during.entries ? `Getrunken ${unit(during.ml_per_h, "ml/h")}${sweat} · Natrium ${unit(during.sodium_mg_per_h, "mg/h")}` : "Nichts während der Einheit eingetragen";
   const lead = before.minutes_before == null ? "" : `, ${nutritionHourMinute(before.minutes_before * 60)} vor Start`;
@@ -565,21 +570,24 @@ function nutritionFuellingRow(session) {
   return h("div", "nutrition-fuelling-row",
     h("div", "nutrition-fuelling-top", h("strong", null, title), h("strong", null, `${unit(perHour, "g/h")}${unsure ? " · noch nicht gesichert" : ""}`)),
     nutritionFuellingTrack(perHour, advised),
-    h("span", "nutrition-fuelling-detail", drunk, during.entries || before.entries ? [h("br"), earlier] : null));
+    h("span", "nutrition-fuelling-detail", drunk, during.entries || before.entries ? [h("br"), earlier] : null),
+    nutritionToleranceLine(session));
 }
 
 function renderNutritionFuelling(read) {
   const sessions = read.sessions || [];
   document.querySelector("#nutritionWeekFuelling").replaceChildren(...(sessions.length
     ? [h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "fuelling" } },
-      verlaufHead("Verpflegung lange Einheiten", `${read.weeks} Wochen · KH pro Stunde, Ziel gestrichelt`), sessions.map(nutritionFuellingRow))]
+      verlaufHead("Verpflegung lange Einheiten", `${read.weeks} Wochen · KH pro Stunde, Ziel gestrichelt`), sessions.map(nutritionFuellingRow)),
+    nutritionProductsCard(read)].filter(Boolean)
     : []));
 }
 
 // Read once per Verlauf load, after the week's own read; the card stays as it was when this read fails.
-async function loadNutritionFuelling(isCurrent) {
+// A read after a saved mark (`fresh`) does not draw the stored one first.
+async function loadNutritionFuelling(isCurrent, fresh = false) {
   const cacheEpoch = viewCacheEpoch;
-  showCachedNutritionView(NUTRITION_FUELLING_PATH, renderNutritionFuelling);
+  if (!fresh) showCachedNutritionView(NUTRITION_FUELLING_PATH, renderNutritionFuelling);
   try {
     const read = await api(NUTRITION_FUELLING_PATH);
     if (!isCurrent()) return;

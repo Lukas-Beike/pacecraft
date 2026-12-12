@@ -14,6 +14,9 @@ const COMPONENTS = [component("Basmatireis, gekocht", 280, "g", 364), component(
 const MEAL = { id: "entry-meal", meal_date: DAY, meal_type: "lunch", logged_at: `${DAY}T12:00:00`, logged_time_known: true, description: "Reis mit Tofu", kcal: 669, carbs_g: 30, protein_g: 15, fat_g: 3, source: "manual", sync_state: "local", nutrition_basis: { kind: "composite", components: COMPONENTS } };
 const FOOD = { id: "bls:tofu-gebacken", name: "Tofu gebacken", source: "BLS 4.0", basis_amount: 100, basis_unit: "g", per_100: { kcal: 160, carbs_g: 2, protein_g: 16, fat_g: 9 } };
 const WRITE_ANSWER = { ok: true, entry: MEAL, change: null };
+// One long session the Verlauf offers a gut tolerance for (#4925).
+const FUELLING = { ok: true, weeks: 8, source: "Thomas, Erdman und Burke 2016", products: [], sessions: [{ id: "g1", sport: "run", started_at_local: "2026-10-04T09:00:00", duration_s: 9060, tolerance: null,
+  advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, during: { entries: 1, carbs_g_per_h: 74, ml_per_h: null, sweat_loss_ml_per_h: null, sodium_mg_per_h: null }, before: { entries: 0, carbs_g_per_kg: null, minutes_before: null }, entries: [] }] };
 
 // Answers a read slowly, as on a large diary or a weak connection: a button that waits for it is pressed meanwhile.
 const late = async (route, json) => { await new Promise((resolve) => { setTimeout(resolve, 1200); }); await route.fulfill({ json }); };
@@ -143,6 +146,18 @@ const CASES = [
       const dialog = await openMealEdit(page);
       await dialog.locator(".edit-row").nth(2).getByRole("button", { name: "Olivenöl entfernen" }).click();
       return { button: dialog.locator("#nutritionMealEditSave") };
+    },
+  },
+  {
+    name: "gut tolerance dialog: Speichern",
+    write: ["POST", /\/api\/nutrition\/session-tolerance$/],
+    async open(page) {
+      await page.route("**/api/nutrition/session-fuelling", (route) => route.fulfill({ json: FUELLING }));
+      await page.goto("/#nutrition/week");
+      await page.locator("#nutritionWeekFuelling").getByRole("button", { name: "Eintragen", exact: true }).click();
+      const dialog = page.locator("#nutritionToleranceDialog");
+      await dialog.getByLabel("gut vertragen").check();
+      return { button: dialog.getByRole("button", { name: "Speichern", exact: true }) };
     },
   },
   {

@@ -56,6 +56,9 @@ ENTITY_TYPES = {
     # The fuelling plan of a race day, written over MCP; its entity id is the
     # race day (#4913).
     "race_fuelling_plan",
+    # The gut tolerance of one fuelled session; its entity id is the Garmin
+    # activity id (#4925).
+    "session_tolerance",
 }
 RACE_FUELLING_PLAN_FIELDS = (
     "race_date",
@@ -412,6 +415,8 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "first_threshold": {"date", "sport", "value", "origin", "estimate"},
         "race_caffeine": {"doses", "weight_kg", "mg_per_kg"},
         "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
+        # The session's local day names the line; it is read, never restored.
+        "session_tolerance": {"mark", "symptoms", "date"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:
