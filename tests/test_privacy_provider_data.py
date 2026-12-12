@@ -194,14 +194,15 @@ class PrivacyExportProviderTests(ProviderDataFixture):
         return [json.loads(line) for line in archive.read(name).splitlines() if line]
 
     def test_format_version_lists_the_kept_provider_files_only(self):
-        # Format 26 (#4866): the training tables' files go, the Garmin feed comes.
-        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 26)
+        # Format 26 (#4866): the training tables' files go, the Garmin feed comes;
+        # format 27 adds the race fuelling plans (#4913).
+        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 27)
         self.assertLessEqual(set(PROVIDER_FILES), PRIVACY_EXPORT_JSONL_FILES)
         self.assertFalse(set(RETIRED_FILES) & PRIVACY_EXPORT_JSONL_FILES)
         with self.export() as archive:
             manifest = json.loads(archive.read("manifest.json"))
             names = set(archive.namelist())
-        self.assertEqual(manifest["format_version"], 26)
+        self.assertEqual(manifest["format_version"], 27)
         self.assertLessEqual(set(PROVIDER_FILES), set(manifest["jsonl_files"]))
         self.assertLessEqual(set(PROVIDER_FILES), names)
         self.assertFalse(set(RETIRED_FILES) & names)

@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 36
+CURRENT_SCHEMA_VERSION = 37
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -230,6 +230,21 @@ GARMIN_ACTIVITIES_DDL = """
     );
     CREATE INDEX idx_garmin_activities_local_date ON garmin_activities(local_date)"""
 
+# Schema version 37: one race fuelling plan per race day, written by an MCP
+# client (#4913). ``items`` is a JSON array of at most 60 steps ({"minute",
+# "product", "product_id", "carbs_g", "volume_ml", "sodium_mg"}); a negative
+# minute lies before the start. Text in it is untrusted data.
+RACE_FUELLING_PLANS_DDL = """
+    CREATE TABLE race_fuelling_plans (
+        race_date TEXT PRIMARY KEY CHECK (race_date IS date(race_date)),
+        race_name TEXT NOT NULL CHECK (length(race_name) BETWEEN 1 AND 200),
+        start_time TEXT CHECK (start_time IS NULL OR (length(start_time) = 5 AND start_time GLOB '[0-2][0-9]:[0-5][0-9]')),
+        duration_s REAL CHECK (duration_s IS NULL OR (duration_s > 0 AND duration_s <= 86400)),
+        target_carbs_g_per_h REAL CHECK (target_carbs_g_per_h IS NULL OR (target_carbs_g_per_h >= 0 AND target_carbs_g_per_h <= 150)),
+        items TEXT NOT NULL CHECK (json_valid(items) AND json_type(items) = 'array' AND json_array_length(items) <= 60),
+        updated_at TEXT NOT NULL
+    )"""
+
 
 def execute_ddl(db: Any, ddl: str) -> None:
     """Run DDL statement by statement inside the caller's transaction.
@@ -376,6 +391,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, PRODUCT_SIZES_DDL)
     execute_ddl(db, COACH_COMMANDS_DDL)
     execute_ddl(db, GARMIN_ACTIVITIES_DDL)
+    execute_ddl(db, RACE_FUELLING_PLANS_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

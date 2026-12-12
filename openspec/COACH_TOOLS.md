@@ -207,6 +207,7 @@ effect `read`.
 
 - `energy` (boolean)
 - `sessions` (boolean)
+- `race` (boolean)
 - `date` (string)
 - `start` (string)
 - `end` (string)

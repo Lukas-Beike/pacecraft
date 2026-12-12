@@ -49,6 +49,9 @@ SHAPE_SCHEMA_V34: Final = "schema-v34"
 # Schema version 35, since release 2.3.0: v34 after its Coach conversation step.
 # Its digest lets a v35 database take the later steps.
 SHAPE_SCHEMA_V35: Final = "schema-v35"
+# Schema version 36, since release 3.0.0: v35 after its training step.
+# Its digest lets a v36 database take the later steps.
+SHAPE_SCHEMA_V36: Final = "schema-v36"
 # The live schema of this build, derived from code rather than frozen.
 SHAPE_CURRENT: Final = "current"
 
@@ -63,6 +66,7 @@ RELEASED_SHAPE_DIGESTS: Final[Mapping[str, str]] = {
     SHAPE_SCHEMA_V33: "ae6a8f2f9500b7cbc41404660a093588f98d94b4abb1170721e760cdd8eadde9",
     SHAPE_SCHEMA_V34: "2bbd36d829599a19a27cc8261b8f98656e8bbd10e95ed46f4a6df835e9c3c68a",
     SHAPE_SCHEMA_V35: "3664db077c0d5865130c00c263c53f3a42d29a5441e89d8b7401e70f98a50d4f",
+    SHAPE_SCHEMA_V36: "4d44fd1963e42d1bcf6f50ab74ed48e8b4446fdb41a6ca369d7560ddd7f41527",
 }
 
 # Releases before 2.0.5 wrote lower versions; they are rejected unchanged.
@@ -83,6 +87,7 @@ ACCEPTED_SHAPES_BY_VERSION: Final[Mapping[int, frozenset[str]]] = {
     33: frozenset({SHAPE_SCHEMA_V33}),
     34: frozenset({SHAPE_SCHEMA_V34}),
     35: frozenset({SHAPE_SCHEMA_V35}),
+    36: frozenset({SHAPE_SCHEMA_V36}),
     CURRENT_SCHEMA_VERSION: frozenset({SHAPE_CURRENT}),
 }
 

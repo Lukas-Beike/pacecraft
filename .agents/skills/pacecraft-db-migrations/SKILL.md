@@ -11,9 +11,9 @@ description: Plan, implement, or review SQLCipher schema migrations and released
    Record the current version and the baseline from code: the frozen fixture
    is v26 (release 2.0.5), the oldest schema the code opens. Production runs
    v36 since release 3.0.0 (the only production instance; releases per schema
-   in `docs/schema-history.md`); v27 to v35 are accepted by their frozen digests
-   and v36 is the current schema. New changes need evidence from both:
-   populated upgrade, rollback and restart from the v26 fixture and from a v35
+   in `docs/schema-history.md`); v27 to v36 are accepted by their frozen digests
+   and v37 is the current schema. New changes need evidence from both:
+   populated upgrade, rollback and restart from the v26 fixture and from a v36
    database. Move the
    baseline only after the athlete confirms a newer production schema from the
    diagnostics report.

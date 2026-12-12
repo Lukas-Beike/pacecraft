@@ -43,8 +43,10 @@ class NutritionGetRoutes:
         macro_context: Callable[[str], tuple[Any, Any]] | None = None,
         energy_goal: Callable[[], str] | None = None,
         session_fuelling: Callable[[], dict[str, Any]] | None = None,
+        race_week: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._session_fuelling = session_fuelling
+        self._race_week = race_week
         self._energy_goal = energy_goal
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
@@ -146,7 +148,33 @@ class NutritionGetRoutes:
                     self._fuelling,
                 )
             )
+        if self._race_week is not None:
+            routes.append(
+                Route("GET", "/api/nutrition/race-week", Access.SESSION, self._race)
+            )
         return routes
+
+    def _race(self, handler: Any, _request: RouteRequest) -> None:
+        """The next race's loading, pre-race meal and fuelling plan (#4913).
+
+        Request: no query.
+
+        Response: 200 `{"ok": true, "race"}` with `race` `null` when neither the
+        Intervals.icu calendar window holds an A race nor a plan is stored from
+        today on; else also `weight_kg` (the last weigh-in, or `null`),
+        `loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
+        `carbs_g` logged so far, `entries`, `entries_without_carbs`),
+        `pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
+        `target_g` and the race-morning entries 4 to 1 h before the plan's
+        start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
+        (the carbohydrate step of the plan's duration) and `rehearsal`
+        (`status` `rehearsed`, `not_rehearsed` or `no_target`, `best_g_per_h`,
+        `best_date`, `needed_g_per_h`). Unknown values are `null`, never 0.
+
+        Errors: none beyond the common ones.
+        """
+        read = self._race_week
+        handler.send_json(200, {"ok": True, **(read() if read else {})})
 
     def _fuelling(self, handler: Any, _request: RouteRequest) -> None:
         """The long sessions of the last weeks with their fuelling (#4912).

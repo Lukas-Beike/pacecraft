@@ -96,7 +96,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # Version 26 drops planning.json, weather_cache.json and the files of the
 # training tables schema v36 drops, and adds garmin_activities.jsonl: Pacecraft
 # keeps no training and reads no weather (#4866).
-PRIVACY_EXPORT_FORMAT_VERSION = 26
+# Version 27 adds race_fuelling_plans.jsonl, the stored race fuelling plans
+# (schema v37, #4913).
+PRIVACY_EXPORT_FORMAT_VERSION = 27
 
 
 class PrivacyArchiveExportService:
@@ -432,6 +434,7 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "nutrition_sync_dates",
             "nutrition_templates",
             "nutrition_products",
+            "race_fuelling_plans",
         )
     ),
     (

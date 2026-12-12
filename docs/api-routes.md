@@ -83,6 +83,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode or name, local products first. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
+| GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
@@ -996,6 +997,24 @@ Request: JSON object; its content is ignored. A run already in progress
 is not started again.
 
 Response: 200 as `GET /api/nutrition/products/refresh-all`.
+
+Errors: none beyond the common ones.
+
+### `GET /api/nutrition/race-week`
+
+Request: no query.
+
+Response: 200 `{"ok": true, "race"}` with `race` `null` when neither the
+Intervals.icu calendar window holds an A race nor a plan is stored from
+today on; else also `weight_kg` (the last weigh-in, or `null`),
+`loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
+`carbs_g` logged so far, `entries`, `entries_without_carbs`),
+`pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
+`target_g` and the race-morning entries 4 to 1 h before the plan's
+start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
+(the carbohydrate step of the plan's duration) and `rehearsal`
+(`status` `rehearsed`, `not_rehearsed` or `no_target`, `best_g_per_h`,
+`best_date`, `needed_g_per_h`). Unknown values are `null`, never 0.
 
 Errors: none beyond the common ones.
 

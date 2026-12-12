@@ -77,6 +77,7 @@ EXPORTED_TABLE_MEMBERS: dict[str, tuple[str, ...]] = {
     "nutrition_sync_dates": ("nutrition_sync_dates.jsonl",),
     "nutrition_templates": ("nutrition_templates.jsonl",),
     "nutrition_products": ("nutrition_products.jsonl",),
+    "race_fuelling_plans": ("race_fuelling_plans.jsonl",),
     # Every key/value row except the excluded keys, in four members.
     "kv": (
         "application_state.json",
@@ -113,6 +114,8 @@ EXPORT_FORMAT_FOR_SCHEMA = {
     35: 25,
     # #4866: the training, planning and weather members leave, the Garmin feed comes.
     36: 26,
+    # #4913: the race fuelling plans.
+    37: 27,
 }
 
 # Key/value families (exact key or prefix ending in ":") and what the privacy

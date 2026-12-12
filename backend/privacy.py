@@ -45,6 +45,8 @@ PRIVACY_DELETE_SCOPE = (
             "nutrition_sync_dates",
             "nutrition_templates",
             "nutrition_products",
+            # The race fuelling plans (#4913).
+            "race_fuelling_plans",
         ),
     ),
     ("sessions", "Anmeldesitzungen", ("sessions",)),

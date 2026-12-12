@@ -4,7 +4,7 @@
 
 Preserve durable athlete state through encrypted creation, bounded transactions, supported schema upgrades and restarts.
 
-Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v35 (production's since 2.3.0 is v35) are accepted by their digests; the current schema is v36; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
+Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v36 (production's since 3.0.0 is v36) are accepted by their digests; the current schema is v37; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
 
 ## Requirements
 
@@ -223,7 +223,7 @@ The current schema SHALL key `garmin_activities` by a 1 to 64 character Garmin a
 Evidence: `backend/db/schema.py`; `tests/test_db_migrations.py`.
 
 ### Requirement: Released schemas enter the chain by their digests
-A database of a released later schema, v27 (since 2.1.2) up to v35 (since 2.3.0), SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
+A database of a released later schema, v27 (since 2.1.2) up to v36 (since 3.0.0), SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
 
 #### Scenario: Populated v35 database
 - **WHEN** a v35 database with training tables and rows is opened by this build
@@ -239,6 +239,10 @@ A database of a released later schema, v27 (since 2.1.2) up to v35 (since 2.3.0)
 
 #### Scenario: Frozen v35 shape
 - **WHEN** the frozen v35 shape is compared
-- **THEN** it equals the schema reference of releases 2.3.0 to 2.3.5, and the chain runs v34, v35, then the current schema.
+- **THEN** it equals the schema reference of releases 2.3.0 to 2.3.5, and the chain runs v34, v35, v36, then the current schema.
 
-Evidence: `backend/db/migrations.py:_retire_training`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v35_training_goes_and_every_kept_row_stays`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_training_step_failing_at_any_point_leaves_v35_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v35_shape_is_v34_after_its_coach_conversation_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_baseline_reaches_v36_with_foreign_keys_on`.
+#### Scenario: Populated v36 database
+- **WHEN** a v36 database with diary entries and Garmin activities is opened by this build
+- **THEN** one transaction creates the empty `race_fuelling_plans` table (#4913) and keeps every row; a failing step leaves version 36 with its shape and rows, and the frozen v36 shape equals the schema reference of the releases since 3.0.0.
+
+Evidence: `backend/db/migrations.py:_race_fuelling_plans`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v36_gains_an_empty_race_plan_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_race_plan_step_failing_leaves_v36_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v36_shape_is_v35_after_its_training_step`; `backend/db/migrations.py:_retire_training`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v35_training_goes_and_every_kept_row_stays`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_training_step_failing_at_any_point_leaves_v35_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v35_shape_is_v34_after_its_coach_conversation_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_baseline_reaches_v36_with_foreign_keys_on`.

@@ -31,11 +31,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `36` (`PRAGMA user_version`).
+Schema version: `37` (`PRAGMA user_version`).
 
-Shape digest: `4d44fd1963e42d1bcf6f50ab74ed48e8b4446fdb41a6ca369d7560ddd7f41527`.
+Shape digest: `c069b8d8427f00cefa511c4c9f815654ea88dacbce767b1bd9ca48db26629175`.
 
-17 tables and 19 named indexes, in signature order.
+18 tables and 19 named indexes, in signature order.
 
 ### index `idx_change_history_created_at`
 
@@ -380,6 +380,20 @@ CREATE TABLE provider_sync_cursors (
     high_water_mark TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (provider, stream)
+);
+```
+
+### table `race_fuelling_plans`
+
+```sql
+CREATE TABLE race_fuelling_plans (
+    race_date TEXT PRIMARY KEY CHECK (race_date IS date(race_date)),
+    race_name TEXT NOT NULL CHECK (length(race_name) BETWEEN 1 AND 200),
+    start_time TEXT CHECK (start_time IS NULL OR (length(start_time) = 5 AND start_time GLOB '[0-2][0-9]:[0-5][0-9]')),
+    duration_s REAL CHECK (duration_s IS NULL OR (duration_s > 0 AND duration_s <= 86400)),
+    target_carbs_g_per_h REAL CHECK (target_carbs_g_per_h IS NULL OR (target_carbs_g_per_h >= 0 AND target_carbs_g_per_h <= 150)),
+    items TEXT NOT NULL CHECK (json_valid(items) AND json_type(items) = 'array' AND json_array_length(items) <= 60),
+    updated_at TEXT NOT NULL
 );
 ```
 
