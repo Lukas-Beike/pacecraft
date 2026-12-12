@@ -155,6 +155,35 @@ class SkinfoldServiceTests(unittest.TestCase):
             {"repeat_sites": 12, "needed_sites": 10, "sd_pct": 0.4},
             read["repeatability"],
         )
+        # #4928: the site sum 17 + 20 + 18 = 55 mm, unchanged since the week
+        # before. Each sum's SD is 1.054 x sqrt(3) x 0.67 = 1.223 mm, so a real
+        # change exceeds 1.96 x sqrt(2) x 1.223 = 3.4 mm.
+        self.assertEqual(
+            {"mm": 55.0, "measured_on": "2026-11-10", "since": "2026-11-03",
+             "change_mm": 0.0, "band_mm": 3.4, "beyond_band": False},
+            read["sum"],
+        )  # fmt: skip
+        self.assertEqual(55.0, read["measurements"][0]["sum_mm"])
+        # One reading per site, 5 mm thinner: SD 1.054 x sqrt(3) = 1.826 mm,
+        # band 1.96 x hypot(1.826, 1.223) = 4.3 mm, the -5 mm change is real.
+        read = self.save("2026-11-14", {"chest": 15, "abdomen": 18, "thigh": 17})
+        self.assertEqual(
+            (50.0, -5.0, 4.3, True),
+            tuple(
+                read["sum"][k] for k in ("mm", "change_mm", "band_mm", "beyond_band")
+            ),
+        )
+
+    def test_the_sum_has_no_band_before_the_repeatability(self):
+        # #4928: the sum and its change, the band only with enough repeats.
+        self.assertIsNone(self.service.read()["sum"])
+        self.save("2026-11-03", MEN)
+        read = self.save("2026-11-10", {**MEN, "chest": 14})
+        self.assertEqual(
+            {"mm": 51.0, "measured_on": "2026-11-10", "since": "2026-11-03",
+             "change_mm": -2.0, "band_mm": None, "beyond_band": None},
+            read["sum"],
+        )  # fmt: skip
 
 
 if __name__ == "__main__":
