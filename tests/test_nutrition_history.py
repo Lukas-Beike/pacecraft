@@ -15,6 +15,7 @@ from support import temp_database
 
 from backend import change_history
 from backend.coach.change_receipts import change_summary
+from backend.db.repositories import NutritionTemplateRepository
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
@@ -299,6 +300,33 @@ class NutritionTemplateHistoryTests(NutritionHistoryCase):
         )
         self.undo(changes)
         self.assertNotIn("cooked_weight_g", self.library.get_template(plain["id"]))
+
+    def test_a_stale_undo_is_refused_after_a_later_cooked_weight(self) -> None:
+        saved, created = self.collected(lambda: self.library.save_template(TEMPLATE))
+        _, updated = self.collected(
+            lambda: self.library.save_template({"id": saved["id"], "kcal": 450})
+        )
+        self.library.save_template({"id": saved["id"], "cooked_weight_g": 800})
+        for changes in (created, updated):
+            with self.assertRaises(AppError) as raised:
+                self.undo(changes)
+            self.assertEqual(raised.exception.status, 409)
+        current = self.library.get_template(saved["id"])
+        self.assertEqual((current["kcal"], current["cooked_weight_g"]), (450, 800))
+
+    def test_a_row_recorded_before_the_cooked_weight_stays_undoable(self) -> None:
+        saved = self.library.save_template(TEMPLATE)
+        legacy = {**saved, "kcal": 450}
+        with (
+            change_history.collect_changes() as changes,
+            self.manager.unit_of_work() as db,
+        ):
+            NutritionTemplateRepository().save(db, legacy)
+            change_history.record_change(
+                db, "nutrition_template", saved["id"], "update", saved, legacy
+            )
+        self.undo(changes)
+        self.assertEqual(self.library.get_template(saved["id"])["kcal"], 400)
 
     def test_undo_of_a_delete_brings_the_meal_back(self) -> None:
         saved = self.library.save_template(TEMPLATE)

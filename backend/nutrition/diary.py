@@ -134,9 +134,21 @@ def _requested_amount(portions: Any, cooked_g: Any) -> tuple[float, float | None
     return amount, cooked
 
 
-def _batch_amount(template: dict[str, Any], cooked: float) -> tuple[float, str]:
-    """The share of a batch meal's pot that `cooked` grams are, and its text."""
+def _logged_amount(
+    template: dict[str, Any], amount: float, portions: Any, cooked: float | None
+) -> tuple[float, str]:
+    """The scale factor of a log and its description text.
+
+    Portions (default 1) count the saved values; the cooked grams of a batch
+    meal are their share of its pot, which needs one of the two.
+    """
     pot = template.get("cooked_weight_g")
+    if cooked is None:
+        if pot and portions is None:
+            raise AppError(
+                400, "Für einen Topf fehlt die Menge in Gramm oder der Anteil."
+            )
+        return amount, _portion_text(amount)
     if not pot:
         raise AppError(
             400,
@@ -248,10 +260,7 @@ class NutritionDiaryService:
             template = self._meal_library.get_template_in_transaction(db, template_id)
             if not template:
                 raise AppError(404, SAVED_MEAL_NOT_FOUND)
-            if cooked is None:
-                portion_text = _portion_text(amount)
-            else:
-                amount, portion_text = _batch_amount(template, cooked)
+            amount, portion_text = _logged_amount(template, amount, portions, cooked)
             payload = {
                 **template,
                 "description": f"{template['name']} · {portion_text}: {template['description']}",

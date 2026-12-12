@@ -540,6 +540,56 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
             "350 g von 1850 g", self.service.get_meal(entry["id"])["description"]
         )
 
+    def test_batch_meal_needs_an_amount_and_may_exceed_the_per_meal_caps(self) -> None:
+        pot = {
+            "name": "Rice pot",
+            "description": "1.5 kg dry rice",
+            "kcal": 12000,
+            "carbs_g": 1200,
+            "protein_g": 100,
+            "fat_g": 20,
+            "cooked_weight_g": 4000,
+        }
+        template = self.library.save_template(pot)
+        self.assertEqual((template["kcal"], template["carbs_g"]), (12000, 1200))
+        entry = self.service.log_template(template["id"], cooked_g=350)
+        self.assertEqual(entry["kcal"], 1050)
+        for arguments in ({}, {"portions": None, "cooked_g": None}):
+            with self.subTest(arguments=arguments), self.assertRaises(AppError) as err:
+                self.service.log_template(template["id"], **arguments)
+            self.assertEqual(err.exception.status, 400)
+            self.assertIn("Topf", err.exception.message)
+        self.assertEqual(self.service.log_template(template["id"], 0.5)["kcal"], 6000)
+        # A logged amount stays under the diary's caps; so does a plain meal.
+        with self.assertRaises(AppError):
+            self.service.log_template(template["id"], 1)
+        for kcal, weight in ((50001, 4000), (12000, None)):
+            with self.subTest(kcal=kcal, weight=weight), self.assertRaises(AppError):
+                self.library.save_template(
+                    {**pot, "name": "Other", "kcal": kcal, "cooked_weight_g": weight}
+                )
+        plain = self.library.save_template(
+            {"name": "Plain", "description": "Plain", "kcal": 400}
+        )
+        self.assertEqual(self.service.log_template(plain["id"])["kcal"], 400)
+        rice = {
+            "kind": "manual",
+            "name": "Rice",
+            "amount": 1000,
+            "unit": "g",
+            "kcal": 8000,
+            "carbs_g": 800,
+            "protein_g": 60,
+            "fat_g": 5,
+        }
+        components = {"description": "Two pots", "components": [rice, rice]}
+        with self.assertRaises(AppError):
+            self.library.save_template({"name": "Components", **components})
+        built = self.library.save_template(
+            {"name": "Components", **components, "cooked_weight_g": 3000}
+        )
+        self.assertEqual((built["kcal"], built["carbs_g"]), (16000, 1600))
+
     def test_batch_meal_refusals_and_cooked_weight_updates(self) -> None:
         batch = self.library.save_template(
             {"name": "Pot", "description": "Pot", "kcal": 400, "cooked_weight_g": 800}

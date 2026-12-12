@@ -1028,8 +1028,9 @@ characters, unique), optional `id` (changes that saved meal), `description`,
 /api/nutrition/entry`, calculated by the server) or `food_ingredients`, or
 the values `kcal`, `carbs_g`, `protein_g`, `fat_g`. Optional
 `cooked_weight_g` (above 0 up to 50000) marks a batch meal: its values are
-the whole pot's and this is the pot's weighed cooked total in grams; an
-update without it keeps it, `null` clears it. A saved meal never
+the whole pot's (up to 50000 kcal and 5000 g per nutrient, instead of
+10000 kcal and 1000 g) and this is the pot's weighed cooked total in grams;
+an update without it keeps it, `null` clears it. A saved meal never
 changes diary entries already logged.
 
 Response: 200 `{"ok": true, "template", "change"}`; `change` is the undo
@@ -1069,7 +1070,7 @@ Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
 "meal_date": string, "meal_time": string, "meal_type": string,
 "volume_ml": number}`; `portions` is above 0 up to 20 (default 1; for a
 batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
-quarter). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
+quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
 to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
 of the saved values and its description names "350 g von 1850 g". The other
 fields are optional and as in `POST /api/nutrition/entry`. The values are
