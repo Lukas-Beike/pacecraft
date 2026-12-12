@@ -34,7 +34,7 @@ from backend.nutrition.photo import (
     product_sizes,
     validate_packaging_extraction,
 )
-from backend.nutrition.product_audit import audit_products, off_drift
+from backend.nutrition.product_audit import annotate, off_drift
 
 PRODUCT_NOT_FOUND = "Produkt nicht gefunden."
 FOOD_NOT_FOUND = "Datenbankeintrag nicht gefunden."
@@ -142,20 +142,26 @@ class ProductCatalogService:
         A search ranks its best hits first; search covers EAN. ``limit`` None
         lists every product; ``counted`` False skips the counts and sorts by name.
         ``audit`` adds the product audit's ``audit`` findings to each product
-        (#4923): local checks over the listed products in memory, never a
-        network call; with a search the whole catalog is read once more, so a
-        duplicate outside the hits is still found.
+        (#4923): local checks in memory over the whole uncapped catalog, never a
+        network call, so a duplicate beyond the 1000 shown is still found. An
+        audited list without a search is the whole catalog, read once; a search
+        reads its hits and the catalog.
         """
         searching = bool(query and query.strip())
         words = query or ""
         with self._database_manager.reader() as db:
             usage = NutritionRepository.product_usage(db) if counted else None
-            found = self._products.list_all(db, query=query, limit=limit, usage=usage)
-            everything = (
-                self._products.list_all(db, usage=usage)
-                if searching and (audit or not found)
-                else found
+            found = self._products.list_all(
+                db,
+                query=query,
+                limit=None if audit and not searching else limit,
+                usage=usage,
             )
+            everything = found
+            if searching and (audit or not found):
+                everything = self._products.list_all(
+                    db, usage=usage, limit=None if audit else 1000
+                )
         if searching and not found:
             # The same typo-tolerant fallback as the own-product list.
             found = [
@@ -165,13 +171,7 @@ class ProductCatalogService:
                     words, f"{product.get('name') or ''} {product.get('brand') or ''}"
                 )
             ]
-        if audit:
-            findings = audit_products(everything, self._off_drift_found())
-            found = [
-                {**product, "audit": findings.get(product["id"], [])}
-                for product in found
-            ]
-        return found
+        return annotate(found, everything, self._off_drift_found()) if audit else found
 
     def list_audited_products(self, limit: int = 50) -> list[dict[str, Any]]:
         """The products with audit findings, the most used first (#4923)."""
@@ -463,7 +463,9 @@ class ProductCatalogService:
         The database lookup runs first and stores the food; a failed lookup
         raises and changes nothing. The own product's values always win; the
         result's ``drift`` names the nutrients where the Open Food Facts values
-        fetched now differ from them (#4923).
+        fetched now differ from them (#4923); it is None, "unchecked", when the
+        newest stored entry of the EAN is not an Open Food Facts entry fetched
+        now on the product's basis (for example a newer Yazio entry).
         """
         barcode = product.get("barcode")
         if not barcode:

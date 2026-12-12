@@ -28,7 +28,7 @@ test("the product list is one request for all products, and a search is passed o
   const { context, rendered } = harness(async (url) => { urls.push(url); return { products: [{ id: "p1" }] }; });
   await context.loadNutritionProducts("");
   await context.loadNutritionProducts("hafer & co");
-  assert.deepEqual(urls, ["/api/nutrition/products?scope=all", "/api/nutrition/products?scope=all&q=hafer%20%26%20co"]);
+  assert.deepEqual(urls, ["/api/nutrition/products?scope=all&audit=1", "/api/nutrition/products?scope=all&audit=1&q=hafer%20%26%20co"]);
   assert.deepEqual(rendered.map(([, options]) => options.search), ["", "hafer & co"]);
 });
 

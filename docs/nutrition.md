@@ -147,22 +147,28 @@ product in the list read):
   + 9 x fat + 2 x fibre (only when known), per the product's basis (energy
   factors of EU Regulation 1169/2011 Annex XIV). Flagged when the stored kcal
   differ by more than 15 % of the computed value and by more than 20 kcal per
-  100 g (scaled to the basis amount for g and ml; a portion basis has only the
-  15 % rule). Products with kcal, carbs, protein or fat unknown are skipped;
+  100 g (scaled to the basis amount for g and ml; a basis without a mass, a
+  portion or a piece, has the 15 % rule with an absolute floor of 5 kcal).
+  Products with kcal, carbs, protein or fat unknown are skipped;
   alcohol and polyols carry other factors, so a drink can be flagged with a
   correct label.
 - **doppelt**: the same barcode, or the same name and brand regardless of case,
-  among own products and stored database foods.
+  among own products and stored database foods, when at least one of the two is
+  an own product (an Open Food Facts and a Yazio entry of one EAN are normal).
 - **Etikett unsicher gelesen**: a label-photo product with a read confidence
   below 75 % that was never edited (its last change is still its creation).
 - **Open Food Facts nennt jetzt ...**: "Alle aktualisieren" compares each own
-  product with the Open Food Facts values it fetched in that run on the same
-  basis. A nutrient differs when it is off by more than 5 % and more than 0.5 g
+  product with an EAN with the Open Food Facts values it fetched in that run on
+  the same basis, but only when the newest stored entry of the EAN is that
+  fresh Open Food Facts entry; any other product (for example a newer Yazio
+  entry) is counted as `unchecked` in the run state. A nutrient differs when it is off by more than 5 % and more than 0.5 g
   (1 kcal for kcal). The result stays in memory until the next run or a restart,
   ends when you edit the value, and the run's status line adds "· n weichen von
   Open Food Facts ab". It never overwrites a value; only empty fields fill.
 
-The checks run in memory on every list read, with no network call. Over MCP,
+The Produkte list asks for them with `audit=1`; the checks run in memory over
+the whole catalog (beyond the 1000 products shown too), with no network call.
+Other reads of the list carry no `audit`. Over MCP,
 `list_incomplete_nutrition_products` with `audit: true` lists the flagged
 products (at most 50, the most used first) with their findings.
 

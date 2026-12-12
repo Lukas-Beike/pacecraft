@@ -25,6 +25,8 @@ from backend.db.repositories import NUTRIENT_COLUMNS
 # kcal check: both the share of the computed value and the floor per 100 g.
 KCAL_SHARE: Final = 0.15
 KCAL_FLOOR_PER_100: Final = 20.0
+# The absolute floor on a basis without a mass (a portion, a piece).
+KCAL_FLOOR_PORTION: Final = 5.0
 # A label photo read below this confidence is doubtful.
 UNCERTAIN_CONFIDENCE: Final = 0.75
 # A nutrient differs from Open Food Facts above both the share and the floor.
@@ -45,8 +47,8 @@ def kcal_mismatch(product: Mapping[str, Any]) -> dict[str, Any] | None:
     product's own basis. Flagged when the gap is above 15 % of the computed
     value and above 20 kcal per 100 g; for a g or ml basis the 20 kcal scale to
     the basis amount. A basis without a mass (a portion, a piece) has no per-100
-    floor, so only the 15 % rule applies there. Skipped when kcal, carbs,
-    protein or fat is unknown. Alcohol and polyols carry other factors, so a
+    floor; there the 15 % rule applies with an absolute floor of 5 kcal. Skipped
+    when kcal, carbs, protein or fat is unknown. Alcohol and polyols carry other factors, so a
     drink or sweetened product can be flagged with a correct label.
     """
     kcal, carbs, protein, fat = (
@@ -60,7 +62,7 @@ def kcal_mismatch(product: Mapping[str, Any]) -> dict[str, Any] | None:
     floor = (
         KCAL_FLOOR_PER_100 * amount / 100
         if product.get("basis_unit") in {"g", "ml"} and _number(amount) and amount > 0
-        else 0.0
+        else KCAL_FLOOR_PORTION
     )
     gap = abs(kcal - computed)
     if gap <= KCAL_SHARE * computed or gap <= floor:
@@ -70,27 +72,26 @@ def kcal_mismatch(product: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def off_drift(
     product: Mapping[str, Any], entries: Iterable[Mapping[str, Any]], since: str
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | None:
     """The nutrients whose Open Food Facts value, fetched since ``since``, differs.
 
     A nutrient differs when both values are known and the gap is above 5 % of
-    the larger value and above 0.5 g (1 kcal for kcal). Only an Open Food Facts
-    entry fetched in this run on the product's own basis counts; the result
-    lists ``field``, ``stored`` and ``current`` and never changes a value.
+    the larger value and above 0.5 g (1 kcal for kcal); the result lists
+    ``field``, ``stored`` and ``current`` and never changes a value. ``entries``
+    are the stored foods of the product's EAN, newest first. Only the newest one
+    counts, and only as an Open Food Facts entry fetched since ``since`` on the
+    product's own basis; otherwise (a newer Yazio entry, an old copy, another
+    basis) the product is unchecked and the result is None.
     """
-    fresh = next(
-        (
-            entry
-            for entry in entries
-            if str(entry["id"]).startswith("off:")
-            and str(entry["fetched_at"]) >= since
-            and entry["basis_amount"] == product.get("basis_amount")
-            and entry["basis_unit"] == product.get("basis_unit")
-        ),
-        None,
-    )
-    if fresh is None:
-        return []
+    fresh = next(iter(entries), None)
+    if (
+        fresh is None
+        or not str(fresh["id"]).startswith("off:")
+        or str(fresh["fetched_at"]) < since
+        or fresh["basis_amount"] != product.get("basis_amount")
+        or fresh["basis_unit"] != product.get("basis_unit")
+    ):
+        return None
     found = []
     for field in NUTRIENT_COLUMNS:
         stored, current = product.get(field), fresh["per_100"].get(field)
@@ -115,7 +116,7 @@ def _name_key(product: Mapping[str, Any]) -> tuple[str, str]:
 
 def _duplicates(products: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
     """Each product's duplicate: the most used other product with its barcode,
-    or its name and brand (case-insensitive)."""
+    or its name and brand (case-insensitive), when one of the two is own."""
     groups: dict[tuple[str, ...], list[Mapping[str, Any]]] = defaultdict(list)
     keys: dict[str, list[tuple[str, ...]]] = {}
     for product in products:
@@ -129,11 +130,14 @@ def _duplicates(products: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, An
             groups[key].append(product)
     found = {}
     for product in products:
+        # A pair of database foods (an off: and a yazio: entry of one EAN) is
+        # normal; a duplicate needs an own product on at least one side.
         others = [
             other
             for key in keys[product["id"]]
             for other in groups[key]
             if other["id"] != product["id"]
+            and "own" in (product.get("origin", "own"), other.get("origin", "own"))
         ]
         if others:
             twin = min(
@@ -203,3 +207,14 @@ def audit_products(
         if findings:
             audit[product["id"]] = findings
     return audit
+
+
+def annotate(
+    shown: Sequence[Mapping[str, Any]],
+    everything: Sequence[Mapping[str, Any]],
+    drift: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> list[dict[str, Any]]:
+    """The ``shown`` products, each with its ``audit`` findings (empty when none),
+    judged against ``everything``, so a duplicate outside ``shown`` still counts."""
+    findings = audit_products(everything, drift)
+    return [{**product, "audit": findings.get(product["id"], [])} for product in shown]

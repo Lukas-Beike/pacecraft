@@ -644,15 +644,19 @@ The product page SHALL show "Favoriten (n)" and "Alle Produkte (n)" as collapsib
 Evidence: `public/nutrition.js::renderNutritionProducts`, `public/nutrition.js::nutritionProductSection`, `public/nutrition.js::nutritionProductCard`, `public/nutrition.js::appendNutritionProductActions`, `public/nutrition.js::refreshNutritionProduct`, `public/nutrition.js::deleteNutritionProduct`, `public/nutrition.js::lockNutritionDatabaseFields`; `tests/nutrition-lookup-status.test.cjs` (sections, counters, search, cards, actions, unit and date cases), `e2e/nutrition.spec.js` (product list on mobile, tablet-landscape and desktop).
 
 ### Requirement: Read-only product audit
-The system SHALL audit the listed products in memory, with no network call, and name four findings per product: energy that does not fit the macros, a duplicate, an unedited label photo read with doubt, and an Open Food Facts value that differs. The product list SHALL carry them as `audit`; `list_incomplete_nutrition_products` with `audit` true SHALL list the flagged products, the most used first. No finding SHALL change a product; a fix is an explicit edit.
+The system SHALL audit the listed products in memory, with no network call, and name four findings per product: energy that does not fit the macros, a duplicate, an unedited label photo read with doubt, and an Open Food Facts value that differs. The product list SHALL carry them as `audit` when asked with `audit=1`; `list_incomplete_nutrition_products` with `audit` true SHALL list the flagged products, the most used first. No finding SHALL change a product; a fix is an explicit edit.
 
 #### Scenario: Energy rule
 - **WHEN** a product's kcal differ from 4 x carbs + 4 x protein + 9 x fat + 2 x fibre (fibre when known; EU Regulation 1169/2011 Annex XIV) by more than 15 % of the computed value and more than 20 kcal per 100 g
-- **THEN** it is flagged; the 20 kcal scale to a g or ml basis, a basis without mass has only the 15 % rule, and a product with kcal, carbs, protein or fat unknown is skipped.
+- **THEN** it is flagged; the 20 kcal scale to a g or ml basis, a basis without mass has the 15 % rule with a floor of 5 kcal, and a product with kcal, carbs, protein or fat unknown is skipped.
 
 #### Scenario: Open Food Facts difference rule
 - **WHEN** the last "Alle aktualisieren" run fetched a value that is off by more than 5 % and more than 0.5 g (1 kcal for kcal) on the same basis
-- **THEN** that nutrient is named until the next run, a restart or an edit of the value.
+- **THEN** that nutrient is named until the next run, a restart or an edit of the value; a product whose newest stored entry is not that fresh entry is counted as unchecked.
+
+#### Scenario: Duplicates need an own product
+- **WHEN** an Open Food Facts and a Yazio entry share one EAN
+- **THEN** neither is flagged; a pair with an own product on one side is.
 
 #### Scenario: Faulty products found and ranked
 - **WHEN** an oat product stores 412 kcal for 58.7 g carbs, 13.5 g protein and 7.0 g fat per 100 g

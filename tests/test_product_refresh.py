@@ -184,7 +184,7 @@ class RefreshAllServiceTests(unittest.TestCase):
         self.refresh_run.start()
         state = finished(self.refresh_run)
 
-        self.assertEqual(1, state["drifting"])
+        self.assertEqual((1, 0), (state["drifting"], state["unchecked"]))
         expected = [{"field": "protein_g", "stored": 11.0, "current": 12.0}]
         self.assertEqual({skyr["id"]: expected}, self.refresh_run.drift())
         listed = {
@@ -203,6 +203,35 @@ class RefreshAllServiceTests(unittest.TestCase):
             p["id"]: p for p in library.product_catalog.list_all_products(audit=True)
         }
         self.assertEqual([], listed[skyr["id"]]["audit"])
+
+    def test_a_product_whose_fresh_entry_is_on_another_basis_is_unchecked(self) -> None:
+        # #4923: nothing to compare on its basis: counted, never reported as drift.
+        code = "6661110000012"
+        self.off.fresh[code] = {
+            **food(code, kcal=60, carbs_g=5, protein_g=3, fat_g=2),
+            "basis_unit": "ml",
+        }
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(
+                db, food(code, kcal=60, carbs_g=5, protein_g=3), "2026-09-01"
+            )
+        self.library.product_catalog.save_product(
+            {
+                "name": "Drink",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "source": "manual",
+                "barcode": code,
+                "kcal": 70,
+                "carbs_g": 5,
+                "protein_g": 3,
+                "fat_g": 2,
+            }
+        )
+        self.refresh_run.start()
+        state = finished(self.refresh_run)
+        self.assertEqual((0, 1), (state["drifting"], state["unchecked"]))
+        self.assertEqual({}, self.refresh_run.drift())
 
     def test_the_run_lists_every_product_beyond_the_list_cap(self) -> None:
         # Gitar #3307: the list shows at most 1000; the run must see them all.

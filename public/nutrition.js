@@ -1557,7 +1557,8 @@ async function loadNutritionProducts(query = "", { background = false, throwOnEr
   if (!quiet) status.textContent = searching;
   try {
     const search = query ? "&q=" + encodeURIComponent(query) : "";
-    const result = await api(`/api/nutrition/products?scope=all${search}`);
+    // Only this list asks for the product audit (#4923); the prefetch and the queued-meal edit read plain.
+    const result = await api(`/api/nutrition/products?scope=all&audit=1${search}`);
     if (!isCurrentNutritionProductLoad(sequence, generation, expectedQuery)) return;
     renderNutritionProducts(result.products || [], { search: query });
     if (!quiet || status.textContent === searching) status.textContent = result.products?.length ? "" : "Keine Produkte gefunden.";

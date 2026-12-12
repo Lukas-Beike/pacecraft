@@ -15,7 +15,10 @@ receipt live in memory.
 The run also compares each own product with the Open Food Facts values it just
 fetched (``refresh_product``'s ``drift``, #4923). The differences are kept in
 memory until the next run or a restart (``drift``, counted as ``drifting``);
-no stored value ever changes through them.
+no stored value ever changes through them. Only own products with an EAN are
+compared, and only when the newest stored entry of the EAN is an Open Food
+Facts entry fetched in the run; any other own product counts as ``unchecked``
+(a newer Yazio entry, another basis, a failed fetch counts as ``failed``).
 """
 
 from __future__ import annotations
@@ -120,6 +123,7 @@ class ProductRefreshRunner:
                 **dict.fromkeys(_COUNTS, 0),
                 "skipped": skipped,
                 "drifting": 0,
+                "unchecked": 0,
             }
             self._drift = {}
             self._thread = self._thread_factory(
@@ -174,10 +178,13 @@ class ProductRefreshRunner:
         except Exception as error:  # noqa: BLE001 - one product never stops the run
             _LOGGER.warning("product refresh failed: %s", type(error).__name__)
             return "failed", self._pace_seconds
-        if result.get("drift"):
+        if "drift" in result:
             with self._lock:
-                self._drift[str(product["id"])] = result["drift"]
-                self._state["drifting"] += 1
+                if result["drift"] is None:
+                    self._state["unchecked"] += 1
+                elif result["drift"]:
+                    self._drift[str(product["id"])] = result["drift"]
+                    self._state["drifting"] += 1
         after = _missing(result)
         before = len(product.get("missing_fields") or ())
         filled = after is not None and after < before
