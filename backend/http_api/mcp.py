@@ -534,7 +534,11 @@ class McpRoutes:
         )
 
     def _server_info(self) -> dict[str, str]:
-        return {"name": "pacecraft", "version": self._app_version}
+        return {
+            "name": "pacecraft",
+            "title": "Fuelcraft",
+            "version": self._app_version,
+        }
 
     def _result(
         self,

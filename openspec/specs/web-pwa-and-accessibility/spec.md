@@ -53,7 +53,7 @@ The client SHALL use semantic labels, focusable controls and scroll regions, cur
 Evidence: `public/components.js::showAccessibleDialog`, `public/components.js::restoreDialogFocus`, `public/components.js` (the `invalid`, `input` and `mousedown` listeners), `e2e/dialog-one-press.spec.js`, `public/shared.js::updateMobileViewportLayout`, `public/shared.js::makeScrollRegionFocusable`, `public/styles.css` (touch targets, safe-area, focus-visible, reduced-motion, large-text navigation container rules); `e2e/coach.spec.js::core views satisfy WCAG AA checks`, `e2e/text-reflow.spec.js::@responsive navigation and banners keep their text inside at 200 % text size`. These tests were inspected; no browser accessibility scan ran here.
 
 ### Requirement: Installable shell has a coherent offline asset set
-The PWA SHALL advertise a standalone manifest named "Pacecraft" (short name "Pacecraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
+The PWA SHALL advertise a standalone manifest named "Fuelcraft" (short name "Fuelcraft") and precache the current shell asset set. The server SHALL stamp the `?v=` asset versions and the service worker cache name `pacecraft-<hash>` from the content of the shell assets when serving; source files carry no versions. API requests and non-GET mutations SHALL NOT be cached.
 
 #### Scenario: Fresh installation
 - **WHEN** the service worker installs successfully

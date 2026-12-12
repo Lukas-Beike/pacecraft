@@ -356,7 +356,7 @@ test("a push message shows its lock-screen text and keeps only an app route", as
   assert.deepEqual(JSON.parse(JSON.stringify(shown.map(({ title, options }) => [title, options.body, options.tag, options.data.route]))), [
     ["Wettkampf steht bevor", "In 3 Tagen ist ein Wettkampf.", "upcoming", "#plan/season"],
     ["T", "B", "pacecraft", ""],
-    ["Pacecraft", "", "pacecraft", ""],
+    ["Fuelcraft", "", "pacecraft", ""],
   ]);
 });
 

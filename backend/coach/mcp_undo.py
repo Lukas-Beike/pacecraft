@@ -33,7 +33,7 @@ from backend.history.undo_service import HistoryUndoService
 _FOREIGN = "Nur eigene MCP-Änderungen lassen sich über MCP zurücknehmen."
 _CREATION = (
     "Das Zurücknehmen einer Neuanlage löscht den Datensatz und bleibt in der "
-    "Pacecraft-App; zum Löschen gibt es die benannten Löschwerkzeuge."
+    "Fuelcraft-App; zum Löschen gibt es die benannten Löschwerkzeuge."
 )
 _NOT_PREVIEWED = "Erst die Vorschau lesen, dann ihren Hash mit apply übergeben."
 _TURN_ID = "Ungültiger MCP-Auftrag."

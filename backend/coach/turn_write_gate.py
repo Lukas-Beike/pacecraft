@@ -22,7 +22,7 @@ _NOT_PERFORMED = (
 )
 
 # An MCP client cannot ask the athlete in a chat: it names the app (#4397).
-MCP_GUIDANCE = "Nicht über MCP möglich; in der Pacecraft-App erledigen."
+MCP_GUIDANCE = "Nicht über MCP möglich; in der Fuelcraft-App erledigen."
 
 
 def _succeeded(result: Any) -> bool:
