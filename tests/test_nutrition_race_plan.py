@@ -190,7 +190,10 @@ class RuleTests(unittest.TestCase):
         # the best run is then the one that counts.
         found = rp.rehearsal(
             75.0,
-            [run("2027-04-04", 68.0, mark="good"), run("2027-04-11", 80.0, mark="mild")],
+            [
+                run("2027-04-04", 68.0, mark="good"),
+                run("2027-04-11", 80.0, mark="mild"),
+            ],
         )
         self.assertEqual(
             (found["status"], found["best_g_per_h"], found["best_date"]),

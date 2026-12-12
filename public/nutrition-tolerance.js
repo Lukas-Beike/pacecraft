@@ -9,7 +9,7 @@ let nutritionToleranceSession = null;
 function nutritionToleranceText(tolerance) {
   if (!tolerance) return "Magen: noch nicht eingetragen";
   const symptoms = (tolerance.symptoms || []).map((symptom) => NUTRITION_TOLERANCE_SYMPTOMS[symptom]).filter(Boolean).join(", ");
-  return `Magen: ${NUTRITION_TOLERANCE_MARKS[tolerance.mark] || "–"}${symptoms ? ` · ${symptoms}` : ""}`;
+  return ["Magen: " + (NUTRITION_TOLERANCE_MARKS[tolerance.mark] || "–"), symptoms].filter(Boolean).join(" · ");
 }
 
 function nutritionToleranceLine(session) {

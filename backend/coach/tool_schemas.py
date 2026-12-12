@@ -818,7 +818,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         )
     )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
-    fold ={"type": "number", "minimum": 2, "maximum": 80}
+    fold = {"type": "number", "minimum": 2, "maximum": 80}
     skinfold_tools = (
         (
             "save_skinfolds",

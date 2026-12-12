@@ -457,7 +457,9 @@ class SessionToleranceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.manager = temp_database(self, "session_tolerance.db", schema=True)
         self.stamps = iter(f"2026-12-06T12:00:0{n}+00:00" for n in range(10))
-        self.service = st.SessionToleranceService(self.manager, lambda: next(self.stamps))
+        self.service = st.SessionToleranceService(
+            self.manager, lambda: next(self.stamps)
+        )
         with self.manager.unit_of_work() as db:
             store_activity(db, "g1", "2026-12-06T09:00:00", 9000)
             store_activity(db, "g2", "2026-12-01T09:00:00", 7200)
@@ -483,7 +485,11 @@ class SessionToleranceTests(unittest.TestCase):
             (True, ["nausea", "stitch"]),
         )
         same = self.service.save(
-            {"garmin_activity_id": "g1", "mark": "mild", "symptoms": ["nausea", "stitch"]}
+            {
+                "garmin_activity_id": "g1",
+                "mark": "mild",
+                "symptoms": ["nausea", "stitch"],
+            }
         )
         self.assertEqual(
             (same["changed"], same["tolerance"]["updated_at"]),
@@ -516,7 +522,9 @@ class SessionToleranceTests(unittest.TestCase):
         self.assertEqual(raised.exception.reason, "session_not_found")
         self.assertIsNone(self.stored("nope"))
 
-    def test_undo_of_a_creation_removes_the_mark_and_of_a_change_restores_it(self) -> None:
+    def test_undo_of_a_creation_removes_the_mark_and_of_a_change_restores_it(
+        self,
+    ) -> None:
         first = {"garmin_activity_id": "g1", "mark": "mild", "symptoms": ["reflux"]}
         self.undo(lambda: self.service.save(first))
         self.assertIsNone(self.stored())
@@ -528,7 +536,9 @@ class SessionToleranceTests(unittest.TestCase):
         self.assertEqual((restored["mark"], restored["symptoms"]), ("mild", ["reflux"]))
 
     def test_the_route_saves_with_csrf_and_names_the_change(self) -> None:
-        routes = NutritionPostRoutes(Mock(), Mock(), session_tolerance=lambda: self.service)
+        routes = NutritionPostRoutes(
+            Mock(), Mock(), session_tolerance=lambda: self.service
+        )
         path = "/api/nutrition/session-tolerance"
         route = next(r for r in routes.routes() if r.path == path)
         self.assertEqual(Access.SESSION_CSRF, route.access)
@@ -546,9 +556,7 @@ class SessionToleranceTests(unittest.TestCase):
 
     def test_the_read_carries_each_sessions_mark_and_a_table_per_product(self) -> None:
         def eaten(at: str, name: str, carbs: float, **extra: Any) -> dict[str, Any]:
-            return entry(
-                at, "during_session", description=name, carbs_g=carbs, **extra
-            )
+            return entry(at, "during_session", description=name, carbs_g=carbs, **extra)
 
         gel = {"kind": "local_product", "product": {"id": "p-gel", "name": "Gel"}}
         diary = [
