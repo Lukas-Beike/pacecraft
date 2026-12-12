@@ -21,7 +21,15 @@ The system SHALL search active saved products before fallback food lookup, retur
 - **WHEN** saved name/brand words match in a different order, with supported plural, umlaut, separator, or typo normalization
 - **THEN** matching local products are returned while every search term must fit; SQL wildcard characters do not broaden the match.
 
-Evidence: `backend/nutrition/catalog.py::ProductCatalogService.lookup_product`, `backend/nutrition/catalog.py::ProductCatalogService.list_products`, `backend/db/repositories.py::NutritionProductRepository.list`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_barcode_lookup_prefers_local_product_and_never_calls_remote`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_search_tolerates_plurals_umlauts_and_typos_but_needs_every_word`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_unknown_barcode_falls_back_to_food_database_and_labels_source`.
+#### Scenario: Explicit online search from the app
+- **WHEN** the app searches a term with `online: true` after the own products were listed ("Online suchen", #4951)
+- **THEN** Open Food Facts, BLS and, when configured, Yazio are searched for the term although an own product matches, Open Food Facts also without Yazio; a failing source is named in `failed_sources` and keeps the other sources' hits.
+
+#### Scenario: App search without the tap
+- **WHEN** the app searches a term without `online`
+- **THEN** only the own products answer and no provider is asked, also when none matches; the Coach's `lookup_food` keeps its local-first lookup with the database fallback.
+
+Evidence: `backend/nutrition/food_database.py::FoodDatabaseService.search_online`, `backend/http_api/nutrition.py::NutritionPostRoutes._lookup_product`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_online_search_adds_database_hits_to_a_matching_own_product`, `tests/test_food_lookup_chain.py::LookupChainTests.test_a_failing_source_keeps_the_others_hits_and_is_named`, `tests/nutrition-meal-compose.test.cjs`; `backend/nutrition/catalog.py::ProductCatalogService.lookup_product`, `backend/nutrition/catalog.py::ProductCatalogService.list_products`, `backend/db/repositories.py::NutritionProductRepository.list`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_barcode_lookup_prefers_local_product_and_never_calls_remote`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_search_tolerates_plurals_umlauts_and_typos_but_needs_every_word`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_unknown_barcode_falls_back_to_food_database_and_labels_source`.
 
 ### Requirement: Database foods preserve units and missing values
 The system SHALL support the bundled BLS database, Open Food Facts and, when configured, Yazio, preserve food identity and source, and calculate only from known quantities in the food's stated unit. Missing nutrients SHALL remain unknown.

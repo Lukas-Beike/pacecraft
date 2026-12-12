@@ -25,7 +25,11 @@ async function mockDiary(page) {
   await page.route("**/api/nutrition/day**", (route) => route.fulfill({ json: { ok: true, date: DAY, entry_count: 1, entries: [entry], total_kcal: entry.kcal, total_carbs_g: 30, total_protein_g: 15, total_fat_g: 3 } }));
   await page.route("**/api/nutrition/products**", (route) => route.fulfill({ json: { ok: true, products: [] } }));
   await page.route("**/api/nutrition/entry/components?**", (route) => route.fulfill({ json: { ok: true, id: MEAL.id, revision: "rev-1", components: COMPONENTS } }));
-  await page.route("**/api/nutrition/products/lookup", (route) => route.fulfill({ json: { ok: true, foods: FOODS, local: false } }));
+  // #4951: a plain search answers from the own products (none here); the databases answer only "Online suchen".
+  await page.route("**/api/nutrition/products/lookup", (route) => {
+    const body = route.request().postDataJSON();
+    return route.fulfill({ json: body.online ? { ok: true, foods: FOODS, local: false, failed_sources: [] } : { ok: true, foods: [], local: true } });
+  });
   await page.route("**/api/nutrition/entry/components", (route) => {
     const body = route.request().postDataJSON();
     posts.push(body);
@@ -43,6 +47,8 @@ test.use({ serviceWorkers: "block" });
 
 test("@responsive the pencil edits a meal's components: remove, restore, resize and swap with a receipt and undo", async ({ page }) => {
   const posts = await mockDiary(page);
+  const lookups = [];
+  page.on("request", (request) => { if (request.url().endsWith("/api/nutrition/products/lookup")) lookups.push(request.postDataJSON()); });
   await page.goto("/#nutrition/diary");
   const card = page.locator("#nutritionEntries .nutrition-card");
   await card.getByRole("button", { name: "Mahlzeit bearbeiten: Reis mit Tofu" }).click();
@@ -75,6 +81,14 @@ test("@responsive the pencil edits a meal's components: remove, restore, resize 
   await expect(dialog.locator("#nutritionMealEditMain")).toBeHidden();
   await dialog.getByLabel("Datenbank durchsuchen").fill("Tofu");
   await dialog.getByRole("button", { name: "Suchen" }).click();
+  // #4951: the own products first (none match), the databases only after "Online suchen".
+  await expect(dialog.getByRole("heading", { name: "Deine Produkte" })).toBeVisible();
+  await expect(dialog.locator(".swap-result")).toHaveCount(0);
+  await expect(dialog.getByRole("heading", { name: "Online-Datenbanken" })).toHaveCount(0);
+  expect(lookups).toEqual([{ query: "Tofu" }]);
+  await dialog.getByRole("button", { name: "Online suchen" }).click();
+  await expect(dialog.getByRole("heading", { name: "Online-Datenbanken" })).toBeVisible();
+  expect(lookups).toEqual([{ query: "Tofu" }, { query: "Tofu", online: true }]);
   await expect(dialog.locator(".swap-result")).toHaveCount(1);
   await expect(dialog.locator(".swap-result")).toContainText("BLS 4.0");
   await dialog.locator(".swap-result").click();
@@ -104,6 +118,7 @@ test("@responsive the dialog adds a component from the search, and Abbrechen sto
     await expect(dialog.locator("#nutritionMealEditTitle")).toHaveText("Zutat hinzufügen");
     await dialog.getByLabel("Datenbank durchsuchen").fill("Tofu");
     await dialog.getByRole("button", { name: "Suchen" }).click();
+    await dialog.getByRole("button", { name: "Online suchen" }).click();
     // Any unit: the new row asks for its amount in the food's own unit.
     await expect(dialog.locator(".swap-result")).toHaveCount(2);
     await dialog.locator(".swap-result", { hasText: "Tofu gebacken" }).click();

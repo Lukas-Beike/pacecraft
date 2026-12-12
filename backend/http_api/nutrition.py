@@ -963,24 +963,35 @@ class NutritionPostRoutes:
         )
 
     def _lookup_product(self, handler: Any, _request: RouteRequest) -> None:
-        """Look a product up by barcode or name, local products first.
+        """Look a product up by barcode, or search own products or the food databases.
 
-        Request: JSON body `{"barcode": string}` or `{"query": string}` (alias `q`, at
-        least 2 characters), with the optional `source` `open_food_facts`, `yazio` or
-        `bls` for a name search. Without a local hit the food databases are asked.
+        Request: JSON body `{"barcode": string}` (own product first, then the databases)
+        or `{"query": string}` (alias `q`, at least 2 characters). A name query without
+        `online` asks no provider and answers with the own products only. With `"online":
+        true` it skips the own products and searches Open Food Facts, BLS and, when
+        configured, Yazio for the term (#4951); the athlete asks for this with "Online
+        suchen", never per keystroke.
 
         Response: 200 `{"ok": true, "foods", "product", "local", "source", "notice"}`;
-        `product` is the first hit or `null`; a local hit has `local: true` and `source:
-        "local"`; `notice` comes with a database hit.
+        `product` is the first hit or `null`; an own-product answer has `local: true` and
+        `source: "local"`; an online answer has `local: false`, the `notice` and
+        `failed_sources`, the sources (`open_food_facts`, `bls`, `yazio`) that failed
+        while the others' hits stay.
 
         Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
         and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
-        enthalten." for a longer query; 400 "Ungültige Lebensmitteldatenbank." for
-        another `source`.
+        enthalten." for a longer online query; 400 "online muss true oder false sein."
+        for another `online` value.
         """
         payload = _read_object(handler)
+        online = payload.get("online", False)
+        if not isinstance(online, bool):
+            raise AppError(400, "online muss true oder false sein.")
         handler.send_json(
-            200, self._meal_library_service().product_catalog.lookup_product(payload)
+            200,
+            self._meal_library_service().product_catalog.lookup_product(
+                payload, online_fallback=False, online=online
+            ),
         )
 
     def _refresh_database_food(self, handler: Any, _request: RouteRequest) -> None:

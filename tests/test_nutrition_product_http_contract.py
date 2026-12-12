@@ -160,6 +160,28 @@ class NutritionProductHttpContractTests(unittest.TestCase):
             },
         )
 
+    def test_lookup_route_answers_own_products_until_online_is_asked(self):
+        lookup = self.meal_library.product_catalog.lookup_product
+        lookup.return_value = {"ok": True, "foods": []}
+        path = "/api/nutrition/products/lookup"
+        for body, online in (
+            ({"query": "skyr"}, False),
+            ({"query": "skyr", "online": False}, False),
+            ({"query": "skyr", "online": True}, True),
+        ):
+            with self.subTest(body=body):
+                lookup.reset_mock()
+                self.handler.read_json.return_value = body
+                dispatch_route(self.post_routes, self.handler, path, method="POST")
+                lookup.assert_called_once_with(
+                    body, online_fallback=False, online=online
+                )
+        lookup.reset_mock()
+        self.handler.read_json.return_value = {"query": "skyr", "online": "yes"}
+        with self.assertRaises(AppError):
+            dispatch_route(self.post_routes, self.handler, path, method="POST")
+        lookup.assert_not_called()
+
     def test_save_product_is_explicit_and_does_not_accept_image_payload(self):
         payload = {
             "name": "Whey",

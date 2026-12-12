@@ -893,6 +893,8 @@ textarea,
 .edit-meal label:nth-child(n+3) { grid-column: 1 / -1; }
 .edit-meal .chip { justify-self: start; }
 .edit-list, .swap-results { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.swap-sections { display: grid; gap: 10px; }
+.swap-sections h3 { margin: 0; }
 
 .nutrition-template-form { max-height: 80dvh; overflow-y: auto; }
 .nutrition-template-actions { display: flex; flex-wrap: wrap; gap: 8px; }

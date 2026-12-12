@@ -82,7 +82,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/database/delete` | Session + CSRF | after access | Forget a food database entry. |
 | POST | `/api/nutrition/products/database/refresh` | Session + CSRF | after access | Re-check one food database entry or own product online now; gaps fill. |
 | POST | `/api/nutrition/products/favorite` | Session + CSRF | after access | Mark or unmark a product as favorite. |
-| POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode or name, local products first. |
+| POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode, or search own products or the food databases. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
 | POST | `/api/nutrition/race-plan` | Session + CSRF | after access | Store the fuelling plan of one race day, replacing that day's plan (#4913). |
@@ -1003,18 +1003,23 @@ Errors: 400 "favorite muss true oder false sein."; 404
 
 ### `POST /api/nutrition/products/lookup`
 
-Request: JSON body `{"barcode": string}` or `{"query": string}` (alias `q`, at
-least 2 characters), with the optional `source` `open_food_facts`, `yazio` or
-`bls` for a name search. Without a local hit the food databases are asked.
+Request: JSON body `{"barcode": string}` (own product first, then the databases)
+or `{"query": string}` (alias `q`, at least 2 characters). A name query without
+`online` asks no provider and answers with the own products only. With `"online":
+true` it skips the own products and searches Open Food Facts, BLS and, when
+configured, Yazio for the term (#4951); the athlete asks for this with "Online
+suchen", never per keystroke.
 
 Response: 200 `{"ok": true, "foods", "product", "local", "source", "notice"}`;
-`product` is the first hit or `null`; a local hit has `local: true` and `source:
-"local"`; `notice` comes with a database hit.
+`product` is the first hit or `null`; an own-product answer has `local: true` and
+`source: "local"`; an online answer has `local: false`, the `notice` and
+`failed_sources`, the sources (`open_food_facts`, `bls`, `yazio`) that failed
+while the others' hits stay.
 
 Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
 and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
-enthalten." for a longer query; 400 "Ungültige Lebensmitteldatenbank." for
-another `source`.
+enthalten." for a longer online query; 400 "online muss true oder false sein."
+for another `online` value.
 
 ### `GET /api/nutrition/products/refresh-all`
 

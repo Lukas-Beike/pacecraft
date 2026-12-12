@@ -871,6 +871,39 @@ class FoodDatabaseService:
         self._remember_foods(foods)
         return {"ok": True, "foods": foods, "notice": notice}
 
+    def search_online(self, query: Any) -> dict[str, Any]:
+        """Search every source for one term: Open Food Facts, BLS and Yazio.
+
+        The athlete asks for this explicitly (#4951). Open Food Facts is searched
+        without Yazio too, through its client's pacing and limits. A failing source
+        keeps the others' hits; ``failed_sources`` names it, never the error text.
+        """
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 120:
+            raise AppError(400, "Suchbegriff muss 2 bis 120 Zeichen enthalten.")
+        text = query.strip()
+        searches: list[tuple[str, Callable[[], list[dict[str, Any]]]]] = [
+            ("open_food_facts", lambda: self._labelled(*self._off_search(text))),
+            ("bls", lambda: _bls_search(text)[0]),
+        ]
+        if self.yazio_configured:
+            searches.append(
+                ("yazio", lambda: self._labelled(*self._yazio_search(text)))
+            )
+        foods: list[dict[str, Any]] = []
+        failed: list[str] = []
+        for name, search in searches:
+            try:
+                foods += [food for food in search() if _usable(food)]
+            except AppError:
+                failed.append(name)
+        self._remember_foods(foods)
+        return {
+            "ok": True,
+            "foods": foods,
+            "notice": DATABASE_NOTICE + (FALLBACK_NOTICE if failed else ""),
+            "failed_sources": failed,
+        }
+
     def _search(self, query: str, source: Any) -> tuple[list[dict[str, Any]], str]:
         """Return the foods for a text query and the notice it adds, if any."""
         if source is None and self.yazio_configured:
