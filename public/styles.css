@@ -649,6 +649,12 @@ h2 {
 .skinfold-readings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 
 .nutrition-add-meal { width: 100%; min-height: 44px; margin-top: 12px; }
+/* The frequent meals of the diary day: one scrolling row, a tap logs the meal again (#4915). */
+.nutrition-relog { display: flex; gap: 8px; min-width: 0; margin: 12px 0; padding: 0 0 4px; border: 0; overflow-x: auto; scroll-snap-type: x proximity; }
+.nutrition-relog[hidden] { display: none; }
+.relog-chip { flex: 0 0 auto; display: grid; justify-items: start; gap: 1px; max-width: 16rem; padding: 8px 14px; text-align: left; scroll-snap-align: start; }
+.relog-chip strong { overflow-wrap: anywhere; }
+.relog-chip small { color: var(--muted); font-weight: 500; }
 
 .change-history-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .change-history-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -1054,7 +1060,8 @@ textarea,
 .energy-parts { display: grid; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; font-size: .9rem; }
 .energy-parts li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .energy-parts li > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.energy-parts li:not(.energy-total, .energy-expected)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
+.energy-parts li.energy-session { padding-left: 20px; color: var(--muted); font-size: .85rem; }
+.energy-parts li:not(.energy-total, .energy-expected, .energy-session)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
 .energy-parts li > :first-child { flex: 1; }
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
 .energy-expected, .energy-note { color: var(--muted); }

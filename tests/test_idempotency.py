@@ -194,6 +194,43 @@ class IdempotencyHttpTests(ServerTestCase):
             ).fetchone()["n"]
         self.assertEqual(count, 1)
 
+    def test_a_relog_answers_a_repeat_once_and_the_frequent_read_ranks_it(self) -> None:
+        source = self.send(
+            "POST",
+            "/api/nutrition/entry",
+            {
+                "description": "Quark",
+                "kcal": 120,
+                "meal_type": "snack",
+                "meal_date": DAY,
+            },
+        )[1]["entry"]
+        key = str(uuid.uuid4())
+        body = {"id": source["id"], "meal_date": DAY}
+        first = self.send("POST", "/api/nutrition/entry/relog", body, key)
+        self.assertEqual(first[0], 200, first)
+        self.assertEqual(
+            self.send("POST", "/api/nutrition/entry/relog", body, key), first
+        )
+        self.assertEqual(self.meals("Quark"), 2)
+        self.assertEqual(len(first[1]["changes"]), 1)
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.httpd.server_port, timeout=30
+        )
+        connection.request(
+            "GET",
+            "/api/nutrition/frequent?meal_type=snack",
+            headers={"Cookie": f"ic_session={self.session}"},
+        )
+        response = connection.getresponse()
+        found = json.loads(response.read())
+        connection.close()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(
+            [(item["description"], item["count"]) for item in found["frequent"]],
+            [("Quark", 2)],
+        )
+
     def test_a_meal_and_its_key_commit_together_or_not_at_all(self) -> None:
         # Orchestrator on #3816: exactly once. When keeping the key fails inside
         # the write's transaction, the meal is rolled back too; the retry with the

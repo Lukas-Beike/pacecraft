@@ -44,6 +44,7 @@ from backend.http_api.nutrition import (
     NutritionPostRoutes,
     NutritionPutRoutes,
 )
+from backend.http_api.nutrition_relog import NutritionRelogRoutes
 from backend.http_api.privacy_delete_post import PrivacyDeletePostRoutes
 from backend.http_api.privacy_get import PrivacyGetRoutes
 from backend.http_api.privacy_restore_post import PrivacyRestorePostRoutes
@@ -341,6 +342,7 @@ def _domain_routes(
             nutrition.race_week,
         ),
         NutritionPutRoutes(nutrition.meal_library_service),
+        NutritionRelogRoutes(nutrition.frequent_meals),
         PrivacyRestorePostRoutes(
             session_auth_service, ctx.backup.restore_service, MAX_BACKUP_BYTES
         ),
