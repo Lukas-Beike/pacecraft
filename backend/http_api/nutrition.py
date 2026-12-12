@@ -203,7 +203,8 @@ class NutritionGetRoutes:
         `entries_without_volume`, `sodium_mg_per_h` from logged salt,
         `sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
         `carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
-        `description`, `carbs_g`, `volume_ml`, `linked`, `product`) and `tolerance`
+        `description`, `carbs_g`, `volume_ml`, `linked`, `products`: each product
+        or database food of the entry as `key` and `name`) and `tolerance`
         (`mark` `good`, `mild` or `stopped` and `symptoms`, or `null` unmarked).
         Unknown values are `null`, never 0.
 
