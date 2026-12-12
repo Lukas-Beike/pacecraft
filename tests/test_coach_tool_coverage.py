@@ -1026,6 +1026,49 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                     sum(week["counted_days"] for week in weekly["weeks"]),
                 )
 
+    def test_the_sources_pack_reads_the_diary_through_the_real_wiring(self):
+        # #4924: two logged meals of yesterday, the second flagged as estimated;
+        # the pack's totals are the diary's own sums for that period.
+        yesterday = (server.ATHLETE_CLOCK.now().date() - timedelta(days=1)).isoformat()
+        diary = server.APP.nutrition.diary_service()
+        for description, kcal, flagged in (
+            ("Pasta", 600, False),
+            ("Kuchen", 300, True),
+        ):
+            diary.log_meal(
+                {
+                    "meal_date": yesterday,
+                    "description": description,
+                    "kcal": kcal,
+                    "carbs_g": kcal / 10,
+                    "protein_g": 20,
+                    "fat_g": 10,
+                    "estimate_uncertain": flagged,
+                }
+            )
+        pack = http_wiring._context_packs(server.APP).build(
+            {"task": "sources", "days": 28}
+        )
+        sources = pack["facts"]["sources"]
+        self.assertEqual(
+            (28, yesterday, 1, 2),
+            (sources["days"], sources["end"], sources["logged_days"], sources["meals"]),
+        )
+        kcal = sources["nutrients"]["kcal"]
+        self.assertEqual((900, 0), (kcal["total"], kcal["meals_unknown"]))
+        self.assertEqual(
+            [("ohne Produkt", 900, 100.0, 33.3)],
+            [
+                (r["name"], r["value"], r["share_pct"], r["estimated_pct"])
+                for r in kcal["sources"]
+            ],
+        )
+        self.assertEqual(90.0, sources["nutrients"]["carbs_g"]["total"])
+        self.assertEqual(40.0, sources["nutrients"]["protein_g"]["total"])
+        self.assertIsNone(sources["nutrients"]["fiber_g"]["total"])
+        self.assertEqual(2, sources["nutrients"]["fiber_g"]["meals_unknown"])
+        self.assertTrue(pack["projection"]["complete"])
+
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
         # one it stays yesterday, and a future day is refused like the route.

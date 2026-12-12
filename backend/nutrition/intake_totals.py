@@ -38,6 +38,15 @@ def _snapshot_values(basis: dict[str, Any], key: str) -> list[float | None]:
     return [None]
 
 
+def component_intake(component: Mapping[str, Any], key: str) -> float | None:
+    """One meal component's sugar, fibre or salt from its frozen snapshot, unknown
+    (None) when the snapshot does not report it; the value the diary's totals add."""
+    values = _snapshot_values(
+        {**component.get("nutrition_basis", {}), "amount": component["amount"]}, key
+    )
+    return None if None in values else sum(v for v in values if v is not None)
+
+
 def salt_totals(entries: Sequence[Mapping[str, Any]]) -> tuple[float | None, float]:
     """The known salt of a day's entries and the share of their values that report it.
 

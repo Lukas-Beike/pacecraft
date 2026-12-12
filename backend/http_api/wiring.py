@@ -64,6 +64,7 @@ from backend.http_api.sync_commands import SyncCommandEndpoint
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
+from backend.nutrition.nutrient_sources import read_nutrient_sources
 from backend.nutrition.weekly_review import read_weekly_review
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
@@ -192,6 +193,12 @@ def _context_packs(ctx: Any) -> McpContextPacks:
             energy_view=nutrition.energy_view,
             body_history=ctx.athlete.body_history,
             availability=nutrition.availability_weeks,
+        ),
+        # The top products per nutrient over the same closed days (#4924).
+        lambda days: read_nutrient_sources(
+            days,
+            today=_local_today(ctx),
+            entries=nutrition.diary_service().sync_status.list_entries,
         ),
     )
 
