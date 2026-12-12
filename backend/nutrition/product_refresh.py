@@ -11,6 +11,14 @@ stops with ``stopped`` ``food_database_timeout``; the products not reached
 keep their values (#3475). Each product holds the maintenance gate on its
 own, so a restore never waits for a whole run. The progress and the last
 receipt live in memory.
+
+The run also compares each own product with the Open Food Facts values it just
+fetched (``refresh_product``'s ``drift``, #4923). The differences are kept in
+memory until the next run or a restart (``drift``, counted as ``drifting``);
+no stored value ever changes through them. Only own products with an EAN are
+compared, and only when the newest stored entry of the EAN is an Open Food
+Facts entry fetched in the run; any other own product counts as ``unchecked``
+(a newer Yazio entry, another basis, a failed fetch counts as ``failed``).
 """
 
 from __future__ import annotations
@@ -88,11 +96,18 @@ class ProductRefreshRunner:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._state: dict[str, Any] = {"running": False}
+        self._drift: dict[str, list[dict[str, Any]]] = {}
 
     def state(self) -> dict[str, Any]:
-        """``running``, ``total``, ``done`` and the counts of the current or last run."""
+        """``running``, ``total``, ``done`` and the counts of the current or last
+        run, with ``drifting`` (the products whose values differ from Open Food Facts)."""
         with self._lock:
             return dict(self._state)
+
+    def drift(self) -> dict[str, list[dict[str, Any]]]:
+        """The current or last run's differing nutrients per product id."""
+        with self._lock:
+            return dict(self._drift)
 
     def start(self) -> dict[str, Any]:
         """Start a run unless one runs; return its state either way."""
@@ -107,7 +122,10 @@ class ProductRefreshRunner:
                 "started_at": self._utc_now(),
                 **dict.fromkeys(_COUNTS, 0),
                 "skipped": skipped,
+                "drifting": 0,
+                "unchecked": 0,
             }
+            self._drift = {}
             self._thread = self._thread_factory(
                 target=self._run, args=(targets,), name="product-refresh", daemon=True
             )
@@ -160,6 +178,13 @@ class ProductRefreshRunner:
         except Exception as error:  # noqa: BLE001 - one product never stops the run
             _LOGGER.warning("product refresh failed: %s", type(error).__name__)
             return "failed", self._pace_seconds
+        if "drift" in result:
+            with self._lock:
+                if result["drift"] is None:
+                    self._state["unchecked"] += 1
+                elif result["drift"]:
+                    self._drift[str(product["id"])] = result["drift"]
+                    self._state["drifting"] += 1
         after = _missing(result)
         before = len(product.get("missing_fields") or ())
         filled = after is not None and after < before

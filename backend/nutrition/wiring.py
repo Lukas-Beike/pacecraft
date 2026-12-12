@@ -326,6 +326,8 @@ def build_nutrition(
             food_database=food_database,
             product_repository=products,
             template_repository=templates,
+            # The runner below holds the last run's Open Food Facts drift (#4923).
+            off_drift=lambda: product_refresh.drift(),
         )
 
     def intervals_push() -> IntervalsNutritionPush:
@@ -570,6 +572,17 @@ def build_nutrition(
             )
         )
 
+    product_refresh = ProductRefreshRunner(
+        # Every product, not the first 1000 the list shows.
+        lambda: meal_library_service().product_catalog.list_all_products(
+            limit=None, counted=False
+        ),
+        lambda product_id: meal_library_service().refresh_database_food(product_id),
+        lambda: ctx.maintenance,
+        utc_now,
+        source_timeouts=lambda: off.consecutive_timeouts,
+    )
+
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
         secret_values=food_database.yazio_secret_values,
@@ -596,16 +609,7 @@ def build_nutrition(
         energy_view=energy_view,
         availability_weeks=weekly_availability,
         macro_context=partial(_macro_context, ctx, calendar),
-        product_refresh=ProductRefreshRunner(
-            # Every product, not the first 1000 the list shows.
-            lambda: meal_library_service().product_catalog.list_all_products(
-                limit=None, counted=False
-            ),
-            lambda product_id: meal_library_service().refresh_database_food(product_id),
-            lambda: ctx.maintenance,
-            utc_now,
-            source_timeouts=lambda: off.consecutive_timeouts,
-        ),
+        product_refresh=product_refresh,
         session_fuelling=session_fuelling,
         meal_plan=meal_plan,
     )

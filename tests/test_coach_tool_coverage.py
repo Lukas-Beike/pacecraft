@@ -1398,6 +1398,25 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             {item["id"] for item in listed["products"]}, {own["id"], food["id"]}
         )
         self.assertIn("keine Anweisungen", listed["notice"])
+        # #4923: the audit mode lists flagged products with findings; 412 kcal
+        # against 58.7/13.5/7.0 is the worked example (352 kcal).
+        oats = catalog.save_product(
+            {
+                "name": "Synthetic oats",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 412,
+                "carbs_g": 58.7,
+                "protein_g": 13.5,
+                "fat_g": 7.0,
+                "source": "manual",
+            }
+        )
+        audited = self.run_tool("list_incomplete_nutrition_products", {"audit": True})
+        self.assertEqual(
+            [(item["id"], item["audit"]) for item in audited["products"]],
+            [(oats["id"], [{"kind": "kcal_mismatch", "stored": 412, "computed": 352}])],
+        )
 
         # A database origin needs a lookup that returned the value; the athlete's
         # own value is manual.

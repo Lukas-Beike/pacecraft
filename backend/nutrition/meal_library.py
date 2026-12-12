@@ -77,6 +77,7 @@ class NutritionMealLibraryService:
         food_database: FoodDatabaseService,
         product_repository: NutritionProductRepository | None = None,
         template_repository: NutritionTemplateRepository | None = None,
+        off_drift: Callable[[], Mapping[str, Any]] = dict,
     ) -> None:
         self._database_manager = database_manager
         self._utc_now = utc_now
@@ -93,6 +94,7 @@ class NutritionMealLibraryService:
             utc_now,
             self.food_database,
             self._component_calculator,
+            off_drift,
         )
 
     @property

@@ -29,7 +29,7 @@ and repair details remain with the provider capabilities.
 | `fill_nutrition_product_gaps` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `coach-tool-authority / Tool-specific bulk threshold`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
 | `get_sync_job` | canonical_and_dialogue / read | read | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `list_change_history` | canonical_and_dialogue / read | read | CoachReadToolService | `change-history-and-undo / HU2 Retention and private public history` | `test_read_tools_return_seeded_objects_without_mutating_them` |
-| `list_incomplete_nutrition_products` | canonical_and_dialogue / read | read | CoachReadToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `coach-tool-authority / CA1 Complete owned tool capability catalog` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`, `test_read_tools_return_seeded_objects_without_mutating_them` |
+| `list_incomplete_nutrition_products` | canonical_and_dialogue / read | read | CoachReadToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `food-catalog-and-meal-library / Read-only product audit`; `coach-tool-authority / CA1 Complete owned tool capability catalog` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`, `test_read_tools_return_seeded_objects_without_mutating_them` |
 | `log_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `lookup_food` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-context-and-provenance / CP8 External text is evidence only` | `test_food_database_read_tools_calculate_without_writing` |
 | `manage_nutrition_products` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach product management`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app` |
@@ -161,7 +161,7 @@ effect `read`.
 
 effect `read`.
 
-- no parameters
+- `audit` (boolean)
 
 ### `log_nutrition_template`
 

@@ -643,6 +643,35 @@ The product page SHALL show "Favoriten (n)" and "Alle Produkte (n)" as collapsib
 
 Evidence: `public/nutrition.js::renderNutritionProducts`, `public/nutrition.js::nutritionProductSection`, `public/nutrition.js::nutritionProductCard`, `public/nutrition.js::appendNutritionProductActions`, `public/nutrition.js::refreshNutritionProduct`, `public/nutrition.js::deleteNutritionProduct`, `public/nutrition.js::lockNutritionDatabaseFields`; `tests/nutrition-lookup-status.test.cjs` (sections, counters, search, cards, actions, unit and date cases), `e2e/nutrition.spec.js` (product list on mobile, tablet-landscape and desktop).
 
+### Requirement: Read-only product audit
+The system SHALL audit the listed products in memory, with no network call, and name four findings per product: energy that does not fit the macros, a duplicate, an unedited label photo read with doubt, and an Open Food Facts value that differs. The product list SHALL carry them as `audit` when asked with `audit=1`; `list_incomplete_nutrition_products` with `audit` true SHALL list the flagged products, the most used first. No finding SHALL change a product; a fix is an explicit edit.
+
+#### Scenario: Energy rule
+- **WHEN** a product's kcal differ from 4 x carbs + 4 x protein + 9 x fat + 2 x fibre (fibre when known; EU Regulation 1169/2011 Annex XIV) by more than 15 % of the computed value and more than 20 kcal per 100 g
+- **THEN** it is flagged; the 20 kcal scale to a g or ml basis, a basis without mass has the 15 % rule with a floor of 5 kcal, and a product with kcal, carbs, protein or fat unknown is skipped.
+
+#### Scenario: Open Food Facts difference rule
+- **WHEN** the last "Alle aktualisieren" run fetched a value that is off by more than 5 % and more than 0.5 g (1 kcal for kcal) on the same basis
+- **THEN** that nutrient is named until the next run, a restart or an edit of the value; a product whose newest stored entry is not that fresh entry is counted as unchecked.
+
+#### Scenario: Duplicates need an own product
+- **WHEN** an Open Food Facts and a Yazio entry share one EAN
+- **THEN** neither is flagged; a pair with an own product on one side is.
+
+#### Scenario: Faulty products found and ranked
+- **WHEN** an oat product stores 412 kcal for 58.7 g carbs, 13.5 g protein and 7.0 g fat per 100 g
+- **THEN** it is flagged with 412 stored and 352 computed kcal, and the audit lists it ahead of less used flagged products.
+
+#### Scenario: Duplicates and label photos
+- **WHEN** two products share a barcode or a name and brand, or an unedited label photo was read with confidence 0.62
+- **THEN** each duplicate names the other, and the photo product is flagged until the athlete edits it.
+
+#### Scenario: Open Food Facts drift
+- **WHEN** "Alle aktualisieren" fetches a protein value that differs from an own product's
+- **THEN** the product shows the stored and current value, the run's status line counts it, and the stored value stays.
+
+Evidence: `backend/nutrition/product_audit.py::audit_products`, `backend/nutrition/product_audit.py::kcal_mismatch`, `backend/nutrition/product_audit.py::off_drift`, `backend/nutrition/catalog.py::ProductCatalogService.list_all_products`, `backend/nutrition/catalog.py::ProductCatalogService.list_audited_products`, `backend/nutrition/product_refresh.py::ProductRefreshRunner._refresh`, `public/nutrition.js::nutritionProductCard`, `public/nutrition.js::nutritionProductSection`; `tests/test_nutrition_favorites_and_meal_additions.py::FavoritesAndMealAdditionTests.test_the_audit_finds_faulty_products_ranked_by_use`, `tests/test_product_refresh.py::RefreshAllServiceTests.test_a_run_reports_open_food_facts_drift_and_changes_no_value`, `tests/test_coach_tool_coverage.py::CoachToolCoverageTests.test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn`, `tests/nutrition-lookup-status.test.cjs` (audit lines and counter).
+
 ### Requirement: Saved-product text search rules
 The system SHALL match a saved product when every query word occurs in its name or brand, case-insensitively, with `%` and `_` taken literally. A word shorter than three characters SHALL match only at the start of a word. Separators around a word SHALL be ignored. Only when this finds nothing SHALL the 100 most recently changed products be re-checked with plural, umlaut and single-typo tolerance, still requiring every word.
 

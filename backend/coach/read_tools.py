@@ -151,15 +151,18 @@ class CoachReadToolService:
         if name in {"lookup_food", "calculate_food_nutrition"}:
             return self._food_database_read(name, arguments)
         if name == "list_incomplete_nutrition_products":
-            return self._list_incomplete_products()
+            return self._list_incomplete_products(arguments.get("audit") is True)
         return None
 
-    def _list_incomplete_products(self) -> dict[str, Any]:
+    def _list_incomplete_products(self, audit: bool) -> dict[str, Any]:
         if self._nutrition_meal_library is None:
             raise AppError(503, FOOD_DATABASE_UNAVAILABLE)
+        catalog = self._nutrition_meal_library().product_catalog
         return {
             "ok": True,
-            "products": self._nutrition_meal_library().product_catalog.list_incomplete_products(),
+            "products": catalog.list_audited_products()
+            if audit
+            else catalog.list_incomplete_products(),
             "notice": INCOMPLETE_PRODUCTS_NOTICE,
         }
 
