@@ -142,8 +142,9 @@ def weekly_review(
         "end": summary["end_date"],
         "days": len(summary["days"]),
         "expenditure_source": summary["expenditure_source"],
-        "balance_kcal": summary["balance_kcal"],
-        "balance_days": summary["balance_days"],
+        # The period's sum; a week row's balance_kcal is a mean per day.
+        "balance_sum_kcal": summary["balance_kcal"],
+        "balance_sum_days": summary["balance_days"],
         "own_kcal": scale.get("own_kcal") if scale else None,
         "own_band_kcal": scale.get("own_band_kcal") if scale else None,
         "deficit": scale.get("deficit") if scale else None,
