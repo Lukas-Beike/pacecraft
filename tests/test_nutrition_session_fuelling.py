@@ -134,6 +134,13 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(found["a1"]["during"]), 1)
         self.assertEqual(found["r1"], {"before": [], "during": []})
 
+    def test_two_start_tolerances_give_an_entry_to_the_nearer_start(self) -> None:
+        # Gitar on #4936: A 08:50-08:52, RUN from 09:00, a gel at 08:47.
+        short = session("a1", "2026-12-06T08:50:00", 120)
+        found = sf.assign([short, self.RUN], [entry("2026-12-06T08:47:00")])
+        self.assertEqual(len(found["a1"]["during"]), 1)
+        self.assertEqual(found["r1"], {"before": [], "during": []})
+
     def test_a_chosen_link_wins_over_the_time(self) -> None:
         other = session("r2", "2026-12-07T09:00:00", 3600)
         linked = entry(

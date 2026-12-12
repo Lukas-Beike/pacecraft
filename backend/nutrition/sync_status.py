@@ -254,7 +254,7 @@ def _add_sessions(db: Any, summary: dict[str, Any]) -> None:
     summary["sessions"] = [
         {key: s.get(key) for key in brief}
         for s in near
-        if str(s.get("started_at_local", ""))[:10] == summary["date"]
+        if str(s.get("started_at_local", "")).startswith(summary["date"])
     ]
     for entry in summary["entries"]:
         if entry["meal_type"] not in SESSION_MEAL_TYPES:

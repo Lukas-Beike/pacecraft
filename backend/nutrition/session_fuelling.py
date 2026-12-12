@@ -96,13 +96,15 @@ def _side(moment: datetime, window: Window, elsewhere: Sequence[Window]) -> str 
     """
     start, end = window
     early = start - START_TOLERANCE
-    inside_other = any(o[0] <= moment <= o[1] for o in elsewhere if o[1] > o[0])
+    timed = [o for o in elsewhere if o[1] > o[0]]
     if end > start and start <= moment <= end:
         return "during"
-    # The tolerance before the start yields to another session's own time.
-    if end > start and early <= moment < start and not inside_other:
+    # The tolerance before the start yields to another session's own time and
+    # to one that starts sooner after the moment.
+    claimed = any(o[0] <= moment <= o[1] or moment < o[0] < start for o in timed)
+    if end > start and early <= moment < start and not claimed:
         return "during"
-    if any(o[0] - START_TOLERANCE <= moment <= o[1] for o in elsewhere if o[1] > o[0]):
+    if any(o[0] - START_TOLERANCE <= moment <= o[1] for o in timed):
         return None
     if start - PRE_SESSION_WINDOW <= moment < early:
         return "before"
