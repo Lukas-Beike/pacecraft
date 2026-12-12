@@ -1060,7 +1060,8 @@ textarea,
 .energy-parts { display: grid; gap: 4px; margin: 0 0 8px; padding: 0; list-style: none; font-size: .9rem; }
 .energy-parts li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 .energy-parts li > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
-.energy-parts li:not(.energy-total, .energy-expected)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
+.energy-parts li.energy-session { padding-left: 20px; color: var(--muted); font-size: .85rem; }
+.energy-parts li:not(.energy-total, .energy-expected, .energy-session)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
 .energy-parts li > :first-child { flex: 1; }
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
 .energy-expected, .energy-note { color: var(--muted); }
