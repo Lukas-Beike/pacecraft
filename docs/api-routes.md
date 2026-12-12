@@ -85,6 +85,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode or name, local products first. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
+| POST | `/api/nutrition/race-plan` | Session + CSRF | after access | Store the fuelling plan of one race day, replacing that day's plan (#4913). |
 | GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
@@ -1038,6 +1039,20 @@ Response: 200 as `GET /api/nutrition/products/refresh-all`.
 
 Errors: none beyond the common ones.
 
+### `POST /api/nutrition/race-plan`
+
+Request: JSON body `{"race_date": "YYYY-MM-DD", "race_name": string,
+"start_time": "HH:MM" or null, "duration_s": number or null,
+"target_carbs_g_per_h": number or null, "items": [{"minute": integer,
+"product": string, "carbs_g", "volume_ml", "sodium_mg"}]}`; the amounts are
+optional. The same plan the MCP tool `save_race_fuelling_plan` stores.
+
+Response: 200 `{"ok": true, "plan", "change"}` with the stored plan and the
+undo reference; `change` is `null` when the plan was already stored as sent.
+
+Errors: 400 `invalid_race_plan` for unknown fields, a race day in the past,
+a bad time or number, or more than 60 steps.
+
 ### `GET /api/nutrition/race-week`
 
 Request: no query.
@@ -1046,7 +1061,11 @@ Response: 200 `{"ok": true, "race"}` with `race` `null` when neither the
 Intervals.icu calendar window holds an A race nor a plan is stored from
 today on; else also `weight_kg` (the last weigh-in, or `null`),
 `loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
-`carbs_g` logged so far, `entries`, `entries_without_carbs`),
+`carbs_g` logged so far, `entries`, `entries_without_carbs`, `fiber_g`,
+`fat_g`), `loading_foods` (own products and saved meals of the last 12
+weeks with 20 g carbohydrate or more per portion and a known fibre value,
+best carbohydrate per gram fibre first, at most 10: `name`, `carbs_g`,
+`fiber_g`, `carbs_per_fiber_g`, `null` without fibre),
 `pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
 `target_g` and the race-morning entries 4 to 1 h before the plan's
 start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`

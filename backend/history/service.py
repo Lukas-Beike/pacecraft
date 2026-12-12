@@ -33,6 +33,9 @@ _IDENTITY_FIELDS = (
     "event_date",
     "meal_date",
     "start_date",
+    # A race fuelling plan names its race and day (#4913).
+    "race_name",
+    "race_date",
 )
 
 

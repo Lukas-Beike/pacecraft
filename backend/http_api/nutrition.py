@@ -15,6 +15,7 @@ from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
+from backend.nutrition.race_plan import RaceFuellingPlanService
 
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
@@ -163,7 +164,11 @@ class NutritionGetRoutes:
         Intervals.icu calendar window holds an A race nor a plan is stored from
         today on; else also `weight_kg` (the last weigh-in, or `null`),
         `loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
-        `carbs_g` logged so far, `entries`, `entries_without_carbs`),
+        `carbs_g` logged so far, `entries`, `entries_without_carbs`, `fiber_g`,
+        `fat_g`), `loading_foods` (own products and saved meals of the last 12
+        weeks with 20 g carbohydrate or more per portion and a known fibre value,
+        best carbohydrate per gram fibre first, at most 10: `name`, `carbs_g`,
+        `fiber_g`, `carbs_per_fiber_g`, `null` without fibre),
         `pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
         `target_g` and the race-morning entries 4 to 1 h before the plan's
         start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
@@ -310,7 +315,9 @@ class NutritionPostRoutes:
         local_now: Callable[[], datetime] | None = None,
         product_refresh: Any = None,
         product_cleanup: Callable[[], Any] | None = None,
+        race_plan: Callable[[], RaceFuellingPlanService] | None = None,
     ) -> None:
+        self._race_plan = race_plan
         self._product_cleanup = product_cleanup
         self._product_refresh = product_refresh
         self._diary_service = diary_service
@@ -370,6 +377,18 @@ class NutritionPostRoutes:
             + [Route("GET", TEMPLATES_PATH, Access.SESSION, self._list_templates)]
             + (
                 [
+                    Route(
+                        "POST",
+                        "/api/nutrition/race-plan",
+                        Access.SESSION_CSRF,
+                        self._save_race_plan,
+                    )
+                ]
+                if self._race_plan is not None
+                else []
+            )
+            + (
+                [
                     Route("GET", CLEANUP_PATH, Access.SESSION, self._cleanup_preview),
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
                 ]
@@ -377,6 +396,29 @@ class NutritionPostRoutes:
                 else []
             )
         )
+
+    def _save_race_plan(self, handler: Any, _request: RouteRequest) -> None:
+        """Store the fuelling plan of one race day, replacing that day's plan (#4913).
+
+        Request: JSON body `{"race_date": "YYYY-MM-DD", "race_name": string,
+        "start_time": "HH:MM" or null, "duration_s": number or null,
+        "target_carbs_g_per_h": number or null, "items": [{"minute": integer,
+        "product": string, "carbs_g", "volume_ml", "sodium_mg"}]}`; the amounts are
+        optional. The same plan the MCP tool `save_race_fuelling_plan` stores.
+
+        Response: 200 `{"ok": true, "plan", "change"}` with the stored plan and the
+        undo reference; `change` is `null` when the plan was already stored as sent.
+
+        Errors: 400 `invalid_race_plan` for unknown fields, a race day in the past,
+        a bad time or number, or more than 60 steps.
+        """
+        if self._race_plan is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._race_plan().save(payload)
+        change = _change(changes, "race_fuelling_plan").get("change")
+        handler.send_json(200, {"ok": True, "plan": saved["plan"], "change": change})
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:
         """Re-check every product in the background; gaps fill, known values stay.

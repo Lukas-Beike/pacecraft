@@ -18,6 +18,7 @@ const ASSETS = [
   "/view-refresh.js",
   "/notifications.js",
   "/nutrition.js",
+  "/nutrition-race.js",
   "/nutrition-meal-edit.js",
   "/nutrition-templates.js",
   "/body-charts.js",
