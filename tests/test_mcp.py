@@ -20,9 +20,9 @@ from unittest.mock import Mock
 
 from support import dispatch_route, make_config, temp_database
 
+from backend.athlete.body_records import CurrentBody, body_fat_on
 from backend.backup import restore_validation
 from backend.backup.export import application_state
-from backend.athlete.body_records import CurrentBody, body_fat_on
 from backend.coach import mcp_surface
 from backend.coach.context import CoachContextService
 from backend.coach.mcp_credentials import (
