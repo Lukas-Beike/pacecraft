@@ -6,8 +6,8 @@ of 10-12 g/kg on each of the 2 days before the race and a pre-race meal of
 1-4 g/kg 1-4 h before the start (Thomas, Erdman and Burke 2016); the plan's
 g/h is checked against the duration step of ``session_fuelling`` (up to 120
 g/h, flagged above 90). The plan counts as rehearsed when a run of at least
-90 minutes in the last 8 weeks reached 90 % of its g/h. An MCP client writes
-the plan (``save_race_fuelling_plan``); the app only reads it. Plan text is
+90 minutes in the last 8 weeks reached 90 % of its g/h. The app's editor
+and the MCP client write the plan through one service (#4913 P2). Plan text is
 untrusted data.
 """
 
@@ -18,9 +18,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 
-from backend import change_history
 from backend.db import race_plan_store
-from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import EnergySources
 from backend.nutrition.session_fuelling import (
@@ -29,7 +27,6 @@ from backend.nutrition.session_fuelling import (
     weight_on,
 )
 
-ENTITY_TYPE: Final = "race_fuelling_plan"
 LOADING_G_PER_KG: Final = (10, 12)
 LOADING_DAYS: Final = 2
 MEAL_G_PER_KG: Final = (1, 4)
@@ -296,62 +293,3 @@ def read_race_week(
         "advised": carbohydrate_per_hour(None if plan is None else plan["duration_s"]),
         "rehearsal": rehearsal(target, session_fuelling().get("sessions") or []),
     }
-
-
-class RaceFuellingPlanService:
-    """Store a race fuelling plan with its change history; undo restores it."""
-
-    def __init__(
-        self,
-        database_manager: DatabaseManager,
-        utc_now: Callable[[], str],
-        today: Callable[[], date],
-    ) -> None:
-        self._database_manager = database_manager
-        self._utc_now = utc_now
-        self._today = today
-
-    def save(self, payload: Any) -> dict[str, Any]:
-        """The stored plan and whether this save changed it (``changed``)."""
-        plan = validated_plan(payload, self._today())
-        with self._database_manager.unit_of_work() as db:
-            before = race_plan_store.get(db, plan["race_date"])
-            if before and all(before[k] == v for k, v in plan.items()):
-                return {"plan": before, "changed": False}
-            stored = race_plan_store.put(db, {**plan, "updated_at": self._utc_now()})
-            change_history.record_change(
-                db,
-                ENTITY_TYPE,
-                plan["race_date"],
-                "update" if before else "create",
-                before,
-                stored,
-            )
-        return {"plan": stored, "changed": True}
-
-    def current(
-        self, db: Any, entity_id: str
-    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        value = race_plan_store.get(db, entity_id)
-        return value, change_history.audit_projection(ENTITY_TYPE, value)
-
-    def restore_in_transaction(
-        self,
-        db: Any,
-        entity_id: str,
-        current: dict[str, Any] | None,
-        target: dict[str, Any] | None,
-    ) -> dict[str, Any] | None:
-        """Put the plan back as recorded: an undone creation removes it."""
-        if target is None:
-            race_plan_store.delete(db, entity_id)
-            return None
-        return race_plan_store.put(
-            db,
-            {
-                **(current or {}),
-                **target,
-                "race_date": entity_id,
-                "updated_at": self._utc_now(),
-            },
-        )

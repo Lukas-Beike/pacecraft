@@ -41,8 +41,6 @@ def build_history(ctx: AppContext) -> HistoryServices:
             # An undone body entry reaches Garmin and, for a weight, Wahoo with
             # their next refresh (#3640).
             "body_entry": athlete.body_entry_history(restored),
-            # The race fuelling plans written over MCP (#4913).
-            "race_fuelling_plan": nutrition.race_plan(),
         }
 
     def change_history_service() -> ChangeHistoryService:

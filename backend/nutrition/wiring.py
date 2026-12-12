@@ -61,7 +61,7 @@ from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
-from backend.nutrition.race_plan import RaceFuellingPlanService, read_race_week
+from backend.nutrition.race_plan import read_race_week
 from backend.nutrition.session_fuelling import read_long_session_fuelling
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
@@ -204,7 +204,6 @@ class NutritionServices:
     # Meal plan facts for today to today + 3 (#4932).
     meal_plan: Callable[[], MealPlanService]
     # The race fuelling plans and the race week read (#4913).
-    race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
 
 
@@ -622,8 +621,5 @@ def build_nutrition(
         ),
         session_fuelling=session_fuelling,
         meal_plan=meal_plan,
-        race_plan=lambda: RaceFuellingPlanService(
-            ctx.database(), utc_now, lambda: ctx.clock.now().date()
-        ),
         race_week=race_week,
     )

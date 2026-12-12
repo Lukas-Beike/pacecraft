@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import unittest
 from datetime import date
 from typing import Any
@@ -10,13 +9,9 @@ from unittest.mock import Mock
 
 from support import dispatch_route, temp_database
 
-from backend import change_history
-from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.read_tools import CoachReadToolService
 from backend.db import race_plan_store
 from backend.errors import AppError
-from backend.history.service import ChangeHistoryService
-from backend.history.undo_service import HistoryUndoService
 from backend.http_api.nutrition import NutritionGetRoutes
 from backend.nutrition import race_plan as rp
 from backend.nutrition.energy_inputs import EnergySources
@@ -157,91 +152,6 @@ class RuleTests(unittest.TestCase):
                 db, sources({}, {}), lambda _db, _day: None, dict, TODAY
             )
         self.assertEqual(week, {"race": None})
-
-
-class ServiceTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.manager = temp_database(self, "race_plan.db", schema=True)
-        self.service = rp.RaceFuellingPlanService(
-            self.manager, lambda: STAMP, lambda: TODAY
-        )
-
-    def undo(self, write: Any) -> None:
-        with change_history.collect_changes() as changes:
-            write()
-        unused: Any = None
-        records = {rp.ENTITY_TYPE: self.service}
-        undo = HistoryUndoService(
-            self.manager,
-            ChangeHistoryService(self.manager, unused, record_services=records),
-            unused,
-            record_services=records,
-            profile_mutation_coordinator=threading.RLock(),
-        )
-        with self.manager.unit_of_work() as db:
-            undo.apply_many(db, changes)
-
-    def stored(self) -> dict[str, Any] | None:
-        with self.manager.reader() as db:
-            return race_plan_store.get(db, PLAN["race_date"])
-
-    def test_save_replaces_and_undo_restores(self) -> None:
-        self.service.save(PLAN)
-        self.undo(lambda: self.service.save({**PLAN, "target_carbs_g_per_h": 80}))
-        stored = self.stored()
-        assert stored is not None
-        self.assertIsNone(stored["target_carbs_g_per_h"])
-        self.assertEqual(len(stored["items"]), 5)
-
-    def test_a_long_plan_replaced_and_trimmed_is_undone_with_every_step(self) -> None:
-        # Fable review: a 60-step plan exceeds the default audit field limit.
-        step = {"minute": 1, "product": "Gel " + "x" * 190, "product_id": "p" * 150}
-        long = {**PLAN, "items": [{**step, "minute": n} for n in range(60)]}
-        self.service.save(long)
-        self.undo(lambda: self.service.save({**long, "items": long["items"][:3]}))
-        stored = self.stored()
-        assert stored is not None
-        self.assertEqual(len(stored["items"]), 60)
-
-    def test_an_identical_save_changes_nothing(self) -> None:
-        self.assertTrue(self.service.save(PLAN)["changed"])
-        self.assertFalse(self.service.save(PLAN)["changed"])
-
-    def test_control_characters_and_huge_numbers_are_refused(self) -> None:
-        for change in ({"race_name": "Mara\x00thon"}, {"duration_s": 10**400}):
-            with self.subTest(change=change), self.assertRaises(AppError):
-                rp.validated_plan({**PLAN, **change}, TODAY)
-
-    def test_undo_of_a_new_plan_removes_it(self) -> None:
-        self.undo(lambda: self.service.save(PLAN))
-        self.assertIsNone(self.stored())
-
-    def test_mcp_tool_needs_the_race_plan_scope(self) -> None:
-        tools = CoachAthleteRecordToolService(
-            nutrition_services=Mock(race_plan=lambda: self.service)
-        )
-        allowed = {
-            "operation": "save_race_fuelling_plan",
-            "authorization_scope": ["local_race_plan"],
-        }
-        for intent in (
-            {
-                "operation": "save_race_fuelling_plan",
-                "authorization_scope": ["local_nutrition"],
-            },
-            {
-                "operation": "save_nutrition_entry",
-                "authorization_scope": ["local_race_plan"],
-            },
-        ):
-            with self.subTest(intent=intent), self.assertRaises(AppError):
-                tools.execute("save_race_fuelling_plan", dict(PLAN), intent)
-        self.assertIsNone(self.stored())
-        result = tools.execute(
-            "save_race_fuelling_plan", {**PLAN, "_request": {}}, allowed
-        )
-        assert result is not None
-        self.assertEqual(result["plan"]["race_name"], "Marathon")
 
 
 class ReadSurfaceTests(unittest.TestCase):

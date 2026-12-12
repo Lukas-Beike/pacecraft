@@ -156,8 +156,7 @@ class WriteGateGoldenTests(unittest.TestCase):
 
     def test_the_golden_table_is_compact_and_names_its_baseline(self):
         expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
-        # Regenerated for save_race_fuelling_plan (#4913); every earlier case unchanged.
-        self.assertEqual("29a85c3b6d", expected["baseline"])
+        self.assertEqual("dfced7fb21", expected["baseline"])
         self.assertLess(len(expected["outcomes"]), 400)
         self.assertLess(FIXTURE.stat().st_size, 100_000)
 

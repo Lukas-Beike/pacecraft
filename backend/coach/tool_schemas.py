@@ -744,56 +744,6 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
             },
         )
     )
-    amount = {"type": ["number", "null"], "minimum": 0}
-    COACH_STRUCTURED_TOOLS.append(
-        _canonical_coach_tool(
-            "save_race_fuelling_plan",
-            "Save the race fuelling plan the athlete agreed for one race day (scope local_race_plan); it replaces that day's stored plan and shows offline in the app. Read read_nutrition race true first. items are the steps from the start (minute, negative before it) with product and amounts as the athlete names them; never invent amounts. target_carbs_g_per_h is the planned rate; the app checks it against the duration step and the long runs (rehearsal). Never deletes a plan.",
-            {
-                "race_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
-                "race_name": {"type": "string", "minLength": 1, "maxLength": 200},
-                "start_time": {
-                    "type": ["string", "null"],
-                    "pattern": "^\\d{2}:\\d{2}$",
-                },
-                "duration_s": {
-                    "type": ["number", "null"],
-                    "exclusiveMinimum": 0,
-                    "maximum": 86400,
-                },
-                "target_carbs_g_per_h": {
-                    "type": ["number", "null"],
-                    "minimum": 0,
-                    "maximum": 150,
-                },
-                "items": {
-                    "type": "array",
-                    "maxItems": 60,
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "properties": {
-                            "minute": {
-                                "type": "integer",
-                                "minimum": -300,
-                                "maximum": 1440,
-                            },
-                            "product": {
-                                "type": "string",
-                                "minLength": 1,
-                                "maxLength": 200,
-                            },
-                            "product_id": {"type": ["string", "null"]},
-                            "carbs_g": {**amount, "maximum": 500},
-                            "volume_ml": {**amount, "maximum": 3000},
-                            "sodium_mg": {**amount, "maximum": 5000},
-                        },
-                        "required": ["minute", "product"],
-                    },
-                },
-            },
-        )
-    )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
     fold = {"type": "number", "minimum": 2, "maximum": 80}
     skinfold_tools = (
