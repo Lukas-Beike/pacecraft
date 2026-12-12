@@ -245,23 +245,29 @@ async function searchNutritionCompose(ui, rows, redraw, results) {
   if (query.length < 2) { ui.status.textContent = "Mindestens 2 Zeichen."; return; }
   ui.status.textContent = "Suche läuft …";
   results.replaceChildren();
+  // A newer search or a pick makes this one stale: it no longer touches the status or the results.
+  const sequence = ui.searchSequence = (ui.searchSequence || 0) + 1;
+  const current = () => ui.searchSequence === sequence;
   try {
     const { foods = [] } = await api("/api/nutrition/products/lookup", { method: "POST", body: JSON.stringify({ query }) });
-    const found = foods.map((food) => ({ ...normalizeNutritionProduct(food), id: food.id })).filter((food) => food.id && NUTRITION_MEAL_UNITS.has(food.basis_unit));
-    ui.status.textContent = found.length ? "" : "Keine Treffer.";
-    results.replaceChildren(...found.map((food) => {
+    if (!current()) return;
+    const keep = (found) => found.map((food) => ({ ...normalizeNutritionProduct(food), id: food.id })).filter((food) => food.id && NUTRITION_MEAL_UNITS.has(food.basis_unit));
+    const entry = (food) => {
       const prefix = NUTRITION_FOOD_ID.exec(String(food.id))?.[1];
       const name = [food.brand, food.name].filter(Boolean).join(" · ");
       const pick = h("button", { type: "button", className: "swap-result" }, h("strong", null, name), h("span", "origin", prefix ? NUTRITION_FOOD_ORIGINS[prefix] : nutritionDatabaseLabel(food) || "Eigenes Produkt"));
       pick.addEventListener("click", () => {
         rows.push({ key: prefix ? "food_id" : "product_id", id: food.id, name, unit: food.basis_unit, amount: String(food.basis_unit === "portion" ? 1 : food.basis_amount || 100) });
+        ui.searchSequence += 1;
         results.replaceChildren();
         redraw();
       });
       return h("li", null, pick);
-    }));
+    };
+    ui.status.textContent = "";
+    nutritionSearchSections({ results, status: ui.status, query, own: foods, keep, entry, current });
   } catch (error) {
-    if (!isSessionEndedError(error)) ui.status.textContent = `Suche fehlgeschlagen: ${error.message}`;
+    if (current() && !isSessionEndedError(error)) ui.status.textContent = `Suche fehlgeschlagen: ${error.message}`;
   }
 }
 
@@ -269,7 +275,7 @@ async function searchNutritionCompose(ui, rows, redraw, results) {
 function openNutritionCompose() {
   const rows = [];
   const list = h("ul", "edit-list");
-  const results = h("ul", "swap-results");
+  const results = h("div", "swap-sections");
   const log = h("button", { type: "button" }, "Eintragen");
   const keep = h("button", { type: "button", className: "secondary-button" }, "Als Mahlzeit speichern");
   const search = h("button", { type: "button", className: "secondary-button" }, "Suchen");
@@ -389,7 +395,7 @@ async function logNutritionAddedMeal(ui, row, log) {
 async function openNutritionAddMeal() {
   const rows = [];
   const list = h("ul", "edit-list");
-  const results = h("ul", "swap-results");
+  const results = h("div", "swap-sections");
   const saved = h("div", "nutrition-add-saved");
   const log = h("button", { type: "button", className: "push-button", hidden: true }, "Eintragen");
   const search = h("button", { type: "button", className: "secondary-button" }, "Suchen");

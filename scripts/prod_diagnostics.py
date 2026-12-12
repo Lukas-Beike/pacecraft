@@ -225,6 +225,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
             *_under(
                 "history_weighin_sources.dropped_days", "garmin", "wahoo", "intervals"
             ),
+            # Weigh-in days left out as loading water around a race (#4913).
+            "loading_water_weighins",
             # Complete days the former activity-scaled rule dropped (#3553), the
             # fit's estimated windows per store rule (#3554).
             "latest_window_former_rule_days",

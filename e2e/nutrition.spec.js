@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/today");
 const { productSection, openProductSection, saveManualProduct } = require("./helpers/nutrition");
 
 test("@responsive an empty nutrition diary reads its sentence below the energy cards and keeps saved meals in Produkte", async ({ page }) => {
@@ -235,6 +235,53 @@ test("@responsive the cleanup counts, lists, removes and restores unused product
   await status.getByRole("button", { name: "Rückgängig" }).click();
   await expect(status).toContainText("Zurückgenommen.");
   await expect(cards.filter({ hasText: name })).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
+// #4926: a saved correction of a product's values asks whether the past meals that used it follow; "Nur das
+// Produkt" leaves them, the confirmed run corrects them and one "Rückgängig" restores them.
+test("@responsive a corrected product asks before it corrects the past meals, with one undo", async ({ page }, testInfo) => {
+  const name = `Korrekturprodukt ${Date.now()}`;
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const day = await page.evaluate(() => addDateKey(timezoneDateKey(state.data?.profile?.timezone, new Date()), -5));
+  const kcalOfMeal = () => page.evaluate(async ([date, entryId]) => (await api(`/api/nutrition/day?date=${date}`)).entries.find((entry) => entry.id === entryId).kcal, [day, mealId]);
+  const product = await page.evaluate((productName) => api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ name: productName, basis_amount: 100, basis_unit: "g", kcal: 80, carbs_g: 10, protein_g: 5, fat_g: 1, source: "manual", confirmed: true }) }), name);
+  const mealId = (await page.evaluate(([id, date]) => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ product_id: id, amount: 200, unit: "g", meal_date: date, meal_type: "breakfast" }) }), [product.product.id, day])).entry.id;
+  await page.reload();
+  const cards = await openProductSection(page, "all");
+  const dialog = page.locator("#nutritionRepriceDialog");
+  const edit = async (kcal, protein) => {
+    await cards.filter({ hasText: name }).getByRole("button", { name: "Bearbeiten" }).click();
+    const editor = page.locator("#nutritionExtraction");
+    await editor.locator('[name="kcal"]').fill(kcal);
+    await editor.locator('[name="protein_g"]').fill(protein);
+    await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  };
+  // A new value, the meal of five days ago: 200 g go from 160 to 120 kcal and from 10 to 14 g protein.
+  await edit("60", "7");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading")).toHaveText("Frühere Einträge korrigieren?");
+  await expect(dialog.locator("#nutritionRepriceText")).toHaveText(`${name} steckt in 1 früheren Eintrag an 1 Tag. Mit den neuen Werten: −40 kcal, Protein +4 g.`);
+  await dialog.locator("summary").click();
+  await expect(dialog.locator("li")).toHaveText([`${day.slice(8, 10)}.${day.slice(5, 7)}. · Frühstück · 160 → 120 kcal`]);
+  await expect(dialog.getByRole("button")).toHaveText(["1 Eintrag korrigieren", "Nur das Produkt"]);
+  await dialog.screenshot({ path: testInfo.outputPath("real-fix-dialog.png") });
+  // Nothing is preselected: "Nur das Produkt" closes, the product stays saved and the meal keeps its old value.
+  await dialog.getByRole("button", { name: "Nur das Produkt" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await kcalOfMeal()).toBe(160);
+  // The meal still differs, so the next saved change asks again; now the athlete corrects.
+  await edit("50", "7");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "1 Eintrag korrigieren" }).click();
+  await expect(dialog).toBeHidden();
+  const status = page.locator("#nutritionProductStatus");
+  await expect(status).toContainText("1 Eintrag korrigiert.");
+  expect(await kcalOfMeal()).toBe(100);
+  await status.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(status).toContainText("Zurückgenommen.");
+  expect(await kcalOfMeal()).toBe(160);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
@@ -564,4 +611,74 @@ test("@responsive all products are re-checked in one run with progress and a rec
   await expect(button).toHaveText("Alle aktualisieren");
   expect(runs.posts).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
+// #4913: the race week card above the diary's date row; its editor saves the plan with the receipt and its undo.
+// The fixture has no race, so both routes are mocked.
+test.describe("race week card", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("@responsive the card shows the plan and its editor saves it, keeping the ml, with a receipt", async ({ page }) => {
+    const loading = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+    const plan = { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: 30, product: "Gel Orange", carbs_g: 40, volume_ml: 150 }] };
+    const read = {
+      ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+      loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [{ name: "Reis", carbs_g: 70, fiber_g: 1, carbs_per_fiber_g: 70 }],
+      pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+      plan, plan_g_per_h: 40, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+    };
+    let saved = null;
+    let undone = false;
+    await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
+    await page.route("**/api/nutrition/race-plan", (route) => { saved = route.request().postDataJSON(); return route.fulfill({ json: { ok: true, plan, change: { id: "c1", after_hash: "h1" } } }); });
+    await page.route("**/api/change-history/undo", (route) => { undone = true; return route.fulfill({ json: { ok: true } }); });
+    await page.goto("/#nutrition/diary");
+    const card = page.locator("#nutritionRace [data-race-card]");
+    await expect(card).toContainText("Rennwoche: Hannover-Marathon");
+    await expect(card).toContainText("Gut zum Laden");
+    await expect(card).toContainText("Ziel 700–840 g (10–12 g/kg bei 70 kg) · noch nichts eingetragen");
+    // The card stands above the date row.
+    expect(await page.evaluate(() => document.querySelector("#nutritionRace").getBoundingClientRect().bottom <= document.querySelector(".nutrition-toolbar").getBoundingClientRect().top)).toBe(true);
+    await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
+    await card.getByRole("button", { name: "+ Schritt" }).click();
+    const steps = card.locator(".nutrition-race-step");
+    await steps.nth(1).getByLabel("Minute").fill("90");
+    await steps.nth(1).getByLabel("Produkt").fill("Iso-Getränk");
+    await steps.nth(1).getByLabel("KH g").fill("45");
+    await card.getByRole("button", { name: "Speichern" }).click();
+    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gespeichert.");
+    expect(saved).toEqual({ race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [
+      { minute: 30, product: "Gel Orange", volume_ml: 150, carbs_g: 40 }, { minute: 90, product: "Iso-Getränk", carbs_g: 45 }] });
+    await page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" }).click();
+    await expect(page.locator("#nutritionStatus")).toHaveText("Zurückgenommen.");
+    expect(undone).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  });
+
+  test("@responsive the editor deletes the plan only after the confirmation, with a receipt", async ({ page }) => {
+    const plan = { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: 30, product: "Gel Orange", carbs_g: 40 }] };
+    const loading = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+    const read = {
+      ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+      loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [],
+      pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+      plan, plan_g_per_h: null, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+    };
+    const deleted = [];
+    await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
+    await page.route("**/api/nutrition/race-plan/delete", (route) => { deleted.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, deleted: plan, change: { id: "c2", after_hash: "h2" } } }); });
+    await page.goto("/#nutrition/diary");
+    const card = page.locator("#nutritionRace [data-race-card]");
+    await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
+    await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
+    const dialog = page.locator("#confirmationDialog");
+    await expect(dialog).toContainText("Verpflegungsplan löschen?");
+    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+    expect(deleted).toEqual([]);
+    await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
+    await dialog.getByRole("button", { name: "Löschen" }).click();
+    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gelöscht.");
+    await expect(page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+    expect(deleted).toEqual([{ race_date: "2027-04-25" }]);
+  });
 });

@@ -10,6 +10,8 @@ const { expect, test } = require("./today");
 const FIXTURE_SKIPS = {
   // The fixture keeps no Garmin activities, so it has no long session (#4912).
   "Ernährung: Verpflegung lange Einheiten": /^skip \(not found \(no long session in 8 weeks\)\)$/,
+  // The fixture has no A race in its calendar and stores no plan (#4913).
+  "Ernährung: Rennwoche": /^skip \(not found \(no race in the next 8 days\)\)$/,
 };
 
 // Walks the fixture app's UI walk steps and expects every step to pass and a named one to skip for its

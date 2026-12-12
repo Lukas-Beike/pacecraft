@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import threading
 import unittest
+from dataclasses import replace
 from datetime import date
 from typing import Any
 from unittest.mock import Mock
 
 from support import dispatch_route, temp_database
 
+from backend import change_history
+from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.read_tools import CoachReadToolService
 from backend.db import race_plan_store
 from backend.errors import AppError
-from backend.http_api.nutrition import NutritionGetRoutes
+from backend.history.service import ChangeHistoryService
+from backend.history.undo_service import HistoryUndoService
+from backend.http_api.nutrition import NutritionGetRoutes, NutritionPostRoutes
 from backend.nutrition import race_plan as rp
 from backend.nutrition.energy_inputs import EnergySources
 
@@ -35,6 +41,50 @@ PLAN: dict[str, Any] = {
 
 
 NO_RACE: dict[str, Any] = {"race": None}
+COMPOSITE: dict[str, Any] = {
+    "kind": "composite",
+    "components": [
+        {
+            "amount": 100,
+            "nutrition_basis": {
+                "kind": "local_product",
+                "product": {"id": "pc", "fiber_g": 4.0, "basis_amount": 100},
+                "amount": 100,
+            },
+        }
+    ],
+}
+
+
+def food(
+    description: str,
+    carbs_g: float,
+    fiber_g: float | None,
+    *,
+    fat_g: float | None = None,
+    product: str | None = None,
+) -> dict[str, Any]:
+    """A diary entry of one product; without ``product`` a database food (no
+    product id, so it has no identity of its own)."""
+    if product is None:
+        basis: dict[str, Any] = {
+            "kind": "database",
+            "amount": 100,
+            "food": {"per_100": {"fiber_g": fiber_g}},
+        }
+    else:
+        item = {"id": product, "name": description, "basis_amount": 100}
+        basis = {
+            "kind": "local_product",
+            "product": item | ({} if fiber_g is None else {"fiber_g": fiber_g}),
+            "amount": 100,
+        }
+    return {
+        "description": description,
+        "carbs_g": carbs_g,
+        "fat_g": fat_g,
+        "nutrition_basis": basis,
+    }
 
 
 def run(day: str, g_per_h: float | None, sport: str = "run", hours: float = 2.0):
@@ -129,6 +179,7 @@ class RuleTests(unittest.TestCase):
                 sources(diary, {date(2027, 4, 18): 70.0}),
                 lambda _db, _day: (date(2027, 4, 25), "Hannover Marathon"),
                 lambda: {"sessions": [run("2027-04-04", 38.0)]},
+                list,
                 TODAY,
             )
         self.assertEqual(week["race"]["name"], "Hannover Marathon")
@@ -145,13 +196,257 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(week["advised"]["step"], "high")
         self.assertEqual(week["rehearsal"]["status"], "rehearsed")
 
+    def test_loading_water_runs_from_the_first_loading_day_to_three_days_after(
+        self,
+    ) -> None:
+        # Athlete F10 (#4913): race on the 25th, loading from the 23rd, water to the 28th.
+        days = rp.loading_water_days(
+            [date(2027, 4, 25)], date(2027, 4, 20), date(2027, 4, 27)
+        )
+        self.assertEqual(sorted(days), [date(2027, 4, d) for d in range(23, 28)])
+        self.assertEqual(
+            rp.loading_water_days(
+                [date(2027, 4, 25)], date(2027, 5, 1), date(2027, 5, 9)
+            ),
+            set(),
+        )
+
     def test_without_race_or_plan_there_is_no_race(self) -> None:
         manager = temp_database(self, "no_race.db", schema=True)
         with manager.reader() as db:
             week = rp.read_race_week(
-                db, sources({}, {}), lambda _db, _day: None, dict, TODAY
+                db, sources({}, {}), lambda _db, _day: None, dict, list, TODAY
             )
         self.assertEqual(week, {"race": None})
+
+    def test_loading_days_sum_fibre_and_fat_and_keep_unknown_null(self) -> None:
+        manager = temp_database(self, "loading_sums.db", schema=True)
+        diary: dict[date, list[dict[str, Any]]] = {
+            date(2027, 4, 23): [
+                food("Reis", 90.0, 3.0, fat_g=2.0),
+                food("Brot", 60.0, 5.5, fat_g=None),
+                food("Saft", 30.0, None),
+            ],
+            date(2027, 4, 24): [food("Saft", 30.0, None, fat_g=None)],
+        }
+        with manager.reader() as db:
+            week = rp.read_race_week(
+                db,
+                sources(diary, {}),
+                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+                dict,
+                list,
+                TODAY,
+            )
+        first, second = week["loading"]
+        self.assertEqual((first["fiber_g"], first["fat_g"]), (8.5, 2.0))
+        # The known sum names the entries without a value: not the day's total.
+        self.assertEqual(
+            (first["entries_without_fiber"], first["entries_without_fat"]), (1, 2)
+        )
+        self.assertEqual((second["fiber_g"], second["fat_g"]), (None, None))
+
+    def test_loading_foods_rank_by_carbohydrate_per_fibre(self) -> None:
+        templates = [{"id": "t1", "name": "Nudeln"}]
+        entries = [
+            food("Reis", 60.0, 1.0, product="p1"),
+            food("Reis", 80.0, 1.0, product="p1"),
+            food("Haferflocken", 60.0, 6.0, product="p2"),
+            food("Zuckerwasser", 40.0, 0.0, product="p3"),
+            food("Weißbrot", 45.0, 0.0, product="p4"),
+            # Below 20 g, unknown fibre and unknown carbohydrate never rank.
+            food("Apfel", 15.0, 3.0, product="p5"),
+            food("Müsli", 50.0, None, product="p6"),
+            {**food("Brei", 0.0, 1.0, product="p7"), "carbs_g": None},
+            # A saved meal by its name, a free text entry never.
+            {**food("Nudeln · 1 Portion", 90.0, 4.0), "nutrition_basis": COMPOSITE},
+            food("Irgendwas", 70.0, 1.0),
+        ]
+        found = rp.loading_foods(entries, templates)
+        self.assertEqual(
+            [
+                (f["name"], f["carbs_g"], f["fiber_g"], f["carbs_per_fiber_g"])
+                for f in found
+            ],
+            [
+                ("Weißbrot", 45.0, 0.0, None),
+                ("Zuckerwasser", 40.0, 0.0, None),
+                ("Reis", 70.0, 1.0, 70.0),
+                ("Nudeln", 90.0, 4.0, 22.5),
+                ("Haferflocken", 60.0, 6.0, 10.0),
+            ],
+        )
+
+    def test_loading_foods_keep_the_best_ten_of_twelve_weeks(self) -> None:
+        entries = [food(f"Food {n}", 30.0 + n, 1.0, product=f"p{n}") for n in range(12)]
+        self.assertEqual(
+            [f["name"] for f in rp.loading_foods(entries, [])],
+            [f"Food {n}" for n in range(11, 1, -1)],
+        )
+        manager = temp_database(self, "loading_foods.db", schema=True)
+        asked: list[tuple[date, date]] = []
+
+        def diary(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
+            asked.append((start, end))
+            return entries
+
+        source = replace(sources({}, {}), diary=diary)
+        with manager.reader() as db:
+            week = rp.read_race_week(
+                db,
+                source,
+                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+                dict,
+                list,
+                TODAY,
+            )
+        self.assertEqual(len(week["loading_foods"]), 10)
+        self.assertIn((date(2027, 1, 26), TODAY), asked)
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manager = temp_database(self, "race_plan.db", schema=True)
+        self.service = rp.RaceFuellingPlanService(
+            self.manager, lambda: STAMP, lambda: TODAY
+        )
+
+    def undo(self, write: Any) -> None:
+        with change_history.collect_changes() as changes:
+            write()
+        self.undo_changes(changes)
+
+    def undo_changes(self, changes: list[dict[str, Any]]) -> None:
+        unused: Any = None
+        records = {rp.ENTITY_TYPE: self.service}
+        undo = HistoryUndoService(
+            self.manager,
+            ChangeHistoryService(self.manager, unused, record_services=records),
+            unused,
+            record_services=records,
+            profile_mutation_coordinator=threading.RLock(),
+        )
+        with self.manager.unit_of_work() as db:
+            undo.apply_many(db, changes)
+
+    def stored(self) -> dict[str, Any] | None:
+        with self.manager.reader() as db:
+            return race_plan_store.get(db, PLAN["race_date"])
+
+    def test_save_replaces_and_undo_restores(self) -> None:
+        self.service.save(PLAN)
+        self.undo(lambda: self.service.save({**PLAN, "target_carbs_g_per_h": 80}))
+        stored = self.stored()
+        assert stored is not None
+        self.assertIsNone(stored["target_carbs_g_per_h"])
+        self.assertEqual(len(stored["items"]), 5)
+
+    def test_a_long_plan_replaced_and_trimmed_is_undone_with_every_step(self) -> None:
+        # Fable review: a 60-step plan exceeds the default audit field limit.
+        step = {"minute": 1, "product": "Gel " + "x" * 190, "product_id": "p" * 150}
+        long = {**PLAN, "items": [{**step, "minute": n} for n in range(60)]}
+        self.service.save(long)
+        self.undo(lambda: self.service.save({**long, "items": long["items"][:3]}))
+        stored = self.stored()
+        assert stored is not None
+        self.assertEqual(len(stored["items"]), 60)
+
+    def test_an_identical_save_changes_nothing(self) -> None:
+        self.assertTrue(self.service.save(PLAN)["changed"])
+        self.assertFalse(self.service.save(PLAN)["changed"])
+
+    def test_control_characters_and_huge_numbers_are_refused(self) -> None:
+        for change in ({"race_name": "Mara\x00thon"}, {"duration_s": 10**400}):
+            with self.subTest(change=change), self.assertRaises(AppError):
+                rp.validated_plan({**PLAN, **change}, TODAY)
+
+    def test_undo_of_a_new_plan_removes_it(self) -> None:
+        self.undo(lambda: self.service.save(PLAN))
+        self.assertIsNone(self.stored())
+
+    def test_route_saves_undoes_and_refuses_an_invalid_plan(self) -> None:
+        routes = NutritionPostRoutes(Mock(), Mock(), race_plan=lambda: self.service)
+        path = "/api/nutrition/race-plan"
+
+        def post(payload: Any) -> Mock:
+            handler = Mock()
+            handler.read_json.return_value = payload
+            dispatch_route(routes, handler, path, method="POST")
+            return handler
+
+        first = post(PLAN).send_json.call_args.args
+        self.assertEqual(first[0], 200)
+        self.assertEqual(first[1]["plan"]["race_name"], "Marathon")
+        self.assertEqual(first[1]["change"]["entity_type"], rp.ENTITY_TYPE)
+        # The same plan again writes nothing: no change to undo.
+        self.assertIsNone(post(PLAN).send_json.call_args.args[1]["change"])
+        self.undo_changes([first[1]["change"]])
+        self.assertIsNone(self.stored())
+        refused: list[Any] = [
+            {**PLAN, "race_date": "2027-04-01"},
+            {**PLAN, "extra": 1},
+            [],
+        ]
+        for bad in refused:
+            with self.subTest(bad=bad), self.assertRaises(AppError) as raised:
+                post(bad)
+            self.assertEqual(raised.exception.status, 400)
+        self.assertIsNone(self.stored())
+
+    def test_the_app_deletes_a_plan_and_undo_puts_it_back(self) -> None:
+        # Athlete (#4913): in the app only, with a receipt and undo; no MCP tool.
+        self.service.save(PLAN)
+        routes = NutritionPostRoutes(Mock(), Mock(), race_plan=lambda: self.service)
+
+        def delete(payload: Any) -> Mock:
+            handler = Mock()
+            handler.read_json.return_value = payload
+            dispatch_route(
+                routes, handler, "/api/nutrition/race-plan/delete", method="POST"
+            )
+            return handler
+
+        answer = delete({"race_date": PLAN["race_date"]}).send_json.call_args.args[1]
+        self.assertEqual(answer["deleted"]["race_name"], "Marathon")
+        self.assertIsNone(self.stored())
+        self.undo_changes([answer["change"]])
+        stored = self.stored()
+        assert stored is not None
+        self.assertEqual(len(stored["items"]), 5)
+        for bad, status in (
+            ({"race_date": "2027-05-01"}, 404),
+            ({"race_date": "x"}, 400),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(AppError) as raised:
+                delete(bad)
+            self.assertEqual(raised.exception.status, status)
+
+    def test_mcp_tool_needs_the_race_plan_scope(self) -> None:
+        tools = CoachAthleteRecordToolService(
+            nutrition_services=Mock(race_plan=lambda: self.service)
+        )
+        allowed = {
+            "operation": "save_race_fuelling_plan",
+            "authorization_scope": ["local_race_plan"],
+        }
+        for intent in (
+            {
+                "operation": "save_race_fuelling_plan",
+                "authorization_scope": ["local_nutrition"],
+            },
+            {
+                "operation": "save_nutrition_entry",
+                "authorization_scope": ["local_race_plan"],
+            },
+        ):
+            with self.subTest(intent=intent), self.assertRaises(AppError):
+                tools.execute("save_race_fuelling_plan", dict(PLAN), intent)
+        self.assertIsNone(self.stored())
+        result = tools.execute(
+            "save_race_fuelling_plan", {**PLAN, "_request": {}}, allowed
+        )
+        assert result is not None
+        self.assertEqual(result["plan"]["race_name"], "Marathon")
 
 
 class ReadSurfaceTests(unittest.TestCase):

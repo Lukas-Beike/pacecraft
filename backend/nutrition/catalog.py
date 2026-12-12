@@ -516,14 +516,23 @@ class ProductCatalogService:
             return archived or {"id": product_id, "status": "archived"}
 
     def lookup_product(
-        self, arguments: dict[str, Any], *, online_fallback: bool = True
+        self,
+        arguments: dict[str, Any],
+        *,
+        online_fallback: bool = True,
+        online: bool = False,
     ) -> dict[str, Any]:
+        """A barcode or name lookup. ``online`` searches the food databases only,
+        skipping the own products (the app's explicit "Online suchen", #4951)."""
         barcode = str(arguments.get("barcode") or "").strip()
         if barcode:
             return self._lookup_barcode(barcode)
         query = str(arguments.get("query") or arguments.get("q") or "").strip()
         if len(query) < 2:
             raise AppError(400, "Suchbegriff muss mindestens 2 Zeichen enthalten.")
+        if online:
+            result = self.food_database.search_online(query)
+            return {**result, "product": (result["foods"] or [None])[0], "local": False}
         # The products naming every word answer; the older search stays the
         # floor for a partial word ("Hafer") or a typo (#4465).
         ranked = self.ranked_products(query)

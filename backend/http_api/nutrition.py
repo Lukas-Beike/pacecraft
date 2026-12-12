@@ -15,12 +15,14 @@ from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
+from backend.nutrition.race_plan import RaceFuellingPlanService
 
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
+REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
 PRODUCT_ENTITY = "nutrition_product"
 INVALID_BODY = "Ungültiger Anfrageinhalt."
 # The lengths a refresh takes per area: Verlauf's periods for `week` (#3704), the
@@ -163,7 +165,11 @@ class NutritionGetRoutes:
         Intervals.icu calendar window holds an A race nor a plan is stored from
         today on; else also `weight_kg` (the last weigh-in, or `null`),
         `loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
-        `carbs_g` logged so far, `entries`, `entries_without_carbs`),
+        `carbs_g` logged so far, `entries`, `entries_without_carbs`, `fiber_g`,
+        `fat_g`), `loading_foods` (own products and saved meals of the last 12
+        weeks with 20 g carbohydrate or more per portion and a known fibre value,
+        best carbohydrate per gram fibre first, at most 10: `name`, `carbs_g`,
+        `fiber_g`, `carbs_per_fiber_g`, `null` without fibre),
         `pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
         `target_g` and the race-morning entries 4 to 1 h before the plan's
         start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
@@ -310,8 +316,12 @@ class NutritionPostRoutes:
         local_now: Callable[[], datetime] | None = None,
         product_refresh: Any = None,
         product_cleanup: Callable[[], Any] | None = None,
+        race_plan: Callable[[], RaceFuellingPlanService] | None = None,
+        product_reprice: Callable[[], Any] | None = None,
     ) -> None:
+        self._race_plan = race_plan
         self._product_cleanup = product_cleanup
+        self._product_reprice = product_reprice
         self._product_refresh = product_refresh
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
@@ -370,13 +380,80 @@ class NutritionPostRoutes:
             + [Route("GET", TEMPLATES_PATH, Access.SESSION, self._list_templates)]
             + (
                 [
+                    Route(
+                        "POST",
+                        "/api/nutrition/race-plan",
+                        Access.SESSION_CSRF,
+                        self._save_race_plan,
+                    ),
+                    Route(
+                        "POST",
+                        "/api/nutrition/race-plan/delete",
+                        Access.SESSION_CSRF,
+                        self._delete_race_plan,
+                    ),
+                ]
+                if self._race_plan is not None
+                else []
+            )
+            + (
+                [
                     Route("GET", CLEANUP_PATH, Access.SESSION, self._cleanup_preview),
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
                 ]
                 if self._product_cleanup is not None
                 else []
             )
+            + (
+                [
+                    Route("GET", REPRICE_PATH, Access.SESSION, self._reprice_preview),
+                    Route("POST", REPRICE_PATH, Access.SESSION_CSRF, self._reprice),
+                ]
+                if self._product_reprice is not None
+                else []
+            )
         )
+
+    def _save_race_plan(self, handler: Any, _request: RouteRequest) -> None:
+        """Store the fuelling plan of one race day, replacing that day's plan (#4913).
+
+        Request: JSON body `{"race_date": "YYYY-MM-DD", "race_name": string,
+        "start_time": "HH:MM" or null, "duration_s": number or null,
+        "target_carbs_g_per_h": number or null, "items": [{"minute": integer,
+        "product": string, "carbs_g", "volume_ml", "sodium_mg"}]}`; the amounts are
+        optional. The same plan the MCP tool `save_race_fuelling_plan` stores.
+
+        Response: 200 `{"ok": true, "plan", "change"}` with the stored plan and the
+        undo reference; `change` is `null` when the plan was already stored as sent.
+
+        Errors: 400 `invalid_race_plan` for unknown fields, a race day in the past,
+        a bad time or number, or more than 60 steps.
+        """
+        if self._race_plan is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._race_plan().save(payload)
+        change = _change(changes, "race_fuelling_plan").get("change")
+        handler.send_json(200, {"ok": True, "plan": saved["plan"], "change": change})
+
+    def _delete_race_plan(self, handler: Any, _request: RouteRequest) -> None:
+        """Remove the fuelling plan of one race day, in the app only (#4913).
+
+        Request: JSON body `{"race_date": "YYYY-MM-DD"}`. No MCP tool deletes a plan.
+
+        Response: 200 `{"ok": true, "deleted", "change"}` with the removed plan and
+        the undo reference that puts it back.
+
+        Errors: 400 `invalid_race_plan` for a bad date; 404 `race_plan_not_found`.
+        """
+        if self._race_plan is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            deleted = self._race_plan().delete(payload.get("race_date"))
+        change = _change(changes, "race_fuelling_plan").get("change")
+        handler.send_json(200, {"ok": True, "deleted": deleted, "change": change})
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:
         """Re-check every product in the background; gaps fill, known values stay.
@@ -424,6 +501,46 @@ class NutritionPostRoutes:
         if self._product_cleanup is not None:
             payload = _read_object(handler)
             handler.send_json(200, self._product_cleanup().run(payload))
+
+    def _reprice_preview(self, handler: Any, request: RouteRequest) -> None:
+        """The past meals a correction of one product would change (#4926).
+
+        Request: query `id`, the product or stored database food. Nothing is written.
+
+        Response: 200 `{"product": {"id", "name"}, "count", "days", "entries",
+        "totals"}`; each entry `id`, `meal_date`, `meal_type`, `kcal_before` and
+        `kcal_after`, newest first; `totals` the signed change of `kcal`, `carbs_g`,
+        `protein_g` and `fat_g`. Only meals that hold other values than the product
+        has now are listed; an archived product lists none.
+
+        Errors: 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden.".
+        """
+        if self._product_reprice is not None:
+            product_id = request.query.get("id", [None])[0]
+            handler.send_json(200, self._product_reprice().preview(product_id))
+
+    def _reprice(self, handler: Any, _request: RouteRequest) -> None:
+        """Correct the past meals of a product with its current values (#4926).
+
+        Request: JSON body `{"id": string, "confirmed": true}`. The server finds the
+        meals itself, as the preview does, and keeps each component's amount and unit.
+        This rewrites past snapshots on the athlete's explicit request. Every changed
+        day is marked for the Intervals.icu nutrition totals like any edit of an old meal.
+
+        Response: 200 `{"ok": true, "count", "change"}`, plus `remote_intervals` when
+        Intervals.icu is set up; `change` undoes the whole run through
+        `POST /api/change-history/undo` (null when no meal changed).
+
+        Errors: 400 `confirmation_required` "Die Korrektur muss ausdrücklich bestätigt
+        werden."; 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden."; 400
+        `change_history_limit` "Die Korrektur ist zu groß, um sie rückgängig machen zu
+        können.".
+        """
+        if self._product_reprice is not None:
+            payload = _read_object(handler)
+            handler.send_json(200, self._product_reprice().run(payload))
 
     def _refresh_all_state(self, handler: Any, _request: RouteRequest) -> None:
         """The progress of the current or last run re-checking every product.
@@ -921,24 +1038,38 @@ class NutritionPostRoutes:
         )
 
     def _lookup_product(self, handler: Any, _request: RouteRequest) -> None:
-        """Look a product up by barcode or name, local products first.
+        """Look a product up by barcode, or search own products or the food databases.
 
-        Request: JSON body `{"barcode": string}` or `{"query": string}` (alias `q`, at
-        least 2 characters), with the optional `source` `open_food_facts`, `yazio` or
-        `bls` for a name search. Without a local hit the food databases are asked.
+        Request: JSON body `{"barcode": string}` (own product first, then the databases)
+        or `{"query": string}` (alias `q`, at least 2 characters). A name query without
+        `online` asks no provider and answers with the own products only. With `"online":
+        true` it skips the own products and searches Open Food Facts, BLS and, when
+        configured, Yazio for the term (#4951); the athlete asks for this with "Online
+        suchen", never per keystroke. A `source` field is ignored: an online search always
+        asks every source.
 
-        Response: 200 `{"ok": true, "foods", "product", "local", "source", "notice"}`;
-        `product` is the first hit or `null`; a local hit has `local: true` and `source:
-        "local"`; `notice` comes with a database hit.
+        Response: 200 `{"ok": true, "foods", "product", "local", "notice"}`; `product` is
+        the first hit or `null`. The `source` key exists only on own-product answers
+        (`local: true`, `source: "local"`) and barcode answers. An online answer has
+        `local: false`, `failed_sources` (the sources `open_food_facts`, `bls`, `yazio`
+        that failed; the others' hits stay), `failed_reasons` (their error reasons by
+        source) and `hints`, the notices for the status line (partial BLS hits, Yazio
+        login or version problem).
 
         Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
         and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
-        enthalten." for a longer query; 400 "Ungültige Lebensmitteldatenbank." for
-        another `source`.
+        enthalten." for a longer online query; 400 "online muss true oder false sein."
+        for another `online` value.
         """
         payload = _read_object(handler)
+        online = payload.get("online", False)
+        if not isinstance(online, bool):
+            raise AppError(400, "online muss true oder false sein.")
         handler.send_json(
-            200, self._meal_library_service().product_catalog.lookup_product(payload)
+            200,
+            self._meal_library_service().product_catalog.lookup_product(
+                payload, online_fallback=False, online=online
+            ),
         )
 
     def _refresh_database_food(self, handler: Any, _request: RouteRequest) -> None:

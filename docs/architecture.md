@@ -97,7 +97,7 @@ profile, backups, and privacy actions. The
 remaining modules own their named domains: `api.js`, `navigation.js`,
 `state.js`, `state-loader.js`, `views.js`, `nutrition.js`,
 `nutrition-meal-edit.js` and `nutrition-templates.js` (meal and saved-meal
-editing), `body-charts.js` (the Körper charts), `energy.js` (the energy card),
+editing), `nutrition-race.js` (the race week card and its plan editor), `body-charts.js` (the Körper charts), `energy.js` (the energy card),
 `outbox.js` (the offline outbox),
 `components.js`, `connection-status.js` (provider status chips),
 `status-strip.js` (the one status strip), `format.js` (number, date and

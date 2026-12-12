@@ -256,6 +256,9 @@ export const STEPS = [
   // Read-only: a window of 8 weeks without a long session has no card, the walk then skips it and says so (#4912).
   { view: "nutrition", name: "Ernährung: Verpflegung lange Einheiten", covers: "#4912 fuelling per long session", since: "3.0.8", pre: [tab("nutrition", "week")], ready: "#nutritionWeekFuelling .nutrition-fuelling-row .nutrition-fuelling-top", kind: "text", optional: true,
     saw: [STILL_LOADING, ["no long session in 8 weeks", "#nutritionWeek #nutritionWeekBalance [data-verlauf-card]"], ["card not loaded", null]] },
+  // Read-only: the diary has the card only with an A race in the next 8 days or a stored plan; the walk opens no editor (#4913).
+  { view: "nutrition", name: "Ernährung: Rennwoche", covers: "#4913 race week card", since: "3.0.9", pre: [tab("nutrition", "diary")], ready: "#nutritionRace [data-race-card] .nutrition-fuelling-top", kind: "text", optional: true,
+    saw: [STILL_LOADING, ["no race in the next 8 days", "#nutritionDiary .nutrition-toolbar"], ["diary not loaded", null]] },
   // The body values' edit icons are svgs too, so the chart step waits for a body chart.
   { view: "nutrition", name: "Ernährung: Produktzähler", covers: "#3435 product use counts", pre: [tab("nutrition", "products")], opens: ['#nutritionProducts details[data-section="all"] > summary'], ready: "#nutritionProducts details[data-section='all'] .nutrition-usage", kind: "text" },
   { view: "nutrition", name: "Ernährung: Zuletzt genutzt", covers: "#3444 product last use", pre: [tab("nutrition", "products")], opens: ['#nutritionProducts details[data-section="all"] > summary'], ready: "#nutritionProducts details[data-section='all'] .nutrition-last-use", kind: "text" },

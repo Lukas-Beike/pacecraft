@@ -774,6 +774,55 @@ class NutritionProductContractTests(unittest.TestCase):
         self.assertEqual(result["foods"][0]["id"], "off:4006381333999")
         self.food_database.lookup.assert_called_once_with({"barcode": "4006381333999"})
 
+    def test_online_search_adds_database_hits_to_a_matching_own_product(self):
+        # #4951: the plain lookup answers from the own products without a provider
+        # call; "Online suchen" asks the databases although an own product matches.
+        saved = self.library.product_catalog.save_product(
+            self.product_payload(barcode=None, name="Haferflocken Fixture", brand=None)
+        )
+        off_hit = {
+            "id": "off:4006381333999",
+            "name": "Synthetic Haferflocken",
+            "brands": "",
+            "source": "Open Food Facts",
+            "basis_amount": 100,
+            "basis_unit": "g",
+            "per_100": {"kcal": 380.0, "carbs_g": 7.0, "protein_g": 80.0, "fat_g": 5.0},
+        }
+        self.off.search.return_value = [off_hit]
+        _diary, library = build_nutrition_services(
+            self.manager,
+            lambda: "2026-10-05T12:00:00+00:00",
+            lambda: datetime(2026, 10, 5, 14, 0, tzinfo=UTC),
+            food_database=FoodDatabaseService(self.off),
+        )
+        catalog = library.product_catalog
+
+        plain = catalog.lookup_product({"query": "haferflocken"}, online_fallback=False)
+        self.assertEqual([food["id"] for food in plain["foods"]], [saved["id"]])
+        self.assertIs(plain["local"], True)
+        self.off.search.assert_not_called()
+        # No own match: still no provider call without the tap.
+        nothing = catalog.lookup_product({"query": "quark"}, online_fallback=False)
+        self.assertEqual((nothing["foods"], nothing["local"]), ([], True))
+        self.off.search.assert_not_called()
+
+        online = catalog.lookup_product({"query": "haferflocken"}, online=True)
+        ids = [food["id"] for food in online["foods"]]
+        self.assertIn("off:4006381333999", ids)
+        self.assertTrue(any(i.startswith("bls:") for i in ids))
+        self.assertNotIn(saved["id"], ids)
+        self.assertEqual(online["failed_sources"], [])
+        self.assertIs(online["local"], False)
+        self.off.search.assert_called_once_with("haferflocken")
+
+    def test_default_lookup_still_asks_the_databases_after_a_local_miss(self):
+        # The MCP lookup_food path keeps its behaviour (#4951 adds no argument).
+        result = self.library.product_catalog.lookup_product({"query": "quark"})
+
+        self.assertIs(result["local"], False)
+        self.food_database.lookup.assert_called_once_with({"query": "quark"})
+
     def test_packaging_extraction_returns_candidate_only_until_confirmation(self):
         candidate = validate_packaging_extraction(
             {

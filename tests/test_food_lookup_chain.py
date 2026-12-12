@@ -492,6 +492,74 @@ class LookupChainTests(unittest.TestCase):
         self.assertFalse(self.service.found_value("yazio", "kcal", 370, 100, "g"))
         self.assertTrue(self.service.found_value("yazio", "kcal", 1.5, 100, "g"))
 
+    def test_online_search_asks_every_source_and_labels_each_hit(self):
+        self.off.hits = [off_food()]
+        self.yazio.hits = [yazio_food()]
+        result = self.service.search_online("Haferflocken")
+        prefixes = {food["id"].split(":")[0] for food in result["foods"]}
+        self.assertEqual(prefixes, {"off", "bls", "yazio"})
+        self.assertEqual(result["failed_sources"], [])
+        self.assertEqual(self.off.calls, [("search", "Haferflocken")])
+        self.assertEqual(self.yazio.calls, [("search", "Haferflocken")])
+
+    def test_online_search_without_yazio_asks_open_food_facts_and_bls(self):
+        self.off.hits = [off_food()]
+        service = FoodDatabaseService(cast(Any, self.off), self.mirror, None)
+        result = service.search_online("Haferflocken")
+        prefixes = {food["id"].split(":")[0] for food in result["foods"]}
+        self.assertEqual(prefixes, {"off", "bls"})
+        self.assertEqual(self.off.calls, [("search", "Haferflocken")])
+        self.assertEqual(self.yazio.calls, [])
+
+    def test_a_failing_source_keeps_the_others_hits_and_is_named(self):
+        self.off.error = UNAVAILABLE
+        self.yazio.hits = [yazio_food()]
+        result = self.service.search_online("Haferflocken")
+        prefixes = {food["id"].split(":")[0] for food in result["foods"]}
+        self.assertEqual(prefixes, {"bls", "yazio"})
+        self.assertEqual(result["failed_sources"], ["open_food_facts"])
+        self.assertNotIn("offline", str(result))
+        # Without the mirror's fresh Yazio hit, both providers fail and BLS answers.
+        self.yazio.error = UNAVAILABLE
+        both = FoodDatabaseService(cast(Any, self.off), None, cast(Any, self.yazio))
+        again = both.search_online("Haferflocken")
+        self.assertEqual(again["failed_sources"], ["open_food_facts", "yazio"])
+        self.assertEqual({food["id"][:4] for food in again["foods"]}, {"bls:"})
+
+    def test_online_search_is_live_and_keeps_only_hits_naming_the_food(self):
+        # A fresh mirrored hit does not hide the live results of the tap.
+        self.mirror.store([off_food()])
+        self.off.hits = [off_food(), off_food("Kokosmilch", barcode="4006381333999")]
+        self.yazio.hits = [yazio_food("Kokosmilch")]
+        result = self.service.search_online("Haferflocken")
+        self.assertEqual(self.off.calls, [("search", "Haferflocken")])
+        ids = [food["id"] for food in result["foods"]]
+        self.assertIn(f"off:{BARCODE}", ids)
+        self.assertNotIn("off:4006381333999", ids)
+        self.assertFalse([i for i in ids if i.startswith("yazio:")])
+
+    def test_online_search_falls_back_to_partial_bls_hits_with_their_notice(self):
+        result = self.service.search_online("Haferflocken Zimtstern")
+        self.assertTrue(result["foods"])
+        self.assertTrue(all(food["id"].startswith("bls:") for food in result["foods"]))
+        self.assertIn("Teiltreffer", " ".join(result["hints"]))
+
+    def test_a_yazio_login_failure_has_its_own_hint_and_reason(self):
+        self.yazio.error = AppError(502, "x", reason="food_database_auth_failed")
+        result = self.service.search_online("Haferflocken")
+        self.assertEqual(result["failed_sources"], ["yazio"])
+        self.assertEqual(
+            result["failed_reasons"], {"yazio": "food_database_auth_failed"}
+        )
+        self.assertEqual(result["hints"], ["Yazio-Zugangsdaten prüfen."])
+
+    def test_online_search_drops_hits_without_energy_and_checks_the_term(self):
+        self.off.hits = [off_food(), {**off_food(), "id": "off:1", "basis_unit": None}]
+        result = self.service.search_online("Haferflocken")
+        self.assertNotIn("off:1", [food["id"] for food in result["foods"]])
+        with self.assertRaises(AppError):
+            self.service.search_online("x")
+
     def test_unknown_yazio_id_is_not_found(self):
         self.yazio.error = AppError(404, "x", reason="food_not_found")
         with self.assertRaises(AppError) as raised:

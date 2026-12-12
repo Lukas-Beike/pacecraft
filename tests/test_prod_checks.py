@@ -542,8 +542,9 @@ class ProdChecksTests(unittest.TestCase):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
         # Converted from one alternation of 94 names: none lost; the goal
-        # check added 14 (#4542), its week 3 (#4580), the weigh-in counts 11 (#4927).
-        self.assertEqual(120, len(energy))
+        # check added 14 (#4542), its week 3 (#4580), the weigh-in counts 11 (#4927),
+        # the loading water weigh-ins 1 (#4913).
+        self.assertEqual(121, len(energy))
         for path in (
             "energy_goal_check.outlined",
             "energy_goal_check.signed_error_by_source.6w.device",

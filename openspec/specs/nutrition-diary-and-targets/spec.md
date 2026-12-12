@@ -196,7 +196,7 @@ The system SHALL compute displayed sugar and salt from the quantity and nutrient
 
 #### Scenario: Product changes after consumption
 - **WHEN** a product's current nutrient definition changes after a meal was recorded
-- **THEN** historical sugar and salt continue to use the consumed product snapshot.
+- **THEN** historical sugar and salt continue to use the consumed product snapshot, except where the athlete confirms the correction of the past meals of that product, which re-prices their snapshots with the new values (athlete, 2026-12-12, #4926).
 
 #### Scenario: Composite or database recipe
 - **WHEN** a consumed recipe contains multiple frozen ingredients or scaled portions
@@ -438,6 +438,19 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
+### Requirement: Loading water is no tissue
+The energy model SHALL leave out the weigh-ins from the first loading day, 2 days before an A race of the calendar or a stored plan's race, to 3 days after it: the weight line, current weight, deficit, loss rate and race-day projection do not read their water as tissue (athlete F10, #4913). Past A races stay known.
+
+#### Scenario: Körper and the hint
+- **WHEN** this morning's weigh-in falls on such a day
+- **THEN** it carries the hint `carb_loading` without a direction or kilogram figure, and Körper's "Änderung" still keeps every weigh-in (athlete K1).
+
+#### Scenario: Weigh-ins around a race
+- **WHEN** the race is on the 25th
+- **THEN** the weigh-ins of the 23rd to the 28th count in no weight line, and on such a morning the weight row shows "Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend" beside that morning's weigh-in.
+
+Evidence: `backend/nutrition/race_plan.py::loading_water_days`, `backend/nutrition/energy_inputs.py::read_energy_inputs`, `backend/nutrition/water_hint.py::water_hint_for_today`; `tests/test_nutrition_race_plan.py`, `tests/test_energy_inputs.py`, `tests/test_water_hint.py`.
+
 ### Requirement: Fuelling of long sessions
 The system SHALL read, for every Garmin activity of the last 8 weeks of at least 90 minutes, and every shorter one with a linked entry, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` serve it (#4912).
 
@@ -482,13 +495,17 @@ The system SHALL read, for today to today + 3, each day's kcal target (priced as
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Race fuelling plan
-The system SHALL store one race fuelling plan per race day (schema v37, #4913): the race name, start, duration, an optional carbohydrate target per hour and at most 60 steps, each with a whole minute from the start (negative before it), a product and optional carbohydrate, drink and sodium amounts. A plan that does not meet these rules is never stored.
+The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
+
+#### Scenario: Delete a plan in the app
+- **WHEN** the athlete confirms "Verpflegungsplan löschen" in the editor
+- **THEN** `POST /api/nutrition/race-plan/delete` removes it with a receipt whose undo puts it back; no MCP tool deletes a plan.
 
 #### Scenario: Invalid plan
 - **WHEN** a plan names a past race day, an unknown field, a step without a whole minute or an amount out of range
 - **THEN** it is refused with 400 `invalid_race_plan` and nothing is stored.
 
-Evidence: `backend/nutrition/race_plan.py::validated_plan`, `backend/db/race_plan_store.py`; `tests/test_nutrition_race_plan.py`.
+Evidence: `backend/nutrition/race_plan.py::RaceFuellingPlanService`, `backend/nutrition/race_plan.py::validated_plan`, `backend/db/race_plan_store.py`; `tests/test_nutrition_race_plan.py`.
 
 ### Requirement: Race week
 The system SHALL read for the next A race of the calendar window, else the first stored plan: loading of 10-12 g/kg on each of the 2 days before it against the diary, a pre-race meal of 1-4 g/kg 1-4 h before the start, the plan's g/h against the duration step, and whether a run of at least 90 minutes in the last 8 weeks reached 90 % of it (athlete, 2026-12-12). `GET /api/nutrition/race-week` and MCP `read_nutrition` with `race` true serve it.
@@ -502,6 +519,15 @@ The system SHALL read for the next A race of the calendar window, else the first
 - **THEN** that day shows 700-840 g with 500 g logged, and the pre-race meal 70-280 g.
 
 Evidence: `backend/nutrition/race_plan.py::read_race_week`, `backend/nutrition/race_plan.py::rehearsal`; `tests/test_nutrition_race_plan.py`.
+
+### Requirement: Race week card and loading foods
+The system SHALL show the race week at the top of the Tagebuch while a race is read, offline from the view cache, with each loading day's logged fibre and fat (unknown stays unknown) and `loading_foods`: the athlete's own products and saved meals of 12 weeks with at least 20 g carbohydrate and a known fibre value, the 10 with most carbohydrate per fibre first; the editor saves the plan (#4913, #4929).
+
+#### Scenario: Ranking
+- **WHEN** a food has 0 g fibre, another 70 g carbohydrate on 1 g, and a third 15 g carbohydrate
+- **THEN** the fibre-free food ranks first, the second follows, the third is left out.
+
+Evidence: `backend/nutrition/race_plan.py::loading_foods`, `backend/http_api/nutrition.py::NutritionPostRoutes._save_race_plan`; `tests/test_nutrition_race_plan.py`, `tests/nutrition-race.test.cjs`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

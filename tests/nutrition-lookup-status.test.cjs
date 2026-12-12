@@ -486,3 +486,109 @@ test("a queued snack of today keeps its entry time, a queued fixed meal takes th
   // Adding to an existing meal sends no type and no time of its own.
   assert.equal(queuedMealPayload({ id: "7", product_id: "p" }).meal_time, undefined);
 });
+
+// "Frühere Einträge korrigieren?" (#4926).
+const REPRICE_NAMES = ["NUTRITION_MEAL_LABELS", "NUTRITION_STORED_MEAL_LABELS", "NUTRITION_REPRICE_MACROS", "NUTRITION_REPRICE_LISTED", "nutritionRepriceProductId", "nutritionRepriceSigned", "nutritionRepriceText", "nutritionRepriceLines", "showNutritionReprice", "offerNutritionReprice", "runNutritionReprice"];
+const REPRICE_PREVIEW = {
+  product: { id: "p1", name: "Skyr natur" }, count: 14, days: 11, totals: { kcal: -84, carbs_g: 0, protein_g: 14, fat_g: 0 },
+  entries: [["2026-12-10", "breakfast", 126, 120], ["2026-12-08", "snack", 63, 60], ["2026-12-05", "breakfast", 252, 240], ...Array.from({ length: 11 }, () => ["2026-11-20", "lunch", 100, 90])]
+    .map(([meal_date, meal_type, kcal_before, kcal_after]) => ({ meal_date, meal_type, kcal_before, kcal_after })),
+};
+
+function repriceHarness(apiImpl = async () => ({})) {
+  const nodes = {};
+  const node = (selector) => (nodes[selector] ||= { textContent: "", disabled: false, open: false, children: [], replaceChildren(...items) { this.children = items; }, querySelector() { return this.list ||= { replaceChildren(...items) { this.items = items; } }; }, showModal() { this.shown = true; }, close() { this.closed = true; } });
+  const receipts = [];
+  const saved = new Map();
+  const context = extractFunctions("nutrition.js", REPRICE_NAMES, {
+    document: { querySelector: node },
+    state: { sessionGeneration: 1 },
+    api: apiImpl,
+    h: (tag, props, ...text) => ({ tag, text: text.join("") }),
+    resetEnergy() {},
+    // As components.js: a busy button shows its busy label and gets its saved label back when it is idle again.
+    setSaving: (button, busy) => {
+      if (busy && !saved.has(button)) { saved.set(button, button.textContent); button.textContent = "Speichert…"; }
+      else if (!busy && saved.has(button)) { button.textContent = saved.get(button); saved.delete(button); }
+    },
+    showNutritionReceipt: (status, message, change) => receipts.push([message, change]),
+    reloadNutritionProducts: async () => {},
+  });
+  return { context, nodes, node, receipts };
+}
+
+test("the dialog names the product, the days and the signed change like the approved mockup (#4926)", () => {
+  const { context, node } = repriceHarness();
+  assert.equal(context.nutritionRepriceText(REPRICE_PREVIEW), "Skyr natur steckt in 14 früheren Einträgen an 11 Tagen. Mit den neuen Werten: −84 kcal, Protein +14 g.");
+  assert.deepEqual(context.nutritionRepriceLines(REPRICE_PREVIEW.entries), ["10.12. · Frühstück · 126 → 120 kcal", "08.12. · Snack · 63 → 60 kcal", "05.12. · Frühstück · 252 → 240 kcal", "… 11 weitere"]);
+  context.showNutritionReprice(REPRICE_PREVIEW);
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "14 Einträge korrigieren");
+  assert.equal(node("#nutritionRepriceDialog").shown, true);
+  assert.equal(node("#nutritionRepriceList").open, false);
+  // One entry, one day, several macros, a change of kcal that is zero.
+  const single = { product: { name: "Haferdrink" }, count: 1, days: 1, totals: { kcal: 0, carbs_g: 2.5, protein_g: -0.5, fat_g: 0 } };
+  assert.equal(context.nutritionRepriceText(single), "Haferdrink steckt in 1 früheren Eintrag an 1 Tag. Mit den neuen Werten: Kohlenhydrate +2,5 g, Protein −0,5 g.");
+  context.showNutritionReprice({ ...single, product: { id: "p2", name: "Haferdrink" }, entries: [] });
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "1 Eintrag korrigieren");
+});
+
+test("the dialog markup has the approved title, the list and both buttons, nothing preselected (#4926)", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8");
+  const dialog = /<dialog id="nutritionRepriceDialog"[\s\S]*?<\/dialog>/.exec(html)[0];
+  assert.match(dialog, /<h2 id="nutritionRepriceTitle">Frühere Einträge korrigieren\?<\/h2>/);
+  assert.match(dialog, /<details id="nutritionRepriceList"><summary>Betroffene Einträge<\/summary>/);
+  assert.match(dialog, /<button type="submit" id="nutritionRepriceConfirm" class="secondary-button"><\/button>/);
+  assert.match(dialog, /<button type="button" id="nutritionRepriceSkip" class="secondary-button">Nur das Produkt<\/button>/);
+  assert.doesNotMatch(dialog, /\b(checked|selected|autofocus)\b/);
+});
+
+test("a preview with no entry or a failed one opens nothing; a confirmed run posts only the product and shows the receipt with its undo (#4926)", async () => {
+  const requests = [];
+  let answer = { count: 0 };
+  const { context, nodes, receipts } = repriceHarness(async (url, options) => {
+    requests.push([url, options?.body && JSON.parse(options.body)]);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  await context.offerNutritionReprice("off:1");
+  answer = new Error("offline");
+  await context.offerNutritionReprice("off:1");
+  assert.deepEqual(requests, [["/api/nutrition/products/reprice?id=off%3A1", undefined], ["/api/nutrition/products/reprice?id=off%3A1", undefined]]);
+  assert.equal(nodes["#nutritionRepriceDialog"], undefined);
+  answer = REPRICE_PREVIEW;
+  await context.offerNutritionReprice("p1");
+  assert.equal(nodes["#nutritionRepriceDialog"].shown, true);
+  requests.length = 0;
+  answer = { ok: true, count: 14, change: { id: "c1", after_hash: "h" } };
+  await context.runNutritionReprice();
+  assert.deepEqual(requests, [["/api/nutrition/products/reprice", { id: "p1", confirmed: true }]]);
+  assert.equal(nodes["#nutritionRepriceDialog"].closed, true);
+  assert.deepEqual(receipts, [["14 Einträge korrigiert.", { id: "c1", after_hash: "h" }]]);
+});
+
+test("a second correction in the same session shows its own count, not the first run's (#4926)", async () => {
+  const { context, node } = repriceHarness(async () => ({ ok: true, count: 14, change: null }));
+  context.showNutritionReprice(REPRICE_PREVIEW);
+  await context.runNutritionReprice();
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "Speichert…");
+  context.showNutritionReprice({ ...REPRICE_PREVIEW, count: 3, entries: REPRICE_PREVIEW.entries.slice(0, 3) });
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "3 Einträge korrigieren");
+});
+
+test("a failed run keeps the dialog open with the error and changes nothing else (#4926)", async () => {
+  const { context, nodes, receipts } = repriceHarness(async () => { throw new Error("Die Korrektur ist zu groß."); });
+  await context.runNutritionReprice();
+  assert.equal(nodes["#nutritionRepriceStatus"].textContent, "Die Korrektur ist zu groß.");
+  assert.equal(nodes["#nutritionRepriceDialog"]?.closed, undefined);
+  assert.deepEqual(receipts, []);
+});
+
+test("only an edit that changed a value offers the correction (#4926)", () => {
+  const form = (values) => ({ elements: { namedItem: (key) => (key in values ? { value: values[key] } : null) } });
+  const { nutritionProductValues } = extractFunctions("nutrition.js", ["NUTRITION_FIELD_NAMES", "nutritionProductValues"]);
+  const base = { kcal: "60", carbs_g: "4", protein_g: "11", fat_g: "0.3", sugar_g: "", fiber_g: "", salt_g: "", basis_amount: "100", basis_unit: "g" };
+  assert.equal(nutritionProductValues(form(base)), nutritionProductValues(form({ ...base })));
+  for (const key of ["kcal", "salt_g", "basis_amount", "basis_unit"]) assert.notEqual(nutritionProductValues(form({ ...base, [key]: "7" })), nutritionProductValues(form(base)), key);
+  // A name or a size is no value the meals are priced from.
+  assert.equal(nutritionProductValues(form({ ...base, name: "Anders", portion_amount: "30" })), nutritionProductValues(form(base)));
+});

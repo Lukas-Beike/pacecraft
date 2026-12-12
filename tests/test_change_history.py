@@ -103,6 +103,17 @@ RELEASED_AUDIT_FIELDS = {
     ),
     # #4676: the confirmed caffeine line of a race plan.
     "race_caffeine": frozenset(["doses", "mg_per_kg", "weight_kg"]),
+    # #4913: the race fuelling plan of one race day.
+    "race_fuelling_plan": frozenset(
+        [
+            "duration_s",
+            "items",
+            "race_date",
+            "race_name",
+            "start_time",
+            "target_carbs_g_per_h",
+        ]
+    ),
     "metric_export": frozenset(
         [
             "body_fat",
@@ -156,6 +167,9 @@ RELEASED_AUDIT_FIELDS = {
     ),
     "nutrition_product_cleanup": frozenset(
         ["days", "operation_id", "products", "removed_at"]
+    ),
+    "nutrition_product_reprice": frozenset(
+        ["entries", "operation_id", "product_id", "repriced_at"]
     ),
     "nutrition_template": frozenset(
         [

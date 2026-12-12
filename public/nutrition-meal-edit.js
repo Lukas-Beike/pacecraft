@@ -188,6 +188,34 @@ function closeNutritionMealSwap() {
   renderNutritionMealEdit();
 }
 
+// The result lists of a food search (#4951): "Deine Produkte" with the own hits and "Online suchen" below.
+// The databases are asked only by that tap, for the term shown, never per keystroke or after a miss; their
+// hits follow as "Online-Datenbanken", each labelled by its source. `keep` drops the foods the caller
+// cannot use, `entry` draws one hit, `current` tells whether the search is still the one shown.
+
+function nutritionSearchSections({ results, status, query, own, keep, entry, current = () => true, empty = "Keine Treffer." }) {
+  const ask = h("button", { type: "button", className: "secondary-button" }, "Online suchen");
+  const online = h("div", "swap-sections");
+  results.replaceChildren(h("h3", null, "Deine Produkte"), h("ul", "swap-results", keep(own).map(entry)), ask, online);
+  ask.addEventListener("click", async () => {
+    setSaving(ask, true, "Suche läuft …");
+    status.textContent = "";
+    try {
+      const { foods = [], failed_sources: failed = [], failed_reasons: reasons = {}, hints = [] } = await api("/api/nutrition/products/lookup", { method: "POST", body: JSON.stringify({ query, online: true }) });
+      if (!current()) return;
+      const found = keep(foods);
+      // A rejected login or app version has its own hint; the other failures are "nicht erreichbar".
+      const lost = failed.filter((source) => !["food_database_auth_failed", "food_database_version_blocked"].includes(reasons[source])).map((source) => NUTRITION_SOURCE_NAMES[source] || source);
+      status.textContent = [found.length ? "" : empty, lost.length ? `${lost.join(", ")} nicht erreichbar.` : "", ...hints].filter(Boolean).join(" ");
+      online.replaceChildren(h("h3", null, "Online-Datenbanken"), h("ul", "swap-results", found.map(entry)));
+    } catch (error) {
+      if (current() && !isSessionEndedError(error)) status.textContent = `Online-Suche fehlgeschlagen: ${error.message}`;
+    } finally {
+      setSaving(ask, false);
+    }
+  });
+}
+
 async function searchNutritionMealSwap() {
   const nodes = nutritionMealEditNodes();
   const { swapRow: row, generation } = nutritionMealEdit;
@@ -198,14 +226,15 @@ async function searchNutritionMealSwap() {
   nodes.results.replaceChildren();
   try {
     const { foods = [] } = await api("/api/nutrition/products/lookup", { method: "POST", body: JSON.stringify({ query }) });
-    if (generation !== state.sessionGeneration || sequence !== nutritionMealEdit?.searchSequence) return;
+    const current = () => generation === state.sessionGeneration && sequence === nutritionMealEdit?.searchSequence;
+    if (!current()) return;
     // A food counted in another unit cannot take the amount (no density conversion); only an
     // estimate in portions has no weight to keep, so its swap asks for the amount. An added
     // food asks for its amount in its own unit.
-    const fitting = foods.map((food) => ({ ...normalizeNutritionProduct(food), id: food.id })).filter((food) => food.id && NUTRITION_MEAL_UNITS.has(food.basis_unit) && (row.adding || food.basis_unit === row.unit || row.originalUnit === "portion"));
+    const keep = (found) => found.map((food) => ({ ...normalizeNutritionProduct(food), id: food.id })).filter((food) => food.id && NUTRITION_MEAL_UNITS.has(food.basis_unit) && (row.adding || food.basis_unit === row.unit || row.originalUnit === "portion"));
     const inUnit = row.adding || row.originalUnit === "portion" ? "" : ` in ${row.unit}`;
-    nodes.swapStatus.textContent = fitting.length ? "" : `Keine Treffer${inUnit}.`;
-    nodes.results.replaceChildren(...fitting.map((food) => nutritionMealSwapResult(row, food)));
+    nodes.swapStatus.textContent = "";
+    nutritionSearchSections({ results: nodes.results, status: nodes.swapStatus, query, own: foods, keep, entry: (food) => nutritionMealSwapResult(row, food), current, empty: `Keine Treffer${inUnit}.` });
   } catch (error) {
     if (sequence === nutritionMealEdit?.searchSequence) nodes.swapStatus.textContent = `Suche fehlgeschlagen: ${error.message}`;
   }

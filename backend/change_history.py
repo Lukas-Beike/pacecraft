@@ -42,6 +42,8 @@ ENTITY_TYPES = {
     "metric_export",
     # One run of the product cleanup with every product it removed (#3444).
     "nutrition_product_cleanup",
+    # One run correcting the past meals of a product, with every earlier meal (#4926).
+    "nutrition_product_reprice",
     # A weight or body fat entered in Körper or by the Coach; its entity id is
     # "<metric>:<ISO day>" (#3640).
     "body_entry",
@@ -51,7 +53,18 @@ ENTITY_TYPES = {
     # The confirmed caffeine line of a race plan; its entity id is the
     # competition id (#4676).
     "race_caffeine",
+    # The fuelling plan of a race day, written over MCP; its entity id is the
+    # race day (#4913).
+    "race_fuelling_plan",
 }
+RACE_FUELLING_PLAN_FIELDS = (
+    "race_date",
+    "race_name",
+    "start_time",
+    "duration_s",
+    "target_carbs_g_per_h",
+    "items",
+)
 # A metric export to a provider; its entity id is "<provider>:<remote record>".
 # The write is remote, so it is shown but never undone.
 METRIC_EXPORT_ENTITY = "metric_export"
@@ -330,6 +343,10 @@ _FIELD_LIMITS = {
     "equipment_rule": 20_000,
     # Every removed product row of one cleanup run, so undo restores them (#3444).
     "nutrition_product_cleanup": 4_000_000,
+    # Up to 60 steps with two texts of 200 characters each, JSON-escaped (#4913).
+    "race_fuelling_plan": 200_000,
+    # Every earlier meal of one correction run, so undo restores them (#4926).
+    "nutrition_product_reprice": 4_000_000,
 }
 _DEFAULT_FIELD_LIMIT = 4000
 # A local zone configuration; its entity id is the configuration key.
@@ -385,9 +402,16 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "equipment_rule_apply": set(EQUIPMENT_RULE_APPLY_FIELDS),
         "equipment_maintenance": set(EQUIPMENT_MAINTENANCE_FIELDS),
         "nutrition_product_cleanup": {"operation_id", "days", "removed_at", "products"},
+        "nutrition_product_reprice": {
+            "operation_id",
+            "product_id",
+            "repriced_at",
+            "entries",
+        },
         "body_entry": {"date", "value"},
         "first_threshold": {"date", "sport", "value", "origin", "estimate"},
         "race_caffeine": {"doses", "weight_kg", "mg_per_kg"},
+        "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:

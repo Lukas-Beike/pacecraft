@@ -40,7 +40,7 @@ MIN_SALT_KNOWN_SHARE: Final = 0.5
 if TYPE_CHECKING:
     from backend.nutrition.energy_balance import DayInputs
 
-Cause = Literal["salt", "carbs", "carbs_after_session"]
+Cause = Literal["salt", "carbs", "carbs_after_session", "carb_loading"]
 
 # What the Coach says with the hint (athlete decision, #4047): the cause, no kilogram
 # figure, and that salt never builds tissue or fat. It travels with the hint, as the
@@ -59,6 +59,13 @@ _SALT_BINDS_WATER: Final = (
 
 def coach_note(direction: Direction, causes: Sequence[Cause]) -> str:
     """The sentence the Coach says for this hint: its direction and its causes only."""
+    if "carb_loading" in causes:
+        # Loading water around a race (athlete F10, #4913).
+        return (
+            f"{_NAME_THE_CAUSE}Das Gewicht dieser Tage hält Wasser vom "
+            f"Kohlenhydrat-Laden rund ums Rennen. {_NO_TISSUE}; der Gewichtstrend "
+            "lässt diese Tage weg."
+        )
     if direction == "down":
         return (
             f"{_NAME_THE_CAUSE}Das Minus von heute früh passt zu wenig Kohlenhydraten "
@@ -147,15 +154,26 @@ def water_hint_for_today(
     rmr_kcal: float | None,
     today: date,
     today_weight_kg: float | None,
+    loading: bool = False,
 ) -> dict[str, object] | None:
     """The hint for this morning's weigh-in, as the energy read's payload.
 
     The read's days end yesterday, so today's weigh-in comes beside them. Only
     completely logged days speak: a day with a coffee before a long ride is not
-    a low carbohydrate day. The cause is read from yesterday.
+    a low carbohydrate day. The cause is read from yesterday. On a day of
+    loading water around a race (``loading``) the hint names that, whatever
+    the step (athlete F10, #4913).
     """
     if today_weight_kg is None:
         return None
+    if loading:
+        return {
+            "date": today.isoformat(),
+            # No marked step is checked on such a day, so none is named.
+            "direction": None,
+            "causes": ["carb_loading"],
+            "coach_note": coach_note("up", ["carb_loading"]),
+        }
     weights = {d: v.weight_kg for d, v in days.items() if v.weight_kg is not None}
     weights[today] = today_weight_kg
     hint = water_hint(

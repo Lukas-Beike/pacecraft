@@ -438,6 +438,21 @@ def _bls_search(query: str) -> tuple[list[dict[str, Any]], bool]:
     return [food for _, _, food in chosen], True
 
 
+_FAILURE_HINTS = (
+    ("food_database_auth_failed", YAZIO_LOGIN_NOTICE),
+    ("food_database_version_blocked", YAZIO_VERSION_NOTICE),
+)
+
+
+def _bls_online(text: str) -> tuple[list[dict[str, Any]], str]:
+    """BLS hits naming the food; else its usable partial matches with a notice."""
+    found, partial = _bls_search(text)
+    if suitable := [food for food in found if _suitable(text, food)]:
+        return suitable, ""
+    usable = [food for food in found if _usable(food)]
+    return usable, PARTIAL_NOTICE if usable and partial else ""
+
+
 class FoodDatabaseService:
     """Food lookups: local mirror first, then the online databases.
 
@@ -870,6 +885,60 @@ class FoodDatabaseService:
             notice += search_notice
         self._remember_foods(foods)
         return {"ok": True, "foods": foods, "notice": notice}
+
+    def _live_hits(
+        self, search: Callable[..., tuple[list[dict[str, Any]], str]], text: str
+    ) -> tuple[list[dict[str, Any]], str]:
+        """The suitable foods of one live source search, and the notice it adds."""
+        found, origin = search(text, live=True)
+        hits = [f for f in self._labelled(found, origin) if _suitable(text, f)]
+        return hits, STALE_NOTICE if origin == LOCAL_DATABASE_STALE else ""
+
+    def search_online(self, query: Any) -> dict[str, Any]:
+        """Search every source for one term: Open Food Facts, BLS and Yazio.
+
+        The athlete asks for this explicitly (#4951). Open Food Facts is searched
+        without Yazio too, through its client's pacing, limits and response cache,
+        but live: a fresh mirrored hit does not hide the live results. Every hit
+        names the food (every query word, known energy), as in the chain; BLS falls
+        back to its partial matches. A failing source keeps the others' hits;
+        ``failed_sources`` names it and ``failed_reasons`` gives its error reason,
+        never the error text. ``hints`` are the app's status-line notices.
+        """
+        if not isinstance(query, str) or not 2 <= len(query.strip()) <= 120:
+            raise AppError(400, "Suchbegriff muss 2 bis 120 Zeichen enthalten.")
+        text = query.strip()
+        searches: list[tuple[str, Callable[[], tuple[list[dict[str, Any]], str]]]] = [
+            ("open_food_facts", lambda: self._live_hits(self._off_search, text)),
+            ("bls", lambda: _bls_online(text)),
+        ]
+        if self.yazio_configured:
+            searches.append(
+                ("yazio", lambda: self._live_hits(self._yazio_search, text))
+            )
+        foods: list[dict[str, Any]] = []
+        hints: list[str] = []
+        failed: dict[str, str] = {}
+        for name, search in searches:
+            try:
+                hits, hint = search()
+            except AppError as exc:
+                failed[name] = exc.reason or ""
+                continue
+            foods += hits
+            hints += filter(None, [hint])
+        hints += [hint for reason, hint in _FAILURE_HINTS if reason in failed.values()]
+        self._remember_foods(foods)
+        return {
+            "ok": True,
+            "foods": foods,
+            "notice": DATABASE_NOTICE
+            + (FALLBACK_NOTICE if failed else "")
+            + "".join(hints),
+            "failed_sources": list(failed),
+            "failed_reasons": failed,
+            "hints": [hint.strip() for hint in hints],
+        }
 
     def _search(self, query: str, source: Any) -> tuple[list[dict[str, Any]], str]:
         """Return the foods for a text query and the notice it adds, if any."""

@@ -21,7 +21,15 @@ The system SHALL search active saved products before fallback food lookup, retur
 - **WHEN** saved name/brand words match in a different order, with supported plural, umlaut, separator, or typo normalization
 - **THEN** matching local products are returned while every search term must fit; SQL wildcard characters do not broaden the match.
 
-Evidence: `backend/nutrition/catalog.py::ProductCatalogService.lookup_product`, `backend/nutrition/catalog.py::ProductCatalogService.list_products`, `backend/db/repositories.py::NutritionProductRepository.list`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_barcode_lookup_prefers_local_product_and_never_calls_remote`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_search_tolerates_plurals_umlauts_and_typos_but_needs_every_word`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_unknown_barcode_falls_back_to_food_database_and_labels_source`.
+#### Scenario: Explicit online search from the app
+- **WHEN** the app searches a term with `online: true` after the own products were listed ("Online suchen", #4951)
+- **THEN** Open Food Facts, BLS and, when configured, Yazio are searched for the term although an own product matches, Open Food Facts also without Yazio; a failing source is named in `failed_sources` and keeps the other sources' hits.
+
+#### Scenario: App search without the tap
+- **WHEN** the app searches a term without `online`
+- **THEN** only the own products answer and no provider is asked, also when none matches; the Coach's `lookup_food` keeps its local-first lookup with the database fallback.
+
+Evidence: `backend/nutrition/food_database.py::FoodDatabaseService.search_online`, `backend/http_api/nutrition.py::NutritionPostRoutes._lookup_product`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_online_search_adds_database_hits_to_a_matching_own_product`, `tests/test_food_lookup_chain.py::LookupChainTests.test_a_failing_source_keeps_the_others_hits_and_is_named`, `tests/nutrition-meal-compose.test.cjs`; `backend/nutrition/catalog.py::ProductCatalogService.lookup_product`, `backend/nutrition/catalog.py::ProductCatalogService.list_products`, `backend/db/repositories.py::NutritionProductRepository.list`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_barcode_lookup_prefers_local_product_and_never_calls_remote`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_search_tolerates_plurals_umlauts_and_typos_but_needs_every_word`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_unknown_barcode_falls_back_to_food_database_and_labels_source`.
 
 ### Requirement: Database foods preserve units and missing values
 The system SHALL support the bundled BLS database, Open Food Facts and, when configured, Yazio, preserve food identity and source, and calculate only from known quantities in the food's stated unit. Missing nutrients SHALL remain unknown.
@@ -144,13 +152,21 @@ The system SHALL scale a product portion against its saved basis amount in the s
 
 #### Scenario: Later definition change
 - **WHEN** the saved product is edited after consumption
-- **THEN** the old entry's values and source snapshot remain unchanged.
+- **THEN** the old entry's values and source snapshot remain unchanged, unless the athlete confirms the correction below.
+
+#### Scenario: Correcting past meals after a product edit
+- **WHEN** a saved edit changed a product's nutrient values or basis and earlier meals still hold other values
+- **THEN** the athlete is asked separately ("Frühere Einträge korrigieren?", with the count, the days, the change in kcal and macros and the list of meals) and nothing is preselected; `GET /api/nutrition/products/reprice?id=` previews without writing, and only a `POST` with `confirmed: true` re-prices exactly the components that use the product with its current values, keeping each component's amount and unit, for single-product meals, composite components and database ingredients alike, and sums each meal's totals again. Meals already holding the current values, other products' meals and meals that cannot be priced stay untouched. This deliberately rewrites past snapshots: a named exception to the snapshot rule (athlete, 2026-12-12, #4926).
+
+#### Scenario: One undo and the Intervals.icu totals
+- **WHEN** a confirmed correction ran
+- **THEN** it is one transaction and one change-history entry whose single undo restores every meal exactly (refused when a meal was edited since), and every changed day is marked for the Intervals.icu nutrition totals through the diary's change path, with no other remote write, no MCP tool and no change to the MCP scopes.
 
 #### Scenario: Portion values
 - **WHEN** an amount above 0 up to 10000 in the product's basis unit is calculated
 - **THEN** calories, carbohydrate, protein and fat are `value * amount / basis_amount` rounded to one decimal and an unknown value stays unknown; an archived product is refused with 409 `nutrition_product_archived`, another unit with 400 `food_unit_mismatch`.
 
-Evidence: `backend/nutrition/catalog.py::ProductCatalogService.calculate_product`, `backend/nutrition/diary.py::NutritionDiaryService.log_product`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_product_nutrients_are_snapshotted_when_consumed`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_product_calculation_preserves_unknown_nutrients_and_does_not_convert_units`, `tests/test_nutrition_products.py::test_product_amount_accepts_a_comma_decimal`.
+Evidence: `backend/nutrition/catalog.py::ProductCatalogService.calculate_product`, `backend/nutrition/diary.py::NutritionDiaryService.log_product`; `tests/test_nutrition_products.py::NutritionProductContractTests.test_product_nutrients_are_snapshotted_when_consumed`, `tests/test_nutrition_products.py::NutritionProductContractTests.test_product_calculation_preserves_unknown_nutrients_and_does_not_convert_units`, `tests/test_nutrition_products.py::test_product_amount_accepts_a_comma_decimal`; `backend/nutrition/product_reprice.py::ProductRepriceService`, `backend/http_api/nutrition.py::NutritionPostRoutes._reprice`; `tests/test_product_reprice.py::ProductRepriceTests`, `tests/test_nutrition_product_http_contract.py::NutritionProductHttpContractTests.test_reprice_previews_by_query_and_runs_only_on_a_body`, `tests/nutrition-lookup-status.test.cjs::the dialog names the product, the days and the signed change like the approved mockup (#4926)`, `e2e/nutrition.spec.js::@responsive a corrected product asks before it corrects the past meals, with one undo`.
 
 ### Requirement: Trusted mixed-origin meal components
 The system SHALL calculate composite meals from one through twenty validated local-product, database, manual, estimate, or packaging components. Authoritative references SHALL be resolved server-side and SHALL reject forged totals or provenance supplied alongside components.

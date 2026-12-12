@@ -48,7 +48,9 @@ that added a row conflicted on it (#4092).
 | Nutrition | Link a session-slot entry to a Garmin activity or to none | Tagebuch card "Einheit ändern" `POST /api/nutrition/entry/session` | `update_nutrition_entry` (`session_id`) | receipt, undo | both | |
 | Nutrition | Delete a meal | Tagebuch card `POST /api/nutrition/entry/delete` | `delete_nutrition_entry` | delete confirmation, undo | both | |
 | Nutrition | Create, edit or delete a saved meal | Produkte "Gespeicherte Mahlzeiten" `GET /api/nutrition/templates`, `POST /api/nutrition/templates`, `POST /api/nutrition/templates/from-entry`, `POST /api/nutrition/templates/delete` | `save_nutrition_template`, `delete_nutrition_template` | receipt, undo | both | |
+| Nutrition | Race fuelling plan (read the race week, save the plan) | Tagebuch "Rennwoche" `GET /api/nutrition/race-week`, `POST /api/nutrition/race-plan` | `read_nutrition` (`race`), `save_race_fuelling_plan` | receipt, undo | both | |
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
+| Nutrition | Delete a race fuelling plan | Tagebuch "Rennwoche" editor `POST /api/nutrition/race-plan/delete` | — | delete confirmation, undo | UI only | |
 | Nutrition | Log a frequent meal or the day before's meals again | Tagebuch row `GET /api/nutrition/frequent`, `POST /api/nutrition/entry/relog` | — | receipt, undo | UI only | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
 | Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |
@@ -57,6 +59,7 @@ that added a row conflicted on it (#4092).
 | Products | Mark a product as favourite | Produkte `POST /api/nutrition/products/favorite` | `manage_nutrition_products` (`favorite`) | receipt (no undo: the flag is no history record) | both | |
 | Products | Archive a product | Produkte `POST /api/nutrition/products/archive` | `manage_nutrition_products` (`archive`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Clean up unused products | Produkte `GET /api/nutrition/products/cleanup`, `POST /api/nutrition/products/cleanup` | `manage_nutrition_products` (`cleanup_preview`, `cleanup`) | preview, confirmed delete and bulk request, undo (over MCP they stay in the UI) | both | |
+| Products | Correct the past meals of an edited product (athlete, 2026-12-12, #4926) | Produkte `GET /api/nutrition/products/reprice`, `POST /api/nutrition/products/reprice` | — | preview, separate dialog, confirmed request, receipt with one undo; each changed day goes to Intervals.icu through the diary's change path | UI only | |
 | Products | Forget a food-database entry | Produkte `POST /api/nutrition/products/database/delete` | `manage_nutrition_products` (`forget`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Re-check products online | Produkte `POST /api/nutrition/products/database/refresh`, `POST /api/nutrition/products/refresh-all` | — | receipt | UI only | |
 | Body | Save or change weight | Körper `PUT /api/body/weight` | `save_body_entry` (`weight`) | receipt; writes Garmin and Wahoo | both | |

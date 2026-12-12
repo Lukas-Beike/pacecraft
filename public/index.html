@@ -81,6 +81,7 @@
           <div id="nutritionWeekAudit"></div>
         </div>
         <section id="nutritionDiary" aria-label="Ernährungstagebuch">
+          <div id="nutritionRace"></div>
           <div class="nutrition-toolbar"><button class="secondary-button" type="button" id="nutritionPrevious" aria-label="Vorheriger Tag">←</button><label><span id="nutritionDateName" class="nutrition-date-name">Tag</span><input type="date" id="nutritionDate"></label><button class="secondary-button" type="button" id="nutritionNext" aria-label="Nächster Tag">→</button><button class="secondary-button" type="button" id="nutritionToday">Heute</button></div>
           <div id="nutritionTotals" class="nutrition-totals"></div>
           <fieldset id="nutritionRelog" class="nutrition-relog" hidden></fieldset>
@@ -435,6 +436,15 @@
       <div class="dialog-actions"><button type="submit" id="nutritionCleanupConfirm" class="secondary-button danger-button" disabled>Löschen</button><button type="button" id="nutritionCleanupCancel" class="secondary-button">Abbrechen</button></div>
     </form>
   </dialog>
+  <dialog id="nutritionRepriceDialog" aria-labelledby="nutritionRepriceTitle">
+    <form id="nutritionRepriceForm" class="confirmation-dialog">
+      <h2 id="nutritionRepriceTitle">Frühere Einträge korrigieren?</h2>
+      <p id="nutritionRepriceText"></p>
+      <details id="nutritionRepriceList"><summary>Betroffene Einträge</summary><ul></ul></details>
+      <output id="nutritionRepriceStatus" class="tab-sync-detail" aria-live="polite"></output>
+      <div class="dialog-actions"><button type="submit" id="nutritionRepriceConfirm" class="secondary-button"></button><button type="button" id="nutritionRepriceSkip" class="secondary-button">Nur das Produkt</button></div>
+    </form>
+  </dialog>
   <dialog id="nutritionProductUseDialog" aria-labelledby="nutritionProductUseTitle">
     <form id="nutritionProductUseForm" class="confirmation-dialog">
       <h2 id="nutritionProductUseTitle">Produkt verwenden</h2>
@@ -470,7 +480,7 @@
           <div class="nutrition-search-row"><input id="nutritionMealEditQuery" type="search" autocomplete="off" placeholder="Name, Marke oder EAN"><button type="submit" class="secondary-button">Suchen</button></div>
         </form>
         <output id="nutritionMealEditSwapStatus" class="tab-sync-detail" aria-live="polite"></output>
-        <ul id="nutritionMealEditResults" class="swap-results"></ul>
+        <div id="nutritionMealEditResults" class="swap-sections"></div>
         <div class="dialog-actions"><button type="button" id="nutritionMealEditBack" class="secondary-button">Zurück</button></div>
       </div>
     </div>
@@ -543,6 +553,7 @@
   <script src="/view-refresh.js" defer></script>
   <script src="/notifications.js" defer></script>
   <script src="/nutrition.js" defer></script>
+  <script src="/nutrition-race.js" defer></script>
   <script src="/nutrition-meal-edit.js" defer></script>
   <script src="/nutrition-templates.js" defer></script>
   <script src="/body-charts.js" defer></script>

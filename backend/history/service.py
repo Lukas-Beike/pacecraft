@@ -24,6 +24,7 @@ _OTHER_NAMES = {
     "equipment_maintenance": "Wartung",
     "metric_export": "Export zum Anbieter",
     "nutrition_product_cleanup": "Produkt-Aufräumen",
+    "nutrition_product_reprice": "Frühere Einträge korrigiert",
 }
 # The fields that name a record and its day, taken from its current state when the diff has none.
 _IDENTITY_FIELDS = (
@@ -33,6 +34,9 @@ _IDENTITY_FIELDS = (
     "event_date",
     "meal_date",
     "start_date",
+    # A race fuelling plan names its race and day (#4913).
+    "race_name",
+    "race_date",
 )
 
 

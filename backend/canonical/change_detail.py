@@ -21,9 +21,17 @@ _ENTITY_NAMES = {
     "body_entry": "Körperwert",
     "first_threshold": "Erste Schwelle",
     "race_caffeine": "Koffein",
+    "race_fuelling_plan": "Verpflegungsplan",
 }
-_SUBJECT_FIELDS = ("name", "description")
-_DATE_FIELDS = ("date", "event_date", "meal_date", "checkin_date", "start_date")
+_SUBJECT_FIELDS = ("name", "description", "race_name")
+_DATE_FIELDS = (
+    "date",
+    "event_date",
+    "meal_date",
+    "checkin_date",
+    "start_date",
+    "race_date",
+)
 # Changed fields a line may name, with their label and unit.
 _FIELDS = {
     "name": ("Name", ""),

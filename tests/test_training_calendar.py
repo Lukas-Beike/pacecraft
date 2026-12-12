@@ -384,6 +384,22 @@ class IntervalsCalendarTests(unittest.TestCase):
             [row for row in kept["workouts"] if row["date"] < "2026-10-19"]
         )
 
+    def test_a_past_a_race_stays_known_after_its_week(self) -> None:
+        # #4913 (Fable): the Sunday A race of the 18th leaves the window on the
+        # Monday after, but its loading water days must stay out of the trend.
+        self.calendar.refresh()
+        self.now += timedelta(days=7)
+        self.events = []
+        window = self.calendar.refresh()
+        self.assertEqual([], window["races"])
+        self.assertEqual(
+            [date(2026, 10, 18)],
+            calendar.a_race_days(window, date(2026, 10, 1), date(2026, 10, 31)),
+        )
+        # A year and three months later it is gone.
+        self.now += calendar.PAST_RACES_KEPT
+        self.assertEqual([], self.calendar.refresh()["past_a_races"])
+
     def test_a_first_failure_stores_an_empty_stale_window(self) -> None:
         self.failure = OSError("synthetic outage")
         with self.assertLogs("intervals_coach", "WARNING"):

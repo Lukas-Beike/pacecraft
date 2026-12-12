@@ -23,7 +23,7 @@ from backend.athlete.body_records import (
 )
 from backend.athlete.profile import profile_body_fat_history, profile_weight_history
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
-from backend.db import garmin_activity_store
+from backend.db import garmin_activity_store, race_plan_store
 from backend.db.key_value import KeyValueService
 from backend.db.manager import kept_until_change
 from backend.db.repositories import (
@@ -62,7 +62,13 @@ from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
-from backend.nutrition.race_plan import read_race_week
+from backend.nutrition.product_reprice import ProductRepriceService
+from backend.nutrition.race_plan import (
+    LOADING_REACH,
+    RaceFuellingPlanService,
+    loading_water_days,
+    read_race_week,
+)
 from backend.nutrition.session_fuelling import read_long_session_fuelling
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
@@ -115,6 +121,10 @@ class PlannedCalendar:
     )
     next_race: Callable[[Any, date], tuple[date, str] | None] = field(
         default=lambda _db, _day: None
+    )
+    # The A race days of a range, for the loading water (#4913).
+    a_race_days: Callable[[date, date], Collection[date]] = field(
+        default=lambda _start, _end: ()
     )
     training_day: Callable[[date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _day: ()
@@ -172,6 +182,7 @@ def intervals_planned_calendar(
             intervals.window(), s, e
         ),
         next_race=lambda _db, day: calendar_rules.next_race(intervals.window(), day),
+        a_race_days=lambda s, e: calendar_rules.a_race_days(intervals.window(), s, e),
         training_day=training_day,
         workouts=lambda day: calendar_rules.day_workouts(intervals.window(), day),
     )
@@ -185,6 +196,8 @@ class NutritionServices:
     product_catalog_service: Callable[[], ProductCatalogService]
     # Removes products not used for a chosen number of days, as one run (#3444).
     product_cleanup: Callable[[], ProductCleanupService]
+    # Corrects the past meals of a product with its current values, as one run (#4926).
+    product_reprice: Callable[[], ProductRepriceService]
     diary_service: Callable[[], NutritionDiaryService]
     # Sends a diary day's totals to the Intervals.icu wellness record (#4867).
     intervals_push: Callable[[], IntervalsNutritionPush]
@@ -204,9 +217,12 @@ class NutritionServices:
     frequent_meals: Callable[[], FrequentMealsService]
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
+    # The days of loading water around a race, no tissue (#4913).
+    water_days: Callable[[Any, date, date], Collection[date]]
     # Meal plan facts for today to today + 3 (#4932).
     meal_plan: Callable[[], MealPlanService]
     # The race fuelling plans and the race week read (#4913).
+    race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
 
 
@@ -230,12 +246,34 @@ def _current_inputs(
     return inputs if kept_end == end else fresh()[1]
 
 
-def _current_weight_kg(ctx: AppContext) -> float | None:
-    """Körper's current weight (#3640): the weigh-in line's, the profile is no fallback."""
+def _water_days(
+    calendar: PlannedCalendar,
+) -> Callable[[Any, date, date], Collection[date]]:
+    """The days of loading water around a race, no tissue (athlete F10, #4913):
+    the stored plans' race days and the calendar's A races."""
+
+    def days(db: Any, start: date, end: date) -> Collection[date]:
+        first, last = start - LOADING_REACH, end + LOADING_REACH
+        races = {
+            *race_plan_store.race_days(db, first, last),
+            *calendar.a_race_days(first, last),
+        }
+        return loading_water_days(races, start, end)
+
+    return days
+
+
+def _current_weight_kg(ctx: AppContext, calendar: PlannedCalendar) -> float | None:
+    """Körper's current weight (#3640): the weigh-in line's, the profile is no
+    fallback; the line leaves out the loading water (#4913)."""
     skinfolds = ctx.athlete.skinfolds()
     with ctx.database().read_snapshot() as db:
         body = read_current_body(
-            ctx.canonical_read, db, ctx.clock.now().date(), skinfolds.measurements_on
+            ctx.canonical_read,
+            db,
+            ctx.clock.now().date(),
+            skinfolds.measurements_on,
+            _water_days(calendar),
         )
     return None if body.weight_kg is None else round(body.weight_kg, 1)
 
@@ -245,7 +283,7 @@ def _macro_context(
 ) -> tuple[Any, Any]:
     """Weight and the training calendar of ``day`` (an ISO date)."""
     try:
-        weight = _current_weight_kg(ctx)
+        weight = _current_weight_kg(ctx, planned_calendar)
     except AppError, OSError, RuntimeError, ValueError:
         logging.getLogger("intervals_coach").warning("Nutrition body data unavailable")
         weight = None
@@ -469,6 +507,7 @@ def build_nutrition(
             key_units=calendar.key_units,
             competition_days=calendar.competition_days,
             next_race=calendar.next_race,
+            water_days=_water_days(calendar),
         )
 
     def yesterdays_periods(days: int) -> tuple[date, EnergyInputs | None]:
@@ -553,6 +592,7 @@ def build_nutrition(
                 energy_sources(),
                 calendar.next_race,
                 session_fuelling,
+                lambda: meal_library_service().list_templates(),
                 ctx.clock.now().date(),
             )
 
@@ -586,7 +626,7 @@ def build_nutrition(
         return MealPlanService(
             PlanReads(
                 today=today,
-                weight_kg=partial(_current_weight_kg, ctx),
+                weight_kg=partial(_current_weight_kg, ctx, calendar),
                 energy_goal=lambda: ctx.athlete_profile.get().get("energy_goal"),
                 workouts=calendar.workouts,
                 training=lambda day: _macro_context(ctx, calendar, day.isoformat())[1],
@@ -616,6 +656,12 @@ def build_nutrition(
         product_cleanup=lambda: ProductCleanupService(
             ctx.database(), lambda: ctx.clock.now().date(), utc_now
         ),
+        product_reprice=lambda: ProductRepriceService(
+            ctx.database(),
+            meal_library_service().component_calculator,
+            utc_now,
+            intervals_push().changed,
+        ),
         diary_service=diary_service,
         intervals_push=intervals_push,
         energy_basis=lambda db: (
@@ -636,6 +682,10 @@ def build_nutrition(
         product_refresh=product_refresh,
         frequent_meals=frequent_meals,
         session_fuelling=session_fuelling,
+        water_days=_water_days(calendar),
         meal_plan=meal_plan,
+        race_plan=lambda: RaceFuellingPlanService(
+            ctx.database(), utc_now, lambda: ctx.clock.now().date()
+        ),
         race_week=race_week,
     )
