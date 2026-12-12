@@ -109,14 +109,16 @@ class RuleTests(unittest.TestCase):
         entries = [
             entry("2026-12-06T05:00:00", carbs_g=1.0),  # exactly 4 h before
             entry("2026-12-06T04:59:00", carbs_g=2.0),  # too early
+            entry("2026-12-06T08:44:00", carbs_g=1.5),  # before the tolerance
+            entry("2026-12-06T08:45:00", carbs_g=2.5),  # 15 min before: during
             entry("2026-12-06T09:00:00", carbs_g=3.0),  # the start: during
             entry("2026-12-06T11:30:00", carbs_g=4.0),  # the end: during
             entry("2026-12-06T11:31:00", carbs_g=5.0),  # after: nowhere
             entry("2026-12-06T08:00:00", carbs_g=6.0, logged_time_known=False),
         ]
         found = sf.assign([self.RUN], entries)["r1"]
-        self.assertEqual([e["carbs_g"] for e in found["before"]], [1.0])
-        self.assertEqual([e["carbs_g"] for e in found["during"]], [3.0, 4.0])
+        self.assertEqual([e["carbs_g"] for e in found["before"]], [1.0, 1.5])
+        self.assertEqual([e["carbs_g"] for e in found["during"]], [2.5, 3.0, 4.0])
 
     def test_an_entry_inside_another_session_belongs_to_it(self) -> None:
         ride = session("b1", "2026-12-06T06:00:00", 3600, sport="ride")
@@ -188,15 +190,21 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(empty["during"]["ml_per_h"])
         self.assertIsNone(empty["before"]["minutes_before"])
 
-    def test_only_long_runs_and_rides_newest_first(self) -> None:
+    def test_every_sport_from_90_minutes_or_linked_newest_first(self) -> None:
         sessions = [
             self.RUN,
-            session("r0", "2026-12-07T09:00:00", 3599),
-            session("s1", "2026-12-08T09:00:00", 7200, sport="swim"),
+            session("r0", "2026-12-07T09:00:00", 90 * 60 - 1),
+            session("s1", "2026-12-08T09:00:00", 90 * 60, sport="swim"),
             session("b1", "2026-12-09T09:00:00", 3600, sport="ride"),
         ]
-        found = sf.long_session_fuelling(sessions, [], {date(2026, 12, 1): 71.0})
-        self.assertEqual([s["id"] for s in found], ["b1", "r1"])
+        linked = entry(
+            "2026-12-09T09:30:00",
+            "during_session",
+            session_id="b1",
+            session_chosen=True,
+        )
+        found = sf.long_session_fuelling(sessions, [linked], {date(2026, 12, 1): 71.0})
+        self.assertEqual([s["id"] for s in found], ["b1", "s1", "r1"])
 
     def test_weight_is_the_last_weighin_up_to_the_day(self) -> None:
         weights = {date(2026, 12, 1): 71.0, date(2026, 12, 8): 70.0}

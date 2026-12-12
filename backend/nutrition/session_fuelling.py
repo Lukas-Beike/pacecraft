@@ -11,8 +11,10 @@ Exerc 48(3):543-568); above 2.5 h the athlete chose up to 120 g/h (Hearris et
 al. 2022; Podlogar et al. 2022), flagged above 90 g/h, where a benefit is not
 yet shown (Wallis and Podlogar 2022). Entries count by their time as the
 athlete decided for the earlier session report (SF3, #4477): before from four
-hours ahead of the start, during from the start to the end; a link the athlete
-or an MCP client set, or cleared, wins over the time (#4912).
+hours ahead of the start, during from 15 minutes before the start to the end
+(athlete, 2026-12-12); a link the athlete or an MCP client set, or cleared,
+wins over the time (#4912). Long means any sport of at least 90 minutes, or a
+shorter session with a linked entry.
 """
 
 from __future__ import annotations
@@ -27,8 +29,9 @@ from backend.nutrition.intake_totals import salt_totals
 
 POSITION_STAND: Final = "Thomas, Erdman und Burke 2016"
 # A long session: a run or ride of at least an hour (athlete, #2804, #4912).
-LONG_SESSION_S: Final = 3600
-SPORTS: Final = frozenset({"run", "ride"})
+LONG_SESSION_S: Final = 90 * 60
+# Intake from this long before the start counts as during it (athlete, F3).
+START_TOLERANCE: Final = timedelta(minutes=15)
 # The list covers this many weeks up to today.
 WEEKS: Final = 8
 # A pre-session entry counts from this long before the start (SF3).
@@ -81,15 +84,17 @@ def session_window(session: Mapping[str, Any]) -> Window | None:
 def _side(moment: datetime, window: Window, elsewhere: Sequence[Window]) -> str | None:
     """``during``, ``before`` or None: where a time lies around one session.
 
-    A time inside another session belongs to that one; without a known
-    duration nothing is known to lie during a session.
+    During runs from ``START_TOLERANCE`` before the start to the end. A time
+    inside another session belongs to that one; without a known duration
+    nothing is known to lie during a session.
     """
     start, end = window
-    if end > start and start <= moment <= end:
+    early = start - START_TOLERANCE
+    if end > start and early <= moment <= end:
         return "during"
-    if any(other[0] <= moment <= other[1] for other in elsewhere):
+    if any(o[0] - START_TOLERANCE <= moment <= o[1] for o in elsewhere if o[1] > o[0]):
         return None
-    if start - PRE_SESSION_WINDOW <= moment < start:
+    if start - PRE_SESSION_WINDOW <= moment < early:
         return "before"
     return None
 
@@ -230,10 +235,10 @@ def session_fuelling(
 
 
 def is_long(session: Mapping[str, Any]) -> bool:
+    """A session of any sport of at least 90 minutes (athlete, F1)."""
     window = session_window(session)
     return (
-        session.get("sport") in SPORTS
-        and window is not None
+        window is not None
         and (window[1] - window[0]).total_seconds() >= LONG_SESSION_S
     )
 
@@ -250,13 +255,17 @@ def long_session_fuelling(
     entries: Sequence[Mapping[str, Any]],
     weights: Mapping[date, float],
 ) -> list[dict[str, Any]]:
-    """The fuelling of every long session, newest first."""
+    """The fuelling of every long session and of every shorter one with a
+    linked entry, newest first."""
     assigned = assign(sessions, entries)
     result = []
     for session in sessions:
-        if not is_long(session):
-            continue
         parts = assigned[str(session["id"])]
+        linked = any(
+            e.get("session_chosen") for side in parts.values() for e in side
+        )
+        if not (is_long(session) or linked):
+            continue
         day = wall_clock(session["started_at_local"]).date()
         result.append(
             session_fuelling(

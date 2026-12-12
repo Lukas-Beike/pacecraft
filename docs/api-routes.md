@@ -999,7 +999,8 @@ oder 365 Tage umfassen." (`week`) or "... 14 oder 84 Tage ..." (`body`); 400 "Da
 Request: no query.
 
 Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
-the runs and rides of at least an hour from the Garmin activity list,
+the activities of at least 90 minutes, or with a linked entry, from the
+Garmin activity list of the last 8 weeks,
 newest first, each with `id` (the Garmin activity id), `sport`,
 `started_at_local`, `duration_s`, `advised` (the carbohydrate step:
 `step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
