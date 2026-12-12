@@ -61,10 +61,13 @@ class CoachContextService:
 
     def _body(self) -> dict[str, Any]:
         body = self._current_body()
+        fat = body.body_fat
         return {
             "day": self._today().isoformat(),
             "weight_kg": None if body.weight_kg is None else round(body.weight_kg, 1),
-            "body_fat": dict(body.body_fat) if body.body_fat else None,
+            "body_fat": {**fat, "measured_on": fat["measured_on"].isoformat()}
+            if fat
+            else None,
         }
 
     def _compact_nutrition_products(self) -> dict[str, Any]:
