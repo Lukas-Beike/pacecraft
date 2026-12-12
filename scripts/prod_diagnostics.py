@@ -271,10 +271,11 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # The change check's counts, times as ages, daytime reads and today's
     # summary freshness; its status holds no provider payload (#4471).
     "garmin_change_check": re.compile(r"[a-z_]+"),
-    # The entered body days mirrored to Garmin Connect, counts only (#3403).
+    # The entered body days mirrored to Garmin Connect, counts only, failures by
+    # error class (#3403, #4900).
     "garmin_body_push": re.compile(
         r"status|sent|removed|failed|retried|linked_days|pending_days"
-        r"|unlinked_uploads"
+        r"|unlinked_uploads|failed_by_error\.[a-z][a-z0-9_]*"
     ),
     # The diary days sent to Intervals.icu wellness, counts only, failures by
     # error class (#4867).

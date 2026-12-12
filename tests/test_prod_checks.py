@@ -813,6 +813,7 @@ class ProdChecksTests(unittest.TestCase):
                 "linked_days": 2,
                 "pending_days": 1,
                 "unlinked_uploads": 0,
+                "failed_by_error": {"garmin_sdk_required": 1},
                 "day": "2026-11-15 never printed",
             },
             "wahoo_weight_push": {
@@ -848,7 +849,8 @@ class ProdChecksTests(unittest.TestCase):
                 "count 1", "newest_age_hours 2.0", "total_bytes 2048",
             ],
             "garmin_body_push": [
-                "failed 1", "linked_days 2", "pending_days 1", "removed 0",
+                "failed 1", "failed_by_error.garmin_sdk_required 1",
+                "linked_days 2", "pending_days 1", "removed 0",
                 "retried 1", "sent 3", "unlinked_uploads 0",
             ],
             "wahoo_weight_push": [

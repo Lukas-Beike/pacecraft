@@ -13,7 +13,7 @@ import unittest.mock
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
-from support import temp_database
+from support import make_config, temp_database
 
 from backend.athlete.body_entry import BODY_FAT_ENTRY, BodyEntryService
 from backend.canonical.records import MetricValue, Observation, Provenance
@@ -27,15 +27,18 @@ from backend.canonical.vocabulary import (
 )
 from backend.db import canonical_store
 from backend.db.remote_links import RemoteLinkRepository
+from backend.errors import AppError
 from backend.providers.canonical_plans import current_observation_mapper_versions
 from backend.sync import garmin_body_push
 from backend.sync.executor import GarminJobAdapter
 from backend.sync.garmin_body_push import (
     UPLOAD_TIME,
     GarminBodyPushService,
+    GarminSdkWriteSession,
     push_state,
     summarize_body_push,
 )
+from backend.sync.garmin_service import GarminRemoteReader
 
 DAY = date(2026, 11, 15)
 NOW = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
@@ -54,6 +57,12 @@ class _HttpError(Exception):
     def __init__(self, status: int, text: str = "") -> None:
         super().__init__(text)
         self.response = SimpleNamespace(status_code=status)
+
+
+class _ProviderError(Exception):
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.reason = text
 
 
 class FakeSdk:
@@ -244,7 +253,7 @@ class GarminBodyPushTests(unittest.TestCase):
         self.assertEqual([own], self.sdk.days["2026-11-15"])
         self.assertEqual(
             {"sent": 2, "removed": 1, "failed": 0, "retried": 0, "linked_days": 0,
-             "pending_days": 0, "unlinked_uploads": 0},
+             "failed_by_error": {}, "pending_days": 0, "unlinked_uploads": 0},
             self.counts(),
         )  # fmt: skip
 
@@ -306,6 +315,48 @@ class GarminBodyPushTests(unittest.TestCase):
         counts = self.counts()
         self.assertEqual((1, 2, 1, 0), (counts["sent"], counts["failed"],
                                         counts["retried"], counts["pending_days"]))  # fmt: skip
+
+    def test_failures_are_counted_by_error_class_never_by_text(self):
+        # #4900: the next production check shows why a push fails.
+        self.sdk.fail = _HttpError(500, f"Server error {SECRET}")
+        with self.assertLogs("intervals_coach", logging.WARNING):
+            self.weights.save({"date": "2026-11-14", "kg": 80})
+            self.weights.save({"date": "2026-11-15", "kg": 81})
+            # A provider's own text in `reason` is no class.
+            self.sdk.fail = _ProviderError(f"Not found {SECRET}")
+            self.weights.save({"date": "2026-11-15", "kg": 82})
+
+        opened = []
+
+        @contextlib.contextmanager
+        def needs_sdk():
+            opened.append(1)
+            raise AppError(409, f"text {SECRET}", reason="garmin_sdk_required")
+            yield
+
+        self.push._sdk_session = needs_sdk
+        with self.assertLogs("intervals_coach", logging.WARNING):
+            # Two pending days, one failed login: the batch stops after it.
+            self.assertEqual(1, self.push.retry_pending())
+        self.assertEqual(1, len(opened))
+        counts = self.counts()
+        self.assertEqual(
+            {"garmin_sdk_required": 1, "http_error": 2, "provider_error": 1},
+            counts["failed_by_error"],
+        )
+        self.assertEqual(4, counts["failed"])
+        self.assertNotIn(SECRET, json.dumps(counts))
+
+    def test_a_pending_day_goes_out_with_the_next_refresh_once_garmin_writes(self):
+        # #4900: the days the broken session left pending are retried, not lost.
+        self.sdk.fail = _HttpError(500)
+        with self.assertLogs("intervals_coach", logging.WARNING):
+            self.weights.save({"date": "2026-11-15", "kg": 80})
+        self.assertEqual(RemoteLinkState.PENDING, self.link().sync_state)
+        self.sdk.fail = None
+        self.assertEqual(1, self.push.retry_pending())
+        self.assertEqual(RemoteLinkState.SYNCED, self.link().sync_state)
+        self.assertEqual(("upload", STAMP, 80.0, None), self.sdk.writes()[-1])
 
     def test_no_write_for_provider_values_or_without_a_garmin_write_login(self):
         self.store_garmin_weight(79.0)
@@ -531,6 +582,70 @@ class GarminBodyPushTests(unittest.TestCase):
         with self.assertLogs("intervals_coach", logging.WARNING):
             self.assertEqual("pending", broken.push(DAY))
             self.assertEqual(0, broken.retry_pending())
+
+
+class _LoggedInSdk(FakeSdk):
+    """The SDK client the factory creates; its login needs no network."""
+
+    def login(self, _argument):
+        return None, None
+
+
+class GarminSdkWriteSessionTests(unittest.TestCase):
+    """The real write session over the real reader, as production wires it (#4900)."""
+
+    def push_with(self, key: str) -> tuple[str, FakeSdk, FakeSyncState]:
+        manager = temp_database(self, schema=True)
+        sdk = _LoggedInSdk()
+        factory = unittest.mock.Mock()
+        factory.available.return_value = True
+        factory.create.return_value = sdk
+        reader = GarminRemoteReader(
+            make_config(
+                garmin_email="athlete@example.invalid",
+                garmin_password="synthetic",
+                garmin_tokenstore="missing-tokenstore",
+                garmin_personal_api_key=key,
+            ),
+            factory,
+            unittest.mock.Mock(),
+            unittest.mock.Mock(),
+            lambda value: value,
+            unittest.mock.Mock(),
+            lambda: NOW.isoformat(),
+            lambda: DAY,
+            date(2000, 1, 1),
+            90,
+            -1,
+        )
+        state = FakeSyncState()
+        push = GarminBodyPushService(
+            manager,
+            GarminSdkWriteSession(
+                reader, SimpleNamespace(path=lambda: None), unittest.mock.Mock()
+            ),
+            state,
+            lambda db, day: None,
+            lambda: True,
+            lambda: NOW,
+            start=lambda run: run(),
+        )
+        weights = BodyEntryService(
+            manager,
+            now=lambda: NOW.isoformat(),
+            today=lambda: DAY,
+            on_change=push.push,
+        )
+        return weights.save({"date": DAY.isoformat(), "kg": 80})["remote"], sdk, state
+
+    def test_a_personal_api_key_does_not_stop_the_body_write(self):
+        # The reads use the key; the body write needs the SDK login beside it.
+        for key in ("synthetic-personal-key", ""):
+            with self.subTest(key=bool(key)):
+                remote, sdk, state = self.push_with(key)
+                self.assertEqual("sent", remote)
+                self.assertEqual(1, len(sdk.writes()))
+                self.assertEqual([], state.failures)
 
 
 if __name__ == "__main__":
