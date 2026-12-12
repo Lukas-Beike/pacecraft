@@ -69,7 +69,10 @@ from backend.nutrition.race_plan import (
     loading_water_days,
     read_race_week,
 )
-from backend.nutrition.session_fuelling import read_long_session_fuelling
+from backend.nutrition.session_tolerance import (
+    SessionToleranceService,
+    read_session_fuelling,
+)
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
@@ -224,6 +227,8 @@ class NutritionServices:
     # The race fuelling plans and the race week read (#4913).
     race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
+    # The gut tolerance of fuelled sessions (#4925).
+    session_tolerance: Callable[[], SessionToleranceService]
 
 
 # A read of energy inputs ending on the date it names.
@@ -597,9 +602,10 @@ def build_nutrition(
             )
 
     def session_fuelling() -> dict[str, Any]:
+        templates = meal_library_service().list_templates()
         with ctx.database().reader() as db:
-            return read_long_session_fuelling(
-                db, energy_sources(), ctx.clock.now().date()
+            return read_session_fuelling(
+                db, energy_sources(), ctx.clock.now().date(), templates
             )
 
     def plan_energy() -> dict[str, Any]:
@@ -688,4 +694,5 @@ def build_nutrition(
             ctx.database(), utc_now, lambda: ctx.clock.now().date()
         ),
         race_week=race_week,
+        session_tolerance=lambda: SessionToleranceService(ctx.database(), utc_now),
     )

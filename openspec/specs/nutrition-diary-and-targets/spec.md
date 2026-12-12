@@ -508,7 +508,7 @@ The system SHALL store one race fuelling plan per race day (schema v37), written
 Evidence: `backend/nutrition/race_plan.py::RaceFuellingPlanService`, `backend/nutrition/race_plan.py::validated_plan`, `backend/db/race_plan_store.py`; `tests/test_nutrition_race_plan.py`.
 
 ### Requirement: Race week
-The system SHALL read for the next A race of the calendar window, else the first stored plan: loading of 10-12 g/kg on each of the 2 days before it against the diary, a pre-race meal of 1-4 g/kg 1-4 h before the start, the plan's g/h against the duration step, and whether a run of at least 90 minutes in the last 8 weeks reached 90 % of it (athlete, 2026-12-12). `GET /api/nutrition/race-week` and MCP `read_nutrition` with `race` true serve it.
+The system SHALL read for the next A race of the calendar window, else the first stored plan: loading of 10-12 g/kg on each of the 2 days before it against the diary, a pre-race meal of 1-4 g/kg 1-4 h before the start, the plan's g/h against the duration step, and whether a run of at least 90 minutes in the last 8 weeks reached 90 % of it and the athlete marked it `good` (athlete, 2026-12-12; #4925). `GET /api/nutrition/race-week` and MCP `read_nutrition` with `race` true serve it.
 
 #### Scenario: Not rehearsed
 - **WHEN** the plan asks 75 g/h and the best long run reached 66 g/h
@@ -528,6 +528,15 @@ The system SHALL show the race week at the top of the Tagebuch while a race is r
 - **THEN** the fibre-free food ranks first, the second follows, the third is left out.
 
 Evidence: `backend/nutrition/race_plan.py::loading_foods`, `backend/http_api/nutrition.py::NutritionPostRoutes._save_race_plan`; `tests/test_nutrition_race_plan.py`, `tests/nutrition-race.test.cjs`.
+
+### Requirement: Gut tolerance per session
+The system SHALL store per Garmin activity the athlete's gut tolerance (schema v38, #4925): `good`, `mild` or `stopped`, with optional symptoms from a fixed list and no free text. The app and MCP set or change it with receipt and undo, never delete it. The session read shows it with a table per product (sessions, highest g/h, `good` count); a rehearsal run counts only when marked `good`.
+
+#### Scenario: Unknown activity or mark
+- **WHEN** a mark names an activity outside the Garmin list, or a mark or symptom outside the lists
+- **THEN** it is refused with 400 `session_not_found` or `invalid_tolerance` and nothing is stored.
+
+Evidence: `backend/nutrition/session_tolerance.py`, `backend/db/session_tolerance_store.py`; `tests/test_nutrition_session_fuelling.py`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

@@ -45,6 +45,8 @@ _NUTRITION_TOOLS = frozenset(
         "save_nutrition_entry",
         "update_nutrition_entry",
         "delete_nutrition_entry",
+        # A session's gut tolerance is nutrition data (#4925).
+        "save_session_tolerance",
     }
 )
 

@@ -13,13 +13,14 @@ from support import dispatch_route, temp_database
 
 from backend import change_history
 from backend.coach.read_tools import CoachReadToolService
-from backend.db import garmin_activity_store
+from backend.db import garmin_activity_store, session_tolerance_store
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
 from backend.http_api.nutrition import NutritionGetRoutes, NutritionPostRoutes
 from backend.http_api.route_table import Access
 from backend.nutrition import session_fuelling as sf
+from backend.nutrition import session_tolerance as st
 from backend.nutrition.energy_inputs import EnergySources
 
 _COLUMNS = (
@@ -278,6 +279,23 @@ def store_activity(db: Any, sid: str, start: str, seconds: float) -> None:
     garmin_activity_store.upsert(db, row, fetched_at="2026-12-06T12:00:00+00:00")
 
 
+def undo_changes(manager: Any, records: dict[str, Any], write: Any) -> Any:
+    """Undo the changes ``write`` records, as the history's undo does."""
+    with change_history.collect_changes() as changes:
+        result = write()
+    unused: Any = None
+    undo = HistoryUndoService(
+        manager,
+        ChangeHistoryService(manager, unused, record_services=records),
+        unused,
+        record_services=records,
+        profile_mutation_coordinator=threading.RLock(),
+    )
+    with manager.unit_of_work() as db:
+        undo.apply_many(db, changes)
+    return result
+
+
 class DiaryLinkTests(unittest.TestCase):
     def setUp(self) -> None:
         self.manager = temp_database(self, "session_link.db", schema=True)
@@ -320,21 +338,7 @@ class DiaryLinkTests(unittest.TestCase):
         self.assertEqual((moved["session_id"], moved["session_chosen"]), (None, False))
 
     def undo(self, write: Any) -> dict[str, Any]:
-        """Undo the changes ``write`` records, as the history's undo does."""
-        with change_history.collect_changes() as changes:
-            result = write()
-        unused: Any = None
-        records = {"nutrition_entry": self.service}
-        undo = HistoryUndoService(
-            self.manager,
-            ChangeHistoryService(self.manager, unused, record_services=records),
-            unused,
-            record_services=records,
-            profile_mutation_coordinator=threading.RLock(),
-        )
-        with self.manager.unit_of_work() as db:
-            undo.apply_many(db, changes)
-        return result
+        return undo_changes(self.manager, {"nutrition_entry": self.service}, write)
 
     def link(self, entry_id: str) -> tuple[Any, Any]:
         stored = self.service.get_meal(entry_id)
@@ -445,6 +449,176 @@ class DiaryLinkTests(unittest.TestCase):
                 ('{"kind": "manual", "session_chosen": true}', created["id"]),
             )
         self.assertEqual(self.link(created["id"]), (None, False))
+
+
+class SessionToleranceTests(unittest.TestCase):
+    """The gut tolerance of a fuelled session and the per-product table (#4925)."""
+
+    def setUp(self) -> None:
+        self.manager = temp_database(self, "session_tolerance.db", schema=True)
+        self.stamps = iter(f"2026-12-06T12:00:0{n}+00:00" for n in range(10))
+        self.service = st.SessionToleranceService(self.manager, lambda: next(self.stamps))
+        with self.manager.unit_of_work() as db:
+            store_activity(db, "g1", "2026-12-06T09:00:00", 9000)
+            store_activity(db, "g2", "2026-12-01T09:00:00", 7200)
+
+    def stored(self, activity_id: str = "g1") -> Any:
+        with self.manager.reader() as db:
+            return session_tolerance_store.get(db, activity_id)
+
+    def undo(self, write: Any) -> Any:
+        return undo_changes(self.manager, {"session_tolerance": self.service}, write)
+
+    def test_a_mark_is_created_changed_and_kept_when_identical(self) -> None:
+        # The symptoms are stored in their fixed order, once each.
+        created = self.service.save(
+            {
+                "garmin_activity_id": "g1",
+                "mark": "mild",
+                "symptoms": ["stitch", "nausea", "stitch"],
+            }
+        )
+        self.assertEqual(
+            (created["changed"], created["tolerance"]["symptoms"]),
+            (True, ["nausea", "stitch"]),
+        )
+        same = self.service.save(
+            {"garmin_activity_id": "g1", "mark": "mild", "symptoms": ["nausea", "stitch"]}
+        )
+        self.assertEqual(
+            (same["changed"], same["tolerance"]["updated_at"]),
+            (False, created["tolerance"]["updated_at"]),
+        )
+        changed = self.service.save({"garmin_activity_id": "g1", "mark": "good"})
+        self.assertEqual(
+            (changed["changed"], self.stored()["mark"], self.stored()["symptoms"]),
+            (True, "good", []),
+        )
+
+    def test_invalid_marks_symptoms_and_activities_are_refused(self) -> None:
+        good = {"garmin_activity_id": "g1", "mark": "good", "symptoms": []}
+        for change in (
+            {"mark": "great"},
+            {"mark": None},
+            {"symptoms": "nausea"},
+            {"symptoms": ["cramp"]},
+            {"symptoms": [["nausea"]]},
+            {"garmin_activity_id": ""},
+            {"garmin_activity_id": 7},
+            {"garmin_activity_id": "x" * 65},
+            {"note": "free text"},
+        ):
+            with self.subTest(change=change), self.assertRaises(AppError) as raised:
+                self.service.save({**good, **change})
+            self.assertEqual(raised.exception.reason, "invalid_tolerance")
+        with self.assertRaises(AppError) as raised:
+            self.service.save({**good, "garmin_activity_id": "nope"})
+        self.assertEqual(raised.exception.reason, "session_not_found")
+        self.assertIsNone(self.stored("nope"))
+
+    def test_undo_of_a_creation_removes_the_mark_and_of_a_change_restores_it(self) -> None:
+        first = {"garmin_activity_id": "g1", "mark": "mild", "symptoms": ["reflux"]}
+        self.undo(lambda: self.service.save(first))
+        self.assertIsNone(self.stored())
+        self.service.save(first)
+        self.undo(
+            lambda: self.service.save({"garmin_activity_id": "g1", "mark": "stopped"})
+        )
+        restored = self.stored()
+        self.assertEqual((restored["mark"], restored["symptoms"]), ("mild", ["reflux"]))
+
+    def test_the_route_saves_with_csrf_and_names_the_change(self) -> None:
+        routes = NutritionPostRoutes(Mock(), Mock(), session_tolerance=lambda: self.service)
+        path = "/api/nutrition/session-tolerance"
+        route = next(r for r in routes.routes() if r.path == path)
+        self.assertEqual(Access.SESSION_CSRF, route.access)
+        handler = Mock()
+        handler.read_json.return_value = {"garmin_activity_id": "g2", "mark": "good"}
+        dispatch_route(routes, handler, path, method="POST")
+        status, body = handler.send_json.call_args.args
+        self.assertEqual(
+            (status, body["ok"], body["tolerance"]["mark"]), (200, True, "good")
+        )
+        self.assertEqual(body["change"]["entity_type"], "session_tolerance")
+        handler.read_json.return_value = {"garmin_activity_id": "g2", "mark": "bad"}
+        with self.assertRaises(AppError):
+            dispatch_route(routes, handler, path, method="POST")
+
+    def test_the_read_carries_each_sessions_mark_and_a_table_per_product(self) -> None:
+        def eaten(at: str, name: str, carbs: float, **extra: Any) -> dict[str, Any]:
+            return entry(
+                at, "during_session", description=name, carbs_g=carbs, **extra
+            )
+
+        gel = {"kind": "local_product", "product": {"id": "p-gel", "name": "Gel"}}
+        diary = [
+            eaten("2026-12-06T09:30:00", "Gel 1", 50.0, nutrition_basis=gel),
+            eaten("2026-12-06T10:30:00", "Gel 2", 25.0, nutrition_basis=gel),
+            eaten("2026-12-06T11:00:00", "Riegel · 1 Stück", 30.0),
+            eaten("2026-12-01T09:30:00", "Gel 3", 40.0, nutrition_basis=gel),
+            eaten("2026-12-01T10:00:00", "Banane", 20.0),
+            # Before the start: not a product of the session.
+            entry("2026-12-06T07:00:00", "pre_session", description="Toast"),
+        ]
+        sources = EnergySources(
+            diary=lambda _db, _s, _e: diary,
+            daily_health=lambda _db, _s, _e: {},
+            weights=lambda _db, _s, _e: {},
+            sessions=lambda _db, _s, _e: [
+                session("g1", "2026-12-06T09:00:00", 9000),
+                session("g2", "2026-12-01T09:00:00", 7200),
+            ],
+            resting=lambda _db, _day: None,
+            body_fat=lambda _db, _s, _e: {},
+        )
+        with self.manager.unit_of_work() as db:
+            for sid, mark in (("g1", "good"), ("g2", "mild")):
+                session_tolerance_store.put(
+                    db,
+                    {
+                        "garmin_activity_id": sid,
+                        "mark": mark,
+                        "symptoms": ["bloating"] if mark == "mild" else [],
+                        "updated_at": "2026-12-07T00:00:00+00:00",
+                    },
+                )
+        with self.manager.reader() as db:
+            read = st.read_session_fuelling(
+                db, sources, date(2026, 12, 12), [{"id": "t-bar", "name": "Riegel"}]
+            )
+        self.assertEqual(
+            {s["id"]: s["tolerance"] for s in read["sessions"]},
+            {
+                "g1": {"mark": "good", "symptoms": []},
+                "g2": {"mark": "mild", "symptoms": ["bloating"]},
+            },
+        )
+        # 105 g in 2.5 h and 60 g in 2 h are 42 and 30 g/h.
+        self.assertEqual(
+            [
+                (p["name"], p["sessions"], p["max_g_per_h"], p["good"])
+                for p in read["products"]
+            ],
+            [("Gel", 2, 42.0, 1), ("Banane", 1, 30.0, 0), ("Riegel", 1, 42.0, 1)],
+        )
+
+    def test_an_unmarked_session_with_an_unknown_rate_keeps_both_unknown(self) -> None:
+        sessions = [
+            {
+                "id": "a",
+                "during": {"carbs_g_per_h": None},
+                "entries": [
+                    {
+                        "side": "during",
+                        "product": {"key": "text:gel", "name": "Gel"},
+                    }
+                ],
+            }
+        ]
+        self.assertEqual(
+            st.product_rows(sessions),
+            [{"name": "Gel", "sessions": 1, "max_g_per_h": None, "good": 0}],
+        )
 
 
 class ReadSurfaceTests(unittest.TestCase):

@@ -7,6 +7,7 @@ function raceContext() {
   const document = fakeDocument();
   const { verlaufHead } = extractFunctions("energy.js", ["verlaufHead"], { document });
   const context = extractFunctions("nutrition.js", ["nutritionHourMinute", "nutritionNumber", "NUTRITION_FUELLING_SCALE_G", "nutritionFuellingTrack"], { document, verlaufHead });
+  extractFunctions("nutrition-tolerance.js", ["NUTRITION_TOLERANCE_MARKS"], context);
   extractFunctions("nutrition-race.js", [
     "NUTRITION_RACE_FOODS_SHOWN", "NUTRITION_RACE_BASE_KEYS", "nutritionRaceBases", "nutritionRaceRead", "nutritionRaceDay", "nutritionRaceGrams", "nutritionRaceLoadingRow", "nutritionRaceMealWindow",
     "nutritionRaceMealRow", "nutritionRaceFoods", "nutritionRaceNote", "nutritionRacePlanSection", "nutritionRaceCard", "drawNutritionRace", "nutritionRaceHourMinute", "nutritionRaceDuration", "nutritionRaceItem", "nutritionRacePayload",
@@ -30,7 +31,7 @@ const READ = {
   },
   plan_g_per_h: 63,
   advised: HIGH,
-  rehearsal: { status: "rehearsed", best_g_per_h: 66, best_date: "2027-04-06", needed_g_per_h: 56.7 },
+  rehearsal: { status: "rehearsed", best_g_per_h: 66, best_date: "2027-04-06", best_tolerance: "good", needed_g_per_h: 56.7 },
 };
 
 function card(read) {
@@ -60,15 +61,19 @@ test("the race week card shows both loading days, the morning meal, the best foo
   const [planHead, table, note] = plan.children;
   assert.equal(textOf(planHead.children[0]), "Verpflegungsplan · 63 g/h");
   assert.deepEqual(table.children[1].children.map((row) => row.children.map(textOf)), [["−15", "Gel Orange", "25", "–"], ["30", "Gel Orange", "40", "150"]]);
-  assert.equal(textOf(note), "Ziel ab 2,5 h: 60–120 g/h · Erprobt: Lauf 06.04 mit 66 g/h");
+  assert.equal(textOf(note), "Ziel ab 2,5 h: 60–120 g/h · Erprobt: Lauf 06.04 mit 66 g/h · gut vertragen");
 });
 
 test("the plan line names the advised step, a rate above 90 g/h and the rehearsal; unknown shows nothing invented", () => {
   const { context } = raceContext();
   const note = (extra) => context.nutritionRaceNote({ ...READ, ...extra });
-  assert.equal(note({ plan_g_per_h: 90 }), "Ziel ab 2,5 h: 60–120 g/h · Erprobt: Lauf 06.04 mit 66 g/h");
-  assert.equal(note({ plan_g_per_h: 100 }), "Ziel ab 2,5 h: 60–120 g/h · noch nicht gesichert · Erprobt: Lauf 06.04 mit 66 g/h");
-  assert.equal(note({ advised: { step: "moderate", low_g: 30, high_g: 60, established_max_g: 90 }, rehearsal: { status: "not_rehearsed", best_g_per_h: 38 } }), "Ziel bis 2,5 h: 30–60 g/h · Noch nicht erprobt · bisher höchstens 38 g/h");
+  assert.equal(note({ plan_g_per_h: 90 }), "Ziel ab 2,5 h: 60–120 g/h · Erprobt: Lauf 06.04 mit 66 g/h · gut vertragen");
+  assert.equal(note({ plan_g_per_h: 100 }), "Ziel ab 2,5 h: 60–120 g/h · noch nicht gesichert · Erprobt: Lauf 06.04 mit 66 g/h · gut vertragen");
+  // A best run without a mark, or marked other than "gut vertragen", does not rehearse and says so (#4925).
+  const moderate = { step: "moderate", low_g: 30, high_g: 60, established_max_g: 90 };
+  assert.equal(note({ advised: moderate, rehearsal: { status: "not_rehearsed", best_g_per_h: 38 } }), "Ziel bis 2,5 h: 30–60 g/h · Noch nicht erprobt · bisher höchstens 38 g/h · Magen noch nicht eingetragen");
+  assert.equal(note({ advised: moderate, rehearsal: { status: "not_rehearsed", best_g_per_h: 38, best_tolerance: "mild" } }), "Ziel bis 2,5 h: 30–60 g/h · Noch nicht erprobt · bisher höchstens 38 g/h · leichte Probleme");
+  assert.equal(note({ advised: moderate, rehearsal: { status: "not_rehearsed", best_g_per_h: 38, best_tolerance: "stopped" } }), "Ziel bis 2,5 h: 30–60 g/h · Noch nicht erprobt · bisher höchstens 38 g/h · Verpflegung abgebrochen");
   assert.equal(note({ rehearsal: { status: "not_rehearsed", best_g_per_h: null } }), "Ziel ab 2,5 h: 60–120 g/h · Noch nicht erprobt");
   assert.equal(note({ advised: null, plan_g_per_h: null, rehearsal: { status: "no_target", best_g_per_h: 40 } }), "");
   assert.equal(note({ advised: { step: "mouth_rinse", low_g: null, high_g: null }, rehearsal: { status: "no_target" } }), "");

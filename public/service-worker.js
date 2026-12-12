@@ -21,6 +21,7 @@ const ASSETS = [
   "/nutrition-race.js",
   "/nutrition-meal-edit.js",
   "/nutrition-templates.js",
+  "/nutrition-tolerance.js",
   "/body-charts.js",
   "/energy.js",
   "/diagnostics.js",

@@ -16,6 +16,7 @@ from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.models import validate_iso_date
 from backend.nutrition.race_plan import RaceFuellingPlanService
+from backend.nutrition.session_tolerance import SessionToleranceService
 
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
@@ -174,8 +175,10 @@ class NutritionGetRoutes:
         `target_g` and the race-morning entries 4 to 1 h before the plan's
         start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
         (the carbohydrate step of the plan's duration) and `rehearsal`
-        (`status` `rehearsed`, `not_rehearsed` or `no_target`, `best_g_per_h`,
-        `best_date`, `needed_g_per_h`). Unknown values are `null`, never 0.
+        (`status` `rehearsed`, `not_rehearsed` or `no_target`: a run reached 90 %
+        of the plan's g/h and was marked `good`; `best_g_per_h`, `best_date`,
+        `best_tolerance` the mark of that best run or `null`, `needed_g_per_h`).
+        Unknown values are `null`, never 0.
 
         Errors: none beyond the common ones.
         """
@@ -187,7 +190,10 @@ class NutritionGetRoutes:
 
         Request: no query.
 
-        Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
+        Response: 200 `{"ok": true, "weeks", "source", "sessions", "products"}`;
+        `products` is the table per product eaten during the listed sessions
+        (`name`, `sessions`, `max_g_per_h`, `good`: in how many sessions the
+        athlete marked it `good`, #4925); `sessions` are
         the activities of at least 90 minutes, or with a linked entry, from the
         Garmin activity list of the last 8 weeks,
         newest first, each with `id` (the Garmin activity id), `sport`,
@@ -197,8 +203,9 @@ class NutritionGetRoutes:
         `entries_without_volume`, `sodium_mg_per_h` from logged salt,
         `sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
         `carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
-        `description`, `carbs_g`, `volume_ml`, `linked`). Unknown values are
-        `null`, never 0.
+        `description`, `carbs_g`, `volume_ml`, `linked`, `product`) and `tolerance`
+        (`mark` `good`, `mild` or `stopped` and `symptoms`, or `null` unmarked).
+        Unknown values are `null`, never 0.
 
         Errors: none beyond the common ones.
         """
@@ -318,7 +325,9 @@ class NutritionPostRoutes:
         product_cleanup: Callable[[], Any] | None = None,
         race_plan: Callable[[], RaceFuellingPlanService] | None = None,
         product_reprice: Callable[[], Any] | None = None,
+        session_tolerance: Callable[[], SessionToleranceService] | None = None,
     ) -> None:
+        self._session_tolerance = session_tolerance
         self._race_plan = race_plan
         self._product_cleanup = product_cleanup
         self._product_reprice = product_reprice
@@ -398,6 +407,18 @@ class NutritionPostRoutes:
             )
             + (
                 [
+                    Route(
+                        "POST",
+                        "/api/nutrition/session-tolerance",
+                        Access.SESSION_CSRF,
+                        self._save_session_tolerance,
+                    )
+                ]
+                if self._session_tolerance is not None
+                else []
+            )
+            + (
+                [
                     Route("GET", CLEANUP_PATH, Access.SESSION, self._cleanup_preview),
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
                 ]
@@ -454,6 +475,31 @@ class NutritionPostRoutes:
             deleted = self._race_plan().delete(payload.get("race_date"))
         change = _change(changes, "race_fuelling_plan").get("change")
         handler.send_json(200, {"ok": True, "deleted": deleted, "change": change})
+    def _save_session_tolerance(self, handler: Any, _request: RouteRequest) -> None:
+        """Store the gut tolerance of one fuelled session, replacing its mark (#4925).
+
+        Request: JSON body `{"garmin_activity_id": string, "mark": "good" | "mild" |
+        "stopped", "symptoms": [...]}`; `symptoms` is optional, a list of
+        `nausea`, `stitch`, `bloating`, `diarrhoea` and `reflux`. The same mark the
+        MCP tool `save_session_tolerance` stores; a mark can be changed, never
+        removed.
+
+        Response: 200 `{"ok": true, "tolerance", "change"}` with the stored mark
+        (`garmin_activity_id`, `mark`, `symptoms`, `updated_at`) and the undo
+        reference; `change` is `null` when it was already stored as sent.
+
+        Errors: 400 `invalid_tolerance` for an unknown field, mark or symptom,
+        400 `session_not_found` for an activity not in the Garmin activity list.
+        """
+        if self._session_tolerance is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._session_tolerance().save(payload)
+        change = _change(changes, "session_tolerance").get("change")
+        handler.send_json(
+            200, {"ok": True, "tolerance": saved["tolerance"], "change": change}
+        )
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:
         """Re-check every product in the background; gaps fill, known values stay.

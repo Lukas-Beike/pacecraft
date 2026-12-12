@@ -292,3 +292,61 @@ test("@responsive nutrition gaps keep expenditure visible without inventing inta
   await expect(root).not.toContainText("Kaloriendefizit");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+// #4925: the fuelling row names the gut tolerance and takes it in a dialog; the product card follows. The reads are shaped here.
+test("@responsive a fuelling row takes the gut tolerance in a dialog and the product card follows (#4925)", async ({ page }) => {
+  await routeVerlauf(page);
+  const session = { id: "g1", sport: "run", started_at_local: "2026-10-04T09:00:00", duration_s: 9060, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 },
+    during: { entries: 2, carbs_g_per_h: 74, ml_per_h: 480, sweat_loss_ml_per_h: null, sodium_mg_per_h: null }, before: { entries: 0, carbs_g_per_kg: null, minutes_before: null }, entries: [] };
+  let tolerance = null;
+  const posts = [];
+  await page.route("**/api/nutrition/session-fuelling", (route) => route.fulfill({ json: { ok: true, weeks: 8, source: "Thomas, Erdman und Burke 2016", sessions: [{ ...session, tolerance }],
+    products: [{ name: "Gel Orange", sessions: 1, max_g_per_h: 74, good: tolerance?.mark === "good" ? 1 : 0 }] } }));
+  await page.route("**/api/nutrition/session-tolerance", (route) => {
+    const body = route.request().postDataJSON();
+    posts.push(body);
+    tolerance = { mark: body.mark, symptoms: body.symptoms };
+    return route.fulfill({ json: { ok: true, tolerance: { ...body, updated_at: "2026-10-05T08:00:00+00:00" }, change: null } });
+  });
+  await page.goto("/#nutrition/week");
+  const row = page.locator("#nutritionWeekFuelling .nutrition-fuelling-row");
+  const stomach = row.locator(".nutrition-fuelling-stomach");
+  await expect(stomach.locator("span")).toHaveText("Magen: noch nicht eingetragen");
+  await stomach.getByRole("button", { name: "Eintragen", exact: true }).click();
+  const dialog = page.locator("#nutritionToleranceDialog");
+  await expect(dialog.locator("h2")).toHaveText("Magen · 04.10 · Lauf 2:31 h");
+  await expect(dialog.locator('.chip input[type="radio"]')).toHaveCount(3);
+  await expect(dialog.locator('.chip input[type="checkbox"]')).toHaveCount(5);
+  // A level is required: without one nothing is sent and the dialog stays.
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await expect(dialog).toBeVisible();
+  expect(posts).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await dialog.getByLabel("leichte Probleme").check();
+  await dialog.getByLabel("Seitenstechen").check();
+  await dialog.getByLabel("Übelkeit").check();
+  await dialog.screenshot({ path: test.info().outputPath("Magen-Dialog.png") });
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(posts).toEqual([{ garmin_activity_id: "g1", mark: "mild", symptoms: ["nausea", "stitch"] }]);
+  await expect(stomach.locator("span")).toHaveText("Magen: leichte Probleme · Übelkeit, Seitenstechen");
+  await expect(page.locator("#nutritionWeekStatus")).toContainText("Magen gespeichert.");
+  // The product card sits under the list: product, sessions, up to g/h, tolerated sessions.
+  const products = page.locator('#nutritionWeekFuelling [data-verlauf-card="products"]');
+  await expect(products.locator("h3")).toHaveText("Verträglichkeit pro Produkt");
+  await expect(products.locator("thead th")).toHaveText(["Produkt", "Einheiten", "bis g/h", "gut vertragen"]);
+  await expect(products.locator("tbody td")).toHaveText(["Gel Orange", "1", "74", "0 von 1"]);
+  // Ändern opens the stored choice; the level can change, the mark cannot be removed.
+  await stomach.getByRole("button", { name: "Ändern", exact: true }).click();
+  await expect(dialog.getByLabel("leichte Probleme")).toBeChecked();
+  await expect(dialog.getByLabel("Seitenstechen")).toBeChecked();
+  await expect(dialog.getByLabel("Durchfall/Toilettenpause")).not.toBeChecked();
+  await dialog.getByLabel("gut vertragen").check();
+  await dialog.getByLabel("Seitenstechen").uncheck();
+  await dialog.getByLabel("Übelkeit").uncheck();
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await expect(stomach.locator("span")).toHaveText("Magen: gut vertragen");
+  await expect(products.locator("tbody td").last()).toHaveText("1 von 1");
+  expect(posts.at(-1)).toEqual({ garmin_activity_id: "g1", mark: "good", symptoms: [] });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
