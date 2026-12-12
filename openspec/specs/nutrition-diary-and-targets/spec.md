@@ -447,7 +447,7 @@ The energy model SHALL leave out the weigh-ins from the first loading day, 2 day
 
 #### Scenario: Weigh-ins around a race
 - **WHEN** the race is on the 25th
-- **THEN** the weigh-ins of the 23rd to the 28th count in no weight line, and the weight row shows "Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend".
+- **THEN** the weigh-ins of the 23rd to the 28th count in no weight line, and on such a morning the weight row shows "Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend" beside that morning's weigh-in.
 
 Evidence: `backend/nutrition/race_plan.py::loading_water_days`, `backend/nutrition/energy_inputs.py::read_energy_inputs`, `backend/nutrition/water_hint.py::water_hint_for_today`; `tests/test_nutrition_race_plan.py`, `tests/test_energy_inputs.py`, `tests/test_water_hint.py`.
 
