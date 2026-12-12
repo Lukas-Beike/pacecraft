@@ -6,27 +6,32 @@ of 10-12 g/kg on each of the 2 days before the race and a pre-race meal of
 1-4 g/kg 1-4 h before the start (Thomas, Erdman and Burke 2016); the plan's
 g/h is checked against the duration step of ``session_fuelling`` (up to 120
 g/h, flagged above 90). The plan counts as rehearsed when a run of at least
-90 minutes in the last 8 weeks reached 90 % of its g/h. The app's editor
-and the MCP client write the plan through one service (#4913 P2). Plan text is
-untrusted data.
+90 minutes in the last 8 weeks reached 90 % of its g/h. An MCP client writes
+the plan (``save_race_fuelling_plan``) and so does the app's editor; both go
+through ``RaceFuellingPlanService``. Plan text is untrusted data.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, time, timedelta
+from statistics import median
 from typing import Any, Final
 
+from backend import change_history
 from backend.db import race_plan_store
+from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import EnergySources
+from backend.nutrition.meal_plan import fibre_g, meal_key, template_ids
 from backend.nutrition.session_fuelling import (
     carbohydrate_per_hour,
     wall_clock,
     weight_on,
 )
 
+ENTITY_TYPE: Final = "race_fuelling_plan"
 LOADING_G_PER_KG: Final = (10, 12)
 LOADING_DAYS: Final = 2
 MEAL_G_PER_KG: Final = (1, 4)
@@ -34,6 +39,11 @@ MEAL_G_PER_KG: Final = (1, 4)
 MEAL_HOURS: Final = (4, 1)
 # Rehearsed: a long run reached this share of the plan's g/h (athlete, F9).
 REHEARSED_SHARE: Final = 0.9
+# Foods that load well: eaten in the last 12 weeks, 20 g carbohydrate or more
+# per portion, the best 10 (athlete, 2026-12-12, #4929).
+LOADING_FOOD_WEEKS: Final = 12
+LOADING_FOOD_MIN_CARBS_G: Final = 20
+LOADING_FOOD_LIMIT: Final = 10
 MAX_ITEMS: Final = 60
 _INVALID: Final = "Ungültiger Verpflegungsplan."
 
@@ -202,6 +212,44 @@ def _carbs(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _total(values: Iterable[float | None]) -> float | None:
+    known = [v for v in values if v is not None]
+    return round(sum(known), 1) if known else None
+
+
+def loading_foods(
+    entries: Iterable[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """The athlete's own products and saved meals, best for loading first: at
+    least 20 g carbohydrate per portion as eaten and a known fibre value, ranked
+    by carbohydrate per gram fibre (no fibre first, ties by carbohydrate)."""
+    names = template_ids(templates)
+    groups: dict[tuple[str, str], tuple[str, list[tuple[float, float]]]] = {}
+    for entry in entries:
+        (kind, ident), ref = meal_key(entry, names)
+        carbs, fibre = entry.get("carbs_g"), fibre_g(entry)
+        if kind == "text" or carbs is None or fibre is None:
+            continue
+        groups.setdefault((kind, ident), (ref["name"], []))[1].append((carbs, fibre))
+    found: list[dict[str, Any]] = []
+    for name, portions in groups.values():
+        carbs = round(median(c for c, _ in portions), 1)
+        fibre = round(median(f for _, f in portions), 1)
+        if carbs >= LOADING_FOOD_MIN_CARBS_G:
+            found.append(
+                {
+                    "name": name,
+                    "carbs_g": carbs,
+                    "fiber_g": fibre,
+                    "carbs_per_fiber_g": round(carbs / fibre, 1) if fibre else None,
+                }
+            )
+    found.sort(
+        key=lambda f: (f["fiber_g"] > 0, -(f["carbs_per_fiber_g"] or 0), -f["carbs_g"])
+    )
+    return found[:LOADING_FOOD_LIMIT]
+
+
 def _meal(
     db: Any,
     sources: EnergySources,
@@ -244,6 +292,7 @@ def read_race_week(
     sources: EnergySources,
     next_race: Callable[[Any, date], tuple[date, str] | None],
     session_fuelling: Callable[[], Mapping[str, Any]],
+    templates: Callable[[], Sequence[Mapping[str, Any]]],
     today: date,
 ) -> dict[str, Any]:
     """The next race: the next A race of the calendar window, else the first
@@ -268,12 +317,19 @@ def read_race_week(
     loading = []
     for offset in range(LOADING_DAYS, 0, -1):
         day = race_day - timedelta(days=offset)
+        entries = sources.diary(db, day, day)
         loading.append(
             {
                 "date": day.isoformat(),
                 "g_per_kg": list(LOADING_G_PER_KG),
                 "target_g": _band(weight, LOADING_G_PER_KG),
-                **_carbs(sources.diary(db, day, day)),
+                **_carbs(entries),
+                # Known values only; the counts name the entries without one
+                # (Fable on #4913: a partial sum is not the day's total).
+                "fiber_g": _total(fibres := [fibre_g(e) for e in entries]),
+                "entries_without_fiber": sum(v is None for v in fibres),
+                "fat_g": _total(fats := [e.get("fat_g") for e in entries]),
+                "entries_without_fat": sum(v is None for v in fats),
             }
         )
     target = None if plan is None else plan_g_per_h(plan)
@@ -285,6 +341,10 @@ def read_race_week(
         },
         "weight_kg": weight,
         "loading": loading,
+        "loading_foods": loading_foods(
+            sources.diary(db, today - timedelta(weeks=LOADING_FOOD_WEEKS), today),
+            templates(),
+        ),
         "pre_race_meal": _meal(
             db, sources, race_day, None if plan is None else plan["start_time"], weight
         ),
@@ -293,3 +353,62 @@ def read_race_week(
         "advised": carbohydrate_per_hour(None if plan is None else plan["duration_s"]),
         "rehearsal": rehearsal(target, session_fuelling().get("sessions") or []),
     }
+
+
+class RaceFuellingPlanService:
+    """Store a race fuelling plan with its change history; undo restores it."""
+
+    def __init__(
+        self,
+        database_manager: DatabaseManager,
+        utc_now: Callable[[], str],
+        today: Callable[[], date],
+    ) -> None:
+        self._database_manager = database_manager
+        self._utc_now = utc_now
+        self._today = today
+
+    def save(self, payload: Any) -> dict[str, Any]:
+        """The stored plan and whether this save changed it (``changed``)."""
+        plan = validated_plan(payload, self._today())
+        with self._database_manager.unit_of_work() as db:
+            before = race_plan_store.get(db, plan["race_date"])
+            if before and all(before[k] == v for k, v in plan.items()):
+                return {"plan": before, "changed": False}
+            stored = race_plan_store.put(db, {**plan, "updated_at": self._utc_now()})
+            change_history.record_change(
+                db,
+                ENTITY_TYPE,
+                plan["race_date"],
+                "update" if before else "create",
+                before,
+                stored,
+            )
+        return {"plan": stored, "changed": True}
+
+    def current(
+        self, db: Any, entity_id: str
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        value = race_plan_store.get(db, entity_id)
+        return value, change_history.audit_projection(ENTITY_TYPE, value)
+
+    def restore_in_transaction(
+        self,
+        db: Any,
+        entity_id: str,
+        current: dict[str, Any] | None,
+        target: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Put the plan back as recorded: an undone creation removes it."""
+        if target is None:
+            race_plan_store.delete(db, entity_id)
+            return None
+        return race_plan_store.put(
+            db,
+            {
+                **(current or {}),
+                **target,
+                "race_date": entity_id,
+                "updated_at": self._utc_now(),
+            },
+        )

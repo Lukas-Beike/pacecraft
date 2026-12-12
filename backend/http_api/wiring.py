@@ -353,6 +353,7 @@ def _domain_routes(
             ctx.clock.now,
             nutrition.product_refresh,
             nutrition.product_cleanup,
+            nutrition.race_plan,
         ),
         SyncCommandPostRoute(sync_command_endpoint),
         PrivacyDeletePostRoutes(privacy_delete),

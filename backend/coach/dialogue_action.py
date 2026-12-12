@@ -31,6 +31,8 @@ LOCAL_BROAD_SCOPES = frozenset(
         "local_nutrition_gaps",
         # Körper's weight and body fat (#3640).
         "local_body",
+        # The race fuelling plans (#4913).
+        "local_race_plan",
     }
 )
 _NUTRITION_TOOLS = frozenset(
@@ -188,6 +190,8 @@ class CoachDialogueActionService:
     def _apply_nutrition_object_scope(
         name: str, arguments: dict[str, Any], action: dict[str, Any]
     ) -> None:
+        if name == "save_race_fuelling_plan":
+            require_coach_scope(action, "local_race_plan")
         if name not in _NUTRITION_TOOLS:
             return
         template_id = CoachDialogueActionService._nutrition_template_id(name, arguments)

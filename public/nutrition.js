@@ -534,8 +534,8 @@ function nutritionBalanceCard(week, goal) {
 const NUTRITION_FUELLING_PATH = "/api/nutrition/session-fuelling";
 const NUTRITION_FUELLING_SCALE_G = 120;
 
-function nutritionFuellingTrack(perHour, advised) {
-  const share = (grams) => `${Math.min(Math.max(grams, 0), NUTRITION_FUELLING_SCALE_G) / NUTRITION_FUELLING_SCALE_G * 100}%`;
+function nutritionFuellingTrack(perHour, advised, scale = NUTRITION_FUELLING_SCALE_G) {
+  const share = (grams) => `${Math.min(Math.max(grams, 0), scale) / scale * 100}%`;
   const track = h("span", "nutrition-fuelling-track");
   if (perHour != null) {
     const bar = h("span", "nutrition-week-chart-bar");
@@ -765,6 +765,8 @@ async function loadNutrition({ preserve = false, expectedRoute = null, expectedD
   const requestedDate = dateInput.value || todayIso();
   const cacheKey = `/api/nutrition/day?date=${encodeURIComponent(requestedDate)}`;
   const cached = showCachedNutritionView(cacheKey, renderNutritionDay);
+  // The race week card on top of the diary: one read per load, the diary does not wait for it (#4913).
+  void loadNutritionRace(() => isCurrentNutritionDayLoad(sequence, generation, cacheEpoch, dateInput, expectedRoute, expectedDate));
   if (!cached && !preserve) {
     status.textContent = "Ernährung wird geladen…";
     document.querySelector("#nutritionEmptyDay").hidden = true;
@@ -852,7 +854,7 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
   document.querySelector("#nutritionAddMeal").hidden = true;
   document.querySelector("#nutritionLookupResult").hidden = true;

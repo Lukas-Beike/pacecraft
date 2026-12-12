@@ -565,3 +565,46 @@ test("@responsive all products are re-checked in one run with progress and a rec
   expect(runs.posts).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
+
+// #4913: the race week card above the diary's date row; its editor saves the plan with the receipt and its undo.
+// The fixture has no race, so both routes are mocked.
+test.describe("race week card", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("@responsive the card shows the plan and its editor saves it, keeping the ml, with a receipt", async ({ page }) => {
+    const loading = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+    const plan = { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: 30, product: "Gel Orange", carbs_g: 40, volume_ml: 150 }] };
+    const read = {
+      ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+      loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [{ name: "Reis", carbs_g: 70, fiber_g: 1, carbs_per_fiber_g: 70 }],
+      pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+      plan, plan_g_per_h: 40, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+    };
+    let saved = null;
+    let undone = false;
+    await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
+    await page.route("**/api/nutrition/race-plan", (route) => { saved = route.request().postDataJSON(); return route.fulfill({ json: { ok: true, plan, change: { id: "c1", after_hash: "h1" } } }); });
+    await page.route("**/api/change-history/undo", (route) => { undone = true; return route.fulfill({ json: { ok: true } }); });
+    await page.goto("/#nutrition/diary");
+    const card = page.locator("#nutritionRace [data-race-card]");
+    await expect(card).toContainText("Rennwoche: Hannover-Marathon");
+    await expect(card).toContainText("Gut zum Laden");
+    await expect(card).toContainText("Ziel 700–840 g (10–12 g/kg bei 70 kg) · noch nichts eingetragen");
+    // The card stands above the date row.
+    expect(await page.evaluate(() => document.querySelector("#nutritionRace").getBoundingClientRect().bottom <= document.querySelector(".nutrition-toolbar").getBoundingClientRect().top)).toBe(true);
+    await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
+    await card.getByRole("button", { name: "+ Schritt" }).click();
+    const steps = card.locator(".nutrition-race-step");
+    await steps.nth(1).getByLabel("Minute").fill("90");
+    await steps.nth(1).getByLabel("Produkt").fill("Iso-Getränk");
+    await steps.nth(1).getByLabel("KH g").fill("45");
+    await card.getByRole("button", { name: "Speichern" }).click();
+    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gespeichert.");
+    expect(saved).toEqual({ race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [
+      { minute: 30, product: "Gel Orange", volume_ml: 150, carbs_g: 40 }, { minute: 90, product: "Iso-Getränk", carbs_g: 45 }] });
+    await page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" }).click();
+    await expect(page.locator("#nutritionStatus")).toHaveText("Zurückgenommen.");
+    expect(undone).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  });
+});

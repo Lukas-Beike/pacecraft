@@ -129,7 +129,16 @@ def pre_session_fit(
     }
 
 
-def _meal_key(
+def template_ids(templates: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """The saved meals' ids by their lower-cased name."""
+    return {
+        str(t.get("name") or "").strip().casefold(): str(t["id"])
+        for t in templates
+        if t.get("id") and t.get("name")
+    }
+
+
+def meal_key(
     entry: Mapping[str, Any], templates: Mapping[str, str]
 ) -> tuple[tuple[str, str], dict[str, Any]]:
     """What makes two logged meals the same: one saved product, one saved meal
@@ -156,15 +165,11 @@ def usual_meals(
     """The meals of ``entries`` grouped, the most frequent first: how often and
     on how many days, the usual meal type and time, and the median amount (a
     product's) and nutrients of one serving."""
-    names = {
-        str(t.get("name") or "").strip().casefold(): str(t["id"])
-        for t in templates
-        if t.get("id") and t.get("name")
-    }
+    names = template_ids(templates)
     groups: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     refs: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in entries:
-        key, ref = _meal_key(entry, names)
+        key, ref = meal_key(entry, names)
         groups[key].append(entry)
         refs.setdefault(key, ref)
     found = []
