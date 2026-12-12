@@ -62,6 +62,7 @@ from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
+from backend.nutrition.product_reprice import ProductRepriceService
 from backend.nutrition.race_plan import (
     LOADING_REACH,
     RaceFuellingPlanService,
@@ -195,6 +196,8 @@ class NutritionServices:
     product_catalog_service: Callable[[], ProductCatalogService]
     # Removes products not used for a chosen number of days, as one run (#3444).
     product_cleanup: Callable[[], ProductCleanupService]
+    # Corrects the past meals of a product with its current values, as one run (#4926).
+    product_reprice: Callable[[], ProductRepriceService]
     diary_service: Callable[[], NutritionDiaryService]
     # Sends a diary day's totals to the Intervals.icu wellness record (#4867).
     intervals_push: Callable[[], IntervalsNutritionPush]
@@ -652,6 +655,12 @@ def build_nutrition(
         product_catalog_service=lambda: meal_library_service().product_catalog,
         product_cleanup=lambda: ProductCleanupService(
             ctx.database(), lambda: ctx.clock.now().date(), utc_now
+        ),
+        product_reprice=lambda: ProductRepriceService(
+            ctx.database(),
+            meal_library_service().component_calculator,
+            utc_now,
+            intervals_push().changed,
         ),
         diary_service=diary_service,
         intervals_push=intervals_push,

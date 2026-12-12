@@ -436,6 +436,15 @@
       <div class="dialog-actions"><button type="submit" id="nutritionCleanupConfirm" class="secondary-button danger-button" disabled>Löschen</button><button type="button" id="nutritionCleanupCancel" class="secondary-button">Abbrechen</button></div>
     </form>
   </dialog>
+  <dialog id="nutritionRepriceDialog" aria-labelledby="nutritionRepriceTitle">
+    <form id="nutritionRepriceForm" class="confirmation-dialog">
+      <h2 id="nutritionRepriceTitle">Frühere Einträge korrigieren?</h2>
+      <p id="nutritionRepriceText"></p>
+      <details id="nutritionRepriceList"><summary>Betroffene Einträge</summary><ul></ul></details>
+      <output id="nutritionRepriceStatus" class="tab-sync-detail" aria-live="polite"></output>
+      <div class="dialog-actions"><button type="submit" id="nutritionRepriceConfirm" class="secondary-button"></button><button type="button" id="nutritionRepriceSkip" class="secondary-button">Nur das Produkt</button></div>
+    </form>
+  </dialog>
   <dialog id="nutritionProductUseDialog" aria-labelledby="nutritionProductUseTitle">
     <form id="nutritionProductUseForm" class="confirmation-dialog">
       <h2 id="nutritionProductUseTitle">Produkt verwenden</h2>

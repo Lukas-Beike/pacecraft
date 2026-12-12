@@ -36,6 +36,7 @@ def build_history(ctx: AppContext) -> HistoryServices:
             "nutrition_template": nutrition.meal_library_service(),
             "nutrition_product": nutrition.product_catalog_service(),
             "nutrition_product_cleanup": nutrition.product_cleanup(),
+            "nutrition_product_reprice": nutrition.product_reprice(),
             # The Coach's food gap fill is recorded and undone there.
             "food_database_entry": nutrition.food_mirror(),
             # An undone body entry reaches Garmin and, for a weight, Wahoo with

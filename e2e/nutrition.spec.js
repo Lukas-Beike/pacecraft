@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/today");
 const { productSection, openProductSection, saveManualProduct } = require("./helpers/nutrition");
 
 test("@responsive an empty nutrition diary reads its sentence below the energy cards and keeps saved meals in Produkte", async ({ page }) => {
@@ -235,6 +235,53 @@ test("@responsive the cleanup counts, lists, removes and restores unused product
   await status.getByRole("button", { name: "Rückgängig" }).click();
   await expect(status).toContainText("Zurückgenommen.");
   await expect(cards.filter({ hasText: name })).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
+// #4926: a saved correction of a product's values asks whether the past meals that used it follow; "Nur das
+// Produkt" leaves them, the confirmed run corrects them and one "Rückgängig" restores them.
+test("@responsive a corrected product asks before it corrects the past meals, with one undo", async ({ page }, testInfo) => {
+  const name = `Korrekturprodukt ${Date.now()}`;
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const day = await page.evaluate(() => addDateKey(timezoneDateKey(state.data?.profile?.timezone, new Date()), -5));
+  const kcalOfMeal = () => page.evaluate(async ([date, entryId]) => (await api(`/api/nutrition/day?date=${date}`)).entries.find((entry) => entry.id === entryId).kcal, [day, mealId]);
+  const product = await page.evaluate((productName) => api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ name: productName, basis_amount: 100, basis_unit: "g", kcal: 80, carbs_g: 10, protein_g: 5, fat_g: 1, source: "manual", confirmed: true }) }), name);
+  const mealId = (await page.evaluate(([id, date]) => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ product_id: id, amount: 200, unit: "g", meal_date: date, meal_type: "breakfast" }) }), [product.product.id, day])).entry.id;
+  await page.reload();
+  const cards = await openProductSection(page, "all");
+  const dialog = page.locator("#nutritionRepriceDialog");
+  const edit = async (kcal, protein) => {
+    await cards.filter({ hasText: name }).getByRole("button", { name: "Bearbeiten" }).click();
+    const editor = page.locator("#nutritionExtraction");
+    await editor.locator('[name="kcal"]').fill(kcal);
+    await editor.locator('[name="protein_g"]').fill(protein);
+    await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  };
+  // A new value, the meal of five days ago: 200 g go from 160 to 120 kcal and from 10 to 14 g protein.
+  await edit("60", "7");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("heading")).toHaveText("Frühere Einträge korrigieren?");
+  await expect(dialog.locator("#nutritionRepriceText")).toHaveText(`${name} steckt in 1 früheren Eintrag an 1 Tag. Mit den neuen Werten: −40 kcal, Protein +4 g.`);
+  await dialog.locator("summary").click();
+  await expect(dialog.locator("li")).toHaveText([`${day.slice(8, 10)}.${day.slice(5, 7)}. · Frühstück · 160 → 120 kcal`]);
+  await expect(dialog.getByRole("button")).toHaveText(["1 Eintrag korrigieren", "Nur das Produkt"]);
+  await dialog.screenshot({ path: testInfo.outputPath("real-fix-dialog.png") });
+  // Nothing is preselected: "Nur das Produkt" closes, the product stays saved and the meal keeps its old value.
+  await dialog.getByRole("button", { name: "Nur das Produkt" }).click();
+  await expect(dialog).toBeHidden();
+  expect(await kcalOfMeal()).toBe(160);
+  // The meal still differs, so the next saved change asks again; now the athlete corrects.
+  await edit("50", "7");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "1 Eintrag korrigieren" }).click();
+  await expect(dialog).toBeHidden();
+  const status = page.locator("#nutritionProductStatus");
+  await expect(status).toContainText("1 Eintrag korrigiert.");
+  expect(await kcalOfMeal()).toBe(100);
+  await status.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(status).toContainText("Zurückgenommen.");
+  expect(await kcalOfMeal()).toBe(160);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 

@@ -20,19 +20,20 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   unchanged, and release 2.0.5 opens v21 to v25 databases or backups first.
   Keep one frozen baseline fixture and one
   transactional SQLCipher migration chain to current; a
-  schema that never reached production gets no fixture. Schema changes need
-  baseline evidence: populated upgrade, rollback on failure, and
-  same-build restart. A schema PR is not release-ready without it.
-- Fresh databases require an explicit user request; tests use temporary storage.
-  Never make an empty data directory the default upgrade/development policy.
+  schema that never reached production gets no fixture. A schema PR is
+  release-ready only with baseline evidence: populated upgrade, rollback on
+  failure, and same-build restart.
+- Fresh databases require an explicit user request, never an empty data
+  directory as default; tests use temporary storage.
 - Keep one current Coach/API/persistence contract and the supported migrations.
   Preserve restart, backup/restore, provider sync, and editing existing records.
   Reject unknown/newer schemas without deletion, reset, or partial modification.
-  Named exceptions: the athlete's confirmed local data purge also deletes the
-  recovery copies and marker files that earlier releases left beside the database,
-  and automatic backups (athlete, 2026-11-20, #3760); v35 deletes Coach
+  Named exceptions: the confirmed data purge also deletes automatic
+  backups and earlier releases' recovery copies and marker files beside the
+  database (athlete, 2026-11-20, #3760); v35 deletes Coach
   conversations, provider state and usage (athlete, 2026-11-30/12-07, #4404);
-  v36 deletes the training tables and data (athlete, 2026-12-09, #4866).
+  v36 deletes the training tables and data (athlete, 2026-12-09, #4866); a
+  confirmed product correction rewrites past diary snapshots (athlete, 2026-12-12, #4926).
 
 ## Important boundaries
 

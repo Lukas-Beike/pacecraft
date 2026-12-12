@@ -22,6 +22,7 @@ NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
+REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
 PRODUCT_ENTITY = "nutrition_product"
 INVALID_BODY = "Ungültiger Anfrageinhalt."
 # The lengths a refresh takes per area: Verlauf's periods for `week` (#3704), the
@@ -316,9 +317,11 @@ class NutritionPostRoutes:
         product_refresh: Any = None,
         product_cleanup: Callable[[], Any] | None = None,
         race_plan: Callable[[], RaceFuellingPlanService] | None = None,
+        product_reprice: Callable[[], Any] | None = None,
     ) -> None:
         self._race_plan = race_plan
         self._product_cleanup = product_cleanup
+        self._product_reprice = product_reprice
         self._product_refresh = product_refresh
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
@@ -399,6 +402,14 @@ class NutritionPostRoutes:
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
                 ]
                 if self._product_cleanup is not None
+                else []
+            )
+            + (
+                [
+                    Route("GET", REPRICE_PATH, Access.SESSION, self._reprice_preview),
+                    Route("POST", REPRICE_PATH, Access.SESSION_CSRF, self._reprice),
+                ]
+                if self._product_reprice is not None
                 else []
             )
         )
@@ -490,6 +501,46 @@ class NutritionPostRoutes:
         if self._product_cleanup is not None:
             payload = _read_object(handler)
             handler.send_json(200, self._product_cleanup().run(payload))
+
+    def _reprice_preview(self, handler: Any, request: RouteRequest) -> None:
+        """The past meals a correction of one product would change (#4926).
+
+        Request: query `id`, the product or stored database food. Nothing is written.
+
+        Response: 200 `{"product": {"id", "name"}, "count", "days", "entries",
+        "totals"}`; each entry `id`, `meal_date`, `meal_type`, `kcal_before` and
+        `kcal_after`, newest first; `totals` the signed change of `kcal`, `carbs_g`,
+        `protein_g` and `fat_g`. Only meals that hold other values than the product
+        has now are listed; an archived product lists none.
+
+        Errors: 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden.".
+        """
+        if self._product_reprice is not None:
+            product_id = request.query.get("id", [None])[0]
+            handler.send_json(200, self._product_reprice().preview(product_id))
+
+    def _reprice(self, handler: Any, _request: RouteRequest) -> None:
+        """Correct the past meals of a product with its current values (#4926).
+
+        Request: JSON body `{"id": string, "confirmed": true}`. The server finds the
+        meals itself, as the preview does, and keeps each component's amount and unit.
+        This rewrites past snapshots on the athlete's explicit request. Every changed
+        day is marked for the Intervals.icu nutrition totals like any edit of an old meal.
+
+        Response: 200 `{"ok": true, "count", "change"}`, plus `remote_intervals` when
+        Intervals.icu is set up; `change` undoes the whole run through
+        `POST /api/change-history/undo` (null when no meal changed).
+
+        Errors: 400 `confirmation_required` "Die Korrektur muss ausdrücklich bestätigt
+        werden."; 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden."; 400
+        `change_history_limit` "Die Korrektur ist zu groß, um sie rückgängig machen zu
+        können.".
+        """
+        if self._product_reprice is not None:
+            payload = _read_object(handler)
+            handler.send_json(200, self._product_reprice().run(payload))
 
     def _refresh_all_state(self, handler: Any, _request: RouteRequest) -> None:
         """The progress of the current or last run re-checking every product.

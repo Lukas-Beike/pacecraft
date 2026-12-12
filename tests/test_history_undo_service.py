@@ -557,6 +557,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "nutrition_product",
                 # One product cleanup run, undone as a whole (#3444).
                 "nutrition_product_cleanup",
+                # One correction of the past meals of a product (#4926).
+                "nutrition_product_reprice",
                 "food_database_entry",
                 # An entered weight or body fat of one day (#3640).
                 "body_entry",

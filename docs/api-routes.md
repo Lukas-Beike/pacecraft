@@ -85,6 +85,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode, or search own products or the food databases. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
+| GET | `/api/nutrition/products/reprice` | Session | no | The past meals a correction of one product would change (#4926). |
+| POST | `/api/nutrition/products/reprice` | Session + CSRF | after access | Correct the past meals of a product with its current values (#4926). |
 | POST | `/api/nutrition/race-plan` | Session + CSRF | after access | Store the fuelling plan of one race day, replacing that day's plan (#4913). |
 | POST | `/api/nutrition/race-plan/delete` | Session + CSRF | after access | Remove the fuelling plan of one race day, in the app only (#4913). |
 | GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
@@ -1047,6 +1049,36 @@ is not started again.
 Response: 200 as `GET /api/nutrition/products/refresh-all`.
 
 Errors: none beyond the common ones.
+
+### `GET /api/nutrition/products/reprice`
+
+Request: query `id`, the product or stored database food. Nothing is written.
+
+Response: 200 `{"product": {"id", "name"}, "count", "days", "entries",
+"totals"}`; each entry `id`, `meal_date`, `meal_type`, `kcal_before` and
+`kcal_after`, newest first; `totals` the signed change of `kcal`, `carbs_g`,
+`protein_g` and `fat_g`. Only meals that hold other values than the product
+has now are listed; an archived product lists none.
+
+Errors: 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+`nutrition_product_not_found` "Produkt nicht gefunden.".
+
+### `POST /api/nutrition/products/reprice`
+
+Request: JSON body `{"id": string, "confirmed": true}`. The server finds the
+meals itself, as the preview does, and keeps each component's amount and unit.
+This rewrites past snapshots on the athlete's explicit request. Every changed
+day is marked for the Intervals.icu nutrition totals like any edit of an old meal.
+
+Response: 200 `{"ok": true, "count", "change"}`, plus `remote_intervals` when
+Intervals.icu is set up; `change` undoes the whole run through
+`POST /api/change-history/undo` (null when no meal changed).
+
+Errors: 400 `confirmation_required` "Die Korrektur muss ausdrücklich bestätigt
+werden."; 400 `invalid_product_id` "Produkt-ID fehlt."; 404
+`nutrition_product_not_found` "Produkt nicht gefunden."; 400
+`change_history_limit` "Die Korrektur ist zu groß, um sie rückgängig machen zu
+können.".
 
 ### `POST /api/nutrition/race-plan`
 

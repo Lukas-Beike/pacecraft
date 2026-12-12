@@ -1238,6 +1238,21 @@ class NutritionRepository:
         ).fetchall()
         return [self._entry(row) for row in rows]
 
+    def list_by_product(self, db: Any, product_id: str) -> list[dict[str, Any]]:
+        """The meals that used a saved product or database food, newest first."""
+        rows = db.execute(
+            f"SELECT {_NUTRITION_ENTRY_COLUMNS} FROM nutrition_logs "
+            "WHERE instr(nutrition_basis, ?) > 0 "
+            "ORDER BY meal_date DESC, logged_at DESC, id",
+            (product_id,),
+        ).fetchall()
+        entries = [self._entry(row) for row in rows]
+        return [
+            entry
+            for entry in entries
+            if product_id in basis_product_ids(entry["nutrition_basis"])
+        ]
+
     def day_summary(self, db: Any, meal_date: str) -> dict[str, Any]:
         entries = self.list_by_date(db, meal_date)
         return {

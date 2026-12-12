@@ -59,6 +59,7 @@ that added a row conflicted on it (#4092).
 | Products | Mark a product as favourite | Produkte `POST /api/nutrition/products/favorite` | `manage_nutrition_products` (`favorite`) | receipt (no undo: the flag is no history record) | both | |
 | Products | Archive a product | Produkte `POST /api/nutrition/products/archive` | `manage_nutrition_products` (`archive`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Clean up unused products | Produkte `GET /api/nutrition/products/cleanup`, `POST /api/nutrition/products/cleanup` | `manage_nutrition_products` (`cleanup_preview`, `cleanup`) | preview, confirmed delete and bulk request, undo (over MCP they stay in the UI) | both | |
+| Products | Correct the past meals of an edited product (athlete, 2026-12-12, #4926) | Produkte `GET /api/nutrition/products/reprice`, `POST /api/nutrition/products/reprice` | — | preview, separate dialog, confirmed request, receipt with one undo; each changed day goes to Intervals.icu through the diary's change path | UI only | |
 | Products | Forget a food-database entry | Produkte `POST /api/nutrition/products/database/delete` | `manage_nutrition_products` (`forget`) | delete confirmation (over MCP it stays in the UI) | both | |
 | Products | Re-check products online | Produkte `POST /api/nutrition/products/database/refresh`, `POST /api/nutrition/products/refresh-all` | — | receipt | UI only | |
 | Body | Save or change weight | Körper `PUT /api/body/weight` | `save_body_entry` (`weight`) | receipt; writes Garmin and Wahoo | both | |
