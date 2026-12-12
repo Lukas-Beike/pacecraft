@@ -126,6 +126,111 @@ class FavoritesAndMealAdditionTests(unittest.TestCase):
             [p["usage_count"] for p in catalog.list_all_products(counted=False)], [0]
         )
 
+    def test_the_audit_finds_faulty_products_ranked_by_use(self) -> None:
+        # #4923: the worked example is oats 58.7/13.5/7.0 (no fibre) = 351.8 kcal.
+        catalog = self.library.product_catalog
+        oat = self.product(
+            "Haferflocken kernig", brand="Kölln", kcal=412, carbs_g=58.7,
+            protein_g=13.5, fat_g=7.0,
+        )  # fmt: skip
+        skyr = self.product("Skyr natur", kcal=63, carbs_g=4, protein_g=11, fat_g=0.2)
+        pasta = self.product(
+            "Spaghetti n.5", brand="Barilla", kcal=359, carbs_g=71.2, protein_g=13,
+            fat_g=2,
+        )  # fmt: skip
+        bar = self.product(
+            "Riegel Erdnuss", kcal=478, carbs_g=41, protein_g=20, fat_g=24,
+            source="packaging_label", confidence=0.62,
+        )  # fmt: skip
+        edited = self.product(
+            "Riegel bearbeitet", kcal=478, carbs_g=41, protein_g=20, fat_g=24,
+            source="packaging_label", confidence=0.62,
+        )  # fmt: skip
+        sure = self.product(
+            "Riegel sicher", kcal=478, carbs_g=41, protein_g=20, fat_g=24,
+            source="packaging_label", confidence=0.9,
+        )  # fmt: skip
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_products SET updated_at='2026-11-05T09:00:00+00:00' "
+                "WHERE id=?",
+                (edited["id"],),
+            )
+        # Two database foods of one barcode, and a food that repeats Barilla's name.
+        for food_id, name, brand in (
+            ("off:4000540000108", "Zwilling", "A"),
+            ("yazio:0a1b2c3d-0000-4000-8000-000000000002", "Zwilling andere", "B"),
+            ("off:8076800195057", "SPAGHETTI  n.5", "barilla"),
+        ):
+            with self.manager.unit_of_work() as db:
+                FoodDatabaseEntryRepository().upsert(
+                    db,
+                    {
+                        "id": food_id,
+                        "name": name,
+                        "brands": brand,
+                        "basis_amount": 100,
+                        "basis_unit": "g",
+                        "per_100": {
+                            "kcal": 50,
+                            "carbs_g": 11,
+                            "protein_g": 0.3,
+                            "fat_g": 0.1,
+                        },
+                        **(
+                            {"barcode": "4000540000108"}
+                            if food_id.startswith("yazio")
+                            else {}
+                        ),
+                    },
+                    "2026-10-01",
+                )
+        for product, times in ((oat, 3), (pasta, 2), (bar, 1)):
+            for _ in range(times):
+                self.diary.log_product(product["id"], 100, "g")
+
+        audited = {p["id"]: p["audit"] for p in catalog.list_all_products(audit=True)}
+        self.assertEqual(
+            audited[oat["id"]],
+            [{"kind": "kcal_mismatch", "stored": 412, "computed": 352}],
+        )
+        self.assertEqual(audited[skyr["id"]], [])
+        self.assertEqual(audited[sure["id"]], [])
+        self.assertEqual(
+            audited[bar["id"]], [{"kind": "uncertain_label", "confidence": 0.62}]
+        )
+        self.assertEqual(audited[edited["id"]], [])
+        self.assertEqual(
+            audited[pasta["id"]],
+            [
+                {
+                    "kind": "duplicate",
+                    "with": {
+                        "id": "off:8076800195057",
+                        "name": "SPAGHETTI  n.5",
+                        "brand": "barilla",
+                        "origin": "open_food_facts",
+                    },
+                }
+            ],
+        )
+        self.assertEqual(
+            [item["with"]["id"] for item in audited["off:4000540000108"]],
+            ["yazio:0a1b2c3d-0000-4000-8000-000000000002"],
+        )
+        # Ranked by use, only products with findings, no change to any product.
+        ranked = catalog.list_audited_products()
+        self.assertEqual(
+            [item["id"] for item in ranked[:3]], [oat["id"], pasta["id"], bar["id"]]
+        )
+        self.assertEqual(ranked[0]["usage_count"], 3)
+        self.assertTrue(all(item["audit"] for item in ranked))
+        self.assertEqual(catalog.get_product(oat["id"])["kcal"], 412)
+        # A search still finds a duplicate outside its hits.
+        hits = catalog.list_all_products("Barilla", audit=True)
+        self.assertEqual(hits[0]["audit"][0]["with"]["id"], "off:8076800195057")
+        self.assertEqual(catalog.list_all_products("Barilla")[0].get("audit"), None)
+
     def test_every_logged_basis_shape_names_its_products(self) -> None:
         # #3435: single product, database meal, composite (also a logged template).
         product = {"kind": "local_product", "product": {"id": "own-1"}}

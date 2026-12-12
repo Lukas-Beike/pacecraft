@@ -81,7 +81,9 @@ class NutritionGetRoutes:
         if query.get("scope", [None])[0] == "all":
             return {
                 "ok": True,
-                "products": meal_library.product_catalog.list_all_products(term),
+                "products": meal_library.product_catalog.list_all_products(
+                    term, audit=True
+                ),
             }
         if barcode:
             return meal_library.product_catalog.lookup_product({"barcode": barcode})
@@ -222,7 +224,13 @@ class NutritionGetRoutes:
         (at most 50, newest first without `q`). `scope=all` lists own products and
         stored database foods matching `q`, each with `usage_count` (the logged meals
         that used it): the best name matches of `q` first, then the most used, then by
-        name (#3435). A `barcode` looks the product up, local
+        name (#3435). Each product also has `audit` (#4923), the findings of the
+        read-only product audit, empty when none: `{"kind": "kcal_mismatch", "stored",
+        "computed"}`, `{"kind": "off_drift", "fields": [{"field", "stored",
+        "current"}]}` (from the last "Alle aktualisieren" run), `{"kind":
+        "uncertain_label", "confidence"}` and `{"kind": "duplicate", "with": {"id",
+        "name", "brand", "origin"}}`. The checks run in memory over the listed
+        products, with no network call. A `barcode` looks the product up, local
         first, then the food databases. Otherwise the active own products matching `q`,
         favorites first, at most 50.
 
@@ -395,7 +403,9 @@ class NutritionPostRoutes:
 
         Response: 200 `{"running": bool}`, after a start also `total`, `done`,
         `filled`, `unchanged`, `skipped` (own products without an EAN),
-        `failed`, `started_at` and, once ended, `finished_at`.
+        `failed`, `drifting` (own products whose values differ from the Open Food
+        Facts values fetched in the run, #4923), `started_at` and, once ended,
+        `finished_at`.
 
         Errors: none beyond the common ones.
         """

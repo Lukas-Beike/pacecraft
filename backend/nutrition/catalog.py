@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from backend import change_history
@@ -33,6 +34,7 @@ from backend.nutrition.photo import (
     product_sizes,
     validate_packaging_extraction,
 )
+from backend.nutrition.product_audit import audit_products, off_drift
 
 PRODUCT_NOT_FOUND = "Produkt nicht gefunden."
 FOOD_NOT_FOUND = "Datenbankeintrag nicht gefunden."
@@ -61,10 +63,13 @@ class ProductCatalogService:
         utc_now: Any,
         food_database: FoodDatabaseService,
         component_calculator: MealComponentCalculator,
+        off_drift_found: Callable[[], Mapping[str, Any]] = dict,
     ) -> None:
         self._database_manager = database_manager
         self._products = products
         self._utc_now = utc_now
+        # The last refresh run's Open Food Facts drift per product id (#4923).
+        self._off_drift_found = off_drift_found
         self.food_database = food_database
         self._component_calculator = component_calculator
         self._foods = FoodDatabaseEntryRepository()
@@ -130,26 +135,65 @@ class ProductCatalogService:
         *,
         limit: int | None = 1000,
         counted: bool = True,
+        audit: bool = False,
     ) -> list[dict[str, Any]]:
         """Own products and stored database foods, most used first (#3435).
 
         A search ranks its best hits first; search covers EAN. ``limit`` None
         lists every product; ``counted`` False skips the counts and sorts by name.
+        ``audit`` adds the product audit's ``audit`` findings to each product
+        (#4923): local checks over the listed products in memory, never a
+        network call; with a search the whole catalog is read once more, so a
+        duplicate outside the hits is still found.
         """
+        searching = bool(query and query.strip())
+        words = query or ""
         with self._database_manager.reader() as db:
             usage = NutritionRepository.product_usage(db) if counted else None
             found = self._products.list_all(db, query=query, limit=limit, usage=usage)
-            if found or not (query and query.strip()):
-                return found
-            everything = self._products.list_all(db, usage=usage)
-        # The same typo-tolerant fallback as the own-product list.
-        return [
-            product
-            for product in everything
-            if matches_all_terms(
-                query, f"{product.get('name') or ''} {product.get('brand') or ''}"
+            everything = (
+                self._products.list_all(db, usage=usage)
+                if searching and (audit or not found)
+                else found
             )
-        ]
+        if searching and not found:
+            # The same typo-tolerant fallback as the own-product list.
+            found = [
+                product
+                for product in everything
+                if matches_all_terms(
+                    words, f"{product.get('name') or ''} {product.get('brand') or ''}"
+                )
+            ]
+        if audit:
+            findings = audit_products(everything, self._off_drift_found())
+            found = [
+                {**product, "audit": findings.get(product["id"], [])}
+                for product in found
+            ]
+        return found
+
+    def list_audited_products(self, limit: int = 50) -> list[dict[str, Any]]:
+        """The products with audit findings, the most used first (#4923)."""
+        return [
+            {
+                key: product.get(key)
+                for key in (
+                    "id",
+                    "origin",
+                    "name",
+                    "brand",
+                    "barcode",
+                    "basis_amount",
+                    "basis_unit",
+                    "usage_count",
+                    "last_used",
+                    "audit",
+                )
+            }
+            for product in self.list_all_products(limit=None, audit=True)
+            if product["audit"]
+        ][:limit]
 
     def list_incomplete_products(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._database_manager.reader() as db:
@@ -417,7 +461,9 @@ class ProductCatalogService:
         """Re-check an own product by its EAN; fill only its empty fields.
 
         The database lookup runs first and stores the food; a failed lookup
-        raises and changes nothing. The own product's values always win.
+        raises and changes nothing. The own product's values always win; the
+        result's ``drift`` names the nutrients where the Open Food Facts values
+        fetched now differ from them (#4923).
         """
         barcode = product.get("barcode")
         if not barcode:
@@ -426,8 +472,10 @@ class ProductCatalogService:
                 "Zum Aktualisieren braucht das Produkt eine EAN. Trage sie beim Bearbeiten ein.",
                 reason="nutrition_product_barcode_missing",
             )
+        started = self._utc_now()
         notice = self.food_database.refresh_barcode(barcode)
         with self._database_manager.unit_of_work() as db:
+            entries = self._foods.by_barcode(db, barcode)
             previous = self._products.get(db, product["id"]) or product
             filled = self._products.fill_from_database_entries(
                 db, product["id"], barcode
@@ -447,6 +495,7 @@ class ProductCatalogService:
         return {
             "ok": True,
             "product": refreshed,
+            "drift": off_drift(refreshed, entries, started),
             **({"notice": notice} if notice else {}),
         }
 

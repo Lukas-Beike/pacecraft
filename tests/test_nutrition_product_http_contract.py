@@ -80,7 +80,8 @@ class NutritionProductHttpContractTests(unittest.TestCase):
                         self.get_routes, self.handler, "/api/nutrition/products"
                     )
                 )
-                catalog.list_all_products.assert_called_with(term)
+                # #4923: the list read carries the audit findings.
+                catalog.list_all_products.assert_called_with(term, audit=True)
                 self.handler.send_json.assert_called_once_with(
                     200,
                     {"ok": True, "products": [{"id": "off:1"}, {"id": "product-1"}]},

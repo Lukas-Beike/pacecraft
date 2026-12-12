@@ -138,6 +138,34 @@ be undone. "Aktualisieren" of an own product with an EAN checks the databases
 again and fills only its empty fields (undoable); without an EAN it is refused
 and asks for one.
 
+**Product audit (read-only).** The list marks products to check with one "⚠ prüfen" line per finding on the card and a counter
+("⚠ 4 prüfen") beside "unvollständig" in each section head. A fix stays an
+explicit "Bearbeiten"; nothing changes by itself. The findings (`audit` of each
+product in the list read):
+
+- **kcal passen nicht zu den Makros**: computed kcal = 4 x carbs + 4 x protein
+  + 9 x fat + 2 x fibre (only when known), per the product's basis (energy
+  factors of EU Regulation 1169/2011 Annex XIV). Flagged when the stored kcal
+  differ by more than 15 % of the computed value and by more than 20 kcal per
+  100 g (scaled to the basis amount for g and ml; a portion basis has only the
+  15 % rule). Products with kcal, carbs, protein or fat unknown are skipped;
+  alcohol and polyols carry other factors, so a drink can be flagged with a
+  correct label.
+- **doppelt**: the same barcode, or the same name and brand regardless of case,
+  among own products and stored database foods.
+- **Etikett unsicher gelesen**: a label-photo product with a read confidence
+  below 75 % that was never edited (its last change is still its creation).
+- **Open Food Facts nennt jetzt ...**: "Alle aktualisieren" compares each own
+  product with the Open Food Facts values it fetched in that run on the same
+  basis. A nutrient differs when it is off by more than 5 % and more than 0.5 g
+  (1 kcal for kcal). The result stays in memory until the next run or a restart,
+  ends when you edit the value, and the run's status line adds "· n weichen von
+  Open Food Facts ab". It never overwrites a value; only empty fields fill.
+
+The checks run in memory on every list read, with no network call. Over MCP,
+`list_incomplete_nutrition_products` with `audit: true` lists the flagged
+products (at most 50, the most used first) with their findings.
+
 ## Yazio product search (optional)
 
 Under **Mehr > Anbindungen** (More > Connections), "Verbindung prüfen" (check connection) explicitly checks the login. The status shows the last check result and its time; after a restart or a change of credentials, a new check is needed. Rejected logins can concern account or app credentials; the exact cause is not always known. On rate limiting or outage, try again later. Loading the status makes no request to Yazio.

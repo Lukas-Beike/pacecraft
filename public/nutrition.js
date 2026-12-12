@@ -1056,6 +1056,21 @@ function nutritionIncompleteMark(label, text) {
   return mark;
 }
 
+const NUTRITION_AUDIT_FIELDS = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Protein", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz" };
+
+// The text of each finding of the read-only product audit (#4923); the server finds them, a fix stays an explicit edit.
+function nutritionAuditTexts(product) {
+  const amount = (field, value) => (field === "kcal" ? `${nutritionNumber(value)} kcal` : `${nutritionNumber(value, "g")} g`);
+  const differing = (fields) => fields.map(({ field, stored, current }) => `${NUTRITION_AUDIT_FIELDS[field] || field} ${amount(field, current)} statt ${amount(field, stored)}`).join(", ");
+  return (product.audit || []).map((finding) => {
+    if (finding.kind === "kcal_mismatch") return `kcal passen nicht zu den Makros (${nutritionNumber(finding.stored)} statt ${nutritionNumber(finding.computed)} kcal)`;
+    if (finding.kind === "off_drift") return `Open Food Facts nennt jetzt ${differing(finding.fields)}`;
+    if (finding.kind === "uncertain_label") return `Etikett unsicher gelesen (${Math.round(finding.confidence * 100)} %), nie bearbeitet`;
+    if (finding.kind === "duplicate") return `doppelt mit „${[finding.with.brand, finding.with.name].filter(Boolean).join(" · ")}“ (${finding.with.origin === "own" ? "eigen" : "Datenbank"})`;
+    return "";
+  }).filter(Boolean);
+}
+
 function reloadNutritionProducts(options = {}) {
   return loadNutritionProducts(document.querySelector("#nutritionProductQuery").value.trim(), options);
 }
@@ -1140,7 +1155,9 @@ async function runNutritionCleanup() {
 let nutritionRefreshAllTimer = null;
 
 function nutritionRefreshAllReceipt(run) {
-  const counts = `${run.filled} ergänzt, ${run.unchanged} unverändert, ${run.skipped} ohne EAN übersprungen, ${run.failed} fehlgeschlagen`;
+  const verb = run.drifting === 1 ? "weicht" : "weichen";
+  const drifting = run.drifting > 0 ? ` · ${run.drifting} ${verb} von Open Food Facts ab` : "";
+  const counts = `${run.filled} ergänzt, ${run.unchanged} unverändert, ${run.skipped} ohne EAN übersprungen, ${run.failed} fehlgeschlagen${drifting}`;
   // #3475: a run stops after repeated Open Food Facts timeouts; the rest keeps its values.
   if (run.stopped === "food_database_timeout") return `Open Food Facts antwortet gerade nicht. Angehalten nach ${run.done} / ${run.total}: ${counts}. Die übrigen Produkte bleiben unverändert.`;
   return `Alle aktualisiert: ${counts}.`;
@@ -1244,8 +1261,9 @@ function nutritionProductSection(key, title, products, searching) {
   // A replaced section's late toggle must not overwrite the shown one's state (#3735).
   section.addEventListener("toggle", () => { if (section.isConnected !== false) nutritionProductSectionsOpen[key] = section.open; });
   const incomplete = products.filter((product) => nutritionMissingFields(product).length).length;
+  const audited = products.filter((product) => product.audit?.length).length;
   section.append(
-    h("summary", null, `${title} (${products.length})`, incomplete ? [" ", nutritionIncompleteMark(`${incomplete} unvollständig`, `⚠ ${incomplete} unvollständig`)] : null),
+    h("summary", null, `${title} (${products.length})`, incomplete ? [" ", nutritionIncompleteMark(`${incomplete} unvollständig`, `⚠ ${incomplete} unvollständig`)] : null, audited ? [" ", nutritionIncompleteMark(`${audited} prüfen`, `⚠ ${audited} prüfen`)] : null),
     h("div", "nutrition-list", products.map((product) => nutritionProductCard(product, true))));
   return section;
 }
@@ -1284,7 +1302,8 @@ function nutritionProductCard(product, local) {
     h("div", "nutrition-product-marks",
       h("span", "nutrition-origin", nutritionOriginText(product)),
       nutritionLastUseText(product) ? h("span", "nutrition-last-use", nutritionLastUseText(product)) : null,
-      missing.length ? nutritionIncompleteMark(`Unvollständig, es fehlen: ${missing.join(", ")}`, `⚠ fehlt: ${missing.join(", ")}`) : null),
+      missing.length ? nutritionIncompleteMark(`Unvollständig, es fehlen: ${missing.join(", ")}`, `⚠ fehlt: ${missing.join(", ")}`) : null,
+      nutritionAuditTexts(product).map((text) => nutritionIncompleteMark(`Prüfen: ${text}`, `⚠ prüfen: ${text}`))),
     h("small", null, [product.barcode ? `EAN ${product.barcode}` : "", product.basis_amount && product.basis_unit ? `Basis: ${product.basis_amount} ${product.basis_unit}` : "Bezugsmenge unbekannt", ...nutritionProductSizes(product).map(({ label, amount, unit }) => `${label} ${nutritionNumber(amount)} ${unit}`)].filter(Boolean).join(" · ")));
   appendNutritionProductActions(card, product, local);
   return card;

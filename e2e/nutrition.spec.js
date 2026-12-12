@@ -514,6 +514,30 @@ test("@responsive a stored database entry is refreshed on request and the list i
   await expect(card).not.toContainText("fehlt:");
 });
 
+// #4923: the product audit marks a product's card and counts the products to check beside the
+// incomplete mark. The read is mocked; no value changes.
+test("@responsive the product audit marks the card and counts it in the section head", async ({ page }) => {
+  await page.route("**/api/nutrition/products**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== "GET" || url.searchParams.get("scope") !== "all") return route.continue();
+    const product = (id, name, audit) => ({
+      id, name, brand: "Kölln", barcode: null, basis_amount: 100, basis_unit: "g", kcal: 412, carbs_g: 58.7, protein_g: 13.5, fat_g: 7, sugar_g: 1, fiber_g: 9,
+      salt_g: 0.1, origin: "own", source: "manual", favorite: 0, status: "active", filled_fields: {}, missing_fields: [], usage_count: 42, last_used: null, audit,
+    });
+    return route.fulfill({ json: { ok: true, products: [
+      product("own-oats", "Haferflocken kernig", [{ kind: "kcal_mismatch", stored: 412, computed: 352 }, { kind: "duplicate", with: { id: "off:1", name: "Haferflocken", brand: "Kölln", origin: "open_food_facts" } }]),
+      product("own-fine", "Skyr natur", []),
+    ] } });
+  });
+  await page.goto("/#nutrition/products");
+  const cards = await openProductSection(page, "all");
+  await expect(productSection(page, "all").locator("summary")).toContainText("⚠ 1 prüfen");
+  await expect(cards.filter({ hasText: "Haferflocken kernig" })).toContainText("⚠ prüfen: kcal passen nicht zu den Makros (412 statt 352 kcal)");
+  await expect(cards.filter({ hasText: "Haferflocken kernig" })).toContainText("⚠ prüfen: doppelt mit „Kölln · Haferflocken“ (Datenbank)");
+  await expect(cards.filter({ hasText: "Skyr natur" })).not.toContainText("prüfen");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 // #3299: "Alle aktualisieren" starts one background run, shows its progress on the button and
 // ends with the counts. The run is mocked: no food source is asked.
 test("@responsive all products are re-checked in one run with progress and a receipt", async ({ page }) => {
