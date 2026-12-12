@@ -12,7 +12,7 @@ from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.db import row_factory
-from backend.db.repositories import FoodDatabaseEntryRepository
+from backend.db.repositories import FoodDatabaseEntryRepository, NutritionRepository
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
@@ -224,6 +224,72 @@ class ProductRepriceTests(unittest.TestCase):
         self.assertEqual([40, 100], [item["per_100"]["kcal"] for item in ingredients])
         self.assertEqual([200, 100], [item["amount"] for item in ingredients])
         self.assertEqual(80, after[mixed["id"]]["kcal"])
+
+    def with_basis(self, day: str, basis: dict[str, Any], kcal: int) -> str:
+        """A meal logged by hand, then given a stored basis of an older shape."""
+        meal = self.diary.log_meal({
+            "meal_date": day, "meal_type": "lunch", "description": "Alt", "kcal": kcal,
+            "carbs_g": 1, "protein_g": 1, "fat_g": 1,
+        })  # fmt: skip
+        with self.manager.unit_of_work() as db:
+            entry = self.diary.get_meal(meal["id"])
+            NutritionRepository(NOW.isoformat).update(
+                db, meal["id"], {**entry, "nutrition_basis": basis}
+            )
+        return meal["id"]
+
+    def test_a_wrapped_or_single_database_basis_is_corrected_too(self) -> None:
+        food = {k: v for k, v in dict(self.food_database.resolve(FOOD_ID)).items()}
+        wrapped = self.with_basis(
+            "2026-12-10",
+            {"kind": "composite", "version": 1, "components": [
+                {"kind": "manual", "name": "Alt", "amount": 100, "unit": "g",
+                 "kcal": 50, "carbs_g": 11, "protein_g": 0.3, "fat_g": 0.1,
+                 # Ingredients without a unit take the food's own.
+                 "nutrition_basis": {"kind": "database", "ingredients": [{**food, "amount": 100}]}},
+            ]},
+            50,
+        )  # fmt: skip
+        single = self.with_basis(
+            "2026-12-09",
+            {"kind": "database", "food": food, "amount": 200, "unit": "g"},
+            100,
+        )
+        self.library.product_catalog.update_product(FOOD_ID, {"kcal": 40})
+        self.assertEqual(2, self.reprice.preview(FOOD_ID)["count"])
+        self.reprice.run({"id": FOOD_ID, "confirmed": True})
+        after = self.entries()
+        self.assertEqual((40, 80), (after[wrapped]["kcal"], after[single]["kcal"]))
+        component = after[wrapped]["nutrition_basis"]["components"][0]
+        self.assertEqual(
+            40, component["nutrition_basis"]["ingredients"][0]["per_100"]["kcal"]
+        )
+        self.assertEqual(40, component["kcal"])
+        self.assertEqual(
+            40, after[single]["nutrition_basis"]["food"]["per_100"]["kcal"]
+        )
+        self.assertEqual(0, self.reprice.preview(FOOD_ID)["count"])
+
+    def test_a_meal_counted_in_portions_is_left_when_the_product_moves_to_grams(
+        self,
+    ) -> None:
+        shake = self.product("Shake", basis_amount=1, basis_unit="portion", kcal=200)
+        meal = self.diary.log_product(shake["id"], 2, "portion", meal_date="2026-12-10")
+        self.assertEqual(400, meal["kcal"])
+        before = self.entries()
+        # Now per 100 g, with a stored portion of 30 g: the meal's 2 portions are no 2 g.
+        self.edit(
+            shake,
+            basis_amount=100,
+            basis_unit="g",
+            kcal=400,
+            portion_amount=30,
+            portion_unit="g",
+        )
+        self.assertEqual(0, self.reprice.preview(shake["id"])["count"])
+        self.assertEqual({"ok": True, "count": 0, "change": None},
+                         self.reprice.run({"id": shake["id"], "confirmed": True}))  # fmt: skip
+        self.assertEqual(before, self.entries())
 
     def test_the_run_marks_exactly_the_changed_days_for_intervals(self) -> None:
         ids = self.build()

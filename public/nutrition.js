@@ -1204,8 +1204,9 @@ function showNutritionReprice(preview) {
   list.open = false;
   list.querySelector("ul").replaceChildren(...nutritionRepriceLines(preview.entries).map((line) => h("li", null, line)));
   const confirm = document.querySelector("#nutritionRepriceConfirm");
-  confirm.textContent = `${preview.count} ${preview.count === 1 ? "Eintrag" : "Einträge"} korrigieren`;
+  // The busy state of an earlier run first: it restores the label it saved.
   setSaving(confirm, false);
+  confirm.textContent = `${preview.count} ${preview.count === 1 ? "Eintrag" : "Einträge"} korrigieren`;
   document.querySelector("#nutritionRepriceStatus").textContent = "";
   document.querySelector("#nutritionRepriceDialog").showModal();
 }

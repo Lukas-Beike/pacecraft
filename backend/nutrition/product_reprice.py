@@ -260,23 +260,11 @@ class ProductRepriceService:
                 **basis,
                 "product": part["nutrition_basis"]["product"],
             }
-        elif kind == "database" and isinstance(basis.get("ingredients"), list):
-            parts, ingredients = [], []
-            for item in basis["ingredients"]:
-                food = {k: v for k, v in item.items() if k not in {"amount", "unit"}}
-                priced = self._price_food(db, food, item["amount"], item["unit"])
-                part, changed = self._component(db, priced, target)
-                parts.append((part, changed))
-                ingredients.append(
-                    {
-                        **part["nutrition_basis"]["food"],
-                        "amount": item["amount"],
-                        "unit": item["unit"],
-                    }
-                    if changed
-                    else item
-                )
-            new_basis = {**basis, "ingredients": ingredients}
+        elif kind == "database":
+            foods, changed, new_basis = self._database(
+                db, basis, basis.get("amount"), basis.get("unit"), target
+            )
+            parts = [(part, changed) for part in foods]
         else:
             return None
         if not any(changed for _, changed in parts):
@@ -299,25 +287,68 @@ class ProductRepriceService:
             ):
                 return component, False
             priced = self._price_product(db, target.id, amount, unit)
-        elif (
-            nb.get("kind") == "database"
-            and _holds(nb.get("food"), target.id)
-            and target.food
-        ):
-            food = {**nb["food"], "per_100": target.food["per_100"]}
-            if not _differs(nb["food"].get("per_100") or {}, food["per_100"]):
+            # A portion or package counted by the old size is no longer this amount.
+            if (priced["amount"], priced["unit"]) != (amount, unit):
+                raise AppError(400, "Die Menge passt nicht zum Produkt.")
+            return (
+                {
+                    **component,
+                    **{key: priced[key] for key in NUTRIENTS},
+                    "nutrition_basis": priced["nutrition_basis"],
+                },
+                True,
+            )
+        if nb.get("kind") == "database":
+            # A database meal, also one wrapped into a component of a composite meal.
+            foods, changed, new_basis = self._database(db, nb, amount, unit, target)
+            if not changed:
                 return component, False
-            priced = self._price_food(db, food, amount, unit)
+            return (
+                {
+                    **component,
+                    **_totals(foods, rounded=False),
+                    "nutrition_basis": new_basis,
+                },
+                True,
+            )
+        return component, False
+
+    def _database(
+        self,
+        db: Any,
+        basis: dict[str, Any],
+        amount: Any,
+        unit: Any,
+        target: _Target,
+    ) -> tuple[list[dict[str, Any]], bool, dict[str, Any]]:
+        """The priced foods of a database basis, whether the target's changed, and
+        the basis with them: its ingredients, or its single food with the amount."""
+        if isinstance(basis.get("ingredients"), list):
+            items = basis["ingredients"]
+        elif isinstance(basis.get("food"), dict):
+            items = [{**basis["food"], "amount": amount, "unit": unit}]
         else:
-            return component, False
-        return (
-            {
-                **component,
-                **{key: priced[key] for key in NUTRIENTS},
-                "nutrition_basis": priced["nutrition_basis"],
-            },
-            True,
-        )
+            return [], False, basis
+        priced, kept, changed = [], [], False
+        for item in items:
+            food = {k: v for k, v in item.items() if k not in {"amount", "unit"}}
+            item_unit = item.get("unit") or food.get("basis_unit")
+            moved = (
+                _holds(food, target.id)
+                and target.food is not None
+                and _differs(food.get("per_100") or {}, target.food["per_100"])
+            )
+            if moved and target.food is not None:
+                food = {**food, "per_100": target.food["per_100"]}
+            priced.append(self._price_food(db, food, item["amount"], item_unit))
+            kept.append(
+                {**food, "amount": item["amount"], "unit": item_unit} if moved else item
+            )
+            changed = changed or moved
+        if isinstance(basis.get("ingredients"), list):
+            return priced, changed, {**basis, "ingredients": kept}
+        food = {k: v for k, v in kept[0].items() if k not in {"amount", "unit"}}
+        return priced, changed, {**basis, "food": food}
 
     def _price_product(
         self, db: Any, product_id: str, amount: Any, unit: Any
@@ -367,8 +398,11 @@ def _differs(
     return any(old.get(key) != new.get(key) for key in (*NUTRIENT_COLUMNS, *extra))
 
 
-def _totals(parts: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
-    """A meal's kcal and macros from its parts, unknown when a part does not know one."""
+def _totals(
+    parts: Iterable[Mapping[str, Any]], *, rounded: bool = True
+) -> dict[str, Any]:
+    """The kcal and macros of parts, unknown when a part does not know one; a
+    meal's own are rounded like its logging, a component's are not."""
     parts = list(parts)
     totals: dict[str, Any] = {}
     for key in NUTRIENTS:
@@ -376,6 +410,8 @@ def _totals(parts: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         known = [value for value in values if value is not None]
         if len(known) < len(values):
             totals[key] = None
+        elif not rounded:
+            totals[key] = sum(known)
         else:
             totals[key] = round(sum(known)) if key == "kcal" else round(sum(known), 1)
     return totals

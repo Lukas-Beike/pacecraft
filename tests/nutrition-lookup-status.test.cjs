@@ -499,12 +499,18 @@ function repriceHarness(apiImpl = async () => ({})) {
   const nodes = {};
   const node = (selector) => (nodes[selector] ||= { textContent: "", disabled: false, open: false, children: [], replaceChildren(...items) { this.children = items; }, querySelector() { return this.list ||= { replaceChildren(...items) { this.items = items; } }; }, showModal() { this.shown = true; }, close() { this.closed = true; } });
   const receipts = [];
+  const saved = new Map();
   const context = extractFunctions("nutrition.js", REPRICE_NAMES, {
     document: { querySelector: node },
     state: { sessionGeneration: 1 },
     api: apiImpl,
     h: (tag, props, ...text) => ({ tag, text: text.join("") }),
     resetEnergy() {},
+    // As components.js: a busy button shows its busy label and gets its saved label back when it is idle again.
+    setSaving: (button, busy) => {
+      if (busy && !saved.has(button)) { saved.set(button, button.textContent); button.textContent = "Speichert…"; }
+      else if (!busy && saved.has(button)) { button.textContent = saved.get(button); saved.delete(button); }
+    },
     showNutritionReceipt: (status, message, change) => receipts.push([message, change]),
     reloadNutritionProducts: async () => {},
   });
@@ -558,6 +564,15 @@ test("a preview with no entry or a failed one opens nothing; a confirmed run pos
   assert.deepEqual(requests, [["/api/nutrition/products/reprice", { id: "p1", confirmed: true }]]);
   assert.equal(nodes["#nutritionRepriceDialog"].closed, true);
   assert.deepEqual(receipts, [["14 Einträge korrigiert.", { id: "c1", after_hash: "h" }]]);
+});
+
+test("a second correction in the same session shows its own count, not the first run's (#4926)", async () => {
+  const { context, node } = repriceHarness(async () => ({ ok: true, count: 14, change: null }));
+  context.showNutritionReprice(REPRICE_PREVIEW);
+  await context.runNutritionReprice();
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "Speichert…");
+  context.showNutritionReprice({ ...REPRICE_PREVIEW, count: 3, entries: REPRICE_PREVIEW.entries.slice(0, 3) });
+  assert.equal(node("#nutritionRepriceConfirm").textContent, "3 Einträge korrigieren");
 });
 
 test("a failed run keeps the dialog open with the error and changes nothing else (#4926)", async () => {
