@@ -41,7 +41,16 @@ class AthletePutRoutes:
         ]
         if self._skinfold_service is not None:
             routes += [
-                Route("PUT", SKINFOLDS_PATH, Access.SESSION_CSRF, self._save_skinfolds),
+                Route(
+                    "PUT",
+                    SKINFOLDS_PATH,
+                    Access.SESSION_CSRF,
+                    self._save_skinfolds,
+                    replayable=True,
+                    # The local save is followed by the Garmin push in this
+                    # request; one measurement per day, so a repeat sets the same.
+                    replay_with_write=False,
+                ),
                 Route(
                     "PUT",
                     f"{SKINFOLDS_PATH}/remove",
@@ -194,9 +203,12 @@ class AthletePutRoutes:
         or `triceps`, `suprailiac`, `thigh` (women), each one to three readings of
         2 to 80 mm (comma decimals allowed); the site's value is their median
         (#3556).
-        The date must not be in the future.
+        The date must not be in the future. A repeated `Idempotency-Key` header
+        (UUID) answers the stored result and writes nothing; the same key on
+        another path answers 409.
 
-        Response: 200 as `GET /api/body/skinfolds`.
+        Response: 200 as `GET /api/body/skinfolds`, plus `remote` (the Garmin
+        Connect outcome).
 
         Errors: 400 "Das Messdatum fehlt oder ist ungültig."; 400 "Das Messdatum
         darf nicht in der Zukunft liegen."; 400 "Bitte genau drei Stellen messen:

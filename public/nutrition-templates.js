@@ -101,14 +101,17 @@ const nutritionTemplateDayFields = (date = todayIso(), type = "") => [
 ];
 
 // Sends one request from a dialog: its button waits, a refusal shows in the dialog and keeps the entries.
-async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.querySelector("button[type=submit]")) {
+// With `queue` (the label of a logged meal, #4915) a request that cannot reach the server waits in the outbox.
+async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.querySelector("button[type=submit]"), queue = null) {
   // One write at a time: every button of the dialog waits, the pressed one with its spinner.
   const buttons = [...ui.form.querySelectorAll("button")];
   for (const button of buttons) button.disabled = true;
   setSaving(pressed, true);
   let result;
   try {
-    result = await api(path, { method: "POST", body: JSON.stringify(body) });
+    result = queue
+      ? await saveOwnEntry({ kind: queue.kind, method: "POST", path, payload: body, queuedPayload: queuedMealPayload(body), label: queue.label })
+      : await api(path, { method: "POST", body: JSON.stringify(body) });
   } catch (error) {
     for (const button of buttons) button.disabled = false;
     setSaving(pressed, false);
@@ -116,8 +119,12 @@ async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.que
     return;
   }
   ui.dialog.close();
+  if (result.outboxEntry) { nutritionTemplateStatus().textContent = `${result.outboxEntry.label} wartet, noch nicht gesendet.`; return; }
   await nutritionTemplateChanged(done, result.change, result);
 }
+
+// The outbox label of a saved or composed meal: its name and, when chosen, its meal type.
+const nutritionQueuedMeal = (kind, name, mealType = "") => ({ kind, label: `„${name}“` + (mealType ? ` als ${NUTRITION_MEAL_LABELS[mealType]}` : "") });
 
 // A batch meal is logged by the cooked grams eaten, never by portions (#4916).
 const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Alles", 1]];
@@ -154,7 +161,8 @@ function openNutritionTemplateLog(template, mealType = "") {
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
-    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.");
+    const fields = nutritionTemplateMealFields(ui.form);
+    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields }, "Mahlzeit eingetragen.", undefined, nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
   });
   showAccessibleDialog(ui.dialog);
 }
@@ -316,7 +324,8 @@ function openNutritionCompose() {
   log.addEventListener("click", () => {
     if (!ready()) return;
     const { name, components, estimate_uncertain } = body();
-    void nutritionTemplateSend(ui, "/api/nutrition/entry", { description: name, components, ...(estimate_uncertain ? { estimate_uncertain } : {}), ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.", log);
+    const fields = nutritionTemplateMealFields(ui.form);
+    void nutritionTemplateSend(ui, "/api/nutrition/entry", { description: name, components, ...(estimate_uncertain ? { estimate_uncertain } : {}), ...fields }, "Mahlzeit eingetragen.", log, nutritionQueuedMeal("meal-composed", name, fields.meal_type));
   });
   // A weighed pot is kept as a saved meal and logged per portion from there, never directly.
   const weight = ui.form.elements.cooked_weight_g;
@@ -334,8 +343,8 @@ function openNutritionCompose() {
 }
 
 // "+ Mahlzeit" under the diary day (#4304): a meal type, the search over products and foods, and the
-// saved meals. A picked food asks for its amount and becomes a new meal of the shown day (a product
-// through the outbox, whose edit knows products only); a saved meal is logged at once.
+// saved meals. A picked food asks for its amount and becomes a new meal of the shown day (the outbox's
+// edit knows products only); a saved meal is logged at once. All three wait in the outbox when offline.
 const NUTRITION_ADD_TYPES = ["breakfast", "lunch", "dinner", "snack"];
 
 // Today the type the server gives a meal without one at this hour (backend/nutrition/models.py
@@ -362,9 +371,8 @@ async function logNutritionAddedMeal(ui, row, log) {
   setSaving(log, true);
   const generation = state.sessionGeneration;
   try {
-    const result = row.key === "product_id"
-      ? await saveOwnEntry({ kind: "meal", method: "POST", path: "/api/nutrition/entry", payload, queuedPayload: queuedMealPayload(payload), label: `„${row.name}“ als ${label}` })
-      : await api("/api/nutrition/entry", { method: "POST", body: JSON.stringify(payload) });
+    // A product waits as an editable "meal"; a food of the database as a composed one.
+    const result = await saveOwnEntry({ kind: row.key === "product_id" ? "meal" : "meal-composed", method: "POST", path: "/api/nutrition/entry", payload, queuedPayload: queuedMealPayload(payload), label: `„${row.name}“ als ${label}` });
     if (generation !== state.sessionGeneration) return;
     ui.dialog.close();
     if (result.outboxEntry) { nutritionTemplateStatus().textContent = `„${row.name}“ wartet, noch nicht gesendet.`; return; }
@@ -412,7 +420,7 @@ async function openNutritionAddMeal() {
       // A pot is never logged whole at one tap: its dialog asks for the grams.
       pick.addEventListener("click", () => {
         const mealType = ui.form.elements.meal_type.value;
-        if (!template.cooked_weight_g) { void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: mealType }, `„${template.name}“ eingetragen.`, pick); return; }
+        if (!template.cooked_weight_g) { void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: mealType }, `„${template.name}“ eingetragen.`, pick, nutritionQueuedMeal("meal-saved", template.name, mealType)); return; }
         ui.dialog.close();
         openNutritionTemplateLog(template, mealType);
       });

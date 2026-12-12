@@ -206,7 +206,27 @@ function finishAppShellLoading() {
   if (!$("#loginDialog")?.open) shell.hidden = false;
   shell.classList.remove("is-loading");
   shell.removeAttribute("aria-busy");
-  void AppRouter.navigate(AppRouter.routeFromHash(), { historyMode: AppRouter.hashContainsKnownRoute() ? "none" : "replace" });
+  void AppRouter.navigate(AppRouter.routeFromHash(), { historyMode: AppRouter.hashContainsKnownRoute() ? "none" : "replace" }).then(runCaptureShortcut);
+}
+
+// The home-screen shortcuts (manifest `shortcuts`, #4915) start the app on their screen with
+// `?capture=meal|weight|barcode`. The name is taken from the URL once, which stays clean, and its
+// capture opens after the first render, also after a login.
+const CAPTURE_SHORTCUTS = Object.freeze({ meal: () => openNutritionAddMeal(), weight: () => openWeightDialog(), barcode: () => scanNutritionBarcode() });
+let captureShortcut = (() => {
+  const url = new URL(globalThis.location.href);
+  const name = url.searchParams.get("capture");
+  if (name === null) return null;
+  url.searchParams.delete("capture");
+  globalThis.history.replaceState(globalThis.history.state, "", url);
+  return Object.hasOwn(CAPTURE_SHORTCUTS, name) ? name : null;
+})();
+
+function runCaptureShortcut(applied) {
+  const open = applied && state.data && CAPTURE_SHORTCUTS[captureShortcut];
+  if (!open) return;
+  captureShortcut = null;
+  void open();
 }
 
 // The server can be unreachable while the device stays online, so the session

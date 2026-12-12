@@ -352,9 +352,12 @@ Request: JSON body `{"date": "YYYY-MM-DD", "folds_mm": {site: number or
 or `triceps`, `suprailiac`, `thigh` (women), each one to three readings of
 2 to 80 mm (comma decimals allowed); the site's value is their median
 (#3556).
-The date must not be in the future.
+The date must not be in the future. A repeated `Idempotency-Key` header
+(UUID) answers the stored result and writes nothing; the same key on
+another path answers 409.
 
-Response: 200 as `GET /api/body/skinfolds`.
+Response: 200 as `GET /api/body/skinfolds`, plus `remote` (the Garmin
+Connect outcome).
 
 Errors: 400 "Das Messdatum fehlt oder ist ungültig."; 400 "Das Messdatum
 darf nicht in der Zukunft liegen."; 400 "Bitte genau drei Stellen messen:
@@ -1074,7 +1077,9 @@ quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the wei
 to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
 of the saved values and its description names "350 g von 1850 g". The other
 fields are optional and as in `POST /api/nutrition/entry`. The values are
-the saved meal's, scaled by the server.
+the saved meal's, scaled by the server. A repeated `Idempotency-Key` header
+(UUID) answers the stored result and writes nothing; the same key on another
+path answers 409.
 
 Response: 200 `{"ok": true, "entry", "change"}`.
 

@@ -281,7 +281,7 @@ class NutritionPostRoutes:
                     path,
                     Access.SESSION_CSRF,
                     handle,
-                    replayable=path == NUTRITION_ENTRY_PATH,
+                    replayable=path in (NUTRITION_ENTRY_PATH, f"{TEMPLATES_PATH}/log"),
                 )
                 for path, handle in (
                     ("/api/nutrition/yazio/check", self._check_yazio),
@@ -568,7 +568,9 @@ class NutritionPostRoutes:
         to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
         of the saved values and its description names "350 g von 1850 g". The other
         fields are optional and as in `POST /api/nutrition/entry`. The values are
-        the saved meal's, scaled by the server.
+        the saved meal's, scaled by the server. A repeated `Idempotency-Key` header
+        (UUID) answers the stored result and writes nothing; the same key on another
+        path answers 409.
 
         Response: 200 `{"ok": true, "entry", "change"}`.
 
