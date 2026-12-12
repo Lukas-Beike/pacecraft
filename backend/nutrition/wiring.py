@@ -61,6 +61,7 @@ from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.training_calendar import IntervalsCalendar
+from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.open_food_facts import OpenFoodFactsClient
 from backend.providers.yazio import YazioClient
@@ -184,10 +185,32 @@ class NutritionServices:
     garmin_day_steps: Callable[[Any], dict[str, Any]]
     # Resting and daily expenditure per source and their fit (#3099).
     energy_view: EnergyView
+    # Each calendar week's energy availability of the last n closed days (#4914).
+    availability_weeks: Callable[[int], dict[str, dict[str, Any] | None]]
     # The weight (kg) and the training calendar of an ISO day, for the macro ranges.
     macro_context: Callable[[str], tuple[Any, Any]]
     # One run re-checking every product (#3299); stopped at shutdown.
     product_refresh: ProductRefreshRunner
+
+
+# A read of energy inputs ending on the date it names.
+type InputsRead = Callable[[], tuple[date, EnergyInputs | None]]
+
+
+def _history_inputs(
+    read: Callable[[], tuple[date, OwnHistory]],
+) -> tuple[date, EnergyInputs | None]:
+    """The inputs of a 12-week history read."""
+    end, (inputs, _, _) = read()
+    return end, inputs
+
+
+def _current_inputs(
+    kept: InputsRead, fresh: InputsRead, end: date
+) -> EnergyInputs | None:
+    """The kept inputs while they end on ``end``, else a fresh read."""
+    kept_end, inputs = kept()
+    return inputs if kept_end == end else fresh()[1]
 
 
 def _current_weight_kg(ctx: AppContext) -> float | None:
@@ -458,6 +481,29 @@ def build_nutrition(
             ctx, energy_sources(), calendar, end, day, today, periods, days
         )
 
+    # The inputs the energy view and Verlauf keep per period, and their fresh read.
+    period_reads: dict[str, tuple[InputsRead, InputsRead]] = {
+        **{
+            key: (kept_periods[key], partial(yesterdays_periods, FIT_PERIODS[key]))
+            for key in LONG_PERIODS
+        },
+        **dict.fromkeys(
+            set(FIT_PERIODS) - LONG_PERIODS,
+            (
+                partial(_history_inputs, kept_history),
+                partial(_history_inputs, yesterdays_history),
+            ),
+        ),
+    }
+
+    def weekly_availability(days: int) -> dict[str, dict[str, Any] | None]:
+        # From the kept inputs: no read of its own unless a day has passed.
+        end = ctx.clock.now().date() - timedelta(days=1)
+        inputs = _current_inputs(*period_reads[f"{days}d"], end)
+        if inputs is None:
+            return {}
+        return availability_weeks(inputs, end - timedelta(days=days - 1), end)
+
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
         secret_values=food_database.yazio_secret_values,
@@ -482,6 +528,7 @@ def build_nutrition(
             db, energy_sources(), ctx.clock.now().date()
         ),
         energy_view=energy_view,
+        availability_weeks=weekly_availability,
         macro_context=partial(_macro_context, ctx, calendar),
         product_refresh=ProductRefreshRunner(
             # Every product, not the first 1000 the list shows.

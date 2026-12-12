@@ -23,17 +23,26 @@ from backend.errors import AppError
 
 PACK_TOOL = "read_context_pack"
 PACK_VERSION = 1
-TASKS = ("meals",)
+TASKS = ("meals", "weeks")
 PACK_CHARS = 58_000
 # Coaching context sections per task, read through read_coach_context.
-_CONTEXT = {"meals": ("durable_profile", "body", "nutrition_products")}
+_CONTEXT = {
+    "meals": ("durable_profile", "body", "nutrition_products"),
+    "weeks": ("durable_profile", "body"),
+}
 _MORE = {
     "meals": (
         "read_nutrition with start and end for a range; read_nutrition with "
         "energy true for the energy window_basis; lookup_food and "
         "calculate_food_nutrition (Schreibend) for new foods"
     ),
+    "weeks": (
+        "read_nutrition with start and end for the days of a week (31 days at "
+        "most); read_context_pack task meals for one day"
+    ),
 }
+# The weekly review of the last n closed days (#4914).
+type WeeklyReview = Callable[[Any], dict[str, Any]]
 
 
 def _without_products(value: Any) -> Any:
@@ -94,6 +103,11 @@ def pack_schema() -> dict[str, Any]:
                     "energy and carbohydrate range)."
                 ),
             },
+            "days": {
+                "type": "integer",
+                "enum": [28, 91, 182, 365],
+                "description": "weeks: the closed days before today (none: 365).",
+            },
         },
         "required": ["task"],
         "additionalProperties": False,
@@ -103,7 +117,9 @@ def pack_schema() -> dict[str, Any]:
 PACK_DESCRIPTION = (
     "Read the facts one task needs in one call, computed by Fuelcraft: meals "
     "(the day's diary, totals, energy, the last 7 days, the current body values "
-    "and saved products). Read-only; start every task with it."
+    "and saved products) or weeks (a block's calendar weeks up to 12 months: "
+    "intake, own expenditure, balance, weight, body fat, energy availability, "
+    "the period's deficit). Read-only; start every task with it."
 )
 
 
@@ -124,17 +140,23 @@ class McpContextPacks:
         self,
         read_tools: Callable[[], CoachReadToolService],
         today: Callable[[], date],
+        weeks: WeeklyReview | None = None,
     ) -> None:
         self._read_tools = read_tools
         self._today = today
+        self._weeks = weeks
 
     def build(self, arguments: dict[str, Any]) -> dict[str, Any]:
         task = arguments.get("task")
-        if task not in TASKS:
+        if task not in TASKS or (task == "weeks" and self._weeks is None):
             raise AppError(400, "Unbekannte Aufgabe.", reason="unknown_pack")
         reads = self._read_tools()
-        day = self._day(arguments.get("date"))
-        facts = self._meals(reads, day or self._today())
+        if self._weeks is not None and task == "weeks":
+            facts = {"weekly": self._weeks(arguments.get("days", 365))}
+        else:
+            facts = self._meals(
+                reads, self._day(arguments.get("date")) or self._today()
+            )
         _, context = reads.context_sections(list(_CONTEXT[task]))
         return self._packed(task, facts, context)
 
