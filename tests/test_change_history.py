@@ -115,7 +115,7 @@ RELEASED_AUDIT_FIELDS = {
         ]
     ),
     # #4925: the gut tolerance of one fuelled session.
-    "session_tolerance": frozenset(["mark", "symptoms"]),
+    "session_tolerance": frozenset(["date", "mark", "symptoms"]),
     "metric_export": frozenset(
         [
             "body_fat",

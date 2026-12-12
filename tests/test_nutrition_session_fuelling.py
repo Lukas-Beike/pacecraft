@@ -526,6 +526,14 @@ class SessionToleranceTests(unittest.TestCase):
         self,
     ) -> None:
         first = {"garmin_activity_id": "g1", "mark": "mild", "symptoms": ["reflux"]}
+        # The change names its session's day, so the history line says which.
+        with self.manager.reader() as db:
+            self.assertIsNone(self.service.current(db, "g1")[0])
+        self.assertEqual(self.service.save(first)["tolerance"]["date"], "2026-12-06")
+        self.undo(lambda: self.service.save({**first, "mark": "good"}))
+        self.undo(lambda: self.service.save({**first, "symptoms": []}))
+        with self.manager.unit_of_work() as db:
+            self.service.restore_in_transaction(db, "g1", None, None)
         self.undo(lambda: self.service.save(first))
         self.assertIsNone(self.stored())
         self.service.save(first)
@@ -563,7 +571,26 @@ class SessionToleranceTests(unittest.TestCase):
             eaten("2026-12-06T09:30:00", "Gel 1", 50.0, nutrition_basis=gel),
             eaten("2026-12-06T10:30:00", "Gel 2", 25.0, nutrition_basis=gel),
             eaten("2026-12-06T11:00:00", "Riegel · 1 Stück", 30.0),
-            eaten("2026-12-01T09:30:00", "Gel 3", 40.0, nutrition_basis=gel),
+            # A gel logged together with a drink counts for both (Fable on #4925).
+            eaten(
+                "2026-12-01T09:30:00",
+                "Gel 3 + Iso",
+                40.0,
+                nutrition_basis={
+                    "kind": "composite",
+                    "components": [
+                        {"name": "Gel", "amount": 1, "nutrition_basis": gel},
+                        {
+                            "name": "Iso",
+                            "amount": 1,
+                            "nutrition_basis": {
+                                "kind": "database",
+                                "food": {"id": "off:iso", "name": "Iso"},
+                            },
+                        },
+                    ],
+                },
+            ),
             eaten("2026-12-01T10:00:00", "Banane", 20.0),
             # Before the start: not a product of the session.
             entry("2026-12-06T07:00:00", "pre_session", description="Toast"),
@@ -607,7 +634,12 @@ class SessionToleranceTests(unittest.TestCase):
                 (p["name"], p["sessions"], p["max_g_per_h"], p["good"])
                 for p in read["products"]
             ],
-            [("Gel", 2, 42.0, 1), ("Banane", 1, 30.0, 0), ("Riegel", 1, 42.0, 1)],
+            [
+                ("Gel", 2, 42.0, 1),
+                ("Banane", 1, 30.0, 0),
+                ("Iso", 1, 30.0, 0),
+                ("Riegel", 1, 42.0, 1),
+            ],
         )
 
     def test_an_unmarked_session_with_an_unknown_rate_keeps_both_unknown(self) -> None:
@@ -618,7 +650,7 @@ class SessionToleranceTests(unittest.TestCase):
                 "entries": [
                     {
                         "side": "during",
-                        "product": {"key": "text:gel", "name": "Gel"},
+                        "products": [{"key": "text:gel", "name": "Gel"}],
                     }
                 ],
             }

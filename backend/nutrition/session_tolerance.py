@@ -20,6 +20,7 @@ from backend.db import garmin_activity_store, session_tolerance_store
 from backend.db.manager import DatabaseManager
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import EnergySources
+from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_plan import meal_key, template_ids
 from backend.nutrition.session_fuelling import read_long_session_fuelling
 
@@ -73,9 +74,10 @@ def product_rows(sessions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for session in sessions:
         during = {
-            e["product"]["key"]: e["product"]["name"]
+            product["key"]: product["name"]
             for e in session.get("entries") or []
-            if e.get("side") == "during" and e.get("product")
+            if e.get("side") == "during"
+            for product in e.get("products") or []
         }
         rate = session["during"].get("carbs_g_per_h")
         good = (session.get("tolerance") or {}).get("mark") == "good"
@@ -102,9 +104,22 @@ def read_session_fuelling(
     ``products`` table of its listed sessions."""
     names = template_ids(templates)
 
-    def product_of(entry: Mapping[str, Any]) -> dict[str, str]:
+    def product_of(entry: Mapping[str, Any]) -> list[dict[str, str]]:
+        """Every product or database food of an entry, one per component, so
+        a gel logged with a drink counts for both (Fable on #4925); an entry
+        without one keeps its saved-meal or text identity."""
+        found = []
+        for component in entry_components(dict(entry)):
+            basis = component.get("nutrition_basis") or {}
+            item = basis.get("product") or basis.get("food") or {}
+            ident = item.get("id")
+            if ident:
+                name = str(item.get("name") or component.get("name") or ident)
+                found.append({"key": f"{basis.get('kind')}:{ident}", "name": name})
+        if found:
+            return found
         (kind, ident), ref = meal_key(entry, names)
-        return {"key": f"{kind}:{ident}", "name": ref["name"]}
+        return [{"key": f"{kind}:{ident}", "name": ref["name"]}]
 
     result = read_long_session_fuelling(db, sources, today, product_of)
     marks = session_tolerance_store.by_ids(
@@ -114,6 +129,15 @@ def read_session_fuelling(
         {**s, "tolerance": _view(marks.get(str(s["id"])))} for s in result["sessions"]
     ]
     return {**result, "sessions": sessions, "products": product_rows(sessions)}
+
+
+def _dated(db: Any, tolerance: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The mark with its session's local day, so a history line names the
+    session (Fable on #4925); the day is not stored with the mark."""
+    if tolerance is None:
+        return None
+    day = garmin_activity_store.local_date(db, tolerance["garmin_activity_id"])
+    return {**tolerance, "date": day}
 
 
 class SessionToleranceService:
@@ -136,11 +160,14 @@ class SessionToleranceService:
                     "Diese Einheit ist nicht in der Garmin-Aktivitätsliste.",
                     reason="session_not_found",
                 )
-            before = session_tolerance_store.get(db, activity_id)
+            before = _dated(db, session_tolerance_store.get(db, activity_id))
             if before and all(before[k] == v for k, v in tolerance.items()):
                 return {"tolerance": before, "changed": False}
-            stored = session_tolerance_store.put(
-                db, {**tolerance, "updated_at": self._utc_now()}
+            stored = _dated(
+                db,
+                session_tolerance_store.put(
+                    db, {**tolerance, "updated_at": self._utc_now()}
+                ),
             )
             change_history.record_change(
                 db,
@@ -155,7 +182,7 @@ class SessionToleranceService:
     def current(
         self, db: Any, entity_id: str
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        value = session_tolerance_store.get(db, entity_id)
+        value = _dated(db, session_tolerance_store.get(db, entity_id))
         return value, change_history.audit_projection(ENTITY_TYPE, value)
 
     def restore_in_transaction(

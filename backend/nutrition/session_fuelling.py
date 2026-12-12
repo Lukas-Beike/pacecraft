@@ -45,7 +45,7 @@ MIN_SALT_KNOWN_SHARE: Final = 0.5
 
 Window = tuple[datetime, datetime]
 # An entry's product: ``{"key", "name"}`` (#4925).
-type ProductOf = Callable[[Mapping[str, Any]], dict[str, str]]
+type ProductOf = Callable[[Mapping[str, Any]], list[dict[str, str]]]
 
 
 def carbohydrate_per_hour(duration_s: float | None) -> dict[str, Any] | None:
@@ -273,7 +273,7 @@ def session_fuelling(
                 "carbs_g": e.get("carbs_g"),
                 "volume_ml": e.get("volume_ml"),
                 "linked": bool(e.get("session_chosen")),
-                **({"product": product_of(e)} if product_of else {}),
+                **({"products": product_of(e)} if product_of else {}),
             }
             for side, found in (("before", before), ("during", during))
             for e in found

@@ -415,7 +415,8 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "first_threshold": {"date", "sport", "value", "origin", "estimate"},
         "race_caffeine": {"doses", "weight_kg", "mg_per_kg"},
         "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
-        "session_tolerance": {"mark", "symptoms"},
+        # The session's local day names the line; it is read, never restored.
+        "session_tolerance": {"mark", "symptoms", "date"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:

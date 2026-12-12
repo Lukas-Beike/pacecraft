@@ -40,8 +40,8 @@ needs no documentation edit (#3130).
 | 34 | 2.2.28 to 2.2.76 |
 | 35 | 2.3.0 to 2.3.5 |
 | 36 | 3.0.0 to 3.0.8 |
-| 37 | 3.0.9 to 3.0.10 |
-| 38 | after 3.0.10 (#4925) |
+| 37 | since 3.0.9 |
+| 38 | not released yet |
 
 Versions 27 to 37 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
