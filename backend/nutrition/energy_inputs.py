@@ -875,6 +875,14 @@ def energy_basis(db: Any, sources: EnergySources, today: date) -> dict[str, Any]
                 sources.weighin_counts(db, history_start(end), end)
             )
         }
+        # The 12 weeks' weigh-in days left out as loading water (#4913), so
+        # the counts above that hold them still add up.
+        | {
+            "loading_water_weighins": len(
+                set(sources.weights(db, history_start(end), end))
+                & set(sources.water_days(db, history_start(end), end))
+            )
+        }
         | {
             "weighin_source_offset": source_offset(
                 inputs,

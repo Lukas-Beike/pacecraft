@@ -169,7 +169,8 @@ def water_hint_for_today(
     if loading:
         return {
             "date": today.isoformat(),
-            "direction": "up",
+            # No marked step is checked on such a day, so none is named.
+            "direction": None,
             "causes": ["carb_loading"],
             "coach_note": coach_note("up", ["carb_loading"]),
         }

@@ -439,7 +439,7 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
 ### Requirement: Loading water is no tissue
-The energy model SHALL leave out the weigh-ins from the first loading day, 2 days before an A race of the calendar or a stored plan's race, to 3 days after it: the weight line, the deficit, the loss rate and the race-day projection do not read their water as tissue (athlete F10, #4913). This morning's weigh-in on such a day carries the hint `carb_loading` without a kilogram figure.
+The energy model SHALL leave out the weigh-ins from the first loading day, 2 days before an A race of the calendar or a stored plan's race, to 3 days after it: the weight line, the current weight, the deficit, the loss rate and the race-day projection do not read their water as tissue (athlete F10, #4913). A past A race stays known after it left the calendar window. This morning's weigh-in on such a day carries the hint `carb_loading` without a direction or kilogram figure.
 
 #### Scenario: Weigh-ins around a race
 - **WHEN** the race is on the 25th

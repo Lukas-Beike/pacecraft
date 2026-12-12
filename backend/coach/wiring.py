@@ -44,7 +44,12 @@ def build_coach_read_tools(
         skinfolds = ctx.athlete.skinfolds()
         with ctx.database().read_snapshot() as db:
             return read_current_body(
-                ctx.canonical_read, db, local_date(), skinfolds.measurements_on
+                ctx.canonical_read,
+                db,
+                local_date(),
+                skinfolds.measurements_on,
+                # The loading water around a race is no tissue (#4913).
+                ctx.nutrition.water_days,
             )
 
     def mcp_written() -> list[str]:
