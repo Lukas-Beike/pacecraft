@@ -39,7 +39,11 @@ from backend.nutrition.models import (
     nutrition_number,
     validate_iso_date,
 )
-from backend.nutrition.sync_status import NutritionSyncStatusService, OwnDayTotals
+from backend.nutrition.sync_status import (
+    DayStatuses,
+    NutritionSyncStatusService,
+    OwnDayTotals,
+)
 from backend.runtime.ports import ObservationReader
 
 INVALID_ENTRY_ID = "Ungültige Eintrags-ID."
@@ -186,6 +190,7 @@ class NutritionDiaryService:
         observation_reader: Callable[[], ObservationReader],
         own_day_totals: OwnDayTotals | None = None,
         on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
+        day_statuses: DayStatuses | None = None,
     ) -> None:
         # Told the changed days inside the entry's transaction, also an undone
         # one: the Intervals.icu nutrition totals (#4867). Returns the receipt state.
@@ -202,7 +207,9 @@ class NutritionDiaryService:
             local_now,
             observation_reader,
             own_day_totals,
+            day_statuses,
         )
+        self._day_statuses = day_statuses
 
     @property
     def sync_status(self) -> NutritionSyncStatusService:
@@ -811,6 +818,12 @@ class NutritionDiaryService:
         for entry in entries:
             by_date.setdefault(entry["meal_date"], []).append(entry)
         summaries: list[dict[str, Any]] = []
+        # Whether the energy model counts each day, and why (#4922).
+        statuses = (
+            self._day_statuses([date.fromisoformat(day) for day in sorted(by_date)])
+            if self._day_statuses
+            else {}
+        )
         for date_key in sorted(by_date):
             day_entries = by_date[date_key]
             summary = NutritionDaySummary(
@@ -821,6 +834,7 @@ class NutritionDiaryService:
                 entries=[NutritionEntry.from_dict(e).to_dict() for e in day_entries],
             ).to_dict()
             add_intake_totals(summary)
+            summary["day_status"] = statuses.get(date.fromisoformat(date_key))
             summaries.append(summary)
         return summaries
 

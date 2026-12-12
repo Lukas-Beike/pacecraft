@@ -1019,6 +1019,12 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 self.assertEqual(days, sum(week["days"] for week in weekly["weeks"]))
                 self.assertIn("weight_kg", weekly["body_edge_means"])
                 self.assertTrue(pack["projection"]["complete"])
+                # The wired model status of every closed day (#4922).
+                self.assertTrue(all(day["day_status"] for day in summary["days"]))
+                self.assertEqual(
+                    summary["counted_days"],
+                    sum(week["counted_days"] for week in weekly["weeks"]),
+                )
 
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
@@ -1035,6 +1041,9 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         )
         diary = server.APP.nutrition.energy_view(today.isoformat())
         self.assertEqual(diary["goal"], energy_today["goal"])
+        # #4922: the asked day's model status, as the diary card shows it.
+        self.assertEqual(diary["day_status"], energy_today["day_status"])
+        self.assertIn("reason", energy_today["day_status"])
         self.assertEqual(diary["rows"], energy_today["rows"])
         # #4047: the card and the Coach read the one water flag of the weigh-in step.
         self.assertIn("water_hint", energy_today)

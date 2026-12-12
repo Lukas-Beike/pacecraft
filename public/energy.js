@@ -615,10 +615,27 @@ function energyPending(day = null, period = null) {
 }
 
 // The card sits in the diary in place of the former Garmin expenditure card (#3252).
+// "Zählt für dein Modell" (#4922): whether the energy model counts the shown day, and why.
+function energyDayStatusCard(read) {
+  const status = read?.day_status;
+  if (!status) return null;
+  const least = status.min_kcal ? `, über ${formatWhole(status.min_kcal)} kcal` : "";
+  const reasons = {
+    complete: `${status.entries} Einträge${least}`,
+    no_entries: "Keine Einträge",
+    few_entries: `Nur ${status.entries} Eintrag (mind. ${status.min_entries})`,
+    below_rest_share: `Unter ${formatWhole(status.min_kcal)} kcal (70 % von Ruhe + Verdauung)`,
+  };
+  const chip = h("span", `status-chip ${status.counted ? "success" : "warning"}`, status.counted ? "ja" : "nein");
+  return h("section", { className: "analysis-chart-card", dataset: { dayStatus: status.reason } },
+    h("div", "verlauf-head", h("h3", null, "Zählt für dein Modell"), chip), h("p", null, reasons[status.reason]));
+}
+
 function energyDiaryCards() {
   const pending = energyPending(energyDay());
   if (pending) return [pending];
   return [
+    energyDayStatusCard(energyRead),
     h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), energyUsage(energyRead), energyLearnedLine(energyRead)),
     energyWeekCard(energyRead),
   ].filter(Boolean);

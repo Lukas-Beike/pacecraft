@@ -354,6 +354,29 @@ class CompleteDayTests(unittest.TestCase):
         # Without a resting rate the entries decide, as before.
         self.assertTrue(balance.is_complete(self.day(900.0, 2500.0), None))
 
+    def test_the_day_status_names_the_reason(self) -> None:
+        # #4922: the reason behind is_complete, with what it rests on.
+        status = balance.day_status(self.day(1400.0, 0.0), 1800.0)
+        self.assertEqual(
+            status,
+            {
+                "counted": False,
+                "reason": "below_rest_share",
+                "entries": 4,
+                "min_entries": 2,
+                "min_kcal": 1422,
+            },
+        )
+        for day, reason in (
+            (None, "no_entries"),
+            (balance.DayInputs(), "no_entries"),
+            (self.day(2600.0, 0.0, entries=1), "few_entries"),
+            (self.day(1430.0, 0.0), "complete"),
+        ):
+            with self.subTest(reason=reason):
+                self.assertEqual(balance.day_status(day, 1800.0)["reason"], reason)
+        self.assertIsNone(balance.day_status(self.day(900.0, 0.0), None)["min_kcal"])
+
     def test_a_window_counts_its_long_days(self) -> None:
         # One long day a week (activity 2,500, intake 2,600), the rest 2,300.
         inputs = series(lambda n: 2600.0 if n % 7 == 0 else 2300.0, days=28)

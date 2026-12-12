@@ -69,6 +69,10 @@ def _week_row(
         "first_day": days[0]["date"],
         "last_day": days[-1]["date"],
         "days": len(days),
+        # The days the energy model counts (#4922).
+        "counted_days": sum(
+            1 for day in days if (day.get("day_status") or {}).get("counted")
+        ),
     }
     for key in (*_MEANS, *_MACROS):
         values = [day[key] for day in days if day.get(key) is not None]
@@ -154,6 +158,7 @@ def weekly_review(
             **{key: body_window["metrics"][key][0]["edge_means"] for key in _BODY},
         },
         "low_ea_streaks": _streaks(rows),
+        "anomalies": summary.get("anomalies", []),
         "weeks": rows,
     }
 

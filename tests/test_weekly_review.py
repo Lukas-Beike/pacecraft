@@ -10,6 +10,7 @@ from typing import Any
 from backend.coach.context import coach_context_json_size
 from backend.coach.mcp_packs import PACK_CHARS, McpContextPacks
 from backend.errors import AppError
+from backend.nutrition.diary_audit import ANOMALY_LIMIT
 from backend.nutrition.weekly_review import read_weekly_review, weekly_review
 
 _MACROS = ("carbs_g", "protein_g", "fat_g")
@@ -70,7 +71,12 @@ class WeeklyReviewTests(unittest.TestCase):
         days[0]["intake_kcal"] = 0
         days[1].update(intake_kcal=2000, expenditure_kcal=2400, balance_kcal=-400)
         days[90]["expenditure_kcal"] = 2100
+        # The model counts the 2nd and the 3rd, not the 1st (#4922).
+        days[0]["day_status"] = {"counted": False, "reason": "few_entries"}
+        for day in days[1:3]:
+            day["day_status"] = {"counted": True, "reason": "complete"}
         weeks = weekly_review(_summary(days), None, _body(), {})["weeks"]
+        self.assertEqual(2, weeks[0]["counted_days"])
         self.assertEqual(14, len(weeks))
         first, second, last = weeks[0], weeks[1], weeks[13]
         self.assertEqual(
@@ -162,9 +168,16 @@ class WeeklyReviewTests(unittest.TestCase):
             asked.append(("energy", day, period))
             return {"fit_scale": {"365d": {"own_kcal": 2750, "deficit": None}}}
 
+        # A full anomaly list (#4922) still fits the pack.
+        anomalies = [
+            {"date": day["date"], "kind": "amount_high", "entry_id": "e" * 36,
+             "name": "x" * 120, "amount": 600.0, "unit": "g", "usual_amount": 80.0}
+            for day in days[:ANOMALY_LIMIT]
+        ]  # fmt: skip
+
         def week_summary(period: int) -> dict[str, Any]:
             asked.append(("summary", period))
-            return _summary(days)
+            return {**_summary(days), "anomalies": anomalies}
 
         def review(days_asked: Any) -> dict[str, Any]:
             return read_weekly_review(
@@ -195,6 +208,7 @@ class WeeklyReviewTests(unittest.TestCase):
         self.assertLessEqual(coach_context_json_size(pack), PACK_CHARS)
         weekly = pack["facts"]["weekly"]
         self.assertEqual(53, len(weekly["weeks"]))
+        self.assertEqual(anomalies, weekly["anomalies"])
         self.assertEqual(2750, weekly["own_kcal"])
         self.assertEqual(["body", "durable_profile"], sorted(pack["facts"]["context"]))
         for wrong in (30, "365", True):

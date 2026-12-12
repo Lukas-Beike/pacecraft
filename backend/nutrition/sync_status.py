@@ -10,6 +10,7 @@ from backend.db import garmin_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
+from backend.nutrition.diary_audit import diary_anomalies
 from backend.nutrition.intake_totals import INTAKE_FIELDS, add_intake_totals
 from backend.nutrition.models import validate_iso_date
 from backend.performance.daily_health import (
@@ -26,6 +27,8 @@ WEEK_PERIODS = (7, 28, 91, 182, 365)
 
 # The "Aus deinen Daten" day total per day, None where it has no value (#3600).
 type OwnDayTotals = Callable[[list[date]], Mapping[date, float | None]]
+# Whether the energy model counts each day, and why; a day it does not read is absent (#4922).
+type DayStatuses = Callable[[list[date]], Mapping[date, dict[str, Any]]]
 
 
 class NutritionSyncStatusService:
@@ -37,7 +40,9 @@ class NutritionSyncStatusService:
         local_now: Callable[[], datetime],
         observation_reader: Callable[[], ObservationReader],
         own_day_totals: OwnDayTotals | None = None,
+        day_statuses: DayStatuses | None = None,
     ) -> None:
+        self._day_statuses = day_statuses
         # The period balance's expenditure: the own day totals (#3600), else
         # the wearable's daily total where they are not wired.
         self._own_day_totals = own_day_totals
@@ -167,6 +172,11 @@ class NutritionSyncStatusService:
             if self._own_day_totals
             else None
         )
+        statuses = (
+            self._day_statuses([date.fromisoformat(day) for day in dates])
+            if self._day_statuses
+            else {}
+        )
         days = []
         for summary in summaries:
             add_intake_totals(summary)
@@ -182,7 +192,12 @@ class NutritionSyncStatusService:
                 if own is None
                 else own.get(date.fromisoformat(summary["date"]))
             )
-            days.append(_week_day(summary, expenditure, total))
+            days.append(
+                {
+                    **_week_day(summary, expenditure, total),
+                    "day_status": statuses.get(date.fromisoformat(summary["date"])),
+                }
+            )
         averages = {}
         for key in (
             "intake_kcal",
@@ -207,6 +222,12 @@ class NutritionSyncStatusService:
             "averages": averages,
             "balance_kcal": sum(balances) if balances else None,
             "balance_days": len(balances),
+            # The days the energy model counts, of those it reads (#4922).
+            "counted_days": sum(
+                1 for day in days if (day["day_status"] or {}).get("counted")
+            ),
+            # Likely logging mistakes of the period, newest first (#4922).
+            "anomalies": diary_anomalies(summaries),
             # Where expenditure_kcal comes from: "own" (#3600) or "device".
             "expenditure_source": "device" if own is None else "own",
         }

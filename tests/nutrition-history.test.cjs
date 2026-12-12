@@ -140,7 +140,7 @@ test("weekly chart averages observed days independently and preserves empty week
   assert.equal(context.nutritionChartDays(days.slice(0, 28)).length, 28);
 });
 
-const BALANCE = ["NUTRITION_WEEK_MACROS", "nutritionStatTile", "nutritionMacroCard", "nutritionGoalText", "nutritionBalanceCard", "nutritionPeriodText", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekValue", "nutritionChartSeries", "nutritionChartBalance", "nutritionRowLabel", "nutritionChartDayRow"];
+const BALANCE = ["NUTRITION_WEEK_MACROS", "nutritionStatTile", "nutritionMacroCard", "nutritionGoalText", "nutritionBalanceCard", "nutritionPeriodText", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekValue", "nutritionChartSeries", "nutritionChartBalance", "nutritionRowLabel", "nutritionChartDayRow", "nutritionDayChip"];
 
 // #3704: the Bilanz card's hero is the mean balance per day, coloured by its distance to the goal.
 test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty Zucker, Ballaststoffe or Salz tile", () => {
