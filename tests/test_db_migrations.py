@@ -1167,7 +1167,7 @@ def populated_v36_database(db) -> None:
         "description, kcal, carbs_g, source, nutrition_basis, sync_state, "
         "created_at, updated_at, volume_ml, session_id) VALUES ('gel-36', "
         "'2026-10-16', '2026-10-16T10:00:00', 'during_session', 'Gel', 100, 25, "
-        "'manual', '{\"kind\": \"manual\", \"garmin_link_chosen\": true}', "
+        '\'manual\', \'{"kind": "manual", "garmin_link_chosen": true}\', '
         "'local', ?, ?, 250, 'g-36')",
         (STAMP, STAMP),
     )

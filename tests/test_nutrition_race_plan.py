@@ -39,6 +39,9 @@ PLAN: dict[str, Any] = {
 }
 
 
+NO_RACE: dict[str, Any] = {"race": None}
+
+
 def run(day: str, g_per_h: float | None, sport: str = "run", hours: float = 2.0):
     return {
         "sport": sport,
@@ -101,7 +104,9 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rp.rehearsal(75.0, sessions)["status"], "not_rehearsed")
         self.assertEqual(rp.rehearsal(75.0, sessions)["best_g_per_h"], 66.0)
         found = rp.rehearsal(73.0, sessions)
-        self.assertEqual((found["status"], found["best_date"]), ("rehearsed", "2027-04-04"))
+        self.assertEqual(
+            (found["status"], found["best_date"]), ("rehearsed", "2027-04-04")
+        )
         self.assertEqual(rp.rehearsal(None, sessions)["status"], "no_target")
         self.assertIsNone(rp.rehearsal(60.0, [])["best_g_per_h"])
 
@@ -111,12 +116,16 @@ class RuleTests(unittest.TestCase):
             race_plan_store.put(
                 db, {**rp.validated_plan(PLAN, TODAY), "updated_at": STAMP}
             )
-        diary = {
+        diary: dict[date, list[dict[str, Any]]] = {
             date(2027, 4, 23): [{"carbs_g": 500.0}, {"carbs_g": None}],
             date(2027, 4, 25): [
                 {"carbs_g": 150.0, "logged_at": "2027-04-25T06:30:00"},
                 {"carbs_g": 30.0, "logged_at": "2027-04-25T09:00:00"},
-                {"carbs_g": 99.0, "logged_at": "2027-04-25T05:00:00", "logged_time_known": False},
+                {
+                    "carbs_g": 99.0,
+                    "logged_at": "2027-04-25T05:00:00",
+                    "logged_time_known": False,
+                },
             ],
         }
         with manager.reader() as db:
@@ -129,7 +138,10 @@ class RuleTests(unittest.TestCase):
             )
         self.assertEqual(week["race"]["name"], "Hannover Marathon")
         self.assertEqual(
-            [(d["date"], d["target_g"], d["carbs_g"], d["entries_without_carbs"]) for d in week["loading"]],
+            [
+                (d["date"], d["target_g"], d["carbs_g"], d["entries_without_carbs"])
+                for d in week["loading"]
+            ],
             [("2027-04-23", [700, 840], 500.0, 1), ("2027-04-24", [700, 840], None, 0)],
         )
         self.assertEqual(week["pre_race_meal"]["target_g"], [70, 280])
@@ -142,7 +154,7 @@ class RuleTests(unittest.TestCase):
         manager = temp_database(self, "no_race.db", schema=True)
         with manager.reader() as db:
             week = rp.read_race_week(
-                db, sources({}, {}), lambda _db, _day: None, lambda: {}, TODAY
+                db, sources({}, {}), lambda _db, _day: None, dict, TODAY
             )
         self.assertEqual(week, {"race": None})
 
@@ -189,10 +201,19 @@ class ServiceTests(unittest.TestCase):
         tools = CoachAthleteRecordToolService(
             nutrition_services=Mock(race_plan=lambda: self.service)
         )
-        allowed = {"operation": "save_race_fuelling_plan", "authorization_scope": ["local_race_plan"]}
+        allowed = {
+            "operation": "save_race_fuelling_plan",
+            "authorization_scope": ["local_race_plan"],
+        }
         for intent in (
-            {"operation": "save_race_fuelling_plan", "authorization_scope": ["local_nutrition"]},
-            {"operation": "save_nutrition_entry", "authorization_scope": ["local_race_plan"]},
+            {
+                "operation": "save_race_fuelling_plan",
+                "authorization_scope": ["local_nutrition"],
+            },
+            {
+                "operation": "save_nutrition_entry",
+                "authorization_scope": ["local_race_plan"],
+            },
         ):
             with self.subTest(intent=intent), self.assertRaises(AppError):
                 tools.execute("save_race_fuelling_plan", dict(PLAN), intent)
@@ -205,17 +226,15 @@ class ServiceTests(unittest.TestCase):
 
 
 class ReadSurfaceTests(unittest.TestCase):
-    READ: dict[str, Any] = {"race": None}
-
     def test_route_and_mcp_read(self) -> None:
-        routes = NutritionGetRoutes(Mock(), Mock(), Mock(), race_week=lambda: self.READ)
+        routes = NutritionGetRoutes(Mock(), Mock(), Mock(), race_week=lambda: NO_RACE)
         handler = Mock()
         dispatch_route(routes, handler, "/api/nutrition/race-week")
         handler.send_json.assert_called_once_with(200, {"ok": True, "race": None})
-        reads = CoachReadToolService(Mock(), Mock(), race_week=lambda: self.READ)
+        reads = CoachReadToolService(Mock(), Mock(), race_week=lambda: NO_RACE)
         self.assertEqual(
             reads.execute("read_nutrition", {"race": True}),
-            {"ok": True, "race_week": self.READ},
+            {"ok": True, "race_week": NO_RACE},
         )
 
 

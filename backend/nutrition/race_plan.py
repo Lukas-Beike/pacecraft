@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 
 from backend import change_history
@@ -75,8 +75,10 @@ def _item(raw: Any) -> dict[str, Any]:
     }:
         raise _refuse("Ein Schritt hat unbekannte Felder.")
     minute = raw.get("minute")
-    if isinstance(minute, bool) or not isinstance(minute, int) or not (
-        -300 <= minute <= 1440
+    if (
+        isinstance(minute, bool)
+        or not isinstance(minute, int)
+        or not (-300 <= minute <= 1440)
     ):
         raise _refuse("minute muss eine ganze Zahl von -300 bis 1440 sein.")
     return {
@@ -110,10 +112,13 @@ def validated_plan(payload: Any, today: date) -> dict[str, Any]:
         raise _refuse("Der Renntag liegt in der Vergangenheit.")
     start = payload.get("start_time")
     if start is not None:
+        text = str(start)
         try:
-            parsed = datetime.strptime(str(start), "%H:%M")
+            parsed = time.fromisoformat(text)
         except ValueError:
-            raise _refuse("start_time muss HH:MM sein.") from None
+            parsed = None
+        if parsed is None or len(text) != 5:
+            raise _refuse("start_time muss HH:MM sein.")
         start = parsed.strftime("%H:%M")
     items = payload.get("items")
     if not isinstance(items, list) or len(items) > MAX_ITEMS:
@@ -161,23 +166,26 @@ def rehearsal(
         and s["during"].get("carbs_g_per_h") is not None
     ]
     best = max(runs, default=None)
-    status = (
-        "no_target"
-        if target is None
-        else "rehearsed"
-        if best is not None and best[0] >= REHEARSED_SHARE * target
-        else "not_rehearsed"
-    )
+    status = "no_target"
+    if target is not None:
+        reached = best is not None and best[0] >= REHEARSED_SHARE * target
+        status = "rehearsed" if reached else "not_rehearsed"
     return {
         "status": status,
         "best_g_per_h": None if best is None else best[0],
         "best_date": None if best is None else best[1],
-        "needed_g_per_h": None if target is None else round(REHEARSED_SHARE * target, 1),
+        "needed_g_per_h": None
+        if target is None
+        else round(REHEARSED_SHARE * target, 1),
     }
 
 
 def _band(weight: float | None, per_kg: tuple[int, int]) -> list[int] | None:
-    return None if weight is None else [round(weight * per_kg[0]), round(weight * per_kg[1])]
+    return (
+        None
+        if weight is None
+        else [round(weight * per_kg[0]), round(weight * per_kg[1])]
+    )
 
 
 def _carbs(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -190,7 +198,11 @@ def _carbs(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def _meal(
-    db: Any, sources: EnergySources, race_day: date, start: str | None, weight: float | None
+    db: Any,
+    sources: EnergySources,
+    race_day: date,
+    start: str | None,
+    weight: float | None,
 ) -> dict[str, Any]:
     meal: dict[str, Any] = {
         "g_per_kg": list(MEAL_G_PER_KG),
@@ -199,8 +211,11 @@ def _meal(
     }
     if start is None:
         return {**meal, "carbs_g": None, "entries": 0, "entries_without_carbs": 0}
-    begin = datetime.combine(race_day, datetime.strptime(start, "%H:%M").time())
-    first, last = begin - timedelta(hours=MEAL_HOURS[0]), begin - timedelta(hours=MEAL_HOURS[1])
+    begin = datetime.combine(race_day, time.fromisoformat(start))
+    first, last = (
+        begin - timedelta(hours=MEAL_HOURS[0]),
+        begin - timedelta(hours=MEAL_HOURS[1]),
+    )
     entries = [
         e
         for e in sources.diary(db, race_day, race_day)
@@ -244,7 +259,11 @@ def read_race_week(
         )
     target = None if plan is None else plan_g_per_h(plan)
     return {
-        "race": {"date": race_day.isoformat(), "name": name, "from_calendar": bool(calendar)},
+        "race": {
+            "date": race_day.isoformat(),
+            "name": name,
+            "from_calendar": bool(calendar),
+        },
         "weight_kg": weight,
         "loading": loading,
         "pre_race_meal": _meal(
