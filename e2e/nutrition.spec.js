@@ -607,4 +607,31 @@ test.describe("race week card", () => {
     expect(undone).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   });
+
+  test("@responsive the editor deletes the plan only after the confirmation, with a receipt", async ({ page }) => {
+    const plan = { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: 30, product: "Gel Orange", carbs_g: 40 }] };
+    const loading = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+    const read = {
+      ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+      loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [],
+      pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+      plan, plan_g_per_h: null, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+    };
+    const deleted = [];
+    await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
+    await page.route("**/api/nutrition/race-plan/delete", (route) => { deleted.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, deleted: plan, change: { id: "c2", after_hash: "h2" } } }); });
+    await page.goto("/#nutrition/diary");
+    const card = page.locator("#nutritionRace [data-race-card]");
+    await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
+    await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
+    const dialog = page.locator("#confirmationDialog");
+    await expect(dialog).toContainText("Verpflegungsplan löschen?");
+    await dialog.getByRole("button", { name: "Abbrechen" }).click();
+    expect(deleted).toEqual([]);
+    await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
+    await dialog.getByRole("button", { name: "Löschen" }).click();
+    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gelöscht.");
+    await expect(page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+    expect(deleted).toEqual([{ race_date: "2027-04-25" }]);
+  });
 });

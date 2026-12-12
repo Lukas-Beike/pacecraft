@@ -406,6 +406,24 @@ class RaceFuellingPlanService:
             )
         return {"plan": stored, "changed": True}
 
+    def delete(self, race_date: Any) -> dict[str, Any]:
+        """Remove the plan of a race day, in the app only (athlete, #4913); undo
+        puts it back. 404 ``race_plan_not_found`` without one."""
+        try:
+            day = date.fromisoformat(str(race_date)).isoformat()
+        except ValueError:
+            raise _refuse("race_date muss JJJJ-MM-TT sein.") from None
+        with self._database_manager.unit_of_work() as db:
+            before = race_plan_store.get(db, day)
+            if before is None or not race_plan_store.delete(db, day):
+                raise AppError(
+                    404,
+                    "Verpflegungsplan nicht gefunden.",
+                    reason="race_plan_not_found",
+                )
+            change_history.record_change(db, ENTITY_TYPE, day, "delete", before, None)
+        return before
+
     def current(
         self, db: Any, entity_id: str
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -426,6 +444,10 @@ class RaceFuellingPlanService:
         return race_plan_store.put(
             db,
             {
+                # An undone delete records only the fields that held a value.
+                "start_time": None,
+                "duration_s": None,
+                "target_carbs_g_per_h": None,
                 **(current or {}),
                 **target,
                 "race_date": entity_id,

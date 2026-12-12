@@ -495,7 +495,11 @@ The system SHALL read, for today to today + 3, each day's kcal target (priced as
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Race fuelling plan
-The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one, and nothing deletes a plan (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
+The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
+
+#### Scenario: Delete a plan in the app
+- **WHEN** the athlete confirms "Verpflegungsplan löschen" in the editor
+- **THEN** `POST /api/nutrition/race-plan/delete` removes it with a receipt whose undo puts it back; no MCP tool deletes a plan.
 
 #### Scenario: Invalid plan
 - **WHEN** a plan names a past race day, an unknown field, a step without a whole minute or an amount out of range

@@ -86,6 +86,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
 | POST | `/api/nutrition/race-plan` | Session + CSRF | after access | Store the fuelling plan of one race day, replacing that day's plan (#4913). |
+| POST | `/api/nutrition/race-plan/delete` | Session + CSRF | after access | Remove the fuelling plan of one race day, in the app only (#4913). |
 | GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
@@ -1060,6 +1061,15 @@ undo reference; `change` is `null` when the plan was already stored as sent.
 
 Errors: 400 `invalid_race_plan` for unknown fields, a race day in the past,
 a bad time or number, or more than 60 steps.
+
+### `POST /api/nutrition/race-plan/delete`
+
+Request: JSON body `{"race_date": "YYYY-MM-DD"}`. No MCP tool deletes a plan.
+
+Response: 200 `{"ok": true, "deleted", "change"}` with the removed plan and
+the undo reference that puts it back.
+
+Errors: 400 `invalid_race_plan` for a bad date; 404 `race_plan_not_found`.
 
 ### `GET /api/nutrition/race-week`
 
