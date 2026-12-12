@@ -60,6 +60,8 @@ _LOCAL_WRITES = {
     "save_nutrition_entry",
     "save_nutrition_product",
     "save_nutrition_template",
+    # The race fuelling plan of one race day (#4913).
+    "save_race_fuelling_plan",
     "save_skinfolds",
     "update_nutrition_entry",
 }

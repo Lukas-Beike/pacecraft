@@ -465,6 +465,10 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                     "type": "boolean",
                     "description": "True reads only session_fuelling: the sessions of at least 90 min (or with a linked entry) of the last 8 weeks (Garmin), newest first, with carbs_g_per_h, ml_per_h, sodium_mg_per_h (from logged salt), Garmin's sweat_loss_ml_per_h, the carbohydrates before (carbs_g_per_kg, minutes_before) and advised, the g/h step by duration (Thomas 2016; above 90 g/h not established). Entries count by their time (before: from 4 h ahead; during: from 15 min before the start to the end) unless a session_id was chosen. Describe, never diagnose; null is unknown, not 0.",
                 },
+                "race": {
+                    "type": "boolean",
+                    "description": "True reads only race_week: the next A race (Intervals.icu calendar, else the first stored plan), loading of 10-12 g/kg on each of the 2 days before it with the carbohydrates logged so far, the pre-race meal band (1-4 g/kg, 1-4 h before the start), the stored plan with plan_g_per_h against advised (the duration step; above 90 g/h not established) and rehearsal (rehearsed when a run of at least 90 min in the last 8 weeks reached 90 % of the plan's g/h, else not_rehearsed with best_g_per_h). race null: no race. Describe; null is unknown.",
+                },
                 "date": {
                     "type": "string",
                     "description": "Optional specific date YYYY-MM-DD. With energy true it picks the one energy day instead (default yesterday; tomorrow only for its expected part, never later; start and end do not apply).",
@@ -737,6 +741,56 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                         "required": ["id", "values", "origin"],
                     },
                 }
+            },
+        )
+    )
+    amount = {"type": ["number", "null"], "minimum": 0}
+    COACH_STRUCTURED_TOOLS.append(
+        _canonical_coach_tool(
+            "save_race_fuelling_plan",
+            "Save the race fuelling plan the athlete agreed for one race day (scope local_race_plan); it replaces that day's stored plan and shows offline in the app. Read read_nutrition race true first. items are the steps from the start (minute, negative before it) with product and amounts as the athlete names them; never invent amounts. target_carbs_g_per_h is the planned rate; the app checks it against the duration step and the long runs (rehearsal). Never deletes a plan.",
+            {
+                "race_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+                "race_name": {"type": "string", "minLength": 1, "maxLength": 200},
+                "start_time": {
+                    "type": ["string", "null"],
+                    "pattern": "^\\d{2}:\\d{2}$",
+                },
+                "duration_s": {
+                    "type": ["number", "null"],
+                    "exclusiveMinimum": 0,
+                    "maximum": 86400,
+                },
+                "target_carbs_g_per_h": {
+                    "type": ["number", "null"],
+                    "minimum": 0,
+                    "maximum": 150,
+                },
+                "items": {
+                    "type": "array",
+                    "maxItems": 60,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "minute": {
+                                "type": "integer",
+                                "minimum": -300,
+                                "maximum": 1440,
+                            },
+                            "product": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200,
+                            },
+                            "product_id": {"type": ["string", "null"]},
+                            "carbs_g": {**amount, "maximum": 500},
+                            "volume_ml": {**amount, "maximum": 3000},
+                            "sodium_mg": {**amount, "maximum": 5000},
+                        },
+                        "required": ["minute", "product"],
+                    },
+                },
             },
         )
     )

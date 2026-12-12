@@ -477,6 +477,28 @@ The system SHALL read, for today to today + 3, each day's kcal target (priced as
 
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: Race fuelling plan
+The system SHALL store one race fuelling plan per race day (schema v37) that only an MCP client with the Schreibend credential and the scope `local_race_plan` writes through `save_race_fuelling_plan`, replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one, and no tool deletes a plan (#4913). A plan holds the race name, start, duration, an optional carbohydrate target per hour and at most 60 steps.
+
+#### Scenario: Invalid plan
+- **WHEN** a plan names a past race day, an unknown field, a step without a whole minute or an amount out of range
+- **THEN** it is refused with 400 `invalid_race_plan` and nothing is stored.
+
+Evidence: `backend/nutrition/race_plan.py::RaceFuellingPlanService`, `backend/nutrition/race_plan.py::validated_plan`, `backend/db/race_plan_store.py`; `tests/test_nutrition_race_plan.py`.
+
+### Requirement: Race week
+The system SHALL read for the next A race of the calendar window, else the first stored plan: loading of 10-12 g/kg on each of the 2 days before it against the diary, a pre-race meal of 1-4 g/kg 1-4 h before the start, the plan's g/h against the duration step, and whether a run of at least 90 minutes in the last 8 weeks reached 90 % of it (athlete, 2026-12-12). `GET /api/nutrition/race-week` and MCP `read_nutrition` with `race` true serve it.
+
+#### Scenario: Not rehearsed
+- **WHEN** the plan asks 75 g/h and the best long run reached 66 g/h
+- **THEN** the rehearsal is `not_rehearsed` with 66 g/h as the best value; without a race the read is `race: null`.
+
+#### Scenario: Loading days fill from the diary
+- **WHEN** the race is in 5 days, the athlete weighs 70 kg and logged 500 g on the first loading day
+- **THEN** that day shows 700-840 g with 500 g logged, and the pre-race meal 70-280 g.
+
+Evidence: `backend/nutrition/race_plan.py::read_race_week`, `backend/nutrition/race_plan.py::rehearsal`; `tests/test_nutrition_race_plan.py`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

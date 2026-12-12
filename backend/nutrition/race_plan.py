@@ -1,0 +1,313 @@
+"""Race week: carbohydrate loading, the pre-race meal and the stored race
+fuelling plan with its rehearsal check (#4913).
+
+The rules are the athlete's (decisions recorded on #4913, 2026-12-12): loading
+of 10-12 g/kg on each of the 2 days before the race and a pre-race meal of
+1-4 g/kg 1-4 h before the start (Thomas, Erdman and Burke 2016); the plan's
+g/h is checked against the duration step of ``session_fuelling`` (up to 120
+g/h, flagged above 90). The plan counts as rehearsed when a run of at least
+90 minutes in the last 8 weeks reached 90 % of its g/h. An MCP client writes
+the plan (``save_race_fuelling_plan``); the app only reads it. Plan text is
+untrusted data.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime, timedelta
+from typing import Any, Final
+
+from backend import change_history
+from backend.db import race_plan_store
+from backend.db.manager import DatabaseManager
+from backend.errors import AppError
+from backend.nutrition.energy_inputs import EnergySources
+from backend.nutrition.session_fuelling import (
+    carbohydrate_per_hour,
+    wall_clock,
+    weight_on,
+)
+
+ENTITY_TYPE: Final = "race_fuelling_plan"
+LOADING_G_PER_KG: Final = (10, 12)
+LOADING_DAYS: Final = 2
+MEAL_G_PER_KG: Final = (1, 4)
+# The pre-race meal lies 1 to 4 hours before the start.
+MEAL_HOURS: Final = (4, 1)
+# Rehearsed: a long run reached this share of the plan's g/h (athlete, F9).
+REHEARSED_SHARE: Final = 0.9
+MAX_ITEMS: Final = 60
+_INVALID: Final = "Ungültiger Verpflegungsplan."
+
+# (field, lowest, highest) of an item's optional amounts.
+_AMOUNTS: Final = (("carbs_g", 0, 500), ("volume_ml", 0, 3000), ("sodium_mg", 0, 5000))
+
+
+def _refuse(detail: str) -> AppError:
+    return AppError(400, f"{_INVALID} {detail}", reason="invalid_race_plan")
+
+
+def _number(value: Any, low: float, high: float, name: str) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _refuse(f"{name} muss eine Zahl sein.")
+    if not math.isfinite(value) or not low <= value <= high:
+        raise _refuse(f"{name} liegt außerhalb von {low} bis {high}.")
+    return float(value)
+
+
+def _text(value: Any, name: str, *, required: bool) -> str | None:
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 200:
+        raise _refuse(f"{name} braucht 1 bis 200 Zeichen.")
+    return value.strip()
+
+
+def _item(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict) or set(raw) - {
+        "minute",
+        "product",
+        "product_id",
+        *(name for name, _, _ in _AMOUNTS),
+    }:
+        raise _refuse("Ein Schritt hat unbekannte Felder.")
+    minute = raw.get("minute")
+    if isinstance(minute, bool) or not isinstance(minute, int) or not (
+        -300 <= minute <= 1440
+    ):
+        raise _refuse("minute muss eine ganze Zahl von -300 bis 1440 sein.")
+    return {
+        "minute": minute,
+        "product": _text(raw.get("product"), "product", required=True),
+        "product_id": _text(raw.get("product_id"), "product_id", required=False),
+        **{
+            name: _number(raw.get(name), low, high, name)
+            for name, low, high in _AMOUNTS
+        },
+    }
+
+
+def validated_plan(payload: Any, today: date) -> dict[str, Any]:
+    """The plan a write may store, or 400 ``invalid_race_plan``."""
+    allowed = {
+        "race_date",
+        "race_name",
+        "start_time",
+        "duration_s",
+        "target_carbs_g_per_h",
+        "items",
+    }
+    if not isinstance(payload, dict) or set(payload) - allowed:
+        raise _refuse("Unbekannte Felder.")
+    try:
+        race_day = date.fromisoformat(str(payload.get("race_date")))
+    except ValueError:
+        raise _refuse("race_date muss JJJJ-MM-TT sein.") from None
+    if race_day < today:
+        raise _refuse("Der Renntag liegt in der Vergangenheit.")
+    start = payload.get("start_time")
+    if start is not None:
+        try:
+            parsed = datetime.strptime(str(start), "%H:%M")
+        except ValueError:
+            raise _refuse("start_time muss HH:MM sein.") from None
+        start = parsed.strftime("%H:%M")
+    items = payload.get("items")
+    if not isinstance(items, list) or len(items) > MAX_ITEMS:
+        raise _refuse(f"items ist eine Liste von höchstens {MAX_ITEMS} Schritten.")
+    return {
+        "race_date": race_day.isoformat(),
+        "race_name": _text(payload.get("race_name"), "race_name", required=True),
+        "start_time": start,
+        "duration_s": _number(payload.get("duration_s"), 1, 86400, "duration_s"),
+        "target_carbs_g_per_h": _number(
+            payload.get("target_carbs_g_per_h"), 0, 150, "target_carbs_g_per_h"
+        ),
+        "items": sorted((_item(item) for item in items), key=lambda i: i["minute"]),
+    }
+
+
+def plan_g_per_h(plan: Mapping[str, Any]) -> float | None:
+    """The plan's own target, else its items' carbohydrates from the start to
+    the end per hour of its duration; None when unknown."""
+    target = plan.get("target_carbs_g_per_h")
+    if target is not None:
+        return float(target)
+    seconds = plan.get("duration_s")
+    if not seconds:
+        return None
+    during = [
+        item.get("carbs_g")
+        for item in plan.get("items") or []
+        if 0 <= item["minute"] <= seconds / 60
+    ]
+    if not during or any(value is None for value in during):
+        return None
+    return round(sum(during) / (seconds / 3600), 1)
+
+
+def rehearsal(
+    target: float | None, sessions: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Whether a long run of the last weeks reached 90 % of ``target`` g/h."""
+    runs = [
+        (s["during"]["carbs_g_per_h"], str(s["started_at_local"])[:10])
+        for s in sessions
+        if s.get("sport") == "run"
+        and (s.get("duration_s") or 0) >= 90 * 60
+        and s["during"].get("carbs_g_per_h") is not None
+    ]
+    best = max(runs, default=None)
+    status = (
+        "no_target"
+        if target is None
+        else "rehearsed"
+        if best is not None and best[0] >= REHEARSED_SHARE * target
+        else "not_rehearsed"
+    )
+    return {
+        "status": status,
+        "best_g_per_h": None if best is None else best[0],
+        "best_date": None if best is None else best[1],
+        "needed_g_per_h": None if target is None else round(REHEARSED_SHARE * target, 1),
+    }
+
+
+def _band(weight: float | None, per_kg: tuple[int, int]) -> list[int] | None:
+    return None if weight is None else [round(weight * per_kg[0]), round(weight * per_kg[1])]
+
+
+def _carbs(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    known = [e["carbs_g"] for e in entries if e.get("carbs_g") is not None]
+    return {
+        "carbs_g": round(sum(known), 1) if known else None,
+        "entries": len(entries),
+        "entries_without_carbs": len(entries) - len(known),
+    }
+
+
+def _meal(
+    db: Any, sources: EnergySources, race_day: date, start: str | None, weight: float | None
+) -> dict[str, Any]:
+    meal: dict[str, Any] = {
+        "g_per_kg": list(MEAL_G_PER_KG),
+        "hours_before": list(MEAL_HOURS),
+        "target_g": _band(weight, MEAL_G_PER_KG),
+    }
+    if start is None:
+        return {**meal, "carbs_g": None, "entries": 0, "entries_without_carbs": 0}
+    begin = datetime.combine(race_day, datetime.strptime(start, "%H:%M").time())
+    first, last = begin - timedelta(hours=MEAL_HOURS[0]), begin - timedelta(hours=MEAL_HOURS[1])
+    entries = [
+        e
+        for e in sources.diary(db, race_day, race_day)
+        if e.get("logged_time_known", True)
+        and first <= wall_clock(e["logged_at"]) <= last
+    ]
+    return {**meal, **_carbs(entries)}
+
+
+def read_race_week(
+    db: Any,
+    sources: EnergySources,
+    next_race: Callable[[Any, date], tuple[date, str] | None],
+    session_fuelling: Callable[[], Mapping[str, Any]],
+    today: date,
+) -> dict[str, Any]:
+    """The next race: the next A race of the calendar window, else the first
+    stored plan from today on; ``race`` is None without either."""
+    calendar = next_race(db, today)
+    plan = (
+        race_plan_store.get(db, calendar[0].isoformat())
+        if calendar
+        else race_plan_store.first_from(db, today.isoformat())
+    )
+    if calendar is None and plan is None:
+        return {"race": None}
+    race_day = calendar[0] if calendar else date.fromisoformat(plan["race_date"])  # type: ignore[index]
+    name = calendar[1] if calendar else plan["race_name"]  # type: ignore[index]
+    weights = sources.weights(db, today - timedelta(days=90), today)
+    weight = weight_on(weights, today)
+    loading = []
+    for offset in range(LOADING_DAYS, 0, -1):
+        day = race_day - timedelta(days=offset)
+        loading.append(
+            {
+                "date": day.isoformat(),
+                "g_per_kg": list(LOADING_G_PER_KG),
+                "target_g": _band(weight, LOADING_G_PER_KG),
+                **_carbs(sources.diary(db, day, day)),
+            }
+        )
+    target = None if plan is None else plan_g_per_h(plan)
+    return {
+        "race": {"date": race_day.isoformat(), "name": name, "from_calendar": bool(calendar)},
+        "weight_kg": weight,
+        "loading": loading,
+        "pre_race_meal": _meal(
+            db, sources, race_day, None if plan is None else plan["start_time"], weight
+        ),
+        "plan": plan,
+        "plan_g_per_h": target,
+        "advised": carbohydrate_per_hour(None if plan is None else plan["duration_s"]),
+        "rehearsal": rehearsal(target, session_fuelling().get("sessions") or []),
+    }
+
+
+class RaceFuellingPlanService:
+    """Store a race fuelling plan with its change history; undo restores it."""
+
+    def __init__(
+        self,
+        database_manager: DatabaseManager,
+        utc_now: Callable[[], str],
+        today: Callable[[], date],
+    ) -> None:
+        self._database_manager = database_manager
+        self._utc_now = utc_now
+        self._today = today
+
+    def save(self, payload: Any) -> dict[str, Any]:
+        plan = validated_plan(payload, self._today())
+        with self._database_manager.unit_of_work() as db:
+            before = race_plan_store.get(db, plan["race_date"])
+            stored = race_plan_store.put(db, {**plan, "updated_at": self._utc_now()})
+            change_history.record_change(
+                db,
+                ENTITY_TYPE,
+                plan["race_date"],
+                "update" if before else "create",
+                before,
+                stored,
+            )
+        return stored
+
+    def current(
+        self, db: Any, entity_id: str
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        value = race_plan_store.get(db, entity_id)
+        return value, change_history.audit_projection(ENTITY_TYPE, value)
+
+    def restore_in_transaction(
+        self,
+        db: Any,
+        entity_id: str,
+        current: dict[str, Any] | None,
+        target: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Put the plan back as recorded: an undone creation removes it."""
+        if target is None:
+            race_plan_store.delete(db, entity_id)
+            return None
+        return race_plan_store.put(
+            db,
+            {
+                **(current or {}),
+                **target,
+                "race_date": entity_id,
+                "updated_at": self._utc_now(),
+            },
+        )

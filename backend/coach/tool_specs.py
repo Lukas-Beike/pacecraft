@@ -275,6 +275,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(BODY_ENTRIES,),
     ),
     ToolSpec(
+        "save_race_fuelling_plan",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Verpflegungsplan gespeichert",
+        action="Verpflegungsplan speichern",
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Race fuelling plan"),
+    ),
+    ToolSpec(
         "save_skinfolds",
         ATHLETE_RECORDS,
         domain=BODY,

@@ -40,6 +40,7 @@ and repair details remain with the provider capabilities.
 | `save_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
+| `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` |  |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachUndoToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
@@ -207,6 +208,7 @@ effect `read`.
 
 - `energy` (boolean)
 - `sessions` (boolean)
+- `race` (boolean)
 - `date` (string)
 - `start` (string)
 - `end` (string)
@@ -343,6 +345,24 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.name`* (string; ≤120 chars)
 - `payload.id` (string)
 - `payload.cooked_weight_g` (number/null; >0; ≤50000)
+- `_request`* (the envelope above)
+
+### `save_race_fuelling_plan`
+
+effect `local_write`; gate domain `nutrition`; receipt „Verpflegungsplan gespeichert“; proposal card „Verpflegungsplan speichern“; not fully tracked (no turn undo).
+
+- `race_date` (string; pattern `^\d{4}-\d{2}-\d{2}$`)
+- `race_name` (string; ≥1 chars; ≤200 chars)
+- `start_time` (string/null; pattern `^\d{2}:\d{2}$`)
+- `duration_s` (number/null; >0; ≤86400)
+- `target_carbs_g_per_h` (number/null; ≥0; ≤150)
+- `items` (array; ≤60 items)
+- `items[].minute`* (integer; ≥-300; ≤1440)
+- `items[].product`* (string; ≥1 chars; ≤200 chars)
+- `items[].product_id` (string/null)
+- `items[].carbs_g` (number/null; ≥0; ≤500)
+- `items[].volume_ml` (number/null; ≥0; ≤3000)
+- `items[].sodium_mg` (number/null; ≥0; ≤5000)
 - `_request`* (the envelope above)
 
 ### `save_skinfolds`

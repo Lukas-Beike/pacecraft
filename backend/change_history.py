@@ -51,7 +51,18 @@ ENTITY_TYPES = {
     # The confirmed caffeine line of a race plan; its entity id is the
     # competition id (#4676).
     "race_caffeine",
+    # The fuelling plan of a race day, written over MCP; its entity id is the
+    # race day (#4913).
+    "race_fuelling_plan",
 }
+RACE_FUELLING_PLAN_FIELDS = (
+    "race_date",
+    "race_name",
+    "start_time",
+    "duration_s",
+    "target_carbs_g_per_h",
+    "items",
+)
 # A metric export to a provider; its entity id is "<provider>:<remote record>".
 # The write is remote, so it is shown but never undone.
 METRIC_EXPORT_ENTITY = "metric_export"
@@ -388,6 +399,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "body_entry": {"date", "value"},
         "first_threshold": {"date", "sport", "value", "origin", "estimate"},
         "race_caffeine": {"doses", "weight_kg", "mg_per_kg"},
+        "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:

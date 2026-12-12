@@ -45,6 +45,9 @@ _NUTRITION_TOOLS = frozenset(
 )
 
 
+_RACE_PLAN_TOOLS = frozenset({"save_race_fuelling_plan"})
+
+
 class CoachAthleteRecordToolService:
     """Own local Coach mutations of nutrition and the body values."""
 
@@ -59,6 +62,10 @@ class CoachAthleteRecordToolService:
         # Produkte's clean-up.
         self._product_cleanup = (
             None if nutrition_services is None else nutrition_services.product_cleanup
+        )
+        # The race fuelling plans (#4913).
+        self._race_plan = (
+            None if nutrition_services is None else nutrition_services.race_plan
         )
         # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
@@ -77,12 +84,28 @@ class CoachAthleteRecordToolService:
                     (_SKINFOLD_TOOLS, self._execute_skinfolds),
                     (_PRODUCT_TOOLS, self._execute_products),
                     (_NUTRITION_TOOLS, self._execute_nutrition),
+                    (_RACE_PLAN_TOOLS, self._execute_race_plan),
                 )
                 if name in tools
             ),
             None,
         )
         return None if handler is None else handler(name, arguments, intent)
+
+    def _execute_race_plan(
+        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store the race fuelling plan of one race day (#4913)."""
+        self._authorize(
+            intent,
+            name,
+            "Die strukturierte Coach-Autorisierung erlaubt diesen Verpflegungsplan nicht.",
+        )
+        require_coach_scope(intent, "local_race_plan")
+        if self._race_plan is None:
+            raise AppError(500, _NUTRITION_UNAVAILABLE)
+        payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
+        return {"ok": True, "plan": self._race_plan().save(payload)}
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

@@ -33,6 +33,6 @@ athlete's sentence. Use read tools whenever needed before answering or acting.
 Resolve real IDs from current local data; dates use the athlete-local date and
 timezone. A write tool's _request names its target (local, or garmin for a
 refresh) and its scope: local_nutrition, local_nutrition_product,
-local_nutrition_gaps, local_body, local_profile, nutrition_template:<id>,
+local_nutrition_gaps, local_body, local_profile, local_race_plan, nutrition_template:<id>,
 nutrition_product:<id>, change:<id> or garmin_refresh.
 """
