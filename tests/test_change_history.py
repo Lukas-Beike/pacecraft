@@ -114,6 +114,8 @@ RELEASED_AUDIT_FIELDS = {
             "target_carbs_g_per_h",
         ]
     ),
+    # #4925: the gut tolerance of one fuelled session.
+    "session_tolerance": frozenset(["date", "mark", "symptoms"]),
     "metric_export": frozenset(
         [
             "body_fat",

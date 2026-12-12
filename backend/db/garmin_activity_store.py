@@ -126,6 +126,15 @@ def has_activity(db: Any, activity_id: str) -> bool:
     )
 
 
+def local_date(db: Any, activity_id: str) -> str | None:
+    """The local day of one activity of the list, or None (#4925)."""
+    row = db.execute(
+        "SELECT local_date FROM garmin_activities WHERE garmin_activity_id = ?",
+        (activity_id,),
+    ).fetchone()
+    return None if row is None else str(row["local_date"])
+
+
 def read_ids(db: Any, start: date) -> list[str]:
     """The ids of the activities from the local day ``start`` on."""
     rows = db.execute(

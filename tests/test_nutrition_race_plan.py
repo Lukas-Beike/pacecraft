@@ -87,12 +87,19 @@ def food(
     }
 
 
-def run(day: str, g_per_h: float | None, sport: str = "run", hours: float = 2.0):
+def run(
+    day: str,
+    g_per_h: float | None,
+    sport: str = "run",
+    hours: float = 2.0,
+    mark: str | None = None,
+):
     return {
         "sport": sport,
         "started_at_local": f"{day}T09:00:00",
         "duration_s": hours * 3600,
         "during": {"carbs_g_per_h": g_per_h},
+        "tolerance": None if mark is None else {"mark": mark, "symptoms": []},
     }
 
 
@@ -142,9 +149,9 @@ class RuleTests(unittest.TestCase):
 
     def test_rehearsal_needs_a_long_run_at_90_percent(self) -> None:
         sessions = [
-            run("2027-04-04", 66.0),
-            run("2027-04-11", 80.0, sport="ride"),
-            run("2027-04-12", 90.0, hours=1.4),
+            run("2027-04-04", 66.0, mark="good"),
+            run("2027-04-11", 80.0, sport="ride", mark="good"),
+            run("2027-04-12", 90.0, hours=1.4, mark="good"),
         ]
         self.assertEqual(rp.rehearsal(75.0, sessions)["status"], "not_rehearsed")
         self.assertEqual(rp.rehearsal(75.0, sessions)["best_g_per_h"], 66.0)
@@ -154,6 +161,45 @@ class RuleTests(unittest.TestCase):
         )
         self.assertEqual(rp.rehearsal(None, sessions)["status"], "no_target")
         self.assertIsNone(rp.rehearsal(60.0, [])["best_g_per_h"])
+
+    def test_rehearsal_counts_only_a_run_marked_good(self) -> None:
+        # #4925: 70 g/h reaches 90 % of 75 g/h (67.5), but only a "good" run counts.
+        for mark, status in (
+            ("good", "rehearsed"),
+            ("mild", "not_rehearsed"),
+            ("stopped", "not_rehearsed"),
+            (None, "not_rehearsed"),
+        ):
+            with self.subTest(mark=mark):
+                found = rp.rehearsal(75.0, [run("2027-04-04", 70.0, mark=mark)])
+                self.assertEqual(
+                    (found["status"], found["best_g_per_h"], found["best_tolerance"]),
+                    (status, 70.0, mark),
+                )
+        # A lower run marked good below 90 % does not rehearse, a higher unmarked
+        # one is the best run reported.
+        found = rp.rehearsal(
+            75.0,
+            [run("2027-04-04", 60.0, mark="good"), run("2027-04-11", 72.0)],
+        )
+        self.assertEqual(
+            (found["status"], found["best_g_per_h"], found["best_tolerance"]),
+            ("not_rehearsed", 72.0, None),
+        )
+        # A good run at 90 % rehearses even when a higher run was not tolerated;
+        # the best run is then the one that counts.
+        found = rp.rehearsal(
+            75.0,
+            [
+                run("2027-04-04", 68.0, mark="good"),
+                run("2027-04-11", 80.0, mark="mild"),
+            ],
+        )
+        self.assertEqual(
+            (found["status"], found["best_g_per_h"], found["best_date"]),
+            ("rehearsed", 68.0, "2027-04-04"),
+        )
+        self.assertEqual(found["best_tolerance"], "good")
 
     def test_race_week_fills_loading_and_the_pre_race_meal(self) -> None:
         manager = temp_database(self, "race_week.db", schema=True)
@@ -178,7 +224,7 @@ class RuleTests(unittest.TestCase):
                 db,
                 sources(diary, {date(2027, 4, 18): 70.0}),
                 lambda _db, _day: (date(2027, 4, 25), "Hannover Marathon"),
-                lambda: {"sessions": [run("2027-04-04", 38.0)]},
+                lambda: {"sessions": [run("2027-04-04", 38.0, mark="good")]},
                 list,
                 TODAY,
             )

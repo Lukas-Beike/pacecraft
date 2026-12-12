@@ -62,6 +62,8 @@ _LOCAL_WRITES = {
     "save_nutrition_template",
     # The race fuelling plan of one race day (#4913).
     "save_race_fuelling_plan",
+    # The gut tolerance of one fuelled session (#4925).
+    "save_session_tolerance",
     "save_skinfolds",
     "update_nutrition_entry",
 }
@@ -1575,6 +1577,8 @@ class ResultSizeTests(unittest.TestCase):
             products=lambda limit: [],
             mcp_written=list,
             today=lambda: _PACK_TODAY,
+            # #4928: the skinfold sum rides in the body section.
+            skinfold_sum=lambda: {"mm": 41.5, "change_mm": -3.0, "band_mm": 2.0},
         )
 
         def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1591,6 +1595,7 @@ class ResultSizeTests(unittest.TestCase):
         stored = pack["facts"]["context"]["body"]["body_fat"]
         self.assertEqual(("skinfold", 14.2), (stored["source"], stored["body_fat_pct"]))
         self.assertEqual("2026-09-05", stored["measured_on"])
+        self.assertEqual(41.5, pack["facts"]["context"]["body"]["skinfold_sum"]["mm"])
 
     def test_the_meals_pack_of_tomorrow_carries_its_expected_energy(self) -> None:
         # #4591: tomorrow asks the energy read for tomorrow (its expected part);

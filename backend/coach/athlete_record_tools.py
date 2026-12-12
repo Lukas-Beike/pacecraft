@@ -46,6 +46,7 @@ _NUTRITION_TOOLS = frozenset(
 
 
 _RACE_PLAN_TOOLS = frozenset({"save_race_fuelling_plan"})
+_TOLERANCE_TOOLS = frozenset({"save_session_tolerance"})
 
 
 class CoachAthleteRecordToolService:
@@ -67,6 +68,10 @@ class CoachAthleteRecordToolService:
         self._race_plan = (
             None if nutrition_services is None else nutrition_services.race_plan
         )
+        # The gut tolerance of fuelled sessions (#4925).
+        self._session_tolerance = (
+            None if nutrition_services is None else nutrition_services.session_tolerance
+        )
         # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
         self._nutrition_diary = nutrition_diary
@@ -85,6 +90,7 @@ class CoachAthleteRecordToolService:
                     (_PRODUCT_TOOLS, self._execute_products),
                     (_NUTRITION_TOOLS, self._execute_nutrition),
                     (_RACE_PLAN_TOOLS, self._execute_race_plan),
+                    (_TOLERANCE_TOOLS, self._execute_tolerance),
                 )
                 if name in tools
             ),
@@ -109,6 +115,24 @@ class CoachAthleteRecordToolService:
         # An identical plan writes nothing: no change for the turn's undo.
         status = {} if saved["changed"] else {"status": "unchanged"}
         return {"ok": True, "plan": saved["plan"], **status}
+
+    def _execute_tolerance(
+        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store the gut tolerance of one session (#4925)."""
+        self._authorize(
+            intent,
+            name,
+            "Die strukturierte Coach-Autorisierung erlaubt diese Verträglichkeit nicht.",
+        )
+        require_coach_scope(intent, "local_nutrition")
+        if self._session_tolerance is None:
+            raise AppError(500, _NUTRITION_UNAVAILABLE)
+        payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
+        saved = self._session_tolerance().save(payload)
+        # An identical mark writes nothing: no change for the turn's undo.
+        status = {} if saved["changed"] else {"status": "unchanged"}
+        return {"ok": True, "tolerance": saved["tolerance"], **status}
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

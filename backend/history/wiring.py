@@ -44,6 +44,8 @@ def build_history(ctx: AppContext) -> HistoryServices:
             "body_entry": athlete.body_entry_history(restored),
             # The race fuelling plans written over MCP (#4913).
             "race_fuelling_plan": nutrition.race_plan(),
+            # The gut tolerance marks of fuelled sessions (#4925).
+            "session_tolerance": nutrition.session_tolerance(),
         }
 
     def change_history_service() -> ChangeHistoryService:

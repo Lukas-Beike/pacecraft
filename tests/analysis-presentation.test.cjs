@@ -52,7 +52,7 @@ test("analysisHasData is true only when a series holds a valid finite point", ()
   assert.equal(analysisValidPoint({ value: Infinity }), false);
 });
 
-const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
+const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "skinfoldSumRow", "energyGoalText", "energyGoalRow", "renderBodyAnalysis"];
 
 function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
   return extractFunctions(["body-charts.js", "energy.js"], BODY_OVERVIEW_FUNCTIONS, {

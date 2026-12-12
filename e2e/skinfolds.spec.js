@@ -102,6 +102,11 @@ test("@responsive three readings per site give their median and the repeatabilit
   await dialog.getByRole("button", { name: "Speichern" }).click();
   await expect(dialog).toBeHidden();
   await expect(row.locator("td").first()).toHaveText("17,4 %");
+  // #4928: the sum 17 + 20 + 17 mm, 1 mm under the 4th's 55; the band 1.96 x hypot(1.050 x √3,
+  // 1.050 x √3 x 0.67) = 4,3 mm (the 13th repeat site moves the pooled SD to 1.050 mm).
+  const sum = page.locator("[data-body-overview] tr[data-metric='skinfold_sum']");
+  await expect(sum.locator("td").first()).toHaveText("54 mm");
+  await expect(sum.locator("small")).toHaveText("−1,0 mm seit 04.11.2026 · innerhalb deinem Messfehler (± 4,3 mm)");
   // Reopened, the day fills its readings again.
   await row.getByRole("button", { name: "Körperfett eintragen" }).click();
   await dialog.getByRole("button", { name: "Hautfalten" }).click();

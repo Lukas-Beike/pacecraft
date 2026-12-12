@@ -47,6 +47,8 @@ PRIVACY_DELETE_SCOPE = (
             "nutrition_products",
             # The race fuelling plans (#4913).
             "race_fuelling_plans",
+            # The gut tolerance of fuelled sessions (#4925).
+            "session_tolerance",
         ),
     ),
     ("sessions", "Anmeldesitzungen", ("sessions",)),

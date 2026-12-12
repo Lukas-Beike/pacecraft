@@ -67,6 +67,7 @@ def build_coach_read_tools(
             ),
             mcp_written=mcp_written,
             today=local_date,
+            skinfold_sum=lambda: ctx.athlete.skinfolds().read()["sum"],
         )
 
     def read_service() -> CoachReadToolService:

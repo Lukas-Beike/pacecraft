@@ -457,6 +457,15 @@
       <div class="dialog-actions"><button type="button" id="nutritionProductUseCancel" class="secondary-button">Abbrechen</button><button type="submit" id="nutritionProductUseAdd">Ins Tagebuch eintragen</button></div>
     </form>
   </dialog>
+  <dialog id="nutritionToleranceDialog" aria-labelledby="nutritionToleranceTitle">
+    <form id="nutritionToleranceForm" class="confirmation-dialog">
+      <h2 id="nutritionToleranceTitle">Magen</h2>
+      <fieldset id="nutritionToleranceMark" class="chip-field"><legend class="sr-only">Verträglichkeit</legend><div class="chip-group"></div></fieldset>
+      <fieldset id="nutritionToleranceSymptoms" class="chip-field"><legend class="sr-only">Beschwerden</legend><div class="chip-group"></div></fieldset>
+      <output id="nutritionToleranceStatus" class="tab-sync-detail" aria-live="polite"></output>
+      <div class="dialog-actions"><button type="button" id="nutritionToleranceCancel" class="secondary-button">Abbrechen</button><button type="submit" id="nutritionToleranceSave" class="push-button">Speichern</button></div>
+    </form>
+  </dialog>
   <dialog id="nutritionMealEditDialog" aria-labelledby="nutritionMealEditTitle">
     <div class="confirmation-dialog nutrition-meal-edit">
       <h2 id="nutritionMealEditTitle">Mahlzeit bearbeiten</h2>
@@ -556,6 +565,7 @@
   <script src="/nutrition-race.js" defer></script>
   <script src="/nutrition-meal-edit.js" defer></script>
   <script src="/nutrition-templates.js" defer></script>
+  <script src="/nutrition-tolerance.js" defer></script>
   <script src="/body-charts.js" defer></script>
   <script src="/energy.js" defer></script>
   <script src="/diagnostics.js" defer></script>

@@ -19,7 +19,7 @@ shorter session with a linked entry.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any, Final
 
@@ -44,6 +44,8 @@ SODIUM_SHARE_OF_SALT: Final = 0.393
 MIN_SALT_KNOWN_SHARE: Final = 0.5
 
 Window = tuple[datetime, datetime]
+# An entry's product: ``{"key", "name"}`` (#4925).
+type ProductOf = Callable[[Mapping[str, Any]], list[dict[str, str]]]
 
 
 def carbohydrate_per_hour(duration_s: float | None) -> dict[str, Any] | None:
@@ -214,8 +216,11 @@ def session_fuelling(
     before: Sequence[Mapping[str, Any]],
     during: Sequence[Mapping[str, Any]],
     weight_kg: float | None,
+    product_of: ProductOf | None = None,
 ) -> dict[str, Any]:
-    """The facts of one session; an unknown value stays None, never 0."""
+    """The facts of one session; an unknown value stays None, never 0.
+
+    ``product_of`` names an entry's product for the per-product table (#4925)."""
     window = session_window(session)
     seconds = None if window is None else (window[1] - window[0]).total_seconds()
     hours = seconds / 3600 if seconds else None
@@ -268,6 +273,7 @@ def session_fuelling(
                 "carbs_g": e.get("carbs_g"),
                 "volume_ml": e.get("volume_ml"),
                 "linked": bool(e.get("session_chosen")),
+                **({"products": product_of(e)} if product_of else {}),
             }
             for side, found in (("before", before), ("during", during))
             for e in found
@@ -294,6 +300,7 @@ def long_session_fuelling(
     sessions: Sequence[Mapping[str, Any]],
     entries: Sequence[Mapping[str, Any]],
     weights: Mapping[date, float],
+    product_of: ProductOf | None = None,
 ) -> list[dict[str, Any]]:
     """The fuelling of every long session and of every shorter one with a
     linked entry, newest first."""
@@ -311,13 +318,17 @@ def long_session_fuelling(
                 sorted(parts["before"], key=lambda e: str(e.get("logged_at"))),
                 sorted(parts["during"], key=lambda e: str(e.get("logged_at"))),
                 weight_on(weights, day),
+                product_of,
             )
         )
     return sorted(result, key=lambda s: str(s["started_at_local"]), reverse=True)
 
 
 def read_long_session_fuelling(
-    db: Any, sources: EnergySources, today: date
+    db: Any,
+    sources: EnergySources,
+    today: date,
+    product_of: ProductOf | None = None,
 ) -> dict[str, Any]:
     """The long sessions of the last ``WEEKS`` weeks with their fuelling.
 
@@ -329,7 +340,7 @@ def read_long_session_fuelling(
     sessions = list(sources.sessions(db, before, today))
     entries = sources.diary(db, before, today)
     weights = sources.weights(db, first - timedelta(days=RESTING_LOOKBACK_DAYS), today)
-    found = long_session_fuelling(sessions, entries, weights)
+    found = long_session_fuelling(sessions, entries, weights, product_of)
     return {
         "weeks": WEEKS,
         "source": POSITION_STAND,
