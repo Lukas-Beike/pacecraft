@@ -93,11 +93,15 @@ The system SHALL let the athlete in Ernährung › Produkte list the saved meals
 - **WHEN** the athlete presses "Schätzung hinzufügen" in "Mahlzeit zusammenstellen" and enters a name, kcal, carbohydrates, protein and fat (the macros may stay empty) with or without "Mengen nur geschätzt"
 - **THEN** the dialog lists it as one portion with the chip "Schätzung" and sends it as an `estimate` component (the only component whose nutrient values the client states, validated by the same server rule as the MCP tool `save_nutrition_entry`); with "Mengen nur geschätzt" the logged entry carries `estimate_uncertain`, and receipt and undo are those of any logged meal (#4610)
 
+#### Scenario: A pot of a batch recipe
+- **WHEN** the athlete enters "Gekocht gewogen, ganzer Topf (g)" in "Mahlzeit zusammenstellen" and keeps the meal
+- **THEN** the button reads "Als Topf speichern", "Eintragen" is not offered, and `cooked_weight_g` is sent with the components; the saved meal's card reads "Topf · 1.850 g gekocht · 3.330 kcal" and "pro 100 g: …"; "Eintragen" asks for "Menge (g)" with the chips "Anteil vom Topf" (¼, ⅓, ½, Alles, each filling its grams, kept only while the grams equal its amount) and the values of the entered grams, and sends `cooked_g`, never portions; the pencil dialog edits the cooked weight, and the one-tap list of "+ Mahlzeit" opens that dialog for a pot (#4916)
+
 #### Scenario: A meal added from the diary
 - **WHEN** the athlete presses "+ Mahlzeit" under a diary day that is not in the future
 - **THEN** a sheet offers the meal types Frühstück, Mittagessen, Abendessen and Snack, the product and food search and the saved meals; a picked product or food asks for its amount in its own unit and is logged on the shown day through the meal create path (a product also through its offline outbox), and a saved meal is logged with `POST /api/nutrition/templates/log` (#4304)
 
-Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `e2e/saved-meals.spec.js`.
+Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `e2e/saved-meals.spec.js`.
 
 ### Requirement: A logged meal's components are edited directly
 The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its name and source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
@@ -429,6 +433,28 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 - **THEN** it receives the same `water_hint`, which carries `coach_note`: name the cause, give no kilogram figure, and salt binds water only for a short time and never causes tissue or fat gain.
 
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
+
+### Requirement: Fuelling of long sessions
+The system SHALL read, for every run and ride of at least an hour from the Garmin activity list of the last 8 weeks, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised carbohydrate step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` true serve it (#4912).
+
+#### Scenario: A long run with gels and drinks
+- **WHEN** 100 g of carbohydrates and 500 ml are logged during a 2:30 h run
+- **THEN** the read shows 40 g/h and 200 ml/h, the 30-60 g/h step, and an unknown carbohydrate value keeps the rate unknown, never 0.
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`; `tests/test_nutrition_session_fuelling.py`.
+
+### Requirement: Entries belong to a session by time or by a chosen link
+An entry with a known time SHALL count by its time, whatever its meal type: before from 4 h ahead of the start up to the start, during from the start to the end; a time inside another session belongs to that one. A `pre_session` or `during_session` entry MAY be linked to a Garmin activity of the list (`session_id`, partly reversing #4866); a chosen link or a chosen "no session" SHALL win over the time until a change names `session_id` again or the entry leaves the session slot.
+
+#### Scenario: Link to an activity
+- **WHEN** a during-session entry names a Garmin activity id that the list does not hold
+- **THEN** it is refused with 400 `session_not_found`; a known id is stored as chosen and undo restores it.
+
+#### Scenario: Entries without a link
+- **WHEN** an entry has no chosen link
+- **THEN** it is stored as before and counts only by its time.
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/diary.py::NutritionDiaryService._linked`; `tests/test_nutrition_session_fuelling.py`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

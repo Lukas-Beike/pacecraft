@@ -17,10 +17,15 @@ from backend.errors import AppError
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.components import MealComponentCalculator
 from backend.nutrition.food_database import NUTRIENTS, FoodDatabaseService
-from backend.nutrition.models import SESSION_MEAL_TYPES, normalize_nutrition_entry
+from backend.nutrition.models import (
+    SESSION_MEAL_TYPES,
+    normalize_nutrition_entry,
+    nutrition_number,
+)
 
 SAVED_MEAL_NOT_FOUND = "Gespeicherte Mahlzeit nicht gefunden."
 TEMPLATE_ENTITY_TYPE = "nutrition_template"
+MAX_COOKED_WEIGHT_G = 50000
 
 
 def validate_component_payload(payload: dict[str, Any]) -> None:
@@ -34,6 +39,31 @@ def validate_component_payload(payload: dict[str, Any]) -> None:
             400,
             "Komponenten dürfen nicht mit Einzelzutaten, Summenwerten oder clientseitiger Herkunft kombiniert werden.",
         )
+
+
+def _validated_cooked_weight(value: Any) -> float:
+    """The weighed cooked total of a batch meal's whole pot, in grams."""
+    try:
+        grams = nutrition_number(value)
+    except TypeError, ValueError:
+        grams = 0.0
+    if not 0 < grams <= MAX_COOKED_WEIGHT_G:
+        raise AppError(
+            400,
+            "Das gegarte Gesamtgewicht muss eine Zahl größer als 0 und höchstens 50000 g sein.",
+        )
+    return grams
+
+
+def _audited(template: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A saved meal as change history sees it: an unset cooked weight is None.
+
+    A row recorded before the field existed is still matched through the audit
+    generation; a later weight can no longer pass for an unset one.
+    """
+    if template is None:
+        return None
+    return {**template, "cooked_weight_g": template.get("cooked_weight_g")}
 
 
 class NutritionMealLibraryService:
@@ -154,15 +184,13 @@ class NutritionMealLibraryService:
             else None
         )
         with self._database_manager.unit_of_work() as db:
+            existing = self._templates.get(db, template_id) if template_id else None
+            if template_id and not existing:
+                raise AppError(404, SAVED_MEAL_NOT_FOUND)
             if "components" in payload:
-                validate_component_payload(payload)
-                prepared = {
-                    **payload,
-                    **self._component_calculator.calculate(
-                        db, payload["components"], resolved_database
-                    ),
-                }
-                prepared.pop("components", None)
+                prepared = self._calculated_components(
+                    db, payload, existing, resolved_database
+                )
             elif "food_ingredients" in payload:
                 prepared = self.prepare_values(payload, calculation)
             if expected_calculation is not None and any(
@@ -174,9 +202,6 @@ class NutritionMealLibraryService:
                     "Berechnung hat sich seit der Vorschau geändert.",
                     reason="food_calculation_changed",
                 )
-            existing = self._templates.get(db, template_id) if template_id else None
-            if template_id and not existing:
-                raise AppError(404, SAVED_MEAL_NOT_FOUND)
             name = str(
                 payload.get("name") or (existing or {}).get("name") or ""
             ).strip()
@@ -190,10 +215,29 @@ class NutritionMealLibraryService:
                 TEMPLATE_ENTITY_TYPE,
                 template["id"],
                 "update" if existing else "create",
-                existing,
-                template,
+                _audited(existing),
+                _audited(template),
             )
             return template
+
+    def _calculated_components(
+        self,
+        db: Any,
+        payload: dict[str, Any],
+        existing: dict[str, Any] | None,
+        resolved_database: dict[int, dict[str, Any]] | None,
+    ) -> dict[str, Any]:
+        """The payload with its components' values; a batch meal's are the pot's."""
+        validate_component_payload(payload)
+        pot = payload.get("cooked_weight_g", (existing or {}).get("cooked_weight_g"))
+        prepared = {
+            **payload,
+            **self._component_calculator.calculate(
+                db, payload["components"], resolved_database, whole_pot=pot is not None
+            ),
+        }
+        prepared.pop("components", None)
+        return prepared
 
     def _build_template(
         self,
@@ -210,8 +254,15 @@ class NutritionMealLibraryService:
             else self.prepare_values(values)
         )
         values.pop("components", None)
+        # A batch meal's values are the whole pot's; a stored weight stays unless
+        # the payload sends null.
+        cooked_weight = values.get("cooked_weight_g")
+        if cooked_weight is not None:
+            cooked_weight = _validated_cooked_weight(cooked_weight)
         normalized = normalize_nutrition_entry(
-            values, local_now_factory=self._local_now
+            values,
+            local_now_factory=self._local_now,
+            whole_pot=cooked_weight is not None,
         )
         if normalized["meal_type"] in SESSION_MEAL_TYPES:
             raise AppError(
@@ -246,6 +297,8 @@ class NutritionMealLibraryService:
         template["meal_type_explicit"] = "meal_type" in payload or bool(
             existing and existing.get("meal_type_explicit")
         )
+        if cooked_weight is not None:
+            template["cooked_weight_g"] = cooked_weight
         template.update(
             id=template_id or uuid.uuid4().hex, name=name, updated_at=self._utc_now()
         )
@@ -308,7 +361,12 @@ class NutritionMealLibraryService:
             self._validate_template_name(db, template_name, "", None)
             self._templates.save(db, template)
             change_history.record_change(
-                db, TEMPLATE_ENTITY_TYPE, template["id"], "create", None, template
+                db,
+                TEMPLATE_ENTITY_TYPE,
+                template["id"],
+                "create",
+                None,
+                _audited(template),
             )
         return template
 
@@ -318,7 +376,12 @@ class NutritionMealLibraryService:
             if not existing or not self._templates.delete(db, template_id):
                 raise AppError(404, SAVED_MEAL_NOT_FOUND)
             record = change_history.record_change(
-                db, TEMPLATE_ENTITY_TYPE, template_id, "delete", existing, None
+                db,
+                TEMPLATE_ENTITY_TYPE,
+                template_id,
+                "delete",
+                _audited(existing),
+                None,
             )
         result: dict[str, Any] = {"deleted_id": template_id}
         if record:
@@ -332,7 +395,9 @@ class NutritionMealLibraryService:
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """The stored saved meal of one recorded change, for change history."""
         value = self._templates.get(db, entity_id)
-        return value, change_history.audit_projection(TEMPLATE_ENTITY_TYPE, value)
+        return value, change_history.audit_projection(
+            TEMPLATE_ENTITY_TYPE, _audited(value)
+        )
 
     def restore_in_transaction(
         self,
@@ -354,6 +419,8 @@ class NutritionMealLibraryService:
             "id": entity_id,
             "updated_at": self._utc_now(),
         }
+        if template["cooked_weight_g"] is None:
+            del template["cooked_weight_g"]
         self._validate_template_name(db, template["name"], entity_id, current)
         self._templates.save(db, template)
         return template

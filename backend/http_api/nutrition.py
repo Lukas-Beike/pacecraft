@@ -42,7 +42,9 @@ class NutritionGetRoutes:
         local_now: Callable[[], datetime],
         macro_context: Callable[[str], tuple[Any, Any]] | None = None,
         energy_goal: Callable[[], str] | None = None,
+        session_fuelling: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self._session_fuelling = session_fuelling
         self._energy_goal = energy_goal
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
@@ -133,7 +135,38 @@ class NutritionGetRoutes:
                 self._components,
             ),
         ]
+        if self._session_fuelling is not None:
+            routes.append(
+                Route(
+                    "GET",
+                    "/api/nutrition/session-fuelling",
+                    Access.SESSION,
+                    self._fuelling,
+                )
+            )
         return routes
+
+    def _fuelling(self, handler: Any, _request: RouteRequest) -> None:
+        """The long sessions of the last weeks with their fuelling (#4912).
+
+        Request: no query.
+
+        Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
+        the runs and rides of at least an hour from the Garmin activity list,
+        newest first, each with `id` (the Garmin activity id), `sport`,
+        `started_at_local`, `duration_s`, `advised` (the carbohydrate step:
+        `step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
+        (`entries`, `carbs_g`, `carbs_g_per_h`, `volume_ml`, `ml_per_h`,
+        `entries_without_volume`, `sodium_mg_per_h` from logged salt,
+        `sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
+        `carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
+        `description`, `carbs_g`, `volume_ml`, `linked`). Unknown values are
+        `null`, never 0.
+
+        Errors: none beyond the common ones.
+        """
+        read = self._session_fuelling
+        handler.send_json(200, {"ok": True, **(read() if read else {})})
 
     def _yazio(self, handler: Any, _request: RouteRequest) -> None:
         """Last local Yazio authentication check, without contacting Yazio.
@@ -434,7 +467,8 @@ class NutritionPostRoutes:
 
         Response: 200 `{"templates"}`; each template has `id`, `name`,
         `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
-        `source`, `nutrition_basis` and `updated_at`.
+        `source`, `nutrition_basis` and `updated_at`; a batch meal also has
+        `cooked_weight_g`, and its values are the whole pot's.
 
         Errors: none beyond the common ones.
         """
@@ -449,7 +483,11 @@ class NutritionPostRoutes:
         characters, unique), optional `id` (changes that saved meal), `description`,
         `meal_type` and either `components` (1 to 20 items as in `POST
         /api/nutrition/entry`, calculated by the server) or `food_ingredients`, or
-        the values `kcal`, `carbs_g`, `protein_g`, `fat_g`. A saved meal never
+        the values `kcal`, `carbs_g`, `protein_g`, `fat_g`. Optional
+        `cooked_weight_g` (above 0 up to 50000) marks a batch meal: its values are
+        the whole pot's (up to 50000 kcal and 5000 g per nutrient, instead of
+        10000 kcal and 1000 g) and this is the pot's weighed cooked total in grams;
+        an update without it keeps it, `null` clears it. A saved meal never
         changes diary entries already logged.
 
         Response: 200 `{"ok": true, "template", "change"}`; `change` is the undo
@@ -457,7 +495,8 @@ class NutritionPostRoutes:
 
         Errors: 400 "Mahlzeitname muss 1 bis 120 Zeichen enthalten."; 409 "Dieser
         Mahlzeitname ist bereits vergeben. Lies die Vorlage und ändere sie
-        gezielt."; 400 "Maximal 200 gespeicherte Mahlzeiten sind möglich."; 404
+        gezielt."; 400 "Das gegarte Gesamtgewicht muss eine Zahl größer als 0 und
+        höchstens 50000 g sein."; 400 "Maximal 200 gespeicherte Mahlzeiten sind möglich."; 404
         "Gespeicherte Mahlzeit nicht gefunden." for an unknown `id`; the component
         errors of `POST /api/nutrition/entry`.
         """
@@ -519,25 +558,33 @@ class NutritionPostRoutes:
         handler.send_json(200, {"ok": True, **result})
 
     def _log_template(self, handler: Any, _request: RouteRequest) -> None:
-        """Log a saved meal on a day, for a number of portions.
+        """Log a saved meal on a day, for a number of portions or cooked grams.
 
-        Request: JSON body `{"id": string, "portions": number, "meal_date": string,
-        "meal_time": string, "meal_type": string, "volume_ml": number}`; `portions`
-        is above 0 up to 20 (default 1), the other fields are optional and as in
-        `POST /api/nutrition/entry`. The values are the saved meal's, scaled by the
-        server.
+        Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
+        "meal_date": string, "meal_time": string, "meal_type": string,
+        "volume_ml": number}`; `portions` is above 0 up to 20 (default 1; for a
+        batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
+        quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
+        to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
+        of the saved values and its description names "350 g von 1850 g". The other
+        fields are optional and as in `POST /api/nutrition/entry`. The values are
+        the saved meal's, scaled by the server.
 
         Response: 200 `{"ok": true, "entry", "change"}`.
 
         Errors: 404 "Gespeicherte Mahlzeit nicht gefunden."; 400 "Ungültige
         Portionsanzahl." or "Portionsanzahl muss größer als 0 und höchstens 20
-        sein."; the date, time and type errors of `POST /api/nutrition/entry`.
+        sein."; 400 for `cooked_g` with `portions`, for `cooked_g` on a meal without
+        `cooked_weight_g`, and for `cooked_g` that is not above 0 or above 20 times
+        the cooked weight; the date, time and type errors of `POST
+        /api/nutrition/entry`.
         """
         payload = _read_object(handler)
         with change_history.collect_changes() as changes:
             entry = self._diary_service().log_template(
                 str(payload.get("id") or ""),
-                payload.get("portions", 1),
+                payload.get("portions"),
+                cooked_g=payload.get("cooked_g"),
                 meal_date=payload.get("meal_date"),
                 meal_time=payload.get("meal_time"),
                 meal_type=payload.get("meal_type"),

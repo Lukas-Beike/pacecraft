@@ -200,6 +200,7 @@ NUTRITION_ENTRY_FIELDS = (
     "estimate_uncertain",
     "volume_ml",
     "session_id",
+    "session_chosen",
 )
 # A saved meal; the update time is not tracked, so a save without a change
 # records nothing and a restore stamps the time again.
@@ -215,6 +216,7 @@ NUTRITION_TEMPLATE_FIELDS = (
     "fat_g",
     "source",
     "nutrition_basis",
+    "cooked_weight_g",
 )
 # A saved food product; the update time is not tracked, so a save without a change
 # records nothing. The favorite flag is a display preference and stays out, so
@@ -476,7 +478,12 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
     ),
     # #3100: the uncertain-meal flag; schema v32 (#3234): volume and session.
-    "nutrition_entry": (("estimate_uncertain",), ("volume_ml", "session_id")),
+    # #4912: whether the session link was chosen rather than read from the time.
+    "nutrition_entry": (
+        ("estimate_uncertain",),
+        ("volume_ml", "session_id"),
+        ("session_chosen",),
+    ),
     # Schema v33 (#3452): a product's portion and package size.
     "nutrition_product": (
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
@@ -490,6 +497,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("threshold_estimate",),
     ),
     "first_threshold": (("estimate",),),
+    # #4916: the cooked weight of a batch meal's whole pot.
+    "nutrition_template": (("cooked_weight_g",),),
 }
 
 

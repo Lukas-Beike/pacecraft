@@ -20,6 +20,9 @@ VALID_SOURCES = ("manual", "voice", "photo", "coach")
 
 MAX_KCAL = 10000
 MAX_MACRO_G = 1000.0
+# A batch meal's values are the whole pot's (#4916): higher caps per nutrient.
+POT_MAX_KCAL = 50000
+POT_MAX_MACRO_G = 5000.0
 MAX_DESCRIPTION_LEN = 500
 MEAL_DATE_REQUIRED = "meal_date ist erforderlich."
 # A main meal named without a time takes its type's default time (athlete, #3834);
@@ -182,8 +185,12 @@ def normalize_nutrition_entry(
     default_time: str | None = None,
     local_now_factory: Callable[[], datetime] | None = None,
     clamp_out_of_bounds: bool = False,
+    whole_pot: bool = False,
 ) -> dict[str, Any]:
-    """Validate and normalize one raw nutrition payload."""
+    """Validate and normalize one raw nutrition payload.
+
+    `whole_pot` applies the higher caps of a batch meal's saved values.
+    """
     if not isinstance(raw, dict):
         raise AppError(400, "Ernährungseintrag muss ein JSON-Objekt sein.")
     now_dt = local_now_factory() if local_now_factory is not None else None
@@ -209,13 +216,16 @@ def normalize_nutrition_entry(
     if not raw_desc:
         raise AppError(400, "Beschreibung der Mahlzeit ist erforderlich.")
     description = raw_desc[:MAX_DESCRIPTION_LEN]
-    carbs_g, protein_g, fat_g = _normalize_macros(raw, clamp_out_of_bounds)
+    max_kcal, max_macro_g = (
+        (POT_MAX_KCAL, POT_MAX_MACRO_G) if whole_pot else (MAX_KCAL, MAX_MACRO_G)
+    )
+    carbs_g, protein_g, fat_g = _normalize_macros(raw, clamp_out_of_bounds, max_macro_g)
     return {
         "meal_date": meal_date,
         "logged_at": logged_at,
         "meal_type": meal_type,
         "description": description,
-        "kcal": _normalize_calories(raw, clamp_out_of_bounds),
+        "kcal": _normalize_calories(raw, clamp_out_of_bounds, max_kcal),
         "carbs_g": carbs_g,
         "protein_g": protein_g,
         "fat_g": fat_g,
@@ -317,7 +327,9 @@ def _normalize_meal_type(value: Any, logged_at: str, *, time_known: bool = True)
     return meal_type
 
 
-def _normalize_calories(raw: dict[str, Any], clamp: bool) -> int:
+def _normalize_calories(
+    raw: dict[str, Any], clamp: bool, max_kcal: int = MAX_KCAL
+) -> int:
     value = raw.get("kcal") if raw.get("kcal") is not None else raw.get("calories")
     if value is None:
         raise AppError(400, "Kalorienangabe (kcal) ist erforderlich.")
@@ -328,14 +340,14 @@ def _normalize_calories(raw: dict[str, Any], clamp: bool) -> int:
     if not math.isfinite(calories):
         raise AppError(400, "Kalorien dürfen nicht unendlich oder NaN sein.")
     if clamp:
-        calories = max(0.0, min(calories, float(MAX_KCAL)))
-    elif calories < 0 or calories > MAX_KCAL:
-        raise AppError(400, f"Kalorien müssen zwischen 0 und {MAX_KCAL} liegen.")
+        calories = max(0.0, min(calories, float(max_kcal)))
+    elif calories < 0 or calories > max_kcal:
+        raise AppError(400, f"Kalorien müssen zwischen 0 und {max_kcal} liegen.")
     return round(calories)
 
 
 def _normalize_macros(
-    raw: dict[str, Any], clamp: bool
+    raw: dict[str, Any], clamp: bool, max_macro_g: float = MAX_MACRO_G
 ) -> tuple[float | None, float | None, float | None]:
     values = []
     for aliases, label in (
@@ -348,7 +360,7 @@ def _normalize_macros(
             if raw.get("nutrition_basis", {}).get("kind") == "database"
             else next((raw[key] for key in aliases if raw.get(key) is not None), None)
         )
-        values.append(_as_nonnegative_number(value, label, MAX_MACRO_G, clamp=clamp))
+        values.append(_as_nonnegative_number(value, label, max_macro_g, clamp=clamp))
     return values[0], values[1], values[2]
 
 

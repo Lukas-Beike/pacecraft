@@ -169,6 +169,7 @@ effect `local_write`; gate domain `nutrition`; receipt „Verzehr gespeichert“
 
 - `id` (string)
 - `portions` (number; >0; ≤20)
+- `cooked_g` (number; >0)
 - `meal_date` (string)
 - `meal_time` (string)
 - `volume_ml` (number; >0; ≤10000)
@@ -205,6 +206,7 @@ effect `read`.
 effect `read`.
 
 - `energy` (boolean)
+- `sessions` (boolean)
 - `date` (string)
 - `start` (string)
 - `end` (string)
@@ -234,7 +236,8 @@ effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag ges
 - `payload.meal_time` (string)
 - `payload.logged_time_known` (boolean)
 - `payload.estimate_uncertain` (boolean)
-- `payload.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`)
+- `payload.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`, `"pre_session"`, `"during_session"`)
+- `payload.session_id` (string/null)
 - `payload.volume_ml` (number; >0; ≤10000)
 - `payload.description` (string)
 - `payload.kcal` (integer; ≥0; ≤10000)
@@ -303,7 +306,8 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload` (object; needs one of `components`, `food_ingredients`, `kcal`, `id`)
 - `payload.logged_time_known` (boolean)
 - `payload.estimate_uncertain` (boolean)
-- `payload.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`)
+- `payload.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`, `"pre_session"`, `"during_session"`)
+- `payload.session_id` (string/null)
 - `payload.volume_ml` (number; >0; ≤10000)
 - `payload.description`* (string)
 - `payload.kcal` (integer; ≥0; ≤10000)
@@ -338,6 +342,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
 - `payload.name`* (string; ≤120 chars)
 - `payload.id` (string)
+- `payload.cooked_weight_g` (number/null; >0; ≤50000)
 - `_request`* (the envelope above)
 
 ### `save_skinfolds`
@@ -384,7 +389,8 @@ effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag kor
 - `changes.meal_time` (string)
 - `changes.logged_time_known` (boolean)
 - `changes.estimate_uncertain` (boolean)
-- `changes.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`)
+- `changes.meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`, `"pre_session"`, `"during_session"`)
+- `changes.session_id` (string/null)
 - `changes.volume_ml` (number/null; >0; ≤10000)
 - `changes.description` (string)
 - `changes.kcal` (integer; ≥0; ≤10000)

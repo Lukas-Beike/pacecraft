@@ -343,17 +343,21 @@ The system SHALL keep every MCP read result under 60,000 characters (about 20,00
 Evidence: `backend/coach/mcp_surface.py`; `tests/test_mcp.py`.
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the task `meals` (#4401, #4866): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `meals` and `weeks` (#4401, #4866, #4914): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day or a year of weeks, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Meals pack
 - **WHEN** a client reads the `meals` pack of a day or of today
 - **THEN** the pack holds the day's diary, its energy card, the last 7 days' summaries, the saved products, the profile and the body section
 
+#### Scenario: Weeks pack
+- **WHEN** a client reads the `weeks` pack of 28, 91, 182 or 365 closed days
+- **THEN** each calendar week holds Verlauf's intake, own expenditure and balance means with their day counts, the macros, the week's mean weight and body fat and its energy availability, and the pack adds the low-EA streaks, the period's deficit card and own expenditure and Körper's weight and body fat `edge_means`
+
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date
 - **THEN** the call answers an error and reads nothing
 
-Evidence: `backend/coach/mcp_packs.py`; `tests/test_mcp.py`.
+Evidence: `backend/coach/mcp_packs.py`; `backend/nutrition/weekly_review.py`; `tests/test_mcp.py`; `tests/test_weekly_review.py`.
 
 ### Requirement: MD17 MCP-native skills and coaching texts
 The system SHALL serve the skill as version 15 (`metadata.version` in the frontmatter, each file with its sha256 digest), starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope (#4401).

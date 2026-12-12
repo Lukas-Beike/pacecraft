@@ -64,6 +64,7 @@ from backend.http_api.sync_commands import SyncCommandEndpoint
 from backend.http_api.sync_commands_post import SyncCommandPostRoute
 from backend.http_api.sync_get import SyncGetRoutes
 from backend.http_api.wahoo import WahooGetRoutes, WahooPostRoutes
+from backend.nutrition.weekly_review import read_weekly_review
 from backend.runtime import events as runtime_events
 from backend.runtime import maintenance as runtime_maintenance
 from backend.sync.provider_registry import DEFAULT_PROVIDER_REGISTRY
@@ -178,8 +179,20 @@ def _local_today(ctx: Any) -> Any:
 
 def _context_packs(ctx: Any) -> McpContextPacks:
     """The context packs over the Coach's own local read tools."""
+    nutrition = ctx.nutrition
     return McpContextPacks(
-        lambda: ctx.coach_read_tools.read_service(), lambda: _local_today(ctx)
+        lambda: ctx.coach_read_tools.read_service(),
+        lambda: _local_today(ctx),
+        # The weekly review from Verlauf's, the energy view's and Körper's reads (#4914).
+        partial(
+            read_weekly_review,
+            week_summary=lambda days: (
+                nutrition.diary_service().sync_status.get_week_summary(days)
+            ),
+            energy_view=nutrition.energy_view,
+            body_history=ctx.athlete.body_history,
+            availability=nutrition.availability_weeks,
+        ),
     )
 
 
@@ -315,6 +328,7 @@ def _domain_routes(
             ctx.clock.now,
             nutrition.macro_context,
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
+            nutrition.session_fuelling,
         ),
         NutritionPutRoutes(nutrition.meal_library_service),
         PrivacyRestorePostRoutes(
