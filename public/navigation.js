@@ -17,7 +17,7 @@ const NAV_VIEWS = (() => {
   const MORE_READS = ["/api/logs?limit=250"];
   const PERIODS = ["4 Wochen", "3 Monate", "6 Monate", "12 Monate"];
   const ENTRIES = ["loading", "empty", "error", "offline"];
-  const diary = view(["/api/nutrition/day", "/api/body/energy"], ["Ernährung aktualisieren", "Vorheriger Tag", "Nächster Tag", "Heute", "Mahlzeit bearbeiten", "Mahlzeit löschen", "Einheit ändern", "Als geschätzt markieren", "Markierung entfernen", "Als Mahlzeit speichern", "Rückgängig", "Erneut laden"], ENTRIES);
+  const diary = view(["/api/nutrition/day", "/api/nutrition/frequent", "/api/body/energy"], ["Ernährung aktualisieren", "Vorheriger Tag", "Nächster Tag", "Heute", "Mahlzeit bearbeiten", "Mahlzeit löschen", "Einheit ändern", "Als geschätzt markieren", "Markierung entfernen", "Als Mahlzeit speichern", "Rückgängig", "Erneut laden"], ENTRIES);
   const profile = view([...MORE_READS, "/api/profile"], ["Profil speichern"], ["empty", "offline"]);
   const connections = view([...MORE_READS, "/api/providers/connections", "/api/nutrition/yazio/status"], ["Verbindung prüfen", "Mit Garmin anmelden", "Garmin trennen", "Wahoo verbinden", "Garmin synchronisieren", "Speichern", "Entfernen"], ["loading", "error", "notConfigured", "offline"]);
   return Object.freeze({

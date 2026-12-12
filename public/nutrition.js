@@ -37,15 +37,20 @@ function nutritionNumber(value, unit = "") {
 }
 
 // A diary write reports its text with "Rückgängig" while the change can still be undone.
+// `change` is one undo reference, or a list of them (a relog of several meals, #4915) taken back together.
 function showNutritionReceipt(status, message, change, afterUndo) {
   const text = h("span", null, `${message} `);
   status.replaceChildren(text);
-  if (!change?.id) return;
+  const changes = (Array.isArray(change) ? change : [change]).filter((item) => item?.id);
+  if (!changes.length) return;
   const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
   undo.addEventListener("click", async () => {
     setSaving(undo, true);
     try {
-      await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: change.id, expected_current_hash: change.after_hash }) });
+      const [first] = changes;
+      await (changes.length === 1
+        ? api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: first.id, expected_current_hash: first.after_hash }) })
+        : api("/api/change-history/undo-batch", { method: "POST", body: JSON.stringify({ changes: changes.map((item) => ({ id: item.id, after_hash: item.after_hash })) }) }));
       await afterUndo?.();
       status.textContent = "Zurückgenommen.";
     } catch (error) {
@@ -728,6 +733,7 @@ function renderNutritionDay(day) {
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
   document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false, day.sessions)));
+  void renderNutritionRelog(day.date);
 }
 
 function showNutritionDayLoadError(status, cached, error, dateInput, requestedDate) {
@@ -846,7 +852,7 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
   document.querySelector("#nutritionAddMeal").hidden = true;
   document.querySelector("#nutritionLookupResult").hidden = true;

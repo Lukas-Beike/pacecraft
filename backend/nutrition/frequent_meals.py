@@ -1,0 +1,176 @@
+"""One-tap relog of frequent meals (#4915).
+
+The ranking reads the diary only: the entries of one meal type in the last
+``WINDOW_DAYS`` days, grouped by their description and values, most often
+first, then newest. A relog copies stored entries, with their nutrient basis
+and estimate flag, onto a day as new entries; no value is recalculated.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable
+from datetime import date, datetime, timedelta
+from typing import Any
+
+from backend import change_history
+from backend.db.manager import DatabaseManager
+from backend.db.repositories import NutritionRepository
+from backend.errors import AppError
+from backend.nutrition.models import normalize_nutrition_entry, validate_iso_date
+
+ENTITY_TYPE = "nutrition_entry"
+MEAL_TYPES = ("breakfast", "lunch", "dinner", "snack")
+WINDOW_DAYS = 60
+LIMIT = 3
+# The most one "copy the day's meal" takes over.
+MAX_COPY = 20
+UNKNOWN_MEAL = "Mahlzeit nicht gefunden."
+NOTHING_TO_COPY = "An diesem Tag gibt es keine Mahlzeit dieser Art."
+
+
+def _meal_type(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    if text not in MEAL_TYPES:
+        raise AppError(
+            400, f"Ungültiger Mahlzeittyp. Erlaubt sind: {', '.join(MEAL_TYPES)}."
+        )
+    return text
+
+
+class FrequentMealsService:
+    """Rank the meals the athlete logs again and again, and log a stored one again."""
+
+    def __init__(
+        self,
+        database_manager: DatabaseManager,
+        nutrition_repository: NutritionRepository,
+        local_now: Callable[[], datetime],
+        on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
+    ) -> None:
+        self._database_manager = database_manager
+        self._nutrition_repository = nutrition_repository
+        self._local_now = local_now
+        # Told the changed day inside the transaction: the Intervals.icu totals (#4867).
+        self._on_change = on_change
+
+    def read(self, meal_type: Any, day: Any = None) -> dict[str, Any]:
+        """The most frequent meals of ``meal_type`` and what ``day`` minus one holds of it.
+
+        Frequent first by how often the same meal was logged, then by how recently;
+        ``previous`` names the day before ``day`` (default today) and how many meals
+        of this type it has, for "copy yesterday's".
+        """
+        kind = _meal_type(meal_type)
+        today = self._local_now().date()
+        shown = (
+            today if day in (None, "") else date.fromisoformat(validate_iso_date(day))
+        )
+        previous = (shown - timedelta(days=1)).isoformat()
+        with self._database_manager.reader() as db:
+            rows = db.execute(
+                "SELECT id, description, kcal, carbs_g, protein_g, fat_g FROM nutrition_logs "
+                "WHERE meal_type = ? AND meal_date >= ? AND meal_date <= ? "
+                "ORDER BY meal_date DESC, logged_at DESC, id",
+                (
+                    kind,
+                    (today - timedelta(days=WINDOW_DAYS)).isoformat(),
+                    today.isoformat(),
+                ),
+            ).fetchall()
+            copied = db.execute(
+                "SELECT COUNT(*) AS n FROM nutrition_logs WHERE meal_type = ? AND meal_date = ?",
+                (kind, previous),
+            ).fetchone()["n"]
+        groups: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for row in rows:
+            key = (
+                str(row["description"]).strip().casefold(),
+                row["kcal"],
+                row["carbs_g"],
+                row["protein_g"],
+                row["fat_g"],
+            )
+            # Newest first: the first row of a group is its latest entry.
+            group = groups.setdefault(
+                key,
+                {
+                    "id": row["id"],
+                    "description": row["description"],
+                    "kcal": row["kcal"],
+                    "count": 0,
+                },
+            )
+            group["count"] += 1
+        # The sort is stable, so equal counts keep the newest first.
+        frequent = sorted(groups.values(), key=lambda item: -item["count"])[:LIMIT]
+        return {
+            "meal_type": kind,
+            "frequent": frequent,
+            "previous": {"date": previous, "count": min(copied, MAX_COPY)},
+        }
+
+    def relog(self, payload: Any) -> dict[str, Any]:
+        """Copy one stored entry (``id``) or the meals of one day and type (``from_date``
+        with ``meal_type``) onto ``meal_date`` (default today) as new entries.
+
+        A ``meal_type`` with an ``id`` puts the copy in that meal."""
+        if not isinstance(payload, dict):
+            raise AppError(400, "Ernährungseintrag muss ein Objekt sein.")
+        today = self._local_now().date().isoformat()
+        target_day = validate_iso_date(payload.get("meal_date") or today)
+        target_type = (
+            _meal_type(payload["meal_type"]) if payload.get("meal_type") else None
+        )
+        with self._database_manager.unit_of_work() as db:
+            sources = self._sources(db, payload)
+            created = [
+                self._copy(db, source, target_day, target_type or source["meal_type"])
+                for source in sources
+            ]
+            remote = self._on_change(db, [target_day]) if self._on_change else None
+        return {"entries": created, "remote": remote}
+
+    def _sources(self, db: Any, payload: dict[str, Any]) -> list[dict[str, Any]]:
+        if payload.get("id"):
+            entry = self._nutrition_repository.get(db, str(payload["id"]).strip())
+            if entry is None:
+                raise AppError(404, UNKNOWN_MEAL)
+            return [entry]
+        # The meals of one day keep their type unless another is named: both need it here.
+        rows = db.execute(
+            "SELECT id FROM nutrition_logs WHERE meal_type = ? AND meal_date = ? "
+            "ORDER BY logged_at, id LIMIT ?",
+            (
+                _meal_type(payload.get("meal_type")),
+                validate_iso_date(payload.get("from_date")),
+                MAX_COPY,
+            ),
+        ).fetchall()
+        entries = [self._nutrition_repository.get(db, row["id"]) for row in rows]
+        if not entries:
+            raise AppError(404, NOTHING_TO_COPY)
+        return [entry for entry in entries if entry]
+
+    def _copy(
+        self, db: Any, source: dict[str, Any], day: str, meal_type: str
+    ) -> dict[str, Any]:
+        raw = {
+            "meal_date": day,
+            "meal_type": meal_type,
+            "description": source["description"],
+            "kcal": source["kcal"],
+            "carbs_g": source["carbs_g"],
+            "protein_g": source["protein_g"],
+            "fat_g": source["fat_g"],
+            "source": source["source"],
+            "nutrition_basis": source["nutrition_basis"],
+            "estimate_uncertain": source["estimate_uncertain"],
+        }
+        entry = normalize_nutrition_entry(raw, local_now_factory=self._local_now)
+        entry["id"] = uuid.uuid4().hex
+        created = self._nutrition_repository.create(db, entry)
+        change_history.record_change(
+            db, ENTITY_TYPE, str(created["id"]), "create", None, created
+        )
+        return created
