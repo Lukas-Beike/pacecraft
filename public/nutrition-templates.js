@@ -124,7 +124,9 @@ async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.que
 }
 
 // The outbox label of a saved or composed meal: its name and, when chosen, its meal type.
-const nutritionQueuedMeal = (kind, name, mealType = "") => ({ kind, label: `„${name}“` + (mealType ? ` als ${NUTRITION_MEAL_LABELS[mealType]}` : "") });
+function nutritionQueuedMeal(kind, name, mealType = "") {
+  return { kind, label: `„${name}“` + (mealType ? ` als ${NUTRITION_MEAL_LABELS[mealType]}` : "") };
+}
 
 // A batch meal is logged by the cooked grams eaten, never by portions (#4916).
 const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Alles", 1]];
