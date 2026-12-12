@@ -22,17 +22,18 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   transactional SQLCipher migration chain to current; a
   schema that never reached production gets no fixture. Schema changes need
   baseline evidence: populated upgrade, rollback on failure, and
-  same-build restart. A schema PR is not release-ready without it.
+  same-build restart.
 - Fresh databases require an explicit user request; tests use temporary storage.
   Never make an empty data directory the default upgrade/development policy.
 - Keep one current Coach/API/persistence contract and the supported migrations.
   Preserve restart, backup/restore, provider sync, and editing existing records.
   Reject unknown/newer schemas without deletion, reset, or partial modification.
-  Named exceptions: the athlete's confirmed local data purge also deletes the
-  recovery copies and marker files that earlier releases left beside the database,
-  and automatic backups (athlete, 2026-11-20, #3760); v35 deletes Coach
+  Named exceptions: the athlete's confirmed data purge also deletes automatic
+  backups and earlier releases' recovery copies and marker files beside the
+  database (athlete, 2026-11-20, #3760); v35 deletes Coach
   conversations, provider state and usage (athlete, 2026-11-30/12-07, #4404);
-  v36 deletes the training tables and data (athlete, 2026-12-09, #4866).
+  v36 deletes the training tables and data (athlete, 2026-12-09, #4866); a
+  confirmed product correction reprices past entries (athlete, 2026-12-12, #4926).
 
 ## Important boundaries
 
