@@ -26,6 +26,7 @@ from backend.coach.tool_specs import (
     TOOL_SPECS,
 )
 from backend.coach.write_gate import TOOL_DOMAIN
+from backend.http_api import wiring as http_wiring
 from backend.providers import http as provider_http
 from backend.sync.full_resync import FullProviderResyncService
 from backend.sync.garmin_body_push import GarminBodyPushService
@@ -999,6 +1000,25 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         )
         day = self.run_tool("read_nutrition", {"date": "2026-09-07"})
         self.assertEqual(day["entry_count"], 1)
+
+    def test_the_weeks_pack_reads_verlauf_through_the_real_wiring(self):
+        # #4914: the composed reads: Verlauf's period cut into calendar weeks,
+        # the energy view's period and Körper's window, no day lost or added.
+        packs = http_wiring._context_packs(server.APP)
+        for days in (28, 365):
+            pack = packs.build({"task": "weeks", "days": days})
+            weekly = pack["facts"]["weekly"]
+            summary = server.APP.nutrition.diary_service().sync_status.get_week_summary(
+                days
+            )
+            with self.subTest(days=days):
+                self.assertEqual(
+                    (summary["start_date"], summary["end_date"]),
+                    (weekly["start"], weekly["end"]),
+                )
+                self.assertEqual(days, sum(week["days"] for week in weekly["weeks"]))
+                self.assertIn("weight_kg", weekly["body_edge_means"])
+                self.assertTrue(pack["projection"]["complete"])
 
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without

@@ -49,6 +49,7 @@ from backend.nutrition.energy_week import (
     week_days,
     week_schedule,
 )
+from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.activity_energy import TEF_ERROR_KCAL
 from backend.providers.source_labels import SourceView, provider_label
 from tests.test_energy_inputs import DAY1, DAY3, sources
@@ -2862,6 +2863,26 @@ class EnergyGuardTests(unittest.TestCase):
         # Without body fat there is no lean mass.
         self.assertIsNone(
             self.view(replace(eaten_week(), body_fat_pct={}))["energy_availability"]
+        )
+
+    def test_each_calendar_week_takes_the_availability_of_its_last_day(
+        self,
+    ) -> None:
+        # #4914: END is a Saturday; 14 eaten days from Sunday 1 November. The
+        # week from 26 October holds one of them, the next two hold 7 and 6,
+        # each 7-day mean (2,200 - 600) / 68 kg = 23.5, shown 23.
+        weeks = availability_weeks(eaten_week(14), date(2026, 10, 30), END)
+        self.assertEqual(["2026-10-26", "2026-11-02", "2026-11-09"], list(weeks))
+        self.assertIsNone(weeks["2026-10-26"])
+        for key in ("2026-11-02", "2026-11-09"):
+            note = weeks[key]
+            assert note is not None
+            self.assertEqual(
+                (23, 7, True), (note["kcal_per_kg_ffm"], note["days"], note["below"])
+            )
+        self.assertEqual(
+            {"2026-11-09": None},
+            availability_weeks(replace(eaten_week(14), body_fat_pct={}), END, END),
         )
 
     def test_the_weight_line_falling_faster_than_one_percent_a_week_is_fast(
