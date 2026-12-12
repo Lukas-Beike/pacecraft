@@ -37,7 +37,7 @@ class _Source:
     name: str = NO_PRODUCT
     # Per meal id: the amount of this source in the meal.
     amounts: dict[str, float] = field(default_factory=dict)
-    units: set[str] = field(default_factory=set)
+    units: set[str | None] = field(default_factory=set)
     values: defaultdict[str, float] = field(default_factory=lambda: defaultdict(float))
     estimated: defaultdict[str, float] = field(
         default_factory=lambda: defaultdict(float)
@@ -49,7 +49,7 @@ class _Source:
         if named:
             self.name = str(component.get("name") or "Produkt")
         self.amounts[meal] = self.amounts.get(meal, 0.0) + float(component["amount"])
-        self.units.add(str(component.get("unit")))
+        self.units.add(component.get("unit"))
 
     def add(self, key: str, value: float, estimated: bool) -> None:
         self.values[key] += value
@@ -65,26 +65,33 @@ def _source_key(component: Mapping[str, Any]) -> str | None:
 
 def _values(
     entry: Mapping[str, Any], components: Sequence[Mapping[str, Any]], key: str
-) -> list[float | None]:
-    """Each component's value of ``key``, None where it is unknown.
+) -> tuple[list[float | None], float]:
+    """Each component's value of ``key``, None where it is unknown, and the
+    part of the meal's total no component can claim (it goes to "ohne Produkt").
 
     A meal stores rounded totals (kcal whole, grams to 0.1) while its components
     keep exact values, so the stored nutrients are scaled to the meal's total:
-    the sums then equal the diary's. A meal whose stored total is unknown (a
-    component lacks the value) contributes nothing, as in the diary's known
-    totals; fibre and salt count the known components, as the diary's
+    the sums then equal the diary's. A stored total is never lost: when the
+    components show nothing (their sum is 0) or one lacks the value, the whole
+    total is unattributed, and a missing component value marks the meal unknown.
+    A meal whose stored total is unknown contributes nothing, as in the diary's
+    known totals; fibre and salt count the known components, as the diary's
     ``known_intake_totals`` do.
     """
     if key not in _STORED:
-        return [component_intake(component, key) for component in components]
+        return [component_intake(component, key) for component in components], 0.0
     total = entry.get(key)
     if total is None:
-        return [None] * len(components)
-    parts = [component.get(key) for component in components]
-    raw = sum(part for part in parts if part is not None)
-    if None in parts or raw <= 0:
-        return parts
-    return [part * total / raw for part in parts]
+        return [None] * len(components), 0.0
+    parts: list[float] = [
+        component[key] for component in components if component.get(key) is not None
+    ]
+    if len(parts) < len(components):
+        return [None] * len(components), total
+    raw = sum(parts)
+    if raw <= 0:
+        return list(parts), total
+    return [part * total / raw for part in parts], 0.0
 
 
 def _rounded(key: str, value: float) -> float:
@@ -96,9 +103,11 @@ def _row(
     key: str, source_id: str | None, source: _Source, total: float
 ) -> dict[str, Any]:
     value = source.values[key]
+    # One known unit only; a component without a unit has an unknown one.
+    unit = next(iter(source.units)) if len(source.units) == 1 else None
     usual = (
         statistics.median(source.amounts.values())
-        if source_id is not None and len(source.units) == 1
+        if source_id is not None and unit is not None
         else None
     )
     return {
@@ -108,7 +117,7 @@ def _row(
         "share_pct": round(value / total * 100, 1),
         "meals": len(source.amounts),
         "usual_amount": None if usual is None else round(usual, 1),
-        "unit": None if usual is None else next(iter(source.units)),
+        "unit": None if usual is None else unit,
         "estimated_pct": round(source.estimated.get(key, 0.0) / value * 100, 1),
     }
 
@@ -138,6 +147,34 @@ def _nutrient(
     }
 
 
+def _add_meal(
+    sources: dict[str | None, _Source],
+    unknown: dict[str, int],
+    entry: Mapping[str, Any],
+) -> None:
+    """Add one meal's components to their sources and count its unknown values."""
+    meal = str(entry["id"])
+    components = entry_components(dict(entry))
+    flagged = entry.get("estimate_uncertain") is True
+    keyed = [(_source_key(component), component) for component in components]
+    for source_id, component in keyed:
+        sources.setdefault(source_id, _Source()).use(
+            meal, component, source_id is not None
+        )
+    for key in SOURCE_NUTRIENTS:
+        values, unattributed = _values(entry, components, key)
+        unknown[key] += None in values
+        for (source_id, component), value in zip(keyed, values, strict=True):
+            if value is not None:
+                sources[source_id].add(
+                    key, value, flagged or component.get("kind") == "estimate"
+                )
+        if unattributed > 0:
+            loose = sources.setdefault(None, _Source())
+            loose.amounts.setdefault(meal, 0.0)
+            loose.add(key, unattributed, flagged)
+
+
 def sources_review(
     entries: Sequence[Mapping[str, Any]], start: date, end: date
 ) -> dict[str, Any]:
@@ -162,21 +199,7 @@ def sources_review(
     sources: dict[str | None, _Source] = {}
     unknown = dict.fromkeys(SOURCE_NUTRIENTS, 0)
     for entry in entries:
-        components = entry_components(dict(entry))
-        flagged = entry.get("estimate_uncertain") is True
-        keyed = [(_source_key(component), component) for component in components]
-        for source_id, component in keyed:
-            sources.setdefault(source_id, _Source()).use(
-                str(entry["id"]), component, source_id is not None
-            )
-        for key in SOURCE_NUTRIENTS:
-            values = _values(entry, components, key)
-            unknown[key] += None in values
-            for (source_id, component), value in zip(keyed, values, strict=True):
-                if value is not None:
-                    sources[source_id].add(
-                        key, value, flagged or component.get("kind") == "estimate"
-                    )
+        _add_meal(sources, unknown, entry)
     return {
         "values": "Fuelcraft's local values (diary meals as logged, products' stored nutrition)",
         "start": start.isoformat(),

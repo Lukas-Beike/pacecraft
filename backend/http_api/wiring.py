@@ -198,11 +198,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
         lambda days: read_nutrient_sources(
             days,
             today=_local_today(ctx),
-            entries=lambda start, end: [
-                entry
-                for day in nutrition.diary_service().get_range_summary(start, end)
-                for entry in day["entries"]
-            ],
+            entries=nutrition.diary_service().sync_status.list_entries,
         ),
     )
 

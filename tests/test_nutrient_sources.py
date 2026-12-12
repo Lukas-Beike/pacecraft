@@ -48,7 +48,11 @@ SKYR = _product(
 
 
 def _part(
-    product: dict[str, Any], amount: float, kcal: float, carbs: float, protein: float
+    product: dict[str, Any],
+    amount: float,
+    kcal: float,
+    carbs: float | None,
+    protein: float,
 ) -> dict[str, Any]:
     return {
         "kind": "local_product",
@@ -356,6 +360,63 @@ class NutrientSourcesTests(unittest.TestCase):
         row = _rows(sources_review(meals, START, END), "kcal")["Haferflocken"]
         self.assertEqual(
             (2, None, None), (row["meals"], row["usual_amount"], row["unit"])
+        )
+
+    def test_a_stored_total_no_component_shows_is_not_lost(self) -> None:
+        # The meal stores 50 g carbohydrate, its components report 0 g each.
+        parts = [_part(OATS, 50, 100, 0.0, 6.0), _part(SKYR, 50, 100, 0.0, 6.0)]
+        meal = _meal(
+            "z1",
+            "2026-11-20",
+            {"kind": "composite", "version": 1, "components": parts},
+            200,
+            50.0,
+            12.0,
+        )
+        carbs = sources_review([meal], START, END)["nutrients"]["carbs_g"]
+        self.assertEqual(
+            (50.0, 0, 0.0), (carbs["total"], carbs["meals_unknown"], carbs["other_pct"])
+        )
+        self.assertEqual(
+            [("ohne Produkt", 50.0, 100.0, 1)],
+            [
+                (r["name"], r["value"], r["share_pct"], r["meals"])
+                for r in carbs["sources"]
+            ],
+        )
+
+    def test_a_component_without_a_value_marks_the_meal_unknown(self) -> None:
+        # The meal stores 40 g carbohydrate, the skyr component has no value.
+        parts = [_part(OATS, 50, 100, 20.0, 6.0), _part(SKYR, 50, 100, None, 6.0)]
+        meal = _meal(
+            "z2",
+            "2026-11-20",
+            {"kind": "composite", "version": 1, "components": parts},
+            200,
+            40.0,
+            12.0,
+        )
+        review = sources_review([meal], START, END)["nutrients"]
+        self.assertEqual(
+            (40.0, 1), (review["carbs_g"]["total"], review["carbs_g"]["meals_unknown"])
+        )
+        self.assertEqual(
+            [("ohne Produkt", 40.0)],
+            [(r["name"], r["value"]) for r in review["carbs_g"]["sources"]],
+        )
+        # Protein is complete: the meal is not unknown there.
+        self.assertEqual(
+            (12.0, 0),
+            (review["protein_g"]["total"], review["protein_g"]["meals_unknown"]),
+        )
+
+    def test_a_component_without_a_unit_has_an_unknown_unit(self) -> None:
+        bare = {k: v for k, v in OATS.items() if k != "basis_unit"}
+        meal = _single("n1", "2026-11-20", bare, 80, 296, 48.0, 10.4)
+        meal["nutrition_basis"]["unit"] = None
+        row = _rows(sources_review([meal], START, END), "kcal")["Haferflocken"]
+        self.assertEqual(
+            (1, None, None), (row["meals"], row["usual_amount"], row["unit"])
         )
 
     def test_only_the_top_ten_are_listed_and_the_rest_is_named(self) -> None:

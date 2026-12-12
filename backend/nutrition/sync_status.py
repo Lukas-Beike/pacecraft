@@ -52,6 +52,11 @@ class NutritionSyncStatusService:
         self._utc_now = utc_now
         self._local_now = local_now
 
+    def list_entries(self, start_date: str, end_date: str) -> list[dict[str, Any]]:
+        """The logged meals of an ISO day range from one read snapshot."""
+        with self._database_manager.read_snapshot() as db:
+            return self._nutrition_repository.list_by_range(db, start_date, end_date)
+
     def get_day_summary(self, meal_date: str) -> dict[str, Any]:
         validated_date = validate_iso_date(meal_date)
         today = self._local_now().date()

@@ -355,7 +355,7 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 #### Scenario: Sources pack
 - **WHEN** a client reads the `sources` pack of 28, 91, 182 or 365 closed days
-- **THEN** for kcal, carbohydrate, protein, fibre and salt it holds the period's total (equal to the diary's sum) and the top 10 products by share, each with its sum, share, number of meals, usual amount and the share from estimated meals, one row "ohne Produkt" for every component without a product, and the count of meals whose value is unknown
+- **THEN** for kcal, carbohydrate, protein, fibre and salt it holds the period's total (the sum of the days' exact values; the diary's per-day rounding of fibre and salt may differ by up to 0.05 g a day) and the top 10 products by share, each with its sum, share, number of meals, usual amount and the share from estimated meals, one row "ohne Produkt" for every component without a product, and the count of meals whose value is unknown
 
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date
