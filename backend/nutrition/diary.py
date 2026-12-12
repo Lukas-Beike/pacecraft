@@ -106,6 +106,62 @@ def _portion_text(amount: float) -> str:
     return f"{amount:g}".replace(".", ",") + f" {unit}"
 
 
+def _gram_text(grams: float) -> str:
+    """ "350 g", "1850,5 g": decimal comma, no thousands separator."""
+    return f"{grams:.10g}".replace(".", ",") + " g"
+
+
+def _requested_amount(portions: Any, cooked_g: Any) -> tuple[float, float | None]:
+    """The checked portions (default 1) and the cooked grams, never both given."""
+    if cooked_g is not None and portions is not None:
+        raise AppError(
+            400, "Gegartes Gewicht und Portionsanzahl lassen sich nicht kombinieren."
+        )
+    try:
+        amount = nutrition_number(1 if portions is None else portions)
+        cooked = None if cooked_g is None else nutrition_number(cooked_g)
+    except (TypeError, ValueError) as exc:
+        raise AppError(
+            400,
+            "Ungültige Portionsanzahl."
+            if cooked_g is None
+            else "Ungültiges gegartes Gewicht.",
+        ) from exc
+    if cooked is None and (not math.isfinite(amount) or not 0 < amount <= 20):
+        raise AppError(400, "Portionsanzahl muss größer als 0 und höchstens 20 sein.")
+    if cooked is not None and not (math.isfinite(cooked) and cooked > 0):
+        raise AppError(400, "Das gegarte Gewicht muss größer als 0 sein.")
+    return amount, cooked
+
+
+def _logged_amount(
+    template: dict[str, Any], amount: float, portions: Any, cooked: float | None
+) -> tuple[float, str]:
+    """The scale factor of a log and its description text.
+
+    Portions (default 1) count the saved values; the cooked grams of a batch
+    meal are their share of its pot, which needs one of the two.
+    """
+    pot = template.get("cooked_weight_g")
+    if cooked is None:
+        if pot and portions is None:
+            raise AppError(
+                400, "Für einen Topf fehlt die Menge in Gramm oder der Anteil."
+            )
+        return amount, _portion_text(amount)
+    if not pot:
+        raise AppError(
+            400,
+            "Diese Mahlzeit hat kein gegartes Gesamtgewicht; erfasse sie in Portionen.",
+        )
+    if cooked > pot * 20:
+        raise AppError(
+            400,
+            "Das gegarte Gewicht darf höchstens das 20-Fache des Gesamtgewichts betragen.",
+        )
+    return cooked / pot, f"{_gram_text(cooked)} von {_gram_text(pot)}"
+
+
 def _names_time_without_flag(changes: dict[str, Any]) -> bool:
     """A newly named meal time is known even when the stored entry had none."""
     return bool({"logged_at", "meal_time"} & set(changes)) and (
@@ -190,26 +246,21 @@ class NutritionDiaryService:
     def log_template(
         self,
         template_id: str,
-        portions: Any = 1,
+        portions: Any = None,
         *,
         meal_date: str | None = None,
         meal_time: str | None = None,
         meal_type: str | None = None,
         volume_ml: Any = None,
+        cooked_g: Any = None,
     ) -> dict[str, Any]:
-        try:
-            amount = nutrition_number(portions)
-        except (TypeError, ValueError) as exc:
-            raise AppError(400, "Ungültige Portionsanzahl.") from exc
-        if not math.isfinite(amount) or not 0 < amount <= 20:
-            raise AppError(
-                400, "Portionsanzahl muss größer als 0 und höchstens 20 sein."
-            )
-        portion_text = _portion_text(amount)
+        """Log a saved meal; a batch meal can be logged by `cooked_g` of its pot."""
+        amount, cooked = _requested_amount(portions, cooked_g)
         with self._database_manager.unit_of_work() as db:
             template = self._meal_library.get_template_in_transaction(db, template_id)
             if not template:
                 raise AppError(404, SAVED_MEAL_NOT_FOUND)
+            amount, portion_text = _logged_amount(template, amount, portions, cooked)
             payload = {
                 **template,
                 "description": f"{template['name']} · {portion_text}: {template['description']}",

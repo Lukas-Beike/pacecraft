@@ -43,6 +43,10 @@ class CoachToolSchemaTests(unittest.TestCase):
         self.assertIn("volume_ml", template)
         self.assertNotIn("session_id", template)
         self.assertNotIn("meal_type", template)
+        self.assertEqual(0, template["cooked_g"]["exclusiveMinimum"])
+        saved = _tools()["save_nutrition_template"]["parameters"]["properties"]
+        pot = saved["payload"]["properties"]["cooked_weight_g"]
+        self.assertEqual((["number", "null"], 50000), (pot["type"], pot["maximum"]))
         self.assertEqual(10000, save["properties"]["volume_ml"]["maximum"])
 
     def test_the_profile_tool_offers_no_weight_or_body_fat(self):

@@ -8,7 +8,14 @@ from typing import Any
 from backend.db.repositories import NutritionProductRepository
 from backend.errors import AppError
 from backend.nutrition.food_database import NUTRIENTS, FoodDatabaseService
-from backend.nutrition.models import nutrition_number, stored_size_amount
+from backend.nutrition.models import (
+    MAX_KCAL,
+    MAX_MACRO_G,
+    POT_MAX_KCAL,
+    POT_MAX_MACRO_G,
+    nutrition_number,
+    stored_size_amount,
+)
 
 PRODUCT_NOT_FOUND = "Produkt nicht gefunden."
 
@@ -41,6 +48,8 @@ class MealComponentCalculator:
         db: Any,
         components: Any,
         resolved: dict[int, dict[str, Any]] | None,
+        *,
+        whole_pot: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(components, list) or not 1 <= len(components) <= 20:
             raise AppError(400, "1 bis 20 Mahlzeitenkomponenten sind erforderlich.")
@@ -54,7 +63,7 @@ class MealComponentCalculator:
                     None if value is None or current is None else current + value
                 )
             snapshots.append(snapshot)
-        self._validate_totals(totals)
+        self._validate_totals(totals, whole_pot)
         rounded = {
             key: None
             if value is None
@@ -243,14 +252,20 @@ class MealComponentCalculator:
         return number
 
     @staticmethod
-    def _validate_totals(totals: dict[str, float | None]) -> None:
-        if totals["kcal"] is not None and totals["kcal"] > 10000:
-            raise AppError(400, "Kalorien m\u00fcssen zwischen 0 und 10000 liegen.")
+    def _validate_totals(totals: dict[str, float | None], whole_pot: bool) -> None:
+        max_kcal, max_g = (
+            (POT_MAX_KCAL, POT_MAX_MACRO_G) if whole_pot else (MAX_KCAL, MAX_MACRO_G)
+        )
+        if totals["kcal"] is not None and totals["kcal"] > max_kcal:
+            raise AppError(
+                400, f"Kalorien m\u00fcssen zwischen 0 und {max_kcal} liegen."
+            )
         if any(
-            value is not None and value > 1000
+            value is not None and value > max_g
             for key, value in totals.items()
             if key != "kcal"
         ):
             raise AppError(
-                400, "Makron\u00e4hrwerte \u00fcberschreiten das Maximum von 1000 g."
+                400,
+                f"Makron\u00e4hrwerte \u00fcberschreiten das Maximum von {max_g:g} g.",
             )

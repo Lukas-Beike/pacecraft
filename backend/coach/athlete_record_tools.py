@@ -109,7 +109,8 @@ class CoachAthleteRecordToolService:
         if name == "log_nutrition_template":
             entry = self._nutrition_diary.log_template(
                 str(arguments.get("id") or ""),
-                arguments.get("portions", 1),
+                arguments.get("portions"),
+                cooked_g=arguments.get("cooked_g"),
                 meal_date=arguments.get("meal_date"),
                 meal_time=arguments.get("meal_time"),
                 meal_type=arguments.get("meal_type"),

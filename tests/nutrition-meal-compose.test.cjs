@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { extractFunctions } = require("./frontend-harness.cjs");
+const { extractFunctions, FakeElement, fakeDocument, textOf } = require("./frontend-harness.cjs");
 
 // #4304: "+ Mahlzeit" preselects today's type as the server types a meal without one
 // (backend/nutrition/models.py meal_type_from_hour), and another day as a snack.
@@ -23,4 +23,154 @@ test("an added estimate is sent as an estimate component next to the foods", () 
   assert.deepEqual(JSON.parse(JSON.stringify(estimate)), { kind: "estimate", name: "Tomatensoße (Restaurant)", amount: 1, unit: "portion", kcal: 180, carbs_g: 14, protein_g: null, fat_g: 11 });
   const rows = [{ key: "food_id", id: "bls:C133000", amount: "120", unit: "g" }, { key: "estimate", component: estimate, name: estimate.name }];
   assert.deepEqual(JSON.parse(JSON.stringify(nutritionComposeComponents(rows))), [{ kind: "database", food_id: "bls:C133000", amount: 120, unit: "g" }, JSON.parse(JSON.stringify(estimate))]);
+});
+
+// #4916: batch meals. The dialog is a stub that keeps its fields and buttons; requests are recorded.
+const POT = { id: "t1", name: "Chili con Carne", description: "Topf", kcal: 3330, carbs_g: 259, protein_g: 222, fat_g: 148, cooked_weight_g: 1850 };
+const PLAIN = { id: "t2", name: "Overnight Oats", description: "Hafer", kcal: 520, carbs_g: 68, protein_g: 28, fat_g: 14 };
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const named = (nodes, text) => nodes.find((node) => textOf(node) === text);
+
+function templateHarness(names, extra = {}) {
+  const sent = [];
+  const dialogs = [];
+  const globals = {
+    document: fakeDocument(),
+    todayIso: () => "2026-12-12",
+    showAccessibleDialog() {},
+    NUTRITION_MEAL_LABELS: { breakfast: "Frühstück" },
+    nutritionTemplateSend: (ui, path, body) => { sent.push([path, plain(body)]); },
+    nutritionTemplateDialog(title, fields, ...buttons) {
+      const form = new FakeElement("form");
+      const nodes = fields.flatMap((field) => [field, ...field.descendants()]);
+      form.elements = Object.fromEntries(nodes.filter((node) => node.name).map((node) => [node.name, node]));
+      form.reportValidity = () => true;
+      const dialog = Object.assign(new FakeElement("dialog"), { close() { dialog.closed = true; } });
+      // The nodes are read when asked, so a section filled later is found too.
+      dialogs.push({ title, form, get nodes() { return fields.flatMap((field) => [field, ...field.descendants()]); }, buttons, dialog });
+      return { dialog, form, status: new FakeElement("output") };
+    },
+    ...extra,
+  };
+  const context = extractFunctions(["nutrition.js", "nutrition-templates.js"], names, globals);
+  return { context, sent, dialogs };
+}
+const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay"];
+
+test("a batch meal's card names the pot and its values per 100 g, a plain meal's stays", () => {
+  const { context } = templateHarness(["nutritionNumber", "nutritionPotLines", "nutritionTemplateCard"]);
+  const lines = (template) => context.nutritionTemplateCard(template).children.filter((node) => node.tag === "p").map(textOf);
+  assert.deepEqual(lines(POT), ["Topf · 1.850 g gekocht · 3.330 kcal", "pro 100 g: 180 kcal · KH 14 g · Protein 12 g · Fett 8 g"]);
+  assert.deepEqual(lines(PLAIN), ["520 kcal · KH 68,0 g · Protein 28,0 g · Fett 14,0 g"]);
+});
+
+test("the batch log dialog asks for grams, fills them from a chip and sends cooked_g", () => {
+  const { context, sent, dialogs } = templateHarness(LOG_NAMES);
+  context.openNutritionTemplateLog(POT);
+  const { form, nodes } = dialogs[0];
+  const label = (text) => nodes.find((node) => node.tag === "label" && textOf(node).startsWith(text));
+  assert.ok(label("Menge (g)"));
+  assert.equal(label("Portionen"), undefined);
+  const chips = nodes.filter((node) => node.className === "chip");
+  assert.deepEqual(plain(chips.map(textOf)), ["¼ · 463 g", "⅓ · 617 g", "½ · 925 g", "Alles · 1.850 g"]);
+  const radios = nodes.filter((node) => node.name === "pot_share");
+  const grams = form.elements.cooked_g;
+  const live = nodes.find((node) => node.tag === "p");
+  // A radio group checks one chip; the fake has no groups.
+  const press = (radio) => { for (const other of radios) other.checked = other === radio; form.fire("input", { target: radio }); };
+  const type = (value) => { grams.value = value; form.fire("input", { target: grams }); };
+  press(radios[2]);
+  assert.equal(grams.value, "925");
+  assert.deepEqual(plain(radios.map((radio) => radio.checked)), [false, false, true, false]);
+  type("350");
+  assert.deepEqual(plain(radios.map((radio) => radio.checked)), [false, false, false, false]);
+  assert.equal(textOf(live), "630 kcal · KH 49 g · Protein 42 g · Fett 28 g");
+  // A typed amount that equals a chip does not check it; a checked chip stays while the amount is its own.
+  type("925");
+  assert.equal(radios[2].checked, false);
+  press(radios[0]);
+  type("463");
+  assert.equal(radios[0].checked, true);
+  type("");
+  assert.equal(textOf(live), "");
+  type("350");
+  form.fire("submit");
+  assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t1", cooked_g: 350, meal_date: "2026-12-12" }]]);
+});
+
+test("a plain meal's log dialog still sends portions", () => {
+  const { context, sent, dialogs } = templateHarness(LOG_NAMES);
+  context.openNutritionTemplateLog(PLAIN);
+  const { form } = dialogs[0];
+  assert.equal(form.elements.portions.value, 1);
+  assert.equal(form.elements.cooked_g, undefined);
+  form.elements.portions.value = "2";
+  form.fire("submit");
+  assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t2", portions: 2, meal_date: "2026-12-12" }]]);
+});
+
+test("the pencil dialog of a batch meal edits and sends its cooked weight", () => {
+  const { context, sent, dialogs } = templateHarness(["nutritionPotWeightField", "openNutritionTemplateEdit"]);
+  context.openNutritionTemplateEdit(POT);
+  const { form } = dialogs[0];
+  assert.equal(form.elements.cooked_weight_g.value, 1850);
+  form.elements.name.value = "Chili";
+  form.elements.description.value = "Topf";
+  form.elements.cooked_weight_g.value = "1900";
+  form.fire("submit");
+  context.openNutritionTemplateEdit(PLAIN);
+  assert.equal(dialogs[1].form.elements.cooked_weight_g, undefined);
+  dialogs[1].form.elements.name.value = "Oats";
+  dialogs[1].form.elements.description.value = "Hafer";
+  dialogs[1].form.fire("submit");
+  assert.deepEqual(sent, [
+    ["/api/nutrition/templates", { id: "t1", name: "Chili", description: "Topf", cooked_weight_g: 1900 }],
+    ["/api/nutrition/templates", { id: "t2", name: "Oats", description: "Hafer" }],
+  ]);
+});
+
+test("a weighed pot is saved as a pot and not logged directly from the compose dialog", async () => {
+  const api = async () => ({ foods: [{ id: "bls:C1", name: "Reis", basis_unit: "g", basis_amount: 100 }] });
+  const { context, sent, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "searchNutritionCompose", "openNutritionCompose"], {
+    api, isSessionEndedError: () => false, normalizeNutritionProduct: (food) => food, NUTRITION_MEAL_UNITS: new Set(["g"]), NUTRITION_FOOD_ID: /^(\w+):/, NUTRITION_FOOD_ORIGINS: { bls: "BLS" }, nutritionDatabaseLabel: () => "",
+  });
+  context.openNutritionCompose();
+  const { form, nodes, buttons: [keep, log] } = dialogs[0];
+  assert.deepEqual([keep.textContent, Boolean(log.hidden)], ["Als Mahlzeit speichern", false]);
+  form.elements.name.value = "Chili";
+  form.elements.query.value = "Reis";
+  named(nodes, "Suchen").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  const results = nodes.find((node) => node.className === "swap-results");
+  results.descendants().find((node) => node.className === "swap-result").fire("click");
+  const weight = form.elements.cooked_weight_g;
+  weight.value = "1850";
+  weight.fire("input");
+  assert.equal(keep.textContent, "Als Topf speichern");
+  assert.equal(log.hidden, true);
+  keep.fire("click");
+  weight.value = "";
+  weight.fire("input");
+  assert.equal(keep.textContent, "Als Mahlzeit speichern");
+  assert.equal(log.hidden, false);
+  keep.fire("click");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0][1], { name: "Chili", description: "Reis", components: [{ kind: "database", food_id: "bls:C1", amount: 100, unit: "g" }], cooked_weight_g: 1850 });
+  assert.equal("cooked_weight_g" in sent[1][1], false);
+});
+
+test("the one-tap log of a saved meal opens the batch dialog for a pot and logs a plain meal at once", async () => {
+  const opened = [];
+  const { context, sent, dialogs } = templateHarness(["NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionComposeRow", "searchNutritionCompose", "openNutritionAddMeal"], {
+    api: async () => ({ templates: [POT, PLAIN] }), isSessionEndedError: () => false, nutritionAddMealType: () => "lunch",
+    openNutritionTemplateLog: (template, mealType) => opened.push([template.id, mealType]),
+  });
+  await context.openNutritionAddMeal();
+  const { nodes, dialog } = dialogs[0];
+  named(nodes, "Chili con Carne").fire("click");
+  assert.deepEqual([opened.length, sent.length, dialog.closed], [1, 0, true]);
+  assert.equal(opened[0][0], "t1");
+  named(nodes, "Overnight Oats").fire("click");
+  assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t2", portions: 1, meal_date: "2026-12-12", meal_type: dialogs[0].form.elements.meal_type.value }]]);
+  assert.equal(opened.length, 1);
 });

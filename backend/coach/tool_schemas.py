@@ -570,7 +570,14 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         if key not in {"meal_date", "meal_time"} and key != "name"
     }
     template_properties.update(
-        name={"type": "string", "maxLength": 120}, id={"type": "string"}
+        name={"type": "string", "maxLength": 120},
+        id={"type": "string"},
+        cooked_weight_g={
+            "type": ["number", "null"],
+            "exclusiveMinimum": 0,
+            "maximum": 50000,
+            "description": "Batch meal: weighed cooked total of the whole pot in g; the stored values are the whole pot's. Null clears it.",
+        },
     )
     COACH_STRUCTURED_TOOLS.extend(
         [
@@ -610,6 +617,11 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                         "type": "number",
                         "exclusiveMinimum": 0,
                         "maximum": 20,
+                    },
+                    "cooked_g": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "description": "Batch meal: cooked grams eaten, instead of portions. Portions then mean the share of the pot.",
                     },
                     "meal_date": {"type": "string"},
                     "meal_time": {"type": "string"},

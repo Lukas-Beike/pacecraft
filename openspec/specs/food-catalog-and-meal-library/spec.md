@@ -719,11 +719,19 @@ Detailed contract: manual kinds need a non-empty name (cut to 200 characters) an
 Evidence: `backend/nutrition/components.py::MealComponentCalculator`, `backend/nutrition/meal_library.py::validate_component_payload`, `backend/nutrition/food_database.py::FoodDatabaseService._resolve_ingredient`, `backend/nutrition/food_database.py::FoodDatabaseService.calculate`; `tests/test_nutrition_composition.py::test_rejects_per_component_limits_and_preserves_unknown_totals_atomically`, `tests/test_nutrition_composition.py::test_rejects_unhashable_types_and_non_string_references`, `tests/test_nutrition.py::test_database_component_resolution_happens_before_the_writer`.
 
 ### Requirement: Saved meal record and access paths
-The system SHALL store a saved meal as one portion with `id`, `name`, `description`, `meal_type`, `meal_type_explicit`, kcal and macros, `source`, `nutrition_basis` and `updated_at`. Saved meals SHALL be read and written only through the Coach tools; no HTTP route and no client view exists for them.
+The system SHALL store a saved meal as one portion with `id`, `name`, `description`, `meal_type`, `meal_type_explicit`, kcal and macros, `source`, `nutrition_basis`, optional `cooked_weight_g` and `updated_at`. Saved meals SHALL be read and written only through the Coach tools; no HTTP route and no client view exists for them.
 
 #### Scenario: Log portions
 - **WHEN** a saved meal is logged for `p` portions (above 0 up to 20)
 - **THEN** the entry description is `{name} · {p} Portion: {description}` for exactly one portion and `{name} · {p} Portionen: {description}` otherwise, `{p}` with a decimal comma, and the nutrients and frozen ingredient amounts are multiplied by `p`.
+
+#### Scenario: Log a batch meal by cooked weight
+- **WHEN** a saved meal with `cooked_weight_g` (the weighed cooked total of the whole pot, above 0 up to 50000, whose stored values are the whole pot's) is logged with `cooked_g`, or with `portions` as the share of the pot
+- **THEN** the amount is `cooked_g / cooked_weight_g` (or `portions`), the description is `{name} · {cooked_g} g von {cooked_weight_g} g: {description}` with a decimal comma, the nutrients and frozen ingredient amounts are multiplied by the amount, and the entry keeps them when the saved meal or its cooked weight changes later; a null `cooked_weight_g` on save clears it and an absent one keeps it, as a change in change history.
+
+#### Scenario: Batch meal refusals
+- **WHEN** `cooked_g` is given together with `portions`, for a saved meal without `cooked_weight_g`, at or below 0, or above 20 times the cooked weight
+- **THEN** the log fails with 400 and records nothing.
 
 #### Scenario: Meal type on logging
 - **WHEN** the saved meal has an explicit meal type, or no time is given
@@ -735,7 +743,7 @@ The system SHALL store a saved meal as one portion with `id`, `name`, `descripti
 
 Detailed contract: deleting answers `{deleted_id, change}`; an unknown id is 404 "Gespeicherte Mahlzeit nicht gefunden.". Create, update and delete are recorded in change history as `nutrition_template`, and undoing a delete is refused when the name was taken meanwhile. The Coach tools are listed in `openspec/COACH_TOOLS.md`.
 
-Evidence: `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.delete_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.restore_in_transaction`, `backend/nutrition/diary.py::NutritionDiaryService.log_template`; `tests/test_nutrition.py::test_template_meal_type_defaults_from_consumption_time_and_keeps_explicit_type`, `tests/test_nutrition.py::test_logging_saved_meal_on_past_date_defaults_timestamp_to_that_date`, `tests/test_nutrition_history.py::test_undo_of_a_delete_is_refused_when_the_name_was_taken`, `tests/test_nutrition_api_and_sync.py::test_removed_get_routes_are_not_handled`.
+Evidence: `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.delete_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.restore_in_transaction`, `backend/nutrition/diary.py::NutritionDiaryService.log_template`; `tests/test_nutrition.py::test_template_meal_type_defaults_from_consumption_time_and_keeps_explicit_type`, `tests/test_nutrition.py::test_logging_saved_meal_on_past_date_defaults_timestamp_to_that_date`, `tests/test_nutrition.py::test_batch_meal_is_logged_by_cooked_weight_or_share_of_the_pot`, `tests/test_nutrition.py::test_batch_meal_refusals_and_cooked_weight_updates`, `tests/test_nutrition_history.py::test_a_cooked_weight_change_is_one_update_and_can_be_undone`, `tests/test_coach_tool_coverage.py::test_saved_meals_run_through_authorized_coach_and_receipts`, `tests/test_nutrition_history.py::test_undo_of_a_delete_is_refused_when_the_name_was_taken`, `tests/test_nutrition_api_and_sync.py::test_removed_get_routes_are_not_handled`.
 
 ### Requirement: Product editor and use dialog states
 The client SHALL open the product editor for a manual product with source `manual` and basis 100 g, warn when a label candidate's recognition confidence is below 0.65, and let "Verwenden" open a dialog with the amount, the meals of the selected day and the actions that prepare a Coach draft or add the product to a meal.

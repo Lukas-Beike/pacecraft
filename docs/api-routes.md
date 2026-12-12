@@ -88,7 +88,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
 | POST | `/api/nutrition/templates/from-entry` | Session + CSRF | after access | Keep a logged meal as a saved meal. |
-| POST | `/api/nutrition/templates/log` | Session + CSRF | after access | Log a saved meal on a day, for a number of portions. |
+| POST | `/api/nutrition/templates/log` | Session + CSRF | after access | Log a saved meal on a day, for a number of portions or cooked grams. |
 | GET | `/api/nutrition/week` | Session | no | Nutrition week summary of the closed days before today. |
 | POST | `/api/nutrition/yazio/check` | Session + CSRF | after access | Explicitly check Yazio authentication; the result is kept in memory. |
 | GET | `/api/nutrition/yazio/status` | Session | no | Last local Yazio authentication check, without contacting Yazio. |
@@ -1015,7 +1015,8 @@ Request: no query, no body.
 
 Response: 200 `{"templates"}`; each template has `id`, `name`,
 `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
-`source`, `nutrition_basis` and `updated_at`.
+`source`, `nutrition_basis` and `updated_at`; a batch meal also has
+`cooked_weight_g`, and its values are the whole pot's.
 
 Errors: none beyond the common ones.
 
@@ -1025,7 +1026,11 @@ Request: JSON body of the Coach tool `save_nutrition_template`: `name` (1 to 120
 characters, unique), optional `id` (changes that saved meal), `description`,
 `meal_type` and either `components` (1 to 20 items as in `POST
 /api/nutrition/entry`, calculated by the server) or `food_ingredients`, or
-the values `kcal`, `carbs_g`, `protein_g`, `fat_g`. A saved meal never
+the values `kcal`, `carbs_g`, `protein_g`, `fat_g`. Optional
+`cooked_weight_g` (above 0 up to 50000) marks a batch meal: its values are
+the whole pot's (up to 50000 kcal and 5000 g per nutrient, instead of
+10000 kcal and 1000 g) and this is the pot's weighed cooked total in grams;
+an update without it keeps it, `null` clears it. A saved meal never
 changes diary entries already logged.
 
 Response: 200 `{"ok": true, "template", "change"}`; `change` is the undo
@@ -1033,7 +1038,8 @@ reference of the saved meal.
 
 Errors: 400 "Mahlzeitname muss 1 bis 120 Zeichen enthalten."; 409 "Dieser
 Mahlzeitname ist bereits vergeben. Lies die Vorlage und ändere sie
-gezielt."; 400 "Maximal 200 gespeicherte Mahlzeiten sind möglich."; 404
+gezielt."; 400 "Das gegarte Gesamtgewicht muss eine Zahl größer als 0 und
+höchstens 50000 g sein."; 400 "Maximal 200 gespeicherte Mahlzeiten sind möglich."; 404
 "Gespeicherte Mahlzeit nicht gefunden." for an unknown `id`; the component
 errors of `POST /api/nutrition/entry`.
 
@@ -1060,17 +1066,24 @@ name errors of `POST /api/nutrition/templates`.
 
 ### `POST /api/nutrition/templates/log`
 
-Request: JSON body `{"id": string, "portions": number, "meal_date": string,
-"meal_time": string, "meal_type": string, "volume_ml": number}`; `portions`
-is above 0 up to 20 (default 1), the other fields are optional and as in
-`POST /api/nutrition/entry`. The values are the saved meal's, scaled by the
-server.
+Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
+"meal_date": string, "meal_time": string, "meal_type": string,
+"volume_ml": number}`; `portions` is above 0 up to 20 (default 1; for a
+batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
+quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
+to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
+of the saved values and its description names "350 g von 1850 g". The other
+fields are optional and as in `POST /api/nutrition/entry`. The values are
+the saved meal's, scaled by the server.
 
 Response: 200 `{"ok": true, "entry", "change"}`.
 
 Errors: 404 "Gespeicherte Mahlzeit nicht gefunden."; 400 "Ungültige
 Portionsanzahl." or "Portionsanzahl muss größer als 0 und höchstens 20
-sein."; the date, time and type errors of `POST /api/nutrition/entry`.
+sein."; 400 for `cooked_g` with `portions`, for `cooked_g` on a meal without
+`cooked_weight_g`, and for `cooked_g` that is not above 0 or above 20 times
+the cooked weight; the date, time and type errors of `POST
+/api/nutrition/entry`.
 
 ### `GET /api/nutrition/week`
 

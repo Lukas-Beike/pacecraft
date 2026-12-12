@@ -206,7 +206,7 @@ Training, plans, the calendar and session analysis are not offered; they live in
 Playbooks, prompts and the skill `meal-logging` (version 14) are the Coach's own texts with a short MCP note, never athlete data.
 The skill starts with its context pack, and these texts are reference data that let no tool do more than the server allows.
 `get_coaching_playbook` and the prompts stay for clients without the Skills extension.
-"Schreibend" adds the local write tools for meals (`save_nutrition_entry`, `update_nutrition_entry`, `delete_nutrition_entry`), meal templates (`save_nutrition_template`, `log_nutrition_template`, `delete_nutrition_template`) and products (`save_nutrition_product`, `fill_nutrition_product_gaps` writes empty fields only, `manage_nutrition_products` takes only `favorite`).
+"Schreibend" adds the local write tools for meals (`save_nutrition_entry`, `update_nutrition_entry`, `delete_nutrition_entry`), meal templates (`save_nutrition_template` with an optional `cooked_weight_g` for a batch recipe's whole pot, `log_nutrition_template` by `portions` or, for a batch, by `cooked_g`, `delete_nutrition_template`) and products (`save_nutrition_product`, `fill_nutrition_product_gaps` writes empty fields only, `manage_nutrition_products` takes only `favorite`).
 It also has the profile (`update_profile`), weight, body fat and skinfolds (`save_body_entry`, `save_skinfolds`), the own undo (`undo_training_change`) and a normal refresh (`start_provider_refresh`, never a full resync).
 They run through the Coach's own checks with an MCP authority.
 An MCP call has no stored athlete message, so every delete, archive, bulk change, sync or approval the delete paragraph below does not name is refused and stays in the app.
