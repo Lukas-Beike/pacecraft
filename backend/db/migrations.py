@@ -37,6 +37,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V33,
     SHAPE_SCHEMA_V34,
     SHAPE_SCHEMA_V35,
+    SHAPE_SCHEMA_V36,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1018,6 +1019,25 @@ def _v36_profile(db: Any) -> None:
     )
 
 
+# Frozen copy of the v37 race plan table (#4913); the live DDL may change later.
+_V37_RACE_FUELLING_PLANS_DDL: Final = """
+    CREATE TABLE race_fuelling_plans (
+        race_date TEXT PRIMARY KEY CHECK (race_date IS date(race_date)),
+        race_name TEXT NOT NULL CHECK (length(race_name) BETWEEN 1 AND 200),
+        start_time TEXT CHECK (start_time IS NULL OR (length(start_time) = 5 AND start_time GLOB '[0-2][0-9]:[0-5][0-9]')),
+        duration_s REAL CHECK (duration_s IS NULL OR (duration_s > 0 AND duration_s <= 86400)),
+        target_carbs_g_per_h REAL CHECK (target_carbs_g_per_h IS NULL OR (target_carbs_g_per_h >= 0 AND target_carbs_g_per_h <= 150)),
+        items TEXT NOT NULL CHECK (json_valid(items) AND json_type(items) = 'array' AND json_array_length(items) <= 60),
+        updated_at TEXT NOT NULL
+    )"""
+
+
+def _race_fuelling_plans(db: Any) -> None:
+    """Schema v37: an empty table for the race fuelling plans (#4913); no
+    stored row changes."""
+    execute_ddl(db, _V37_RACE_FUELLING_PLANS_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1029,5 +1049,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V32: (SHAPE_SCHEMA_V33, _product_sizes),
     SHAPE_SCHEMA_V33: (SHAPE_SCHEMA_V34, _feedback_feel),
     SHAPE_SCHEMA_V34: (SHAPE_SCHEMA_V35, _retire_coach_conversations),
-    SHAPE_SCHEMA_V35: (SHAPE_CURRENT, _retire_training),
+    SHAPE_SCHEMA_V35: (SHAPE_SCHEMA_V36, _retire_training),
+    SHAPE_SCHEMA_V36: (SHAPE_CURRENT, _race_fuelling_plans),
 }

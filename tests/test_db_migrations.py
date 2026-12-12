@@ -45,6 +45,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V33,
     SHAPE_SCHEMA_V34,
     SHAPE_SCHEMA_V35,
+    SHAPE_SCHEMA_V36,
     released_shape,
     signature_digest,
 )
@@ -1149,6 +1150,34 @@ def populated_v35_database(db) -> None:
     db.commit()
 
 
+def populated_v36_database(db) -> None:
+    """A v36 database as release 3.0.0 left it, with a Garmin activity and a
+    diary entry linked to it (#4912)."""
+    populated_v35_database(db)
+    migrations._retire_training(db)
+    db.execute("PRAGMA user_version = 36")
+    db.execute(
+        "INSERT INTO garmin_activities(garmin_activity_id, started_at, "
+        "started_at_local, local_date, sport, elapsed_duration_s, fetched_at) "
+        "VALUES ('g-36', ?, '2026-10-16T09:00:00', '2026-10-16', 'run', 9000, ?)",
+        (STAMP, STAMP),
+    )
+    db.execute(
+        "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, "
+        "description, kcal, carbs_g, source, nutrition_basis, sync_state, "
+        "created_at, updated_at, volume_ml, session_id) VALUES ('gel-36', "
+        "'2026-10-16', '2026-10-16T10:00:00', 'during_session', 'Gel', 100, 25, "
+        "'manual', '{\"kind\": \"manual\", \"garmin_link_chosen\": true}', "
+        "'local', ?, ?, 250, 'g-36')",
+        (STAMP, STAMP),
+    )
+    db.commit()
+
+
+# The tables of the live schema: v36's and the race plans of v37 (#4913).
+V37_TABLES = tuple(sorted((*V36_TABLES, "race_fuelling_plans")))
+
+
 def assert_training_retired(case, db, before: dict) -> None:
     """After v36: the training tables and state are gone, everything else stays.
 
@@ -1169,7 +1198,7 @@ def assert_training_retired(case, db, before: dict) -> None:
                 "AND name NOT LIKE 'sqlite_%'"
             )
         ),
-        list(V36_TABLES),
+        list(V37_TABLES),
     )
     for table in V36_UNCHANGED_TABLES:
         case.assertEqual(
@@ -1377,7 +1406,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertTrue(database_schema_is_current(db))
         # The baseline's chat message goes with its table (#4404), its session,
         # streams and laps with the training tables (#4866).
-        self.assertEqual(self.user_tables(db, retired=True), list(V36_TABLES))
+        self.assertEqual(self.user_tables(db, retired=True), list(V37_TABLES))
         # Every diary row of the baseline, value for value, without volume or
         # session (#3234).
         self.assertEqual(
@@ -2279,6 +2308,80 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ),
         )
 
+    def test_frozen_v36_shape_is_v35_after_its_training_step(self):
+        db = self.connect()
+        populated_v36_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V36
+        )
+
+    def test_populated_v36_gains_an_empty_race_plan_table_with_every_row(self):
+        # #4913: v37 adds the race plans; every v36 row keeps every value,
+        # the diary entry its chosen Garmin link (#4912) included.
+        db = self.connect()
+        populated_v36_database(db)
+        tables = self.user_tables(db)
+        before = self.table_rows(db, tables)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        self.assertEqual(self.user_tables(db), list(V37_TABLES))
+        self.assertEqual(self.table_rows(db, tables), before)
+        self.assertEqual(
+            db.execute("SELECT count(*) FROM race_fuelling_plans").fetchone()[0], 0
+        )
+        # A same-build restart changes nothing.
+        after = list(db.iterdump())
+        migrate_schema(db)
+        self.assertEqual(list(db.iterdump()), after)
+
+    def test_race_plan_step_failing_leaves_v36_unchanged(self):
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v36_database,
+            36,
+            ("CREATE TABLE race_fuelling_plans",),
+        )
+
+    def test_race_plan_table_checks_its_values(self):
+        db = self.connect()
+        populated_v36_database(db)
+        migrate_schema(db)
+        insert = (
+            "INSERT INTO race_fuelling_plans(race_date, race_name, start_time, "
+            "duration_s, target_carbs_g_per_h, items, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)"
+        )
+        good = ("2027-04-25", "Marathon", "09:30", 12600, 75, "[]", STAMP)
+        db.execute(insert, good)
+        items = "[" + ",".join(["{}"] * 61) + "]"
+        for change in (
+            {0: "2027-02-30"},
+            {0: "25.04.2027"},
+            {1: ""},
+            {1: "x" * 201},
+            {2: "9:30"},
+            {2: "09:61"},
+            {3: 0},
+            {3: 86401},
+            {4: -1},
+            {4: 151},
+            {5: "{}"},
+            {5: "not json"},
+            {5: items},
+            {6: None},
+        ):
+            row = list(good)
+            row[0] = "2027-04-26" if 0 not in change else row[0]
+            for index, value in change.items():
+                row[index] = value
+            with self.subTest(change=change), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, row)
+
     def test_frozen_v35_shape_is_v34_after_its_coach_conversation_step(self):
         db = self.connect()
         populated_v35_database(db)
@@ -2388,7 +2491,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         migrate_schema(db)
         db.commit()
         self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(self.user_tables(db, retired=True), list(V36_TABLES))
+        self.assertEqual(self.user_tables(db, retired=True), list(V37_TABLES))
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_populated_v28_database_gains_an_empty_location_with_every_row(self):
@@ -2472,6 +2575,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v33_database,
             populated_v34_database,
             populated_v35_database,
+            populated_v36_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)
