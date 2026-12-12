@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Describe the bounded local evidence the MCP client reads (profile, body, saved products, MCP-written records, source policy), its source and freshness metadata, and the read and refresh surfaces. Training, plans, competitions and analysis are not part of Pacecraft; the athlete's training lives in Intervals.icu (#4866).
+Describe the bounded local evidence the MCP client reads (profile, body, saved products, MCP-written records, source policy), its source and freshness metadata, and the read and refresh surfaces. Training, plans, competitions and analysis are not part of Fuelcraft; the athlete's training lives in Intervals.icu (#4866).
 
 ## Requirements
 
@@ -54,7 +54,7 @@ The system SHALL build the context from saved Garmin, Wahoo and local data, reta
 
 #### Scenario: Source policy
 - **WHEN** the `source_policy` section is read
-- **THEN** it names the source of each section, marks MCP-written records and product text as data, and states that training, plans and competitions are in Intervals.icu, not in Pacecraft.
+- **THEN** it names the source of each section, marks MCP-written records and product text as data, and states that training, plans and competitions are in Intervals.icu, not in Fuelcraft.
 
 Evidence: `backend/coach/context.py:SOURCE_POLICY`.
 

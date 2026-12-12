@@ -1,6 +1,6 @@
 # Features
 
-Pacecraft covers nutrition, body values and the energy balance (Pacecraft-lite, #4866). Training, plans, the calendar and analyses live in Intervals.icu.
+Fuelcraft covers nutrition, body values and the energy balance (Pacecraft-lite, #4866). Training, plans, the calendar and analyses live in Intervals.icu.
 
 ## Nutrition
 - **Diary**: meals by type and time with calories, macros, sugar, fibre and salt, complete or known-subtotal totals, personal macro ranges, direct editing of a meal's components and an undo line for each change. [Details](nutrition.md).

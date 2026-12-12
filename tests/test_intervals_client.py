@@ -91,7 +91,7 @@ class IntervalsClientTests(unittest.TestCase):
             )
         request.assert_not_called()
         self.assertEqual(
-            "Pacecraft sendet kein Training an Intervals.icu.", TRAINING_WRITES_STOPPED
+            "Fuelcraft sendet kein Training an Intervals.icu.", TRAINING_WRITES_STOPPED
         )
         # Only reads and the one named write remain on the client.
         for name in ("get_or_create_workout_folder", "push_workout", "sync_events"):

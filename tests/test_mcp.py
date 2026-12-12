@@ -516,7 +516,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "14"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "15"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -789,8 +789,9 @@ class EndpointTests(unittest.TestCase):
         )
         self.assertIn("resources", result["capabilities"])
         self.assertEqual((result["cacheScope"], result["ttlMs"] > 0), ("private", True))
+        server_info = result["_meta"]["io.modelcontextprotocol/serverInfo"]
         self.assertEqual(
-            result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "pacecraft"
+            (server_info["name"], server_info["title"]), ("pacecraft", "Fuelcraft")
         )
         cases: tuple[tuple[dict[str, Any], dict[str, str], int, int], ...] = (
             (

@@ -101,7 +101,7 @@ def pack_schema() -> dict[str, Any]:
 
 
 PACK_DESCRIPTION = (
-    "Read the facts one task needs in one call, computed by Pacecraft: meals "
+    "Read the facts one task needs in one call, computed by Fuelcraft: meals "
     "(the day's diary, totals, energy, the last 7 days, the current body values "
     "and saved products). Read-only; start every task with it."
 )

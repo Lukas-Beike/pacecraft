@@ -9,7 +9,7 @@ test.describe("login", () => {
     await page.goto("/");
     const dialog = page.locator("#loginDialog");
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("Pacecraft");
+    await expect(dialog).toContainText("Fuelcraft");
     const input = page.getByLabel("Passwort", { exact: true });
     await expect(input).toHaveAttribute("type", "password");
     await dialog.getByRole("button", { name: "Anzeigen", exact: true }).click();

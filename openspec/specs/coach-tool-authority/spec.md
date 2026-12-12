@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Describe the executable tool catalog the MCP endpoint offers, the credential-scope write gate, effect boundaries and durable receipts. The catalog holds nutrition, body, profile, change-history, undo and provider-refresh tools; plan, calendar, competition, check-in, zone and every other training tool left with the training features (#4866). Pacecraft writes nothing remote through a tool.
+Describe the executable tool catalog the MCP endpoint offers, the credential-scope write gate, effect boundaries and durable receipts. The catalog holds nutrition, body, profile, change-history, undo and provider-refresh tools; plan, calendar, competition, check-in, zone and every other training tool left with the training features (#4866). Fuelcraft writes nothing remote through a tool.
 
 ## Requirements
 

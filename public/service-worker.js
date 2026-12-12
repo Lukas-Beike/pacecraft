@@ -99,7 +99,7 @@ globalThis.addEventListener("fetch", (event) => {
 // Web Push (#3914): the server's message is lock-screen safe; a tap opens its screen.
 async function showPush(message) {
   const route = typeof message.url === "string" && /^#[a-z/-]*$/.test(message.url) ? message.url : "";
-  await globalThis.registration.showNotification(String(message.title || "Pacecraft"), {
+  await globalThis.registration.showNotification(String(message.title || "Fuelcraft"), {
     body: String(message.body || ""), tag: String(message.tag || "pacecraft"), icon: "/icon-192.png", badge: "/icon.svg", data: { route },
   });
 }

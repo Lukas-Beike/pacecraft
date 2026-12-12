@@ -427,7 +427,7 @@ class McpWriteService:
             return _denied(
                 "body_date_outside_window",
                 f"Körperwerte über MCP nur für die letzten {BODY_DAYS} Tage bis "
-                "heute; ältere Tage in der Pacecraft-App eintragen.",
+                "heute; ältere Tage in der Fuelcraft-App eintragen.",
             )
         # Every non-read Coach tool carries the request envelope (refreshes too).
         if name not in READ_ONLY_TOOLS:
