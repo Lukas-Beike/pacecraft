@@ -2018,6 +2018,7 @@ def read_energy_view(
             inputs.rmr_kcal,
             today,
             sources.weights(db, today, today).get(today),
+            loading=today in set(sources.water_days(db, today, today)),
         )
         if today is not None
         else None

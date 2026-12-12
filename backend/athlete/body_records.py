@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import statistics
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, timedelta
 from typing import Any, Final
@@ -156,11 +156,18 @@ def latest_value(observations: Iterable[Observation]) -> float | None:
 
 
 def current_weight(
-    observations: Iterable[Observation], app: Mapping[date, float], day: date
+    observations: Iterable[Observation],
+    app: Mapping[date, float],
+    day: date,
+    leave_out: Collection[date] = (),
 ) -> float | None:
     """The current weight on ``day`` under the weigh-in source rule: the same
-    lag-free value the formula rows take from ``weight_trend`` (#3551)."""
-    return weight_on(weight_trend(weighins(observations, app)), day)
+    lag-free value the formula rows take from ``weight_trend`` (#3551), which
+    leaves out the days of loading water around a race (``leave_out``, #4913)."""
+    kept = {
+        d: kg for d, kg in weighins(observations, app).items() if d not in leave_out
+    }
+    return weight_on(weight_trend(kept), day)
 
 
 def weight_on(trend: Mapping[date, float], day: date) -> float | None:
@@ -306,6 +313,7 @@ def read_current_body(
     db: Any,
     day: date,
     skinfolds: Callable[[Any, date], Sequence[SkinfoldMeasurement]],
+    water_days: Callable[[Any, date, date], Collection[date]] | None = None,
 ) -> CurrentBody:
     """The current weight and body fat on ``day`` from the body records of the
     last 90 days, by the energy view's rules (#3640): the weigh-ins under the
@@ -321,6 +329,7 @@ def read_current_body(
         reader.observations(db, MetricKind.WEIGHT, start=since, end=day),
         {d: kg for d, kg in weights.items() if d <= day},
         day,
+        set(water_days(db, since, day)) if water_days else (),
     )
     skinfold = {d: pct for d, pct in folds.items() if d <= until}
     skinfold.update(skinfold_body_fats(skinfolds(db, until), since))

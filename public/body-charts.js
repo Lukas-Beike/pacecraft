@@ -907,6 +907,8 @@ const WATER_HINT_CAUSES = { salt: "Salz", carbs: "Kohlenhydrate" };
 
 function waterHintText(hint, reading) {
   if (!hint || hint.date !== reading.date) return null;
+  // Loading water around a race is left out of the weight trend (#4913).
+  if (hint.causes?.includes("carb_loading")) return "Wasser vom Kohlenhydrat-Laden: zählt nicht im Gewichtstrend";
   if (hint.direction === "down") return "Wahrscheinlich Wasser: gestern wenig Kohlenhydrate nach langer Einheit";
   const named = hint.causes.filter((cause) => WATER_HINT_CAUSES[cause]);
   if (named.length === 1) return `Wahrscheinlich Wasser: gestern ${named[0] === "carbs" ? "viele" : "viel"} ${WATER_HINT_CAUSES[named[0]]}`;

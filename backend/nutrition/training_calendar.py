@@ -116,6 +116,48 @@ def competition_days(window: Mapping[str, Any], start: date, end: date) -> list[
     ]
 
 
+def a_race_days(window: Mapping[str, Any], start: date, end: date) -> list[date]:
+    """The A race days from ``start`` to ``end``: the window's and the past
+    ones it kept, so their loading water stays out of the weight line after
+    the race left the window (#4913)."""
+    kept = [
+        day
+        for text in window.get("past_a_races") or []
+        if start <= (day := date.fromisoformat(text)) <= end
+    ]
+    return sorted(
+        {
+            *kept,
+            *(
+                date.fromisoformat(row["date"])
+                for row in _in_days(window["races"], start, end)
+                if row["priority"] == "A"
+            ),
+        }
+    )
+
+
+# The past A race days are kept as long as the longest energy read reaches back
+# (12 months, 90 days of weigh-in lookback and the race's 3 water days).
+PAST_RACES_KEPT: Final = timedelta(days=365 + 90 + 3)
+
+
+def _past_a_races(earlier: Mapping[str, Any], today: date) -> list[str]:
+    """The A race days before today the last window held or kept."""
+    oldest = (today - PAST_RACES_KEPT).isoformat()
+    seen = {
+        str(text) for text in earlier.get("past_a_races") or [] if isinstance(text, str)
+    }
+    seen.update(
+        str(row.get("date"))
+        for row in earlier.get("races") or []
+        if isinstance(row, dict)
+        and row.get("priority") == "A"
+        and str(row.get("date")) < today.isoformat()
+    )
+    return sorted(day for day in seen if day >= oldest)
+
+
 def next_race(window: Mapping[str, Any], day: date) -> tuple[date, str] | None:
     """The day and name of the next A race from ``day`` on, inside the window."""
     races = [
@@ -258,6 +300,7 @@ class IntervalsCalendar:
                 + mapped[name]
                 for name in ("workouts", "races")
             },
+            "past_a_races": _past_a_races(earlier, today),
             "start": today.isoformat(),
             "end": end.isoformat(),
             "fetched_at": attempted,

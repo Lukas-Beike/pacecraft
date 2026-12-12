@@ -7,6 +7,7 @@ the caller's connection and never commit.
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any, Final
 
 _COLUMNS: Final = (
@@ -42,6 +43,15 @@ def first_from(db: Any, day: str) -> dict[str, Any] | None:
         (day,),
     ).fetchone()
     return None if row is None else _plan(row)
+
+
+def race_days(db: Any, start: date, end: date) -> list[date]:
+    """The race days of the stored plans from ``start`` to ``end``."""
+    rows = db.execute(
+        "SELECT race_date FROM race_fuelling_plans WHERE race_date BETWEEN ? AND ?",
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    return [date.fromisoformat(row["race_date"]) for row in rows]
 
 
 def put(db: Any, plan: dict[str, Any]) -> dict[str, Any]:
