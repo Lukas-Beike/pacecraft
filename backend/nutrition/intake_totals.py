@@ -47,6 +47,13 @@ def component_intake(component: Mapping[str, Any], key: str) -> float | None:
     return None if None in values else sum(v for v in values if v is not None)
 
 
+def basis_value(basis: Mapping[str, Any], key: str) -> float | None:
+    """One nutrient of a stored meal snapshot, None when a part does not know it."""
+    values = _snapshot_values(dict(basis), key)
+    known = [value for value in values if value is not None]
+    return round(sum(known), 1) if len(known) == len(values) else None
+
+
 def salt_totals(entries: Sequence[Mapping[str, Any]]) -> tuple[float | None, float]:
     """The known salt of a day's entries and the share of their values that report it.
 

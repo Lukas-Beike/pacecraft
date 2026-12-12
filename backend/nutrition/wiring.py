@@ -58,6 +58,7 @@ from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
+from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.session_fuelling import read_long_session_fuelling
@@ -116,6 +117,10 @@ class PlannedCalendar:
     training_day: Callable[[date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _day: ()
     )
+    # A day's planned workouts as the window keeps them, start and name too (#4932).
+    workouts: Callable[[date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _day: ()
+    )
 
 
 def intervals_configured(ctx: AppContext) -> bool:
@@ -166,6 +171,7 @@ def intervals_planned_calendar(
         ),
         next_race=lambda _db, day: calendar_rules.next_race(intervals.window(), day),
         training_day=training_day,
+        workouts=lambda day: calendar_rules.day_workouts(intervals.window(), day),
     )
 
 
@@ -194,6 +200,8 @@ class NutritionServices:
     product_refresh: ProductRefreshRunner
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
+    # Meal plan facts for today to today + 3 (#4932).
+    meal_plan: Callable[[], MealPlanService]
 
 
 # A read of energy inputs ending on the date it names.
@@ -528,6 +536,40 @@ def build_nutrition(
                 db, energy_sources(), ctx.clock.now().date()
             )
 
+    def plan_energy() -> dict[str, Any]:
+        # Today's view with today to today + 3's expected totals (#4932).
+        today = ctx.clock.now().date()
+        with ctx.database().reader() as db:
+            return read_energy_view(
+                db,
+                energy_sources(),
+                today - timedelta(days=1),
+                today,
+                today=today,
+                plan=True,
+            )
+
+    def meal_plan() -> MealPlanService:
+        def entries(start: date, end: date) -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return NutritionRepository(utc_now).list_by_range(
+                    db, start.isoformat(), end.isoformat()
+                )
+
+        today = ctx.clock.now().date
+        return MealPlanService(
+            PlanReads(
+                today=today,
+                weight_kg=partial(_current_weight_kg, ctx),
+                energy_goal=lambda: ctx.athlete_profile.get().get("energy_goal"),
+                workouts=calendar.workouts,
+                training=lambda day: _macro_context(ctx, calendar, day.isoformat())[1],
+                energy_view=plan_energy,
+                entries=entries,
+                templates=lambda: meal_library_service().list_templates(),
+            )
+        )
+
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
         secret_values=food_database.yazio_secret_values,
@@ -565,4 +607,5 @@ def build_nutrition(
             source_timeouts=lambda: off.consecutive_timeouts,
         ),
         session_fuelling=session_fuelling,
+        meal_plan=meal_plan,
     )
