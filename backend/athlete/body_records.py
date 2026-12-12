@@ -40,6 +40,8 @@ BODY_GRACE_DAYS = 1
 # Garmin's are copies of them and fill only a day without one. Any other
 # provider's value, such as Wahoo's stored profile weight, never counts.
 APP_SOURCE: Final = "app"
+# Two weigh-ins of one day further apart than this count as a real difference (#4927).
+MULTI_SPREAD_KG: Final = 0.5
 SKINFOLD_LABEL: Final = "Hautfalten"
 ENTERED_LABEL: Final = "Lokal"
 
@@ -143,14 +145,50 @@ def weight_on(trend: Mapping[date, float], day: date) -> float | None:
 def weighin_counts(
     observations: Iterable[Observation], app: Mapping[date, float] | None = None
 ) -> dict[str, dict[str, int]]:
-    """Counts only (#3557): weigh-in days per source and dropped days per provider."""
-    days, dropped = sourced(observations, app)
+    """Counts only (#3557): weigh-in days per source and dropped days per
+    provider, and the days with more than one weigh-in (#4927)."""
+    readings = list(observations)
+    days, dropped = sourced(readings, app)
     sources = [source for _, source in days.values()]
     return {
         "by_source": {
             s: sources.count(s) for s in (APP_SOURCE, ProviderId.GARMIN.value)
         },
         "dropped_days": {p: len(d) for p, d in sorted(dropped.items())},
+        "multi_days": multi_weighin_counts(readings, days),
+    }
+
+
+def multi_weighin_counts(
+    readings: Sequence[Observation], days: Mapping[date, tuple[float, str]]
+) -> dict[str, int]:
+    """Counts only (#4927): days whose winning source in ``days`` (``sourced``)
+    holds more than one weigh-in, those whose readings all carry a time, and
+    those whose readings lie more than ``MULTI_SPREAD_KG`` apart."""
+    by_day: dict[date, list[float]] = {}
+    timed: dict[date, bool] = {}
+    for o in readings:
+        value = finite_float(o.value.value)
+        provider = o.provenance.provider
+        source = APP_SOURCE if provider is None else provider.value
+        won = days.get(o.observed_on)
+        if (
+            not value
+            or value <= 0
+            or o.sport is not None
+            or not won
+            or won[1] != source
+        ):
+            continue
+        by_day.setdefault(o.observed_on, []).append(value)
+        has_time = getattr(o, "observed_at", None) is not None
+        timed[o.observed_on] = timed.get(o.observed_on, True) and has_time
+    multi = {day: v for day, v in by_day.items() if len(v) > 1}
+    values = list(multi.values())
+    return {
+        "days": len(multi),
+        "timed_days": sum(timed[day] for day in multi),
+        "spread_days": sum(max(v) - min(v) > MULTI_SPREAD_KG for v in values),
     }
 
 

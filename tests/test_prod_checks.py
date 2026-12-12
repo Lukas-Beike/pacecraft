@@ -474,8 +474,8 @@ class ProdChecksTests(unittest.TestCase):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
         # Converted from one alternation of 94 names: none lost; the goal
-        # check added 14 (#4542), its week 3 (#4580).
-        self.assertEqual(109, len(energy))
+        # check added 14 (#4542), its week 3 (#4580), the weigh-in counts 11 (#4927).
+        self.assertEqual(120, len(energy))
         for path in (
             "energy_goal_check.outlined",
             "energy_goal_check.signed_error_by_source.6w.device",
@@ -529,6 +529,13 @@ class ProdChecksTests(unittest.TestCase):
                 "latest_window_weighin_sources": {
                     "by_source": {"app": 12, "garmin": 3},
                     "dropped_days": {"wahoo": 28},
+                    "multi_days": {"days": 2, "timed_days": 1, "spread_days": 1},
+                },
+                # #4927: the same counts over the 12 weeks.
+                "history_weighin_sources": {
+                    "by_source": {"app": 40, "garmin": 9},
+                    "dropped_days": {},
+                    "multi_days": {"days": 5, "timed_days": 3, "spread_days": 2},
                 },
                 # #3553: complete days the former activity-scaled rule dropped.
                 "latest_window_former_rule_days": 4,
@@ -576,6 +583,10 @@ class ProdChecksTests(unittest.TestCase):
             f"{prefix}latest_window_weighin_sources.by_source.app 12",
             f"{prefix}latest_window_weighin_sources.by_source.garmin 3",
             f"{prefix}latest_window_weighin_sources.dropped_days.wahoo 28",
+            f"{prefix}latest_window_weighin_sources.multi_days.days 2",
+            f"{prefix}latest_window_weighin_sources.multi_days.spread_days 1",
+            f"{prefix}history_weighin_sources.multi_days.days 5",
+            f"{prefix}history_weighin_sources.multi_days.timed_days 3",
             f"{prefix}latest_window_former_rule_days 4",
             f"{prefix}calibration_store_methods.measured 4",
             f"{prefix}calibration_store_methods.prior 0",
