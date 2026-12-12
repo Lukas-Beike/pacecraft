@@ -615,8 +615,12 @@ class GarminSdkWriteSessionTests(unittest.TestCase):
             lambda: NOW,
             start=lambda run: run(),
         )
-        clock = {"now": lambda: NOW.isoformat(), "today": lambda: DAY}
-        weights = BodyEntryService(manager, **clock, on_change=push.push)
+        weights = BodyEntryService(
+            manager,
+            now=lambda: NOW.isoformat(),
+            today=lambda: DAY,
+            on_change=push.push,
+        )
         return weights.save({"date": DAY.isoformat(), "kg": 80})["remote"], sdk, state
 
     def test_a_personal_api_key_does_not_stop_the_body_write(self):
