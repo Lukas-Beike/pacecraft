@@ -204,6 +204,43 @@ test("the add-meal search lists the own products and asks the online databases o
   assert.equal(textOf(dialogs[0].status), "Yazio nicht erreichbar.");
 });
 
+test("a pending online search no longer touches the status after a new search or a pick, and shows the hints", async () => {
+  const pending = [];
+  const api = async (path, options) => {
+    if (path.endsWith("/templates")) return { templates: [] };
+    const body = JSON.parse(options.body);
+    if (!body.online) return { foods: [OWN], local: true };
+    return new Promise((resolve) => { pending.push(resolve); });
+  };
+  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], { ...SEARCH_GLOBALS, api });
+  context.openNutritionCompose();
+  const { form, nodes, status } = dialogs[0];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const search = async () => { form.elements.query.value = "Skyr"; named(nodes, "Suchen").fire("click"); await settle(); };
+  const ask = () => named(nodes.find((node) => node.className === "swap-sections").descendants(), "Online suchen");
+  const answer = { foods: ONLINE, failed_sources: ["yazio"], failed_reasons: { yazio: "food_database_auth_failed" }, hints: ["Yazio-Zugangsdaten prüfen."] };
+  // A second search while the first online request is pending: the old answer is dropped.
+  await search();
+  ask().fire("click");
+  await search();
+  pending[0](answer);
+  await settle();
+  assert.equal(textOf(status), "");
+  assert.deepEqual(labels(nodes.find((node) => node.className === "swap-sections")), ["Skyr naturEigenes Produkt"]);
+  // The answer of a current request shows its hint, and a rejected login is no "nicht erreichbar".
+  ask().fire("click");
+  pending[1](answer);
+  await settle();
+  assert.equal(textOf(status), "Yazio-Zugangsdaten prüfen.");
+  // A pick while a request is pending also makes it stale.
+  await search();
+  ask().fire("click");
+  nodes.find((node) => node.className === "swap-sections").descendants().find((node) => node.className === "swap-result").fire("click");
+  pending[2]({ ...answer, failed_sources: ["open_food_facts"], failed_reasons: {}, hints: [] });
+  await settle();
+  assert.equal(textOf(status).includes("nicht erreichbar"), false);
+});
+
 test("the meal swap keeps its unit filter in both sections and names a failed source", async () => {
   const calls = [];
   const nodes = { query: { value: "Skyr" }, results: new FakeElement("div"), swapStatus: new FakeElement("output") };

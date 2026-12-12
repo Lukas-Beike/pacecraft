@@ -970,13 +970,16 @@ class NutritionPostRoutes:
         `online` asks no provider and answers with the own products only. With `"online":
         true` it skips the own products and searches Open Food Facts, BLS and, when
         configured, Yazio for the term (#4951); the athlete asks for this with "Online
-        suchen", never per keystroke.
+        suchen", never per keystroke. A `source` field is ignored: an online search always
+        asks every source.
 
-        Response: 200 `{"ok": true, "foods", "product", "local", "source", "notice"}`;
-        `product` is the first hit or `null`; an own-product answer has `local: true` and
-        `source: "local"`; an online answer has `local: false`, the `notice` and
-        `failed_sources`, the sources (`open_food_facts`, `bls`, `yazio`) that failed
-        while the others' hits stay.
+        Response: 200 `{"ok": true, "foods", "product", "local", "notice"}`; `product` is
+        the first hit or `null`. The `source` key exists only on own-product answers
+        (`local: true`, `source: "local"`) and barcode answers. An online answer has
+        `local: false`, `failed_sources` (the sources `open_food_facts`, `bls`, `yazio`
+        that failed; the others' hits stay), `failed_reasons` (their error reasons by
+        source) and `hints`, the notices for the status line (partial BLS hits, Yazio
+        login or version problem).
 
         Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
         and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
