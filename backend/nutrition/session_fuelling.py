@@ -57,7 +57,13 @@ def carbohydrate_per_hour(duration_s: float | None) -> dict[str, Any] | None:
         # Small amounts including a mouth rinse; the stand gives no gram rate.
         return {"step": "mouth_rinse", "low_g": None, "high_g": None}
     if minutes <= 150:
-        return {"step": "moderate", "low_g": 30, "high_g": 60}
+        # Above 90 g/h is flagged at every step with a gram rate (athlete, #4912).
+        return {
+            "step": "moderate",
+            "low_g": 30,
+            "high_g": 60,
+            "established_max_g": ESTABLISHED_MAX_G_PER_H,
+        }
     return {
         "step": "high",
         "low_g": 60,
@@ -90,7 +96,11 @@ def _side(moment: datetime, window: Window, elsewhere: Sequence[Window]) -> str 
     """
     start, end = window
     early = start - START_TOLERANCE
-    if end > start and early <= moment <= end:
+    inside_other = any(o[0] <= moment <= o[1] for o in elsewhere if o[1] > o[0])
+    if end > start and start <= moment <= end:
+        return "during"
+    # The tolerance before the start yields to another session's own time.
+    if end > start and early <= moment < start and not inside_other:
         return "during"
     if any(o[0] - START_TOLERANCE <= moment <= o[1] for o in elsewhere if o[1] > o[0]):
         return None

@@ -127,6 +127,13 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(found["r1"], {"before": [], "during": []})
         self.assertEqual(len(found["b1"]["during"]), 1)
 
+    def test_the_start_tolerance_yields_to_a_session_still_running(self) -> None:
+        # Run 07:00-08:55, then RUN from 09:00: a gel at 08:52 is the first's only.
+        first = session("a1", "2026-12-06T07:00:00", 115 * 60)
+        found = sf.assign([first, self.RUN], [entry("2026-12-06T08:52:00")])
+        self.assertEqual(len(found["a1"]["during"]), 1)
+        self.assertEqual(found["r1"], {"before": [], "during": []})
+
     def test_a_chosen_link_wins_over_the_time(self) -> None:
         other = session("r2", "2026-12-07T09:00:00", 3600)
         linked = entry(
@@ -175,6 +182,8 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(result["before"]["minutes_before"], 150)
         # Exactly 2.5 h is still the 30-60 g/h step.
         self.assertEqual(result["advised"]["step"], "moderate")
+        # The 90 g/h flag holds below 2.5 h too.
+        self.assertEqual(result["advised"]["established_max_g"], 90)
 
     def test_unknown_values_stay_unknown(self) -> None:
         result = sf.session_fuelling(

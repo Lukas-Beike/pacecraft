@@ -195,14 +195,18 @@ function nutritionSessionBlock(item, sessions) {
   // "Keine" stays out when the entry already has none by choice.
   if (session || !item.session_chosen) choices.push(["Keine", null]);
   const actions = h("div", "nutrition-actions");
-  const showChoices = () => actions.replaceChildren(...choices.map(([label, id]) => {
-    const choice = h("button", { type: "button", className: "secondary-button" }, label);
-    choice.addEventListener("click", async () => {
-      setSaving(choice, true);
-      try { await chooseNutritionSession(item, id); } finally { setSaving(choice, false); }
-    });
-    return choice;
-  }));
+  const showChoices = () => {
+    actions.replaceChildren(...choices.map(([label, id]) => {
+      const choice = h("button", { type: "button", className: "secondary-button" }, label);
+      choice.addEventListener("click", async () => {
+        setSaving(choice, true);
+        try { await chooseNutritionSession(item, id); } finally { setSaving(choice, false); }
+      });
+      return choice;
+    }));
+    // The pressed button is gone: keep the focus in the choices.
+    actions.firstElementChild?.focus();
+  };
   if (session) {
     const change = h("button", { type: "button", className: "secondary-button" }, "Einheit ändern");
     change.addEventListener("click", showChoices);
@@ -680,7 +684,9 @@ function isCurrentNutritionDayLoad(sequence, generation, cacheEpoch, dateInput, 
 let energyIntakeKey = null;
 
 function nutritionIntakeKey(day) {
-  return JSON.stringify([day.date, day.total_kcal, day.entries || []]);
+  // The session link does not change the energy card (#4912).
+  const entries = (day.entries || []).map((entry) => ({ ...entry, session: undefined }));
+  return JSON.stringify([day.date, day.total_kcal, entries]);
 }
 
 // "Heute · Montag" or "Montag": the diary's date names its weekday (#4037).
