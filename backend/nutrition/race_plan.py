@@ -155,9 +155,7 @@ def validated_plan(payload: Any, today: date) -> dict[str, Any]:
     }
 
 
-def loading_water_days(
-    race_days: Iterable[date], start: date, end: date
-) -> set[date]:
+def loading_water_days(race_days: Iterable[date], start: date, end: date) -> set[date]:
     """The days from ``start`` to ``end`` that hold loading water: from the
     first loading day before a race to ``WATER_DAYS_AFTER`` days after it."""
     found: set[date] = set()

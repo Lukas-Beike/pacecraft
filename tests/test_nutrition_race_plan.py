@@ -203,11 +203,11 @@ class RuleTests(unittest.TestCase):
         days = rp.loading_water_days(
             [date(2027, 4, 25)], date(2027, 4, 20), date(2027, 4, 27)
         )
+        self.assertEqual(sorted(days), [date(2027, 4, d) for d in range(23, 28)])
         self.assertEqual(
-            sorted(days), [date(2027, 4, d) for d in range(23, 28)]
-        )
-        self.assertEqual(
-            rp.loading_water_days([date(2027, 4, 25)], date(2027, 5, 1), date(2027, 5, 9)),
+            rp.loading_water_days(
+                [date(2027, 4, 25)], date(2027, 5, 1), date(2027, 5, 9)
+            ),
             set(),
         )
 

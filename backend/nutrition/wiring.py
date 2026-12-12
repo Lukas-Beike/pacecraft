@@ -483,7 +483,9 @@ def build_nutrition(
             # Loading water around a race is no tissue (athlete F10, #4913).
             water_days=lambda db, s, e: loading_water_days(
                 {
-                    *race_plan_store.race_days(db, s - LOADING_REACH, e + LOADING_REACH),
+                    *race_plan_store.race_days(
+                        db, s - LOADING_REACH, e + LOADING_REACH
+                    ),
                     *calendar.a_race_days(s - LOADING_REACH, e + LOADING_REACH),
                 },
                 s,
