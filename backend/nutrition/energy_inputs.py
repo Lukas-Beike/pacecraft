@@ -858,6 +858,13 @@ def energy_basis(db: Any, sources: EnergySources, today: date) -> dict[str, Any]
             if latest
             else None
         }
+        # The same counts over the 12 weeks: how often a day holds more than
+        # one weigh-in, before a first-weigh-in rule (#4927).
+        | {
+            "history_weighin_sources": dict(
+                sources.weighin_counts(db, history_start(end), end)
+            )
+        }
         | {
             "weighin_source_offset": source_offset(
                 inputs,

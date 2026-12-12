@@ -45,6 +45,7 @@ from backend.nutrition.energy_balance import (
     LearnedEveryday,
     StoredEnergy,
     WeightChange,
+    day_status,
     day_tef,
     edge_change,
     energy_density,
@@ -678,7 +679,7 @@ def energy_view(
     goal: Mapping[str, str] | None = None,
     fit_inputs: EnergyInputs | None = None,
     fit_days: int | None = None,
-    planned_kcal: tuple[float | None, float | None] = (None, None),
+    planned_kcal: tuple[float | None, ...] = (None, None),
     protected: Mapping[date, Mapping[str, Any]] | None = None,
     race: tuple[date, str] | None = None,
 ) -> dict[str, Any]:
@@ -690,7 +691,9 @@ def energy_view(
 
     ``planned_kcal`` is today's and tomorrow's planned units' net kcal (#3917);
     with today's, today's read carries the expected day total, and with
-    tomorrow's, the next day's, as ``tomorrow_expected_total_kcal`` (#4591). ``protected`` are the days that take
+    tomorrow's, the next day's, as ``tomorrow_expected_total_kcal`` (#4591);
+    with four, today to today + 3 as ``plan_days`` with each day's deficit of
+    the goal "lose" for the meal plan (#4932). ``protected`` are the days that take
     no deficit in the shown week and in today's (``read_protected_days``,
     #4580); without it the goal's deficit is the same every day.
 
@@ -822,6 +825,8 @@ def energy_view(
         # The day the source rows show; after ``end`` (today) it is partial.
         "day": day_window.end.isoformat(),
         "day_partial": day_window.end > latest.end,
+        # Whether the model counts the shown day, and why (#4922).
+        "day_status": day_status(inputs.days.get(day_window.end), inputs.rmr_kcal),
         "windows": [w.end.isoformat() for w in windows],
         # Each window's days, weighed TDEE, deficit and source totals (#4558).
         "window_basis": _window_basis(windows, predictions),
@@ -875,6 +880,35 @@ def energy_view(
             (health, sessions),
             day_window.end,
             True,
+        ),
+        # Today to today + 3 for the meal plan (#4932), when the read asks for it.
+        **(
+            {
+                "plan_days": [
+                    {
+                        "date": (day_window.end + timedelta(days=n)).isoformat(),
+                        "expected_total_kcal": _expected_today(
+                            rows,
+                            outlined,
+                            latest,
+                            kcal,
+                            (health, sessions),
+                            day_window.end,
+                            n > 0,
+                        ),
+                        "deficit_kcal": _day_deficit(
+                            goal,
+                            ceiling,
+                            day_window.end + timedelta(days=n),
+                            protected,
+                            gap,
+                        ),
+                    }
+                    for n, kcal in enumerate(planned_kcal)
+                ]
+            }
+            if len(planned_kcal) > 2
+            else {}
         ),
         # Energy availability and the weight's loss rate, non-blocking (#3917).
         **energy_notes(inputs, latest, bodies[-1]),
@@ -1304,7 +1338,24 @@ def _week_schedule(
     if kind != "lose" or not kcal or protected is None:
         return None
     days = week_days(day)
-    return week_schedule(days, kcal, protected, dict.fromkeys(days, ceiling), gap)
+    # Only the week's own protected days; a read may hold the next week's too.
+    own = {d: reason for d, reason in protected.items() if d in days}
+    return week_schedule(days, kcal, own, dict.fromkeys(days, ceiling), gap)
+
+
+def _day_deficit(
+    profile: Mapping[str, str] | None,
+    ceiling: float | None,
+    day: date,
+    protected: Mapping[date, Mapping[str, Any]] | None,
+    gap: float | None,
+) -> int | None:
+    """The goal "lose"'s deficit of ``day`` from its week's schedule, else None."""
+    week = _week_schedule(profile, ceiling, day, protected, gap)
+    found = (week or {}).get("days") or ()
+    return next(
+        (d["deficit_kcal"] for d in found if d["date"] == day.isoformat()), None
+    )
 
 
 def _energy_goal(
@@ -1889,8 +1940,12 @@ def read_energy_view(
     fit_inputs: Callable[[], EnergyInputs | None] | None = None,
     fit_days: int | None = None,
     today: date | None = None,
+    *,
+    plan: bool = False,
 ) -> dict[str, Any]:
     """Read the 12-week history ending on ``end`` and build the view of ``day``.
+
+    ``plan`` adds today to today + 3 as ``plan_days`` for the meal plan (#4932).
 
     ``today`` brings this morning's weigh-in for the water hint (#4047); the
     history itself still ends on ``end``.
@@ -1916,13 +1971,15 @@ def read_energy_view(
     # Today's planned units priced by the sports' own 28 days (#3917).
     # Tomorrow's too, with the same rates (#4591).
     rates = usual_kcal_per_hour(costs, end)
-    planned, planned_ahead = (
+    # The meal plan reads today to today + 3 the same way (#4932).
+    ahead_days = (0, 1, 2, 3) if plan else (0, 1)
+    planned = tuple(
         planned_net_kcal(
             sources.planned(db, day + timedelta(days=ahead)), rates, inputs.rmr_kcal
         )
         if day > end
         else None
-        for ahead in (0, 1)
+        for ahead in ahead_days
     )
     # The bias comes from the windows already built, not a second build (Gitar).
     goal = sources.profile()
@@ -1937,8 +1994,14 @@ def read_energy_view(
         goal=goal,
         fit_inputs=periods,
         fit_days=fit_days,
-        planned_kcal=(planned, planned_ahead),
-        protected=read_protected_days(db, sources, day, end + timedelta(days=1))
+        planned_kcal=planned,
+        protected=read_protected_days(
+            db,
+            sources,
+            day,
+            end + timedelta(days=1),
+            *(day + timedelta(days=ahead) for ahead in ahead_days if plan),
+        )
         if _set_goal(goal)[0] == "lose"
         else None,
         race=sources.next_race(db, end + timedelta(days=1))

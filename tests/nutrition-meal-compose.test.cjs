@@ -55,7 +55,7 @@ function templateHarness(names, extra = {}) {
   const context = extractFunctions(["nutrition.js", "nutrition-templates.js"], names, globals);
   return { context, sent, dialogs };
 }
-const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay"];
+const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionQueuedMeal"];
 
 test("a batch meal's card names the pot and its values per 100 g, a plain meal's stays", () => {
   const { context } = templateHarness(["nutritionNumber", "nutritionPotLines", "nutritionTemplateCard"]);
@@ -161,7 +161,7 @@ test("a weighed pot is saved as a pot and not logged directly from the compose d
 
 test("the one-tap log of a saved meal opens the batch dialog for a pot and logs a plain meal at once", async () => {
   const opened = [];
-  const { context, sent, dialogs } = templateHarness(["NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionComposeRow", "searchNutritionCompose", "openNutritionAddMeal"], {
+  const { context, sent, dialogs } = templateHarness(["NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionQueuedMeal", "nutritionComposeRow", "searchNutritionCompose", "openNutritionAddMeal"], {
     api: async () => ({ templates: [POT, PLAIN] }), isSessionEndedError: () => false, nutritionAddMealType: () => "lunch",
     openNutritionTemplateLog: (template, mealType) => opened.push([template.id, mealType]),
   });

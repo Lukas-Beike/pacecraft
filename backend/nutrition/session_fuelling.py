@@ -11,8 +11,10 @@ Exerc 48(3):543-568); above 2.5 h the athlete chose up to 120 g/h (Hearris et
 al. 2022; Podlogar et al. 2022), flagged above 90 g/h, where a benefit is not
 yet shown (Wallis and Podlogar 2022). Entries count by their time as the
 athlete decided for the earlier session report (SF3, #4477): before from four
-hours ahead of the start, during from the start to the end; a link the athlete
-or an MCP client set, or cleared, wins over the time (#4912).
+hours ahead of the start, during from 15 minutes before the start to the end
+(athlete, 2026-12-12); a link the athlete or an MCP client set, or cleared,
+wins over the time (#4912). Long means any sport of at least 90 minutes, or a
+shorter session with a linked entry.
 """
 
 from __future__ import annotations
@@ -27,8 +29,9 @@ from backend.nutrition.intake_totals import salt_totals
 
 POSITION_STAND: Final = "Thomas, Erdman und Burke 2016"
 # A long session: a run or ride of at least an hour (athlete, #2804, #4912).
-LONG_SESSION_S: Final = 3600
-SPORTS: Final = frozenset({"run", "ride"})
+LONG_SESSION_S: Final = 90 * 60
+# Intake from this long before the start counts as during it (athlete, F3).
+START_TOLERANCE: Final = timedelta(minutes=15)
 # The list covers this many weeks up to today.
 WEEKS: Final = 8
 # A pre-session entry counts from this long before the start (SF3).
@@ -54,7 +57,13 @@ def carbohydrate_per_hour(duration_s: float | None) -> dict[str, Any] | None:
         # Small amounts including a mouth rinse; the stand gives no gram rate.
         return {"step": "mouth_rinse", "low_g": None, "high_g": None}
     if minutes <= 150:
-        return {"step": "moderate", "low_g": 30, "high_g": 60}
+        # Above 90 g/h is flagged at every step with a gram rate (athlete, #4912).
+        return {
+            "step": "moderate",
+            "low_g": 30,
+            "high_g": 60,
+            "established_max_g": ESTABLISHED_MAX_G_PER_H,
+        }
     return {
         "step": "high",
         "low_g": 60,
@@ -81,15 +90,23 @@ def session_window(session: Mapping[str, Any]) -> Window | None:
 def _side(moment: datetime, window: Window, elsewhere: Sequence[Window]) -> str | None:
     """``during``, ``before`` or None: where a time lies around one session.
 
-    A time inside another session belongs to that one; without a known
-    duration nothing is known to lie during a session.
+    During runs from ``START_TOLERANCE`` before the start to the end. A time
+    inside another session belongs to that one; without a known duration
+    nothing is known to lie during a session.
     """
     start, end = window
+    early = start - START_TOLERANCE
+    timed = [o for o in elsewhere if o[1] > o[0]]
     if end > start and start <= moment <= end:
         return "during"
-    if any(other[0] <= moment <= other[1] for other in elsewhere):
+    # The tolerance before the start yields to another session's own time and
+    # to one that starts sooner after the moment.
+    claimed = any(o[0] <= moment <= o[1] or moment < o[0] < start for o in timed)
+    if end > start and early <= moment < start and not claimed:
+        return "during"
+    if any(o[0] - START_TOLERANCE <= moment <= o[1] for o in timed):
         return None
-    if start - PRE_SESSION_WINDOW <= moment < start:
+    if start - PRE_SESSION_WINDOW <= moment < early:
         return "before"
     return None
 
@@ -114,6 +131,24 @@ def assign(
     return found
 
 
+def entry_sessions(
+    sessions: Sequence[Mapping[str, Any]], entries: Iterable[Mapping[str, Any]]
+) -> dict[str, tuple[Mapping[str, Any], bool]]:
+    """Each entry's session by entry id, with whether its time chose it.
+
+    The same rule as ``assign``: a chosen link wins, else the earliest session
+    the entry's time falls around. An entry without a session is left out.
+    """
+    by_id = {str(s["id"]): s for s in sessions}
+    found: dict[str, tuple[Mapping[str, Any], bool]] = {}
+    for sid, parts in assign(sessions, entries).items():
+        for entry in (e for side in parts.values() for e in side):
+            found.setdefault(
+                str(entry["id"]), (by_id[sid], not entry.get("session_chosen"))
+            )
+    return found
+
+
 def _places(
     entry: Mapping[str, Any], windows: Mapping[str, Window | None]
 ) -> list[tuple[str, str]]:
@@ -124,15 +159,26 @@ def _places(
         chosen = "during" if entry.get("meal_type") == "during_session" else "before"
         return [(linked, chosen)] if linked else []
     moment = _known_time(entry)
-    if moment is None:
-        return []
+    return [] if moment is None else _timed_places(moment, windows)
+
+
+def _timed_places(
+    moment: datetime, windows: Mapping[str, Window | None]
+) -> list[tuple[str, str]]:
+    """``(session id, side)`` of a known time; during one session only: with
+    equal starts the first by start and id keeps it (Gitar on #4936)."""
     places = []
     for sid, window in windows.items():
         others = [w for other, w in windows.items() if other != sid and w]
         side = None if window is None else _side(moment, window, others)
         if side:
             places.append((sid, side))
-    return places
+    during = sorted(
+        (windows[sid] or (moment, moment), sid)
+        for sid, side in places
+        if side == "during"
+    )
+    return [p for p in places if p[1] != "during" or p[0] == during[0][1]]
 
 
 def _known_time(entry: Mapping[str, Any]) -> datetime | None:
@@ -230,11 +276,10 @@ def session_fuelling(
 
 
 def is_long(session: Mapping[str, Any]) -> bool:
+    """A session of any sport of at least 90 minutes (athlete, F1)."""
     window = session_window(session)
     return (
-        session.get("sport") in SPORTS
-        and window is not None
-        and (window[1] - window[0]).total_seconds() >= LONG_SESSION_S
+        window is not None and (window[1] - window[0]).total_seconds() >= LONG_SESSION_S
     )
 
 
@@ -250,13 +295,15 @@ def long_session_fuelling(
     entries: Sequence[Mapping[str, Any]],
     weights: Mapping[date, float],
 ) -> list[dict[str, Any]]:
-    """The fuelling of every long session, newest first."""
+    """The fuelling of every long session and of every shorter one with a
+    linked entry, newest first."""
     assigned = assign(sessions, entries)
     result = []
     for session in sessions:
-        if not is_long(session):
-            continue
         parts = assigned[str(session["id"])]
+        linked = any(e.get("session_chosen") for side in parts.values() for e in side)
+        if not (is_long(session) or linked):
+            continue
         day = wall_clock(session["started_at_local"]).date()
         result.append(
             session_fuelling(

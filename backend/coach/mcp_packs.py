@@ -23,12 +23,14 @@ from backend.errors import AppError
 
 PACK_TOOL = "read_context_pack"
 PACK_VERSION = 1
-TASKS = ("meals", "weeks")
+TASKS = ("meals", "weeks", "sources", "plan")
 PACK_CHARS = 58_000
 # Coaching context sections per task, read through read_coach_context.
 _CONTEXT = {
     "meals": ("durable_profile", "body", "nutrition_products"),
     "weeks": ("durable_profile", "body"),
+    "sources": ("durable_profile",),
+    "plan": ("durable_profile", "nutrition_products"),
 }
 _MORE = {
     "meals": (
@@ -40,9 +42,19 @@ _MORE = {
         "read_nutrition with start and end for the days of a week (31 days at "
         "most); read_context_pack task meals for one day"
     ),
+    "sources": (
+        "read_nutrition with start and end for the meals of a range (31 days at "
+        "most); read_context_pack task weeks for the weekly means"
+    ),
+    "plan": (
+        "read_nutrition with date for a day's entries; calculate_food_nutrition "
+        "(Schreibend) for the exact values of a proposed meal"
+    ),
 }
-# The weekly review of the last n closed days (#4914).
-type WeeklyReview = Callable[[Any], dict[str, Any]]
+# The review of the last n closed days a task reads (#4914, #4924) and the key
+# its facts carry.
+type PeriodReview = Callable[[Any], dict[str, Any]]
+_PERIOD_FACTS = {"weeks": "weekly", "sources": "sources"}
 
 
 def _without_products(value: Any) -> Any:
@@ -106,7 +118,9 @@ def pack_schema() -> dict[str, Any]:
             "days": {
                 "type": "integer",
                 "enum": [28, 91, 182, 365],
-                "description": "weeks: the closed days before today (none: 365).",
+                "description": (
+                    "weeks, sources: the closed days before today (none: 365)."
+                ),
             },
         },
         "required": ["task"],
@@ -117,9 +131,15 @@ def pack_schema() -> dict[str, Any]:
 PACK_DESCRIPTION = (
     "Read the facts one task needs in one call, computed by Fuelcraft: meals "
     "(the day's diary, totals, energy, the last 7 days, the current body values "
-    "and saved products) or weeks (a block's calendar weeks up to 12 months: "
+    "and saved products), weeks (a block's calendar weeks up to 12 months: "
     "intake, own expenditure, balance, weight, body fat, energy availability, "
-    "the period's deficit). Read-only; start every task with it."
+    "the period's deficit), sources (the top products of kcal, carbohydrate, "
+    "protein, fibre and salt over up to 12 months) or plan (today to +3 days: "
+    "kcal target and "
+    "carbohydrate, protein and fat ranges, the planned sessions with the "
+    "carbohydrates before, during and after them, today's intake so far, the "
+    "meals eaten in the last 28 days and the saved meals). Read-only; start "
+    "every task with it."
 )
 
 
@@ -140,19 +160,29 @@ class McpContextPacks:
         self,
         read_tools: Callable[[], CoachReadToolService],
         today: Callable[[], date],
-        weeks: WeeklyReview | None = None,
+        weeks: PeriodReview | None = None,
+        sources: PeriodReview | None = None,
+        plan: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._read_tools = read_tools
         self._today = today
-        self._weeks = weeks
+        self._reviews = {"weeks": weeks, "sources": sources}
+        # The meal plan facts of today to today + 3 (#4932).
+        self._plan = plan
 
     def build(self, arguments: dict[str, Any]) -> dict[str, Any]:
         task = arguments.get("task")
-        if task not in TASKS or (task == "weeks" and self._weeks is None):
+        review = self._reviews.get(task) if task in TASKS else None
+        missing = review is None and (task != "plan" or self._plan is None)
+        if task not in TASKS or (task != "meals" and missing):
             raise AppError(400, "Unbekannte Aufgabe.", reason="unknown_pack")
         reads = self._read_tools()
-        if self._weeks is not None and task == "weeks":
-            facts = {"weekly": self._weeks(arguments.get("days", 365))}
+        if review is not None:
+            facts = {_PERIOD_FACTS[task]: review(arguments.get("days", 365))}
+        elif self._plan is not None and task == "plan":
+            # Days, usual and saved meals are parts of their own, so the
+            # budget cuts the longest first.
+            facts = self._plan()
         else:
             facts = self._meals(
                 reads, self._day(arguments.get("date")) or self._today()

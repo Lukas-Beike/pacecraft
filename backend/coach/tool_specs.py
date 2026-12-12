@@ -142,6 +142,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         mcp=MCP_READ,
         requirements=(
             "food-catalog-and-meal-library/Coach fills empty product fields",
+            "food-catalog-and-meal-library/Read-only product audit",
             CA1,
         ),
     ),

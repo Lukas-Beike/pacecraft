@@ -52,7 +52,7 @@ test("a diary card marks an estimated meal and its button flips the flag", async
   const receipts = [];
   const opened = [];
   const status = { textContent: "" };
-  const ctx = extractFunctions("nutrition.js", ["nutritionMealTitle", "NUTRITION_MEAL_LABELS", "NUTRITION_STORED_MEAL_LABELS", "NUTRITION_SOURCE_LABELS", "nutritionCard", "nutritionEstimateChip", "nutritionDeleteButton", "nutritionEditButton", "markNutritionEstimate"], {
+  const ctx = extractFunctions("nutrition.js", ["nutritionMealTitle", "NUTRITION_MEAL_LABELS", "NUTRITION_STORED_MEAL_LABELS", "NUTRITION_SOURCE_LABELS", "nutritionCard", "nutritionSessionBlock", "nutritionEstimateChip", "nutritionDeleteButton", "nutritionEditButton", "markNutritionEstimate"], {
     h, document: { querySelector: () => status },
     messageActionButton: (icon, label) => h("button", { "aria-label": label }, icon), openNutritionMealEdit: (item) => opened.push(item.id),
     createStatusChip: (label) => h("span", null, label),
@@ -140,7 +140,7 @@ test("weekly chart averages observed days independently and preserves empty week
   assert.equal(context.nutritionChartDays(days.slice(0, 28)).length, 28);
 });
 
-const BALANCE = ["NUTRITION_WEEK_MACROS", "nutritionStatTile", "nutritionMacroCard", "nutritionGoalText", "nutritionBalanceCard", "nutritionPeriodText", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekValue", "nutritionChartSeries", "nutritionChartBalance", "nutritionRowLabel", "nutritionChartDayRow"];
+const BALANCE = ["NUTRITION_WEEK_MACROS", "nutritionStatTile", "nutritionMacroCard", "nutritionGoalText", "nutritionBalanceCard", "nutritionPeriodText", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekValue", "nutritionChartSeries", "nutritionChartBalance", "nutritionRowLabel", "nutritionChartDayRow", "nutritionDayChip"];
 
 // #3704: the Bilanz card's hero is the mean balance per day, coloured by its distance to the goal.
 test("the Bilanz and Makros cards: hero by goal distance, three tiles, no empty Zucker, Ballaststoffe or Salz tile", () => {
@@ -262,5 +262,79 @@ test("the diary date names its weekday and a BLS source its short name", () => {
   assert.equal(ctx.nutritionDayName("2026-11-22", "2026-11-23"), "Sonntag");
   assert.equal(ctx.nutritionFoodSource("Max Rubner-Institut (2025): Bundeslebensmittelschlüssel (BLS), Version 4.0"), "BLS");
   assert.equal(ctx.nutritionFoodSource("Open Food Facts"), "Open Food Facts");
+});
+
+// #4912: "Verpflegung lange Einheiten" rows, newest first, unknown values as "–", the band dashed.
+test("the Verlauf's fuelling card shows each long session's carbohydrates per hour against the advised band", () => {
+  const document = fakeDocument();
+  const { verlaufHead } = extractFunctions("energy.js", ["verlaufHead"], { document });
+  const ctx = extractFunctions("nutrition.js", ["NUTRITION_SPORTS", "nutritionHourMinute", "NUTRITION_FUELLING_SCALE_G", "nutritionFuellingTrack", "nutritionFuellingRow", "renderNutritionFuelling"], { document, verlaufHead });
+  const high = { step: "high", low_g: 60, high_g: 120, established_max_g: 90 };
+  const session = (extra) => ({ id: "a", sport: "run", started_at_local: "2026-12-06T09:00:00", duration_s: 9060, advised: high, during: { entries: 2, carbs_g_per_h: 74, ml_per_h: 480, sweat_loss_ml_per_h: 910, sodium_mg_per_h: 310 }, before: { entries: 1, carbs_g_per_kg: 1.57, minutes_before: 160 }, ...extra });
+  const card = (sessions) => { ctx.renderNutritionFuelling({ weeks: 8, sessions }); return document.querySelector("#nutritionWeekFuelling").children[0]; };
+  const [first] = card([session()]).children.slice(1).flat();
+  assert.match(textOf(first.children[0]), /^06\.12 · Lauf 2:31 h74 g\/h$/);
+  assert.equal(textOf(first.children[2]), "Getrunken 480 ml/h (Garmin-Schweiß 910) · Natrium 310 mg/hVorher 1,6 g/kg, 2:40 h vor Start");
+  // 74 of 120 g/h filled; the band 60 to 120 starts half way.
+  const [bar, band] = first.children[1].children;
+  assert.equal(bar.style.width, `${74 / 120 * 100}%`);
+  assert.deepEqual([band.style.left, band.style.width], ["50%", "50%"]);
+  assert.equal(textOf(card([session()]).children[0]), "Verpflegung lange Einheiten8 Wochen · KH pro Stunde, Ziel gestrichelt");
+
+  // Unknown is "–", never 0: no sweat estimate leaves its part out, no sodium or weight shows a dash.
+  const [unknown] = card([session({ during: { entries: 1, carbs_g_per_h: null, ml_per_h: null, sweat_loss_ml_per_h: null, sodium_mg_per_h: null }, before: { entries: 0, carbs_g_per_kg: null, minutes_before: null } })]).children.slice(1).flat();
+  assert.match(textOf(unknown.children[0]), /–$/);
+  assert.equal(textOf(unknown.children[2]), "Getrunken – · Natrium –Vorher –");
+  assert.deepEqual(unknown.children[1].children.map((node) => node.className), ["nutrition-fuelling-band"], "no bar without a value");
+
+  // Nothing logged during the session says so; a step without a gram band draws no band.
+  const [empty] = card([session({ advised: { step: "none", low_g: 0, high_g: 0 }, during: { entries: 0, carbs_g_per_h: null }, before: { entries: 0 } })]).children.slice(1).flat();
+  assert.equal(textOf(empty.children[2]), "Nichts während der Einheit eingetragen");
+  assert.equal(empty.children[1].children.length, 0);
+  const rinse = card([session({ advised: { step: "mouth_rinse", low_g: null, high_g: null } })]).children.slice(1).flat()[0];
+  assert.equal(rinse.children[1].children.length, 1, "only the bar");
+
+  // Above the established 90 g/h the value says so, and the bar stops at the track's end.
+  const [flagged] = card([session({ during: { entries: 1, carbs_g_per_h: 100, ml_per_h: 1, sweat_loss_ml_per_h: null, sodium_mg_per_h: 1 } })]).children.slice(1).flat();
+  assert.match(textOf(flagged.children[0]), /100 g\/h · noch nicht gesichert$/);
+  const [over] = card([session({ during: { entries: 1, carbs_g_per_h: 130 } })]).children.slice(1).flat();
+  assert.equal(over.children[1].children[0].style.width, "100%");
+  const [ninety] = card([session({ during: { entries: 1, carbs_g_per_h: 90 } })]).children.slice(1).flat();
+  assert.doesNotMatch(textOf(ninety.children[0]), /gesichert/);
+  assert.equal(card([]), undefined, "no card without a session");
+});
+
+// #4912: a session-slot entry names its session, the time rule's marked automatic, and offers the day's activities and "Keine".
+test("a diary card names the session of a slot entry and links the one the athlete picks", async () => {
+  const document = fakeDocument();
+  const calls = [];
+  const receipts = [];
+  const ctx = extractFunctions("nutrition.js", ["NUTRITION_SPORTS", "nutritionHourMinute", "nutritionSessionLabel", "chooseNutritionSession", "nutritionSessionBlock"], {
+    document, api: async (path, options) => { calls.push([path, JSON.parse(options.body)]); return { change: { id: "c1" } }; },
+    loadNutrition: async () => {}, showNutritionReceipt: (_status, message) => receipts.push(message),
+  });
+  const run = { id: "g1", sport: "run", started_at_local: "2026-12-06T09:12:00", elapsed_duration_s: 9060 };
+  const ride = { id: "g2", sport: "ride", started_at_local: "2026-12-06T16:00:00", elapsed_duration_s: 3600 };
+  const block = (extra) => ctx.nutritionSessionBlock({ id: "m1", meal_type: "during_session", ...extra }, [run, ride]);
+  const [info, actions] = block({ session: { ...run, automatic: true } });
+  assert.equal(textOf(info), "Einheit: Lauf · 09:12 · 2:31 h (automatisch)");
+  assert.equal(info.className, "tab-sync-detail");
+  assert.deepEqual(actions.children.map(textOf), ["Einheit ändern"]);
+  assert.equal(textOf(block({ session: run })[0]), "Einheit: Lauf · 09:12 · 2:31 h");
+  // "Einheit ändern" offers the day's activities and "Keine"; a pick sends the activity.
+  actions.children[0].fire("click");
+  assert.deepEqual(actions.children.map(textOf), ["Lauf · 09:12 · 2:31 h", "Rad · 16:00 · 1:00 h", "Keine"]);
+  await actions.children[1].fire("click");
+  await actions.children[2].fire("click");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["/api/nutrition/entry/session", { id: "m1", session_id: "g2" }], ["/api/nutrition/entry/session", { id: "m1", session_id: null }]]);
+  assert.deepEqual(receipts, ["Einheit zugeordnet.", "Einheit entfernt."]);
+  // Without a session the choices show at once; "Keine" stays out once chosen.
+  const [none, choices] = block({ session: null });
+  assert.equal(textOf(none), "Einheit: keine");
+  assert.deepEqual(choices.children.map(textOf), ["Lauf · 09:12 · 2:31 h", "Rad · 16:00 · 1:00 h", "Keine"]);
+  assert.deepEqual(block({ session: null, session_chosen: true })[1].children.map(textOf), ["Lauf · 09:12 · 2:31 h", "Rad · 16:00 · 1:00 h"]);
+  // No activity that day: nothing to choose. An entry without the field (a template, an old read) has no line.
+  assert.equal(ctx.nutritionSessionBlock({ session: null }, [])[1], null);
+  assert.equal(block({}).length, 0);
 });
 

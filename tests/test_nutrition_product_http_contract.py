@@ -68,9 +68,12 @@ class NutritionProductHttpContractTests(unittest.TestCase):
     def test_get_products_scope_all_merges_own_products_and_stored_foods(self):
         catalog = self.meal_library.product_catalog
         catalog.list_all_products.return_value = [{"id": "off:1"}, {"id": "product-1"}]
-        for path, term in (
-            ("/api/nutrition/products?scope=all", None),
-            ("/api/nutrition/products?scope=all&q=Whey", "Whey"),
+        # #4923: only audit=1 asks for the audit findings.
+        for path, term, audit in (
+            ("/api/nutrition/products?scope=all", None, False),
+            ("/api/nutrition/products?scope=all&q=Whey", "Whey", False),
+            ("/api/nutrition/products?scope=all&audit=1", None, True),
+            ("/api/nutrition/products?scope=all&audit=1&q=Whey", "Whey", True),
         ):
             with self.subTest(path=path):
                 self.handler.reset_mock()
@@ -80,7 +83,7 @@ class NutritionProductHttpContractTests(unittest.TestCase):
                         self.get_routes, self.handler, "/api/nutrition/products"
                     )
                 )
-                catalog.list_all_products.assert_called_with(term)
+                catalog.list_all_products.assert_called_with(term, audit=audit)
                 self.handler.send_json.assert_called_once_with(
                     200,
                     {"ok": True, "products": [{"id": "off:1"}, {"id": "product-1"}]},
@@ -121,6 +124,16 @@ class NutritionProductHttpContractTests(unittest.TestCase):
             method="POST",
         )
         self.meal_library.refresh_database_food.assert_called_once_with("off:1")
+        self.handler.send_json.assert_called_once_with(200, result)
+        # #4923: the refresh-all run's drift stays out of this route's result.
+        self.handler.reset_mock()
+        self.meal_library.refresh_database_food.return_value = {**result, "drift": []}
+        dispatch_route(
+            self.post_routes,
+            self.handler,
+            "/api/nutrition/products/database/refresh",
+            method="POST",
+        )
         self.handler.send_json.assert_called_once_with(200, result)
 
     def test_get_products_barcode_uses_local_first_lookup_contract(self):

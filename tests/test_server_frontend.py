@@ -713,6 +713,22 @@ class ServerFrontendTests(ServerTestCase):
         self.assertEqual((manifest["id"], manifest["start_url"]), ("/", "/"))
         self.assertIn("<title>Fuelcraft</title>", served_page("index.html"))
 
+    def test_manifest_shortcuts_open_a_capture_inside_the_app_scope(self):
+        manifest = json.loads(
+            (server.PUBLIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [shortcut["url"] for shortcut in manifest["shortcuts"]],
+            [
+                "/?capture=meal#nutrition/diary",
+                "/?capture=weight#nutrition/body",
+                "/?capture=barcode#nutrition/products",
+            ],
+        )
+        for shortcut in manifest["shortcuts"]:
+            self.assertTrue(shortcut["url"].startswith(manifest["scope"]))
+            self.assertTrue(shortcut["name"] and shortcut["short_name"])
+
     def test_manifest_declares_any_and_maskable_icons_that_are_precached(self):
         manifest = json.loads(
             (server.PUBLIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8")

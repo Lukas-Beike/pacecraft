@@ -870,6 +870,8 @@ textarea,
 .nutrition-tools > .nutrition-actions > .push-button { grid-column: 1 / -1; }
 #nutritionWeekDetails > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 .nutrition-week-chart-day.is-empty { grid-template-columns: auto minmax(0, 1fr); padding: 6px 0; color: var(--muted); }
+.nutrition-audit-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: .9rem; }
+.nutrition-week-chart-day .status-chip { margin-top: 4px; }
 @media (min-width: 700px) { .nutrition-totals { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 #nutritionPanel button { min-width: 44px; min-height: 44px; }
@@ -954,6 +956,13 @@ textarea,
 .nutrition-week-chart-bar { display: block; height: 100%; border-radius: inherit; background: var(--energy-intake); }
 .nutrition-week-chart-series.is-expenditure .nutrition-week-chart-bar { background: var(--energy-expenditure); }
 .nutrition-week-chart-track.is-missing { background: repeating-linear-gradient(135deg, var(--line), var(--line) 2px, var(--transparent) 2px, var(--transparent) 6px); }
+.nutrition-fuelling-row { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); font-size: .78rem; }
+.nutrition-fuelling-top { display: flex; justify-content: space-between; gap: 8px; }
+.nutrition-fuelling-top strong:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+.nutrition-fuelling-track { position: relative; display: block; height: 12px; border-radius: 3px; background: var(--translucent-surface); }
+.nutrition-fuelling-track .nutrition-week-chart-bar { position: absolute; top: 0; left: 0; }
+.nutrition-fuelling-band { position: absolute; top: -3px; bottom: -3px; border-right: 2px dashed var(--ink); border-left: 2px dashed var(--ink); opacity: .55; }
+.nutrition-fuelling-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
 .nutrition-search { display: grid; gap: 6px; }
 .nutrition-search-row { display: flex; gap: 8px; align-items: center; }
 .nutrition-search-row input { min-width: 0; flex: 1; }

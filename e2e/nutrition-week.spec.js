@@ -199,6 +199,46 @@ test("@responsive nutrition week shows coverage, signed balance and missing days
   await expect(week.locator("#nutritionWeekDetails")).toBeHidden();
 });
 
+// #4922: whether the energy model counts a day, and the period's likely logging mistakes.
+test("@responsive the diary audit marks uncounted days and lists anomalies", async ({ page }) => {
+  await page.route("**/api/nutrition/week?days=*", (route) => {
+    const read = weekRead(28);
+    read.days = read.days.map((day, index) => ({ ...day, day_status: { counted: index !== 2, reason: index === 2 ? "few_entries" : "complete", entries: index === 2 ? 1 : 3, min_entries: 2, min_kcal: 1422 } }));
+    return route.fulfill({ json: { ...read, counted_days: 27, anomalies: [
+      { date: "2026-10-05", kind: "amount_high", name: "Haferflocken · 600 g", amount: 600, unit: "g", usual_amount: 80 },
+      { date: "2026-10-04", kind: "duplicate", name: "Skyr", times: ["07:42", "07:44"] },
+      { date: "2026-09-30", kind: "missing_slot", meal_type: "dinner", usual_days: 24, logged_days: 28 },
+      { date: "2026-09-29", kind: "no_macros", name: "Restaurant" },
+      { date: "2026-09-28", kind: "estimated_share", share_pct: 62 },
+    ] } });
+  });
+  await page.route("**/api/body/energy*", async (route) => {
+    try {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), day_status: { counted: false, reason: "below_rest_share", entries: 3, min_entries: 2, min_kcal: 1422 } } });
+    } catch (error) {
+      if (!GONE.test(String(error))) throw error;
+    }
+  });
+  await page.goto("/#nutrition/week");
+  const week = page.locator("#nutritionWeek");
+  await expect(week.locator("#nutritionWeekChartPeriod")).toHaveText("4 Wochen · 27 von 28 Tagen zählen");
+  await expect(week.locator("#nutritionWeekChart .status-chip")).toHaveText(["zählt nicht"]);
+  await expect(week.locator("#nutritionWeekChart .nutrition-week-chart-day").nth(2)).toContainText("zählt nicht");
+  const audit = week.locator("#nutritionWeekAudit");
+  await expect(audit.locator("h3")).toHaveText("Auffälligkeiten");
+  await expect(audit.locator(".nutrition-audit-row")).toHaveText([
+    /05\.10\s*Haferflocken 600 g, sonst 80 g/, /04\.10\s*Skyr zweimal um 07:42 und 07:44/,
+    /30\.09\s*Kein Abendessen \(sonst an 24 von 28 Tagen\)/, /29\.09\s*Restaurant ohne Makros/, /28\.09\s*62 % der kcal geschätzt/,
+  ]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('[data-nutrition-segment="diary"]').click();
+  const card = page.locator('[data-day-status="below_rest_share"]');
+  await expect(card.locator("h3")).toHaveText("Zählt für dein Modell");
+  await expect(card.locator(".status-chip")).toHaveText("nein");
+  await expect(card.locator("p")).toHaveText("Unter 1.422 kcal (70 % von Ruhe + Verdauung)");
+});
+
 test("@responsive nutrition history switches between 4 weeks, 3, 6 and 12 months", async ({ page }) => {
   await page.goto("/#nutrition/week");
   const root = page.locator("#nutritionWeek");

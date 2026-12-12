@@ -68,6 +68,7 @@
         <div id="nutritionWeek" hidden>
           <div id="nutritionHistoryPeriod"></div>
           <output id="nutritionWeekStatus" class="tab-sync-detail" aria-live="polite"></output>
+          <div id="nutritionWeekFuelling"></div>
           <div id="nutritionWeekBalance"></div>
           <div id="nutritionWeekMacros"></div>
           <div id="nutritionFitScale"></div>
@@ -77,6 +78,7 @@
             <div id="nutritionWeekChart" class="nutrition-week-chart-days"></div>
             <details id="nutritionWeekDetails" hidden><summary>Tageswerte anzeigen</summary><div class="nutrition-week-table"><table aria-label="Ernährung im gewählten Zeitraum"><thead><tr><th scope="col">Tag</th><th scope="col">Aufnahme<br>kcal</th><th scope="col">Verbrauch<br>kcal</th><th scope="col">Bilanz<br>kcal</th></tr></thead><tbody id="nutritionWeekDays"></tbody></table></div></details>
           </section>
+          <div id="nutritionWeekAudit"></div>
         </div>
         <section id="nutritionDiary" aria-label="Ernährungstagebuch">
           <div class="nutrition-toolbar"><button class="secondary-button" type="button" id="nutritionPrevious" aria-label="Vorheriger Tag">←</button><label><span id="nutritionDateName" class="nutrition-date-name">Tag</span><input type="date" id="nutritionDate"></label><button class="secondary-button" type="button" id="nutritionNext" aria-label="Nächster Tag">→</button><button class="secondary-button" type="button" id="nutritionToday">Heute</button></div>

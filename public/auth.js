@@ -209,6 +209,27 @@ function finishAppShellLoading() {
   void AppRouter.navigate(AppRouter.routeFromHash(), { historyMode: AppRouter.hashContainsKnownRoute() ? "none" : "replace" });
 }
 
+// The home-screen shortcuts (manifest `shortcuts`, #4915) start the app on their screen with
+// `?capture=meal|weight|barcode`. The name is taken from the URL once, which stays clean. Its
+// capture opens once the session is confirmed and the start data is loaded (also after a login),
+// or offline from the stored data; a stored view shown before the session check never opens it.
+const CAPTURE_SHORTCUTS = Object.freeze({ meal: () => openNutritionAddMeal(), weight: () => openWeightDialog(), barcode: () => scanNutritionBarcode() });
+let captureShortcut = (() => {
+  const url = new URL(globalThis.location.href);
+  const name = url.searchParams.get("capture");
+  if (name === null) return null;
+  url.searchParams.delete("capture");
+  globalThis.history.replaceState(globalThis.history.state, "", url);
+  return Object.hasOwn(CAPTURE_SHORTCUTS, name) ? name : null;
+})();
+
+function runCaptureShortcut() {
+  const open = state.data && !$("#loginDialog")?.open && CAPTURE_SHORTCUTS[captureShortcut];
+  if (!open) return;
+  captureShortcut = null;
+  void open();
+}
+
 // The server can be unreachable while the device stays online, so the session
 // check also retries after a delay, not only when the connection returns.
 const BOOTSTRAP_RETRY_MS = 15_000;
@@ -254,6 +275,7 @@ async function bootstrapAuth() {
     if (shellShown || (updated && showStateSnapshot(snapshot))) {
       // An offline start keeps the stored data and checks the session again later.
       retryBootstrapAuth();
+      runCaptureShortcut();
       return;
     }
     setLoginError("Server nicht erreichbar.");

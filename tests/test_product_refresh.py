@@ -15,6 +15,7 @@ from backend.db.repositories import FoodDatabaseEntryRepository
 from backend.errors import AppError
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
+from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.product_refresh import (
     MAX_BACKOFF_SECONDS,
     ProductRefreshRunner,
@@ -147,6 +148,90 @@ class RefreshAllServiceTests(unittest.TestCase):
         # 333 failed and the run went on to 444; each source code was asked once.
         self.assertEqual(["222", "333", "444", "5711953068011"], sorted(self.off.calls))
         self.assertEqual(NOW, state["finished_at"])
+
+    def test_a_run_reports_open_food_facts_drift_and_changes_no_value(self) -> None:
+        # #4923: own protein 11.0 against 12.0 now (above 5 % and 0.5 g); a fat gap
+        # of 0.2 g stays below the floor; kcal differs by 1 (below the 5 %).
+        catalog = self.library.product_catalog
+        code = "5551110000019"
+        self.off.fresh[code] = food(
+            code, kcal=173, carbs_g=20, protein_g=12.0, fat_g=5.2
+        )
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(
+                db, food(code, kcal=173, carbs_g=20, protein_g=12.0), "2026-09-01"
+            )
+        skyr = catalog.save_product(
+            {
+                "name": "Skyr natur",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "source": "manual",
+                "barcode": code,
+                "kcal": 174,
+                "carbs_g": 20,
+                "protein_g": 11.0,
+                "fat_g": 5.0,
+            }
+        )
+        library = NutritionMealLibraryService(
+            database_manager=self.manager,
+            utc_now=lambda: NOW,
+            local_now=lambda: datetime(2026, 11, 16, 12, 0, tzinfo=UTC),
+            food_database=self.library.food_database,
+            off_drift=self.refresh_run.drift,
+        )
+        self.refresh_run.start()
+        state = finished(self.refresh_run)
+
+        self.assertEqual((1, 0), (state["drifting"], state["unchecked"]))
+        expected = [{"field": "protein_g", "stored": 11.0, "current": 12.0}]
+        self.assertEqual({skyr["id"]: expected}, self.refresh_run.drift())
+        listed = {
+            p["id"]: p for p in library.product_catalog.list_all_products(audit=True)
+        }
+        self.assertEqual(
+            [{"kind": "off_drift", "fields": expected}], listed[skyr["id"]]["audit"]
+        )
+        stored = catalog.get_product(skyr["id"])
+        self.assertEqual(
+            (174, 11.0, 5.0), (stored["kcal"], stored["protein_g"], stored["fat_g"])
+        )
+        # An edit that fixes the value ends the finding; the next run starts afresh.
+        catalog.update_product(skyr["id"], {"protein_g": 12.0})
+        listed = {
+            p["id"]: p for p in library.product_catalog.list_all_products(audit=True)
+        }
+        self.assertEqual([], listed[skyr["id"]]["audit"])
+
+    def test_a_product_whose_fresh_entry_is_on_another_basis_is_unchecked(self) -> None:
+        # #4923: nothing to compare on its basis: counted, never reported as drift.
+        code = "6661110000012"
+        self.off.fresh[code] = {
+            **food(code, kcal=60, carbs_g=5, protein_g=3, fat_g=2),
+            "basis_unit": "ml",
+        }
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(
+                db, food(code, kcal=60, carbs_g=5, protein_g=3), "2026-09-01"
+            )
+        self.library.product_catalog.save_product(
+            {
+                "name": "Drink",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "source": "manual",
+                "barcode": code,
+                "kcal": 70,
+                "carbs_g": 5,
+                "protein_g": 3,
+                "fat_g": 2,
+            }
+        )
+        self.refresh_run.start()
+        state = finished(self.refresh_run)
+        self.assertEqual((0, 1), (state["drifting"], state["unchecked"]))
+        self.assertEqual({}, self.refresh_run.drift())
 
     def test_the_run_lists_every_product_beyond_the_list_cap(self) -> None:
         # Gitar #3307: the list shows at most 1000; the run must see them all.

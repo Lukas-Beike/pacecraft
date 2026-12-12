@@ -1,8 +1,8 @@
 # M12 — Adaptive daily expenditure from intake and the weight trend
 
 - **Card:** M12
-- **Card version:** 26
-- **Method ID:** adaptive-expenditure v26 (#3100, #3187, #3255, #3552, #3551, #3553, #3555, #3554, #3586, #3603, #3612, #3614, #3617, #3577, #3616, #3618, #3604, #3667, #3687, #3689, #3684, #3690, #3723, #3739)
+- **Card version:** 27
+- **Method ID:** adaptive-expenditure v27 (#3100, #3187, #3255, #3552, #3551, #3553, #3555, #3554, #3586, #3603, #3612, #3614, #3617, #3577, #3616, #3618, #3604, #3667, #3687, #3689, #3684, #3690, #3723, #3739, #4927)
 - **Status:** method implemented (`backend/nutrition/energy_balance.py`, the weigh-in line in `backend/athlete/body_records.py`, #3640); the reader, diagnostics and display follow (#3100, #3099)
 - **Classification:** model estimate
 - **Literature checked:** 2026-11-15
@@ -23,6 +23,11 @@ It is information for energy-balance and fuelling advice, labelled as an
 estimate. It never rewrites logged values and never falls back to a formula.
 
 ## Formula and units
+
+A day has one weigh-in: an entered weight wins over Garmin's, and within a
+source the day's earliest timed reading counts, so a weigh-in after a run or
+in the evening never replaces the morning's; later readings stay stored and
+shown but leave the line (athlete decision, #4927).
 
 1. **Current weight:** per day from the first weigh-in on, the least-squares
    line through the weigh-ins of the last 28 days, read at the latest of them,
@@ -423,7 +428,7 @@ bias that is the same on every day is not visible in the band.
 | Constant | Value | Module | Code comment |
 | --- | --- | --- | --- |
 | `METHOD_ID` | `'adaptive-expenditure'` | `backend/nutrition/energy_balance.py` |  |
-| `METHOD_VERSION` | `26` | `backend/nutrition/energy_balance.py` | Bump when a formula or constant below changes the estimate. |
+| `METHOD_VERSION` | `27` | `backend/nutrition/energy_balance.py` | Bump when a formula or constant below changes the estimate. |
 | `WINDOW_DAYS` | `28` | `backend/nutrition/energy_balance.py` | Days per window and windows per week of the rolling view (#3099, #3100). |
 | `MIN_COMPLETE_DAYS` | `14` | `backend/nutrition/energy_balance.py` | A window needs this many complete logging days, weigh-ins and days between its first and last weigh-in; otherwise it gives its reason, never a formula. |
 | `MIN_WEIGHINS` | `8` | `backend/nutrition/energy_balance.py` |  |
@@ -468,6 +473,7 @@ bias that is the same on every day is not visible in the band.
 | `RESTING_LOOKBACK_DAYS` | `90` | `backend/athlete/body_records.py` | How far back a weigh-in or body fat still counts for a current value. |
 | `BODY_GRACE_DAYS` | `1` | `backend/athlete/body_records.py` | A skinfold taken up to a day after the view's end still counts (#3336). |
 | `APP_SOURCE` | `'app'` | `backend/athlete/body_records.py` | The weigh-in source rule (athlete decisions, #3557): the app's own records, entered (no provider) or a dated profile value (app), win their day; Garmin's are copies of them and fill only a day without one. Any other provider's value, such as Wahoo's stored profile weight, never counts. |
+| `MULTI_SPREAD_KG` | `0.5` | `backend/athlete/body_records.py` | Two weigh-ins of one day further apart than this count as a real difference (#4927). |
 | `SKINFOLD_LABEL` | `'Hautfalten'` | `backend/athlete/body_records.py` |  |
 | `ENTERED_LABEL` | `'Lokal'` | `backend/athlete/body_records.py` |  |
 <!-- END GENERATED CONSTANTS -->

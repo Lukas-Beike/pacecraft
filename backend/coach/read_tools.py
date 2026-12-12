@@ -84,7 +84,9 @@ class CoachReadToolService:
         context_service: Callable[[], CoachContextService] | None = None,
         energy_view: Callable[[str | None], dict[str, Any]] | None = None,
         session_fuelling: Callable[[], dict[str, Any]] | None = None,
+        race_week: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self._race_week = race_week
         self._energy_view = energy_view
         self._session_fuelling = session_fuelling
         self._profile_service = profile_service
@@ -151,15 +153,18 @@ class CoachReadToolService:
         if name in {"lookup_food", "calculate_food_nutrition"}:
             return self._food_database_read(name, arguments)
         if name == "list_incomplete_nutrition_products":
-            return self._list_incomplete_products()
+            return self._list_incomplete_products(arguments.get("audit") is True)
         return None
 
-    def _list_incomplete_products(self) -> dict[str, Any]:
+    def _list_incomplete_products(self, audit: bool) -> dict[str, Any]:
         if self._nutrition_meal_library is None:
             raise AppError(503, FOOD_DATABASE_UNAVAILABLE)
+        catalog = self._nutrition_meal_library().product_catalog
         return {
             "ok": True,
-            "products": self._nutrition_meal_library().product_catalog.list_incomplete_products(),
+            "products": catalog.list_audited_products()
+            if audit
+            else catalog.list_incomplete_products(),
             "notice": INCOMPLETE_PRODUCTS_NOTICE,
         }
 
@@ -327,6 +332,8 @@ class CoachReadToolService:
             return {"ok": True, "energy": self._energy_view(arguments.get("date"))}
         if arguments.get("sessions") is True and self._session_fuelling is not None:
             return {"ok": True, "session_fuelling": self._session_fuelling()}
+        if arguments.get("race") is True and self._race_week is not None:
+            return {"ok": True, "race_week": self._race_week()}
         if not self._nutrition_diary or not self._nutrition_meal_library:
             return {"ok": False, "error": "NutritionService ist nicht verfügbar."}
         service = self._nutrition_diary()

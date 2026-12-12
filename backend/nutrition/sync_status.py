@@ -6,12 +6,14 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from backend.db import garmin_store
+from backend.db import garmin_activity_store, garmin_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
+from backend.nutrition.diary_audit import diary_anomalies
 from backend.nutrition.intake_totals import INTAKE_FIELDS, add_intake_totals
-from backend.nutrition.models import validate_iso_date
+from backend.nutrition.models import SESSION_MEAL_TYPES, validate_iso_date
+from backend.nutrition.session_fuelling import entry_sessions
 from backend.performance.daily_health import (
     daily_energy_expenditure,
     hydration_day,
@@ -26,6 +28,8 @@ WEEK_PERIODS = (7, 28, 91, 182, 365)
 
 # The "Aus deinen Daten" day total per day, None where it has no value (#3600).
 type OwnDayTotals = Callable[[list[date]], Mapping[date, float | None]]
+# Whether the energy model counts each day, and why; a day it does not read is absent (#4922).
+type DayStatuses = Callable[[list[date]], Mapping[date, dict[str, Any]]]
 
 
 class NutritionSyncStatusService:
@@ -37,7 +41,9 @@ class NutritionSyncStatusService:
         local_now: Callable[[], datetime],
         observation_reader: Callable[[], ObservationReader],
         own_day_totals: OwnDayTotals | None = None,
+        day_statuses: DayStatuses | None = None,
     ) -> None:
+        self._day_statuses = day_statuses
         # The period balance's expenditure: the own day totals (#3600), else
         # the wearable's daily total where they are not wired.
         self._own_day_totals = own_day_totals
@@ -46,6 +52,11 @@ class NutritionSyncStatusService:
         self._nutrition_repository = nutrition_repository
         self._utc_now = utc_now
         self._local_now = local_now
+
+    def list_entries(self, start_date: str, end_date: str) -> list[dict[str, Any]]:
+        """The logged meals of an ISO day range from one read snapshot."""
+        with self._database_manager.read_snapshot() as db:
+            return self._nutrition_repository.list_by_range(db, start_date, end_date)
 
     def get_day_summary(self, meal_date: str) -> dict[str, Any]:
         validated_date = validate_iso_date(meal_date)
@@ -58,6 +69,7 @@ class NutritionSyncStatusService:
         )
         with self._database_manager.read_snapshot() as db:
             summary = self._nutrition_repository.day_summary(db, validated_date)
+            _add_sessions(db, summary)
             # The Garmin state carries only the daily-stats sync status.
             garmin_snapshot = garmin_store.read_state(db)
             measured = self._filtered_energy(
@@ -167,6 +179,11 @@ class NutritionSyncStatusService:
             if self._own_day_totals
             else None
         )
+        statuses = (
+            self._day_statuses([date.fromisoformat(day) for day in dates])
+            if self._day_statuses
+            else {}
+        )
         days = []
         for summary in summaries:
             add_intake_totals(summary)
@@ -182,7 +199,12 @@ class NutritionSyncStatusService:
                 if own is None
                 else own.get(date.fromisoformat(summary["date"]))
             )
-            days.append(_week_day(summary, expenditure, total))
+            days.append(
+                {
+                    **_week_day(summary, expenditure, total),
+                    "day_status": statuses.get(date.fromisoformat(summary["date"])),
+                }
+            )
         averages = {}
         for key in (
             "intake_kcal",
@@ -207,9 +229,42 @@ class NutritionSyncStatusService:
             "averages": averages,
             "balance_kcal": sum(balances) if balances else None,
             "balance_days": len(balances),
+            # The days the energy model counts, of those it reads (#4922).
+            "counted_days": sum(
+                1 for day in days if (day["day_status"] or {}).get("counted")
+            ),
+            # Likely logging mistakes of the period, newest first (#4922).
+            "anomalies": diary_anomalies(summaries),
             # Where expenditure_kcal comes from: "own" (#3600) or "device".
             "expenditure_source": "device" if own is None else "own",
         }
+
+
+def _add_sessions(db: Any, summary: dict[str, Any]) -> None:
+    """The day's Garmin activities as ``sessions``, and each session-slot entry's
+    ``session`` (its chosen link, else the one its time falls around; None when
+    it has none), with ``automatic`` set when its time chose it (#4912)."""
+    day = date.fromisoformat(summary["date"])
+    # An entry near midnight belongs to a session of the next or the day before.
+    near = garmin_activity_store.read_sessions(
+        db, day - timedelta(days=1), day + timedelta(days=1)
+    )
+    found = entry_sessions(near, summary["entries"])
+    brief = ("id", "sport", "started_at_local", "elapsed_duration_s")
+    summary["sessions"] = [
+        {key: s.get(key) for key in brief}
+        for s in near
+        if str(s.get("started_at_local", "")).startswith(summary["date"])
+    ]
+    for entry in summary["entries"]:
+        if entry["meal_type"] not in SESSION_MEAL_TYPES:
+            continue
+        session, automatic = found.get(str(entry["id"]), (None, False))
+        entry["session"] = (
+            None
+            if session is None
+            else {**{key: session.get(key) for key in brief}, "automatic": automatic}
+        )
 
 
 def _week_day(

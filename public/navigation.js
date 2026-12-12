@@ -17,13 +17,13 @@ const NAV_VIEWS = (() => {
   const MORE_READS = ["/api/logs?limit=250"];
   const PERIODS = ["4 Wochen", "3 Monate", "6 Monate", "12 Monate"];
   const ENTRIES = ["loading", "empty", "error", "offline"];
-  const diary = view(["/api/nutrition/day", "/api/body/energy"], ["Ernährung aktualisieren", "Vorheriger Tag", "Nächster Tag", "Heute", "Mahlzeit bearbeiten", "Mahlzeit löschen", "Als geschätzt markieren", "Markierung entfernen", "Als Mahlzeit speichern", "Rückgängig", "Erneut laden"], ENTRIES);
+  const diary = view(["/api/nutrition/day", "/api/body/energy"], ["Ernährung aktualisieren", "Vorheriger Tag", "Nächster Tag", "Heute", "Mahlzeit bearbeiten", "Mahlzeit löschen", "Einheit ändern", "Als geschätzt markieren", "Markierung entfernen", "Als Mahlzeit speichern", "Rückgängig", "Erneut laden"], ENTRIES);
   const profile = view([...MORE_READS, "/api/profile"], ["Profil speichern"], ["empty", "offline"]);
   const connections = view([...MORE_READS, "/api/providers/connections", "/api/nutrition/yazio/status"], ["Verbindung prüfen", "Mit Garmin anmelden", "Garmin trennen", "Wahoo verbinden", "Garmin synchronisieren", "Speichern", "Entfernen"], ["loading", "error", "notConfigured", "offline"]);
   return Object.freeze({
     nutrition: diary,
     "nutrition/diary": diary,
-    "nutrition/week": view(["/api/nutrition/week"], ["Ernährung aktualisieren", ...PERIODS, "Tageswerte anzeigen"], ENTRIES),
+    "nutrition/week": view(["/api/nutrition/week", "/api/nutrition/session-fuelling"], ["Ernährung aktualisieren", ...PERIODS, "Tageswerte anzeigen"], ENTRIES),
     "nutrition/products": view(["/api/nutrition/products?scope=all", "/api/nutrition/products/refresh-all"], ["Barcode scannen", "Produkt manuell erfassen", "Suchen", "Alle aktualisieren", "Aufräumen"], ENTRIES),
     "nutrition/body": view(["/api/body/history", "/api/body/skinfolds", "/api/body/energy"], ["Ernährung aktualisieren", ...PERIODS, "Gewicht eintragen", "Körperfett eintragen", "Prozent", "Hautfalten", "Speichern", "Löschen", "Abbrechen"], ENTRIES),
     more: profile,

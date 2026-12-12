@@ -73,6 +73,7 @@ def build_coach_read_tools(
             context_service,
             energy_view=ctx.nutrition.energy_view,
             session_fuelling=ctx.nutrition.session_fuelling,
+            race_week=ctx.nutrition.race_week,
         )
 
     return CoachReadToolServices(read_service, context_service)

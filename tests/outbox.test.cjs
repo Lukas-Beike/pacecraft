@@ -6,7 +6,7 @@ const networkError = () => Object.assign(new Error("Keine Verbindung"), { status
 const serverError = (status, message = "abgelehnt") => Object.assign(new Error(message), { status, reason: "http_error" });
 
 // public/outbox.js on an in-memory device store and a scripted api().
-function outbox(respond = async () => ({ ok: true })) {
+function outbox(respond = async () => ({ ok: true }), globals = {}) {
   const stored = new Map();
   const requests = [];
   const strip = [];
@@ -27,6 +27,7 @@ function outbox(respond = async () => ({ ok: true })) {
     toast: (message) => toasts.push(message),
     scheduleSyncPoll() {},
     console,
+    ...globals,
   });
   context.outboxUseStorage(storage);
   return { context, stored, requests, strip, toasts };
@@ -297,4 +298,34 @@ test("an edit of a discarded or cleared entry does nothing and brings nothing ba
   await assert.rejects(edited(cleared.context, clearedToken, 5));
   assert.equal(cleared.stored.size, 0);
   assert.equal(cleared.requests.length, 0);
+});
+
+// #4915: a saved meal, a composed meal and a skinfold measurement wait like the other entries.
+test("a saved meal, a composed meal and skinfolds are sent once, in order, with their own keys", async () => {
+  let offline = true;
+  const calls = [];
+  const { context, stored, requests, toasts } = outbox(async () => { if (offline) throw networkError(); return { ok: true }; }, {
+    resetSkinfolds: () => calls.push("reset"),
+    bodyEntryChanged: () => calls.push("changed"),
+  });
+  const queue = (kind, method, path, payload) => context.saveOwnEntry({ kind, method, path, payload, label: kind });
+  await queue("meal-saved", "POST", "/api/nutrition/templates/log", { id: "t1", portions: 1 });
+  await queue("meal-composed", "POST", "/api/nutrition/entry", { description: "Bowl", components: [] });
+  await queue("skinfolds", "PUT", "/api/body/skinfolds", { date: "2026-12-12", folds_mm: { chest: [10] } });
+  const keys = [...stored.keys()];
+  assert.equal(keys.length, 3);
+  requests.length = 0;
+  offline = false;
+  await context.replayOutbox();
+  assert.deepEqual(requests.map((request) => request.path), ["/api/nutrition/templates/log", "/api/nutrition/entry", "/api/body/skinfolds"]);
+  assert.deepEqual(requests.map((request) => request.headers["Idempotency-Key"]), keys);
+  assert.equal(stored.size, 0);
+  assert.deepEqual(toasts, ["3 Einträge gesendet"]);
+  assert.deepEqual(calls, ["reset", "changed"], "the skinfold read is dropped, the body view reads again");
+});
+
+test("only a weight, a body fat and a product meal have an edit dialog", () => {
+  const { context } = outbox(undefined, { openWeightDialog: () => {}, openBodyFatDialog: () => {}, editQueuedMeal: () => {} });
+  for (const kind of ["weight", "body-fat", "meal"]) assert.equal(typeof context.outboxEditor(kind), "function", kind);
+  for (const kind of ["meal-saved", "meal-composed", "skinfolds"]) assert.equal(context.outboxEditor(kind), undefined, kind);
 });

@@ -17,7 +17,8 @@ from backend.db import garmin_activity_store
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
-from backend.http_api.nutrition import NutritionGetRoutes
+from backend.http_api.nutrition import NutritionGetRoutes, NutritionPostRoutes
+from backend.http_api.route_table import Access
 from backend.nutrition import session_fuelling as sf
 from backend.nutrition.energy_inputs import EnergySources
 
@@ -109,20 +110,44 @@ class RuleTests(unittest.TestCase):
         entries = [
             entry("2026-12-06T05:00:00", carbs_g=1.0),  # exactly 4 h before
             entry("2026-12-06T04:59:00", carbs_g=2.0),  # too early
+            entry("2026-12-06T08:44:00", carbs_g=1.5),  # before the tolerance
+            entry("2026-12-06T08:45:00", carbs_g=2.5),  # 15 min before: during
             entry("2026-12-06T09:00:00", carbs_g=3.0),  # the start: during
             entry("2026-12-06T11:30:00", carbs_g=4.0),  # the end: during
             entry("2026-12-06T11:31:00", carbs_g=5.0),  # after: nowhere
             entry("2026-12-06T08:00:00", carbs_g=6.0, logged_time_known=False),
         ]
         found = sf.assign([self.RUN], entries)["r1"]
-        self.assertEqual([e["carbs_g"] for e in found["before"]], [1.0])
-        self.assertEqual([e["carbs_g"] for e in found["during"]], [3.0, 4.0])
+        self.assertEqual([e["carbs_g"] for e in found["before"]], [1.0, 1.5])
+        self.assertEqual([e["carbs_g"] for e in found["during"]], [2.5, 3.0, 4.0])
 
     def test_an_entry_inside_another_session_belongs_to_it(self) -> None:
         ride = session("b1", "2026-12-06T06:00:00", 3600, sport="ride")
         found = sf.assign([self.RUN, ride], [entry("2026-12-06T06:30:00")])
         self.assertEqual(found["r1"], {"before": [], "during": []})
         self.assertEqual(len(found["b1"]["during"]), 1)
+
+    def test_the_start_tolerance_yields_to_a_session_still_running(self) -> None:
+        # Run 07:00-08:55, then RUN from 09:00: a gel at 08:52 is the first's only.
+        first = session("a1", "2026-12-06T07:00:00", 115 * 60)
+        found = sf.assign([first, self.RUN], [entry("2026-12-06T08:52:00")])
+        self.assertEqual(len(found["a1"]["during"]), 1)
+        self.assertEqual(found["r1"], {"before": [], "during": []})
+
+    def test_two_start_tolerances_give_an_entry_to_the_nearer_start(self) -> None:
+        # Gitar on #4936: A 08:50-08:52, RUN from 09:00, a gel at 08:47.
+        short = session("a1", "2026-12-06T08:50:00", 120)
+        found = sf.assign([short, self.RUN], [entry("2026-12-06T08:47:00")])
+        self.assertEqual(len(found["a1"]["during"]), 1)
+        self.assertEqual(found["r1"], {"before": [], "during": []})
+
+    def test_equal_starts_give_an_entry_to_one_session(self) -> None:
+        # Gitar on #4936: two sessions starting at the same time.
+        twin = session("r2", "2026-12-06T09:00:00", 2 * 3600)
+        found = sf.assign([self.RUN, twin], [entry("2026-12-06T08:50:00")])
+        self.assertEqual(
+            sorted(len(found[sid]["during"]) for sid in ("r1", "r2")), [0, 1]
+        )
 
     def test_a_chosen_link_wins_over_the_time(self) -> None:
         other = session("r2", "2026-12-07T09:00:00", 3600)
@@ -172,6 +197,8 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(result["before"]["minutes_before"], 150)
         # Exactly 2.5 h is still the 30-60 g/h step.
         self.assertEqual(result["advised"]["step"], "moderate")
+        # The 90 g/h flag holds below 2.5 h too.
+        self.assertEqual(result["advised"]["established_max_g"], 90)
 
     def test_unknown_values_stay_unknown(self) -> None:
         result = sf.session_fuelling(
@@ -188,15 +215,21 @@ class RuleTests(unittest.TestCase):
         self.assertIsNone(empty["during"]["ml_per_h"])
         self.assertIsNone(empty["before"]["minutes_before"])
 
-    def test_only_long_runs_and_rides_newest_first(self) -> None:
+    def test_every_sport_from_90_minutes_or_linked_newest_first(self) -> None:
         sessions = [
             self.RUN,
-            session("r0", "2026-12-07T09:00:00", 3599),
-            session("s1", "2026-12-08T09:00:00", 7200, sport="swim"),
+            session("r0", "2026-12-07T09:00:00", 90 * 60 - 1),
+            session("s1", "2026-12-08T09:00:00", 90 * 60, sport="swim"),
             session("b1", "2026-12-09T09:00:00", 3600, sport="ride"),
         ]
-        found = sf.long_session_fuelling(sessions, [], {date(2026, 12, 1): 71.0})
-        self.assertEqual([s["id"] for s in found], ["b1", "r1"])
+        linked = entry(
+            "2026-12-09T09:30:00",
+            "during_session",
+            session_id="b1",
+            session_chosen=True,
+        )
+        found = sf.long_session_fuelling(sessions, [linked], {date(2026, 12, 1): 71.0})
+        self.assertEqual([s["id"] for s in found], ["b1", "s1", "r1"])
 
     def test_weight_is_the_last_weighin_up_to_the_day(self) -> None:
         weights = {date(2026, 12, 1): 71.0, date(2026, 12, 8): 70.0}
@@ -332,6 +365,77 @@ class DiaryLinkTests(unittest.TestCase):
         self.assertEqual(
             (created["session_id"], created["session_chosen"]), (None, True)
         )
+
+    def test_the_diary_route_links_and_clears_with_csrf(self) -> None:
+        entry = self.service.log_meal(GEL)
+        routes = NutritionPostRoutes(lambda: self.service, Mock)
+        path = "/api/nutrition/entry/session"
+        route = next(r for r in routes.routes() if r.path == path)
+        self.assertEqual(Access.SESSION_CSRF, route.access)
+        handler = Mock()
+        for choice in ("g2", None):
+            handler.read_json.return_value = {"id": entry["id"], "session_id": choice}
+            dispatch_route(routes, handler, path, method="POST")
+            status, body = handler.send_json.call_args.args
+            self.assertEqual(
+                (200, choice, True),
+                (status, body["entry"]["session_id"], body["entry"]["session_chosen"]),
+            )
+            self.assertIn("change", body)
+        handler.read_json.return_value = {"id": entry["id"]}
+        with self.assertRaises(AppError):
+            dispatch_route(routes, handler, path, method="POST")
+
+    def day(self) -> dict[str, Any]:
+        return self.service.sync_status.get_day_summary("2026-12-06")
+
+    def test_the_day_names_its_activities_and_each_slot_entrys_session(self) -> None:
+        timed = self.service.log_meal(GEL)
+        before = self.service.log_meal(
+            {**GEL, "meal_type": "pre_session", "logged_at": "2026-12-06T06:00:00"}
+        )
+        snack = self.service.log_meal({**GEL, "meal_type": "snack"})
+        day = self.day()
+        self.assertEqual(
+            day["sessions"],
+            [
+                {
+                    "id": "g1",
+                    "sport": "run",
+                    "started_at_local": "2026-12-06T09:00:00",
+                    "elapsed_duration_s": 9000,
+                },
+                {
+                    "id": "g2",
+                    "sport": "run",
+                    "started_at_local": "2026-12-06T16:00:00",
+                    "elapsed_duration_s": 3600,
+                },
+            ],
+        )
+        sessions = {e["id"]: e.get("session") for e in day["entries"]}
+        # By time: the 10:00 gel during g1, the 06:00 meal 3 h before it.
+        for found in (timed, before):
+            self.assertEqual(sessions[found["id"]]["id"], "g1")
+            self.assertTrue(sessions[found["id"]]["automatic"])
+        self.assertEqual(sessions[timed["id"]]["elapsed_duration_s"], 9000)
+        # Only a session slot carries the key.
+        self.assertNotIn(
+            "session", next(e for e in day["entries"] if e["id"] == snack["id"])
+        )
+
+    def test_a_chosen_link_wins_over_the_time_in_the_day(self) -> None:
+        chosen = self.service.log_meal({**GEL, "session_id": "g2"})
+        cleared = self.service.log_meal({**GEL, "session_id": None})
+        sessions = {e["id"]: e["session"] for e in self.day()["entries"]}
+        self.assertEqual(sessions[chosen["id"]]["id"], "g2")
+        self.assertFalse(sessions[chosen["id"]]["automatic"])
+        self.assertIsNone(sessions[cleared["id"]])
+
+    def test_an_entry_far_from_any_session_has_none(self) -> None:
+        early = self.service.log_meal({**GEL, "logged_at": "2026-12-06T02:00:00"})
+        self.assertIsNone(self.day()["entries"][0]["session"])
+        self.assertEqual(self.day()["entries"][0]["id"], early["id"])
 
     def test_a_link_mark_from_before_v36_means_nothing(self) -> None:
         created = self.service.log_meal(GEL)

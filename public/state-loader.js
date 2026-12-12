@@ -340,8 +340,9 @@ async function loadInitialState() {
   await load("/api/bootstrap?local=1", ["profile", "body"]);
   if (sessionGeneration !== state.sessionGeneration) return;
   // An update start whose fresh data failed shows the stored data and retries.
-  if (!state.data && showStateSnapshot(readStateSnapshot())) { retryBootstrapAuth(); return; }
+  if (!state.data && showStateSnapshot(readStateSnapshot())) { retryBootstrapAuth(); runCaptureShortcut(); return; }
   state.initialStateLoaded = true;
+  runCaptureShortcut();
   scheduleStateSnapshotSave();
   void syncPushSubscription();
   connectStateEvents();

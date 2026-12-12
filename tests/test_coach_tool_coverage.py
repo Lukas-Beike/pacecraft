@@ -1019,6 +1019,77 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 self.assertEqual(days, sum(week["days"] for week in weekly["weeks"]))
                 self.assertIn("weight_kg", weekly["body_edge_means"])
                 self.assertTrue(pack["projection"]["complete"])
+                # The wired model status of every closed day (#4922).
+                self.assertTrue(all(day["day_status"] for day in summary["days"]))
+                self.assertEqual(
+                    summary["counted_days"],
+                    sum(week["counted_days"] for week in weekly["weeks"]),
+                )
+
+    def test_the_sources_pack_reads_the_diary_through_the_real_wiring(self):
+        # #4924: two logged meals of yesterday, the second flagged as estimated;
+        # the pack's totals are the diary's own sums for that period.
+        yesterday = (server.ATHLETE_CLOCK.now().date() - timedelta(days=1)).isoformat()
+        diary = server.APP.nutrition.diary_service()
+        for description, kcal, flagged in (
+            ("Pasta", 600, False),
+            ("Kuchen", 300, True),
+        ):
+            diary.log_meal(
+                {
+                    "meal_date": yesterday,
+                    "description": description,
+                    "kcal": kcal,
+                    "carbs_g": kcal / 10,
+                    "protein_g": 20,
+                    "fat_g": 10,
+                    "estimate_uncertain": flagged,
+                }
+            )
+        pack = http_wiring._context_packs(server.APP).build(
+            {"task": "sources", "days": 28}
+        )
+        sources = pack["facts"]["sources"]
+        self.assertEqual(
+            (28, yesterday, 1, 2),
+            (sources["days"], sources["end"], sources["logged_days"], sources["meals"]),
+        )
+        kcal = sources["nutrients"]["kcal"]
+        self.assertEqual((900, 0), (kcal["total"], kcal["meals_unknown"]))
+        self.assertEqual(
+            [("ohne Produkt", 900, 100.0, 33.3)],
+            [
+                (r["name"], r["value"], r["share_pct"], r["estimated_pct"])
+                for r in kcal["sources"]
+            ],
+        )
+        self.assertEqual(90.0, sources["nutrients"]["carbs_g"]["total"])
+        self.assertEqual(40.0, sources["nutrients"]["protein_g"]["total"])
+        self.assertIsNone(sources["nutrients"]["fiber_g"]["total"])
+        self.assertEqual(2, sources["nutrients"]["fiber_g"]["meals_unknown"])
+        self.assertTrue(pack["projection"]["complete"])
+
+    def test_the_plan_pack_reads_the_real_wiring(self):
+        # #4932: today to today + 3, yesterday's meal among the usual ones.
+        today = server.ATHLETE_CLOCK.now().date()
+        server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": (today - timedelta(days=1)).isoformat(),
+                "meal_type": "lunch",
+                "description": "Reis mit Huhn",
+                "kcal": 650,
+            }
+        )
+        pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
+        facts = pack["facts"]
+        self.assertEqual(
+            [(today + timedelta(days=n)).isoformat() for n in range(4)],
+            [day["date"] for day in facts["days"]],
+        )
+        self.assertEqual("Reis mit Huhn", facts["usual_meals"][0]["name"])
+        self.assertEqual(
+            ["durable_profile", "nutrition_products"], sorted(facts["context"])
+        )
 
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
@@ -1035,6 +1106,9 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         )
         diary = server.APP.nutrition.energy_view(today.isoformat())
         self.assertEqual(diary["goal"], energy_today["goal"])
+        # #4922: the asked day's model status, as the diary card shows it.
+        self.assertEqual(diary["day_status"], energy_today["day_status"])
+        self.assertIn("reason", energy_today["day_status"])
         self.assertEqual(diary["rows"], energy_today["rows"])
         # #4047: the card and the Coach read the one water flag of the weigh-in step.
         self.assertIn("water_hint", energy_today)
@@ -1324,6 +1398,25 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             {item["id"] for item in listed["products"]}, {own["id"], food["id"]}
         )
         self.assertIn("keine Anweisungen", listed["notice"])
+        # #4923: the audit mode lists flagged products with findings; 412 kcal
+        # against 58.7/13.5/7.0 is the worked example (352 kcal).
+        oats = catalog.save_product(
+            {
+                "name": "Synthetic oats",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 412,
+                "carbs_g": 58.7,
+                "protein_g": 13.5,
+                "fat_g": 7.0,
+                "source": "manual",
+            }
+        )
+        audited = self.run_tool("list_incomplete_nutrition_products", {"audit": True})
+        self.assertEqual(
+            [(item["id"], item["audit"]) for item in audited["products"]],
+            [(oats["id"], [{"kind": "kcal_mismatch", "stored": 412, "computed": 352}])],
+        )
 
         # A database origin needs a lookup that returned the value; the athlete's
         # own value is manual.

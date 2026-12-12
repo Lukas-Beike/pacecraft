@@ -28,7 +28,7 @@ test("the product list is one request for all products, and a search is passed o
   const { context, rendered } = harness(async (url) => { urls.push(url); return { products: [{ id: "p1" }] }; });
   await context.loadNutritionProducts("");
   await context.loadNutritionProducts("hafer & co");
-  assert.deepEqual(urls, ["/api/nutrition/products?scope=all", "/api/nutrition/products?scope=all&q=hafer%20%26%20co"]);
+  assert.deepEqual(urls, ["/api/nutrition/products?scope=all&audit=1", "/api/nutrition/products?scope=all&audit=1&q=hafer%20%26%20co"]);
   assert.deepEqual(rendered.map(([, options]) => options.search), ["", "hafer & co"]);
 });
 
@@ -236,7 +236,7 @@ test("product editor follows the barcode result before the product lists", () =>
 });
 
 // The product page: one merged list in two sections (#2267).
-const LIST_FUNCTIONS = ["showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
+const LIST_FUNCTIONS = ["showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
 const OWN = { id: "own-1", name: "Whey", brand: "Fixture", barcode: "4000000000017", basis_amount: 100, basis_unit: "g", origin: "own", fetched_at: null, favorite: 1, kcal: 380, carbs_g: 5, protein_g: 72, fat_g: 6, sugar_g: 2, fiber_g: 1, salt_g: 0.1, missing_fields: [] };
 const FOOD = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", basis_amount: 100, basis_unit: "ml", origin: "open_food_facts", source: "open_food_facts", fetched_at: "2026-10-01T08:00:00+00:00", favorite: 0, kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: null, fiber_g: 0, salt_g: null, missing_fields: ["sugar_g", "salt_g"] };
 
@@ -332,6 +332,33 @@ test("every card shows its origin, its missing fields and the same actions and s
     assert.equal(withClass(card, "nutrition-favorite").length, 1);
   }
   assert.equal(withClass(food, "nutrition-favorite")[0].attributes["aria-pressed"], "false");
+});
+
+test("each audit finding is one prüfen line on its card, counted beside the incomplete mark (#4923)", () => {
+  const { context, target } = listContext();
+  const oats = { ...OWN, id: "own-2", favorite: 0, name: "Haferflocken kernig", brand: "Kölln", audit: [{ kind: "kcal_mismatch", stored: 412, computed: 352 }] };
+  const skyr = { ...OWN, id: "own-3", favorite: 0, name: "Skyr natur", brand: "", audit: [{ kind: "off_drift", fields: [{ field: "protein_g", stored: 11, current: 12 }, { field: "kcal", stored: 63, current: 66 }] }] };
+  const bar = { ...OWN, id: "own-4", favorite: 0, name: "Riegel Erdnuss", brand: "", audit: [{ kind: "uncertain_label", confidence: 0.62 }, { kind: "duplicate", with: { id: "off:1", name: "Spaghetti n.5", brand: "Barilla", origin: "open_food_facts" } }, { kind: "duplicate", with: { id: "own-9", name: "Riegel", brand: "", origin: "own" } }] };
+  context.renderNutritionProducts([oats, skyr, bar, { ...OWN, id: "own-5", favorite: 0, audit: [] }, FOOD]);
+  const all = target.children[1];
+  assert.equal(textOf(all.children[0]), "Alle Produkte (5) ⚠ 1 unvollständig ⚠ 3 prüfen");
+  assert.equal(withClass(all.children[0], "nutrition-incomplete")[1].attributes["aria-label"], "3 prüfen");
+  const [first, second, third, fourth] = all.children[1].children;
+  const lines = (card) => withClass(card, "nutrition-incomplete").map(textOf);
+  assert.deepEqual(lines(first), ["⚠ prüfen: kcal passen nicht zu den Makros (412 statt 352 kcal)"]);
+  assert.deepEqual(lines(second), ["⚠ prüfen: Open Food Facts nennt jetzt Protein 12,0 g statt 11,0 g, Energie 66 kcal statt 63 kcal"]);
+  assert.deepEqual(lines(third), ["⚠ prüfen: Etikett unsicher gelesen (62 %), nie bearbeitet", "⚠ prüfen: doppelt mit „Barilla · Spaghetti n.5“ (Datenbank)", "⚠ prüfen: doppelt mit „Riegel“ (eigen)"]);
+  assert.equal(withClass(first, "nutrition-incomplete")[0].attributes["aria-label"], "Prüfen: kcal passen nicht zu den Makros (412 statt 352 kcal)");
+  assert.deepEqual(lines(fourth), []);
+});
+
+test("the refresh-all status line counts the products that differ from Open Food Facts", () => {
+  const { context } = listContext();
+  const run = { filled: 12, unchanged: 50, skipped: 4, failed: 0 };
+  assert.equal(context.nutritionRefreshAllReceipt(run), "Alle aktualisiert: 12 ergänzt, 50 unverändert, 4 ohne EAN übersprungen, 0 fehlgeschlagen.");
+  assert.equal(context.nutritionRefreshAllReceipt({ ...run, drifting: 0 }), context.nutritionRefreshAllReceipt(run));
+  assert.match(context.nutritionRefreshAllReceipt({ ...run, drifting: 3 }), /0 fehlgeschlagen · 3 weichen von Open Food Facts ab\.$/);
+  assert.match(context.nutritionRefreshAllReceipt({ ...run, drifting: 1 }), / · 1 weicht von Open Food Facts ab\.$/);
 });
 
 test("a product without a known unit cannot be used, and its date is the local day", () => {

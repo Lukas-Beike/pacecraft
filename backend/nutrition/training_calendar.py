@@ -89,6 +89,11 @@ def _in_days(rows: Sequence[Mapping[str, Any]], start: date, end: date) -> list[
     return [row for row in rows if start.isoformat() <= row["date"] <= end.isoformat()]
 
 
+def day_workouts(window: Mapping[str, Any], day: date) -> list[Any]:
+    """The day's planned workouts as the window keeps them (#4932)."""
+    return _in_days(window["workouts"], day, day)
+
+
 def planned(window: Mapping[str, Any], day: date) -> list[dict[str, Any]]:
     """The day's planned workouts as ``sport`` and ``duration_s``."""
     return [

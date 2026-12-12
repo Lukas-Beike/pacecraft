@@ -226,6 +226,74 @@ class ProdChecksTests(unittest.TestCase):
             lines,
         )
 
+    def test_wahoo_is_judged_by_its_push_outcome_never_by_sync_age(self):
+        # #4940: Wahoo is only written to, so its last sync moves with a weight save
+        # alone. A healthy connection with a 54 h old sync is ok; a failed push fails;
+        # Garmin, still read, keeps the age check.
+        old = (datetime.now(UTC) - timedelta(hours=54)).isoformat()
+        now = datetime.now(UTC)
+
+        healthy = prod_diagnostics.freshness_lines(
+            prod_diagnostics.extract(
+                {
+                    "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                    "wahoo_weight_push": {
+                        "sent": 19,
+                        "failed": 0,
+                        "last_outcome": "sent",
+                    },
+                },
+                now,
+            )
+        )
+        self.assertEqual([("ok", "provider wahoo last push sent")], healthy)
+        for outcome in (
+            "scope_missing",
+            "http_4xx",
+            "http_5xx",
+            "throttled",
+            "error",
+            "stopped",
+        ):
+            with self.subTest(outcome=outcome):
+                failed = prod_diagnostics.freshness_lines(
+                    prod_diagnostics.extract(
+                        {
+                            "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                            "wahoo_weight_push": {"last_outcome": outcome},
+                        },
+                        now,
+                    )
+                )
+                self.assertEqual(
+                    [("FAIL", f"provider wahoo last push {outcome}")], failed
+                )
+        for push, word in (
+            ({"last_outcome": None}, "never"),
+            ({"last_outcome": "off"}, "off"),
+            ({"status": "unavailable"}, "never"),
+            (None, "never"),
+        ):
+            with self.subTest(push=push):
+                quiet = prod_diagnostics.freshness_lines(
+                    prod_diagnostics.extract(
+                        {
+                            "sync": {"providers": {"wahoo": {"last_sync_at": old}}},
+                            "wahoo_weight_push": push,
+                        },
+                        now,
+                    )
+                )
+                self.assertEqual([("info", f"provider wahoo last push {word}")], quiet)
+        # A read provider is still judged by its age.
+        stale = prod_diagnostics.freshness_lines(
+            prod_diagnostics.extract(
+                {"sync": {"providers": {"garmin": {"last_sync_at": old}}}}, now
+            )
+        )
+        self.assertEqual("FAIL", stale[0][0])
+        self.assertIn("provider garmin last sync 54.", stale[0][1])
+
     def test_a_stale_or_busy_garmin_day_summary_fails_by_day(self):
         # #4471: by day with a key, once the day cadence ran 40 minutes (since
         # 05:00 or the restart), today's summary read over 30 minutes ago or not
@@ -285,7 +353,7 @@ class ProdChecksTests(unittest.TestCase):
         self.assertIn("ok schema 27", text)
         self.assertIn("FAIL sync last_error set: True", text)
         self.assertIn("ok provider garmin last sync", text)
-        self.assertIn("info provider wahoo last sync never", text)
+        self.assertIn("info provider wahoo last push never", text)
         # #4457: a report without the section (before the release) is only info.
         self.assertIn("info Garmin day steps: no section", text)
         # #4471: a report without the change check section is only info.
@@ -474,8 +542,8 @@ class ProdChecksTests(unittest.TestCase):
             self.assertFalse(allowed.fullmatch(path), path)
         energy = prod_diagnostics.SECTION_FIELDS["energy_balance"]
         # Converted from one alternation of 94 names: none lost; the goal
-        # check added 14 (#4542), its week 3 (#4580).
-        self.assertEqual(109, len(energy))
+        # check added 14 (#4542), its week 3 (#4580), the weigh-in counts 11 (#4927).
+        self.assertEqual(120, len(energy))
         for path in (
             "energy_goal_check.outlined",
             "energy_goal_check.signed_error_by_source.6w.device",
@@ -529,6 +597,13 @@ class ProdChecksTests(unittest.TestCase):
                 "latest_window_weighin_sources": {
                     "by_source": {"app": 12, "garmin": 3},
                     "dropped_days": {"wahoo": 28},
+                    "multi_days": {"days": 2, "timed_days": 1, "spread_days": 1},
+                },
+                # #4927: the same counts over the 12 weeks.
+                "history_weighin_sources": {
+                    "by_source": {"app": 40, "garmin": 9},
+                    "dropped_days": {},
+                    "multi_days": {"days": 5, "timed_days": 3, "spread_days": 2},
                 },
                 # #3553: complete days the former activity-scaled rule dropped.
                 "latest_window_former_rule_days": 4,
@@ -576,6 +651,10 @@ class ProdChecksTests(unittest.TestCase):
             f"{prefix}latest_window_weighin_sources.by_source.app 12",
             f"{prefix}latest_window_weighin_sources.by_source.garmin 3",
             f"{prefix}latest_window_weighin_sources.dropped_days.wahoo 28",
+            f"{prefix}latest_window_weighin_sources.multi_days.days 2",
+            f"{prefix}latest_window_weighin_sources.multi_days.spread_days 1",
+            f"{prefix}history_weighin_sources.multi_days.days 5",
+            f"{prefix}history_weighin_sources.multi_days.timed_days 3",
             f"{prefix}latest_window_former_rule_days 4",
             f"{prefix}calibration_store_methods.measured 4",
             f"{prefix}calibration_store_methods.prior 0",

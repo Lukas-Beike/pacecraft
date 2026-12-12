@@ -35,7 +35,7 @@ from backend.errors import AppError
 from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.diary import NutritionDiaryService
-from backend.nutrition.energy_balance import EnergyInputs, history_start
+from backend.nutrition.energy_balance import EnergyInputs, day_status, history_start
 from backend.nutrition.energy_inputs import (
     EnergySources,
     energy_basis,
@@ -58,8 +58,10 @@ from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
+from backend.nutrition.meal_plan import MealPlanService, PlanReads
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
+from backend.nutrition.race_plan import read_race_week
 from backend.nutrition.session_fuelling import read_long_session_fuelling
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
@@ -116,6 +118,10 @@ class PlannedCalendar:
     training_day: Callable[[date], Sequence[Mapping[str, Any]]] = field(
         default=lambda _day: ()
     )
+    # A day's planned workouts as the window keeps them, start and name too (#4932).
+    workouts: Callable[[date], Sequence[Mapping[str, Any]]] = field(
+        default=lambda _day: ()
+    )
 
 
 def intervals_configured(ctx: AppContext) -> bool:
@@ -166,6 +172,7 @@ def intervals_planned_calendar(
         ),
         next_race=lambda _db, day: calendar_rules.next_race(intervals.window(), day),
         training_day=training_day,
+        workouts=lambda day: calendar_rules.day_workouts(intervals.window(), day),
     )
 
 
@@ -194,6 +201,10 @@ class NutritionServices:
     product_refresh: ProductRefreshRunner
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
+    # Meal plan facts for today to today + 3 (#4932).
+    meal_plan: Callable[[], MealPlanService]
+    # The race fuelling plans and the race week read (#4913).
+    race_week: Callable[[], dict[str, Any]]
 
 
 # A read of energy inputs ending on the date it names.
@@ -318,6 +329,8 @@ def build_nutrition(
             food_database=food_database,
             product_repository=products,
             template_repository=templates,
+            # The runner below holds the last run's Open Food Facts drift (#4923).
+            off_drift=lambda: product_refresh.drift(),
         )
 
     def intervals_push() -> IntervalsNutritionPush:
@@ -338,6 +351,7 @@ def build_nutrition(
             observation_reader=lambda: ctx.canonical_read,
             own_day_totals=own_day_totals,
             on_change=intervals_push().changed,
+            day_statuses=day_statuses,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -498,6 +512,21 @@ def build_nutrition(
         ),
     }
 
+    def day_statuses(days: list[date]) -> dict[date, dict[str, Any]]:
+        # From the kept inputs of the shortest Verlauf period that holds the
+        # days (#4922); a day outside them, such as today, is absent.
+        end = ctx.clock.now().date() - timedelta(days=1)
+        span = (end - min(days)).days + 1 if days else 0
+        key = next((k for k, n in FIT_PERIODS.items() if n >= span), "365d")
+        inputs = _current_inputs(*period_reads[key], end)
+        if inputs is None:
+            return {}
+        return {
+            day: day_status(inputs.days[day], inputs.rmr_kcal)
+            for day in days
+            if day in inputs.days
+        }
+
     def weekly_availability(days: int) -> dict[str, dict[str, Any] | None]:
         # From the kept inputs: no read of its own unless a day has passed.
         end = ctx.clock.now().date() - timedelta(days=1)
@@ -506,11 +535,66 @@ def build_nutrition(
             return {}
         return availability_weeks(inputs, end - timedelta(days=days - 1), end)
 
+    def race_week() -> dict[str, Any]:
+        with ctx.database().reader() as db:
+            return read_race_week(
+                db,
+                energy_sources(),
+                calendar.next_race,
+                session_fuelling,
+                ctx.clock.now().date(),
+            )
+
     def session_fuelling() -> dict[str, Any]:
         with ctx.database().reader() as db:
             return read_long_session_fuelling(
                 db, energy_sources(), ctx.clock.now().date()
             )
+
+    def plan_energy() -> dict[str, Any]:
+        # Today's view with today to today + 3's expected totals (#4932).
+        today = ctx.clock.now().date()
+        with ctx.database().reader() as db:
+            return read_energy_view(
+                db,
+                energy_sources(),
+                today - timedelta(days=1),
+                today,
+                today=today,
+                plan=True,
+            )
+
+    def meal_plan() -> MealPlanService:
+        def entries(start: date, end: date) -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return NutritionRepository(utc_now).list_by_range(
+                    db, start.isoformat(), end.isoformat()
+                )
+
+        today = ctx.clock.now().date
+        return MealPlanService(
+            PlanReads(
+                today=today,
+                weight_kg=partial(_current_weight_kg, ctx),
+                energy_goal=lambda: ctx.athlete_profile.get().get("energy_goal"),
+                workouts=calendar.workouts,
+                training=lambda day: _macro_context(ctx, calendar, day.isoformat())[1],
+                energy_view=plan_energy,
+                entries=entries,
+                templates=lambda: meal_library_service().list_templates(),
+            )
+        )
+
+    product_refresh = ProductRefreshRunner(
+        # Every product, not the first 1000 the list shows.
+        lambda: meal_library_service().product_catalog.list_all_products(
+            limit=None, counted=False
+        ),
+        lambda product_id: meal_library_service().refresh_database_food(product_id),
+        lambda: ctx.maintenance,
+        utc_now,
+        source_timeouts=lambda: off.consecutive_timeouts,
+    )
 
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
@@ -538,15 +622,8 @@ def build_nutrition(
         energy_view=energy_view,
         availability_weeks=weekly_availability,
         macro_context=partial(_macro_context, ctx, calendar),
-        product_refresh=ProductRefreshRunner(
-            # Every product, not the first 1000 the list shows.
-            lambda: meal_library_service().product_catalog.list_all_products(
-                limit=None, counted=False
-            ),
-            lambda product_id: meal_library_service().refresh_database_food(product_id),
-            lambda: ctx.maintenance,
-            utc_now,
-            source_timeouts=lambda: off.consecutive_timeouts,
-        ),
+        product_refresh=product_refresh,
         session_fuelling=session_fuelling,
+        meal_plan=meal_plan,
+        race_week=race_week,
     )

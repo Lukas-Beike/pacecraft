@@ -68,7 +68,11 @@ STORAGE = ("file_bytes", "wal_bytes", "data_dir_free_bytes")
 # Hours. The Garmin sync is due hourly (backend/sync/daily.py), so STALE_HOURS
 # flags only a long outage.
 STALE_HOURS = 36
+# Providers only written to since #4866 (Wahoo's profile weight): judged by the
+# outcome of their last push, never by a sync age, which only moves with a save (#4940).
+PUSH_ONLY_PROVIDERS = {"wahoo": "wahoo_weight_push"}
 WORD = re.compile(r"[a-z][a-z_]{0,31}")
+OUTCOME_WORD = re.compile(r"[a-z][a-z0-9_]{0,31}")
 # Key trees by value type and counts of the stored daily summary (#4798); no
 # value, no date.
 SUMMARY_KEY_FIELDS = (
@@ -210,6 +214,16 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
                 "garmin",
                 "wahoo",
                 "intervals",
+            ),
+            # Days with more than one weigh-in, in the window and the 12 weeks (#4927).
+            *_under(
+                "latest_window_weighin_sources.multi_days",
+                *(multi := ("days", "timed_days", "spread_days")),
+            ),
+            *_under("history_weighin_sources.multi_days", *multi),
+            *_under("history_weighin_sources.by_source", "app", "garmin"),
+            *_under(
+                "history_weighin_sources.dropped_days", "garmin", "wahoo", "intervals"
             ),
             # Complete days the former activity-scaled rule dropped (#3553), the
             # fit's estimated windows per store rule (#3554).
@@ -394,6 +408,16 @@ def word(value: Any) -> str:
     return text if WORD.fullmatch(text) else "?"
 
 
+def push_outcome(section: Any) -> str | None:
+    """The `last_outcome` enum word of a push section, None when it holds none."""
+    outcome = section.get("last_outcome") if isinstance(section, dict) else None
+    return (
+        outcome
+        if isinstance(outcome, str) and OUTCOME_WORD.fullmatch(outcome)
+        else None
+    )
+
+
 def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
     database = report.get("database") or {}
     sync = report.get("sync") or {}
@@ -415,6 +439,11 @@ def extract(report: dict[str, Any], now: datetime) -> dict[str, Any]:
             name: {"last_sync_hours": hours_since(times.get("last_sync_at"), now)}
             for name, times in (sync.get("providers") or {}).items()
             if isinstance(times, dict)
+        },
+        # The last push outcome of each push-only provider: an enum word or None (#4940).
+        "pushes": {
+            name: {"last_outcome": push_outcome(report.get(section))}
+            for name, section in PUSH_ONLY_PROVIDERS.items()
         },
         "counts": {name: database.get(name) for name in COUNTS},
         "memory": {key: memory[key] for key in MEMORY if key in memory},
@@ -657,9 +686,22 @@ def expected(name: str, value: Any, wanted: Any) -> tuple[str, str]:
     return mark(wanted in (None, value), f"{name} {value}{suffix}")
 
 
+def push_line(name: str, push: dict[str, Any]) -> tuple[str, str]:
+    """A push-only provider (Wahoo, #4940) has no sync to age; its last push
+    outcome decides. A failed push fails, a sent one is ok, before the first or
+    while the connection is off it is only info."""
+    outcome = push.get("last_outcome")
+    if outcome in (None, "off"):
+        return ("info", f"provider {name} last push {outcome or 'never'}")
+    return mark(outcome == "sent", f"provider {name} last push {outcome}")
+
+
 def freshness_lines(result: dict[str, Any]) -> list[tuple[str, str]]:
     lines = []
     for name, ages in result["providers"].items():
+        if name in PUSH_ONLY_PROVIDERS:
+            lines.append(push_line(name, result.get("pushes", {}).get(name) or {}))
+            continue
         age = ages["last_sync_hours"]
         # An unconfigured provider never syncs.
         if age is None:

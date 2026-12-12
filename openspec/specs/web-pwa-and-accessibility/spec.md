@@ -73,7 +73,7 @@ The PWA SHALL advertise a standalone manifest named "Fuelcraft" (short name "Fue
 
 #### Scenario: Offline or slow navigation
 - **WHEN** navigation cannot reach the server or exceeds the shell's short network wait and a cached page exists
-- **THEN** the cached shell can start; API writes are not queued for later delivery, except the four own-entry saves of the offline outbox (`offline-outbox` requirement below), and loaded data freshness remains governed by `view-refresh-and-client-state`.
+- **THEN** the cached shell can start; API writes are not queued for later delivery, except the own-entry saves of the offline outbox (`offline-outbox` requirement below), and loaded data freshness remains governed by `view-refresh-and-client-state`.
 
 Evidence: `public/service-worker.js` (install/activate/fetch listeners, `CACHE`, `ASSETS`, `VERSIONED_ASSETS`), `public/manifest.webmanifest`, `public/notifications.js::registerServiceWorker`, `public/notifications.js::reloadForUpdateWhenSafe`; `e2e/contracts.spec.js::fresh service worker keeps the current shell available offline`, `tests/test_server_frontend.py::ServerFrontendTests.test_pwa_asset_versions_match_service_worker_precache`, `e2e/update-reload.spec.js::a service worker update keeps a typed draft and reloads once it is cleared`, `tests/test_server_frontend.py::ServerFrontendTests.test_service_worker_caches_only_versioned_static_assets_and_not_api`, `tests/test_server_frontend.py::ServerFrontendTests.test_nutrition_and_view_refresh_assets_are_served_as_immutable_javascript`, `e2e/offline-errors.spec.js::the offline banner says that entries wait and are sent later @responsive`. The manifest name and short name have no covering test.
 
@@ -107,7 +107,7 @@ The client SHALL keep the application behind the required login dialog until suc
 Evidence: `public/auth.js::installLoginDialogGuards`, `public/auth.js::loginErrorMessage`, `public/auth.js::logout`, `public/auth.js::showLogin`, `public/sync-status.js::renderMaintenanceStatus`; `e2e/login-dialog.spec.js::Escape keeps the login dialog open and logout shows it again @responsive`, `public/auth.js::bootstrapAuth`, `public/auth.js::retryBootstrapAuth`, `public/auth.js::showAppShellLoading`, `tests/frontend-failure-paths.test.cjs::a failed logout request keeps the app open, reports the error and allows a retry`, `e2e/update-start.spec.js::a start after an update without a reachable server shows the stored data @responsive`, `tests/login-errors.test.cjs::a rate-limited login names the wait from Retry-After`, `tests/login-errors.test.cjs::a lasting server error keeps its own message instead of asking to retry`.
 
 ### Requirement: Offline outbox keeps the athlete's own entries until they are sent
-The client SHALL keep a new meal from the product dialog, a weight and a body fat percentage in the device database (IndexedDB) when the request could not reach the server, show them as not yet sent, and send each exactly once when the app is reachable again. Without IndexedDB a save SHALL fail with the offline error as before.
+The client SHALL keep a new meal (from the product dialog, a saved meal or a composed meal), a weight, a body fat percentage and a skinfold measurement in the device database (IndexedDB) when the request could not reach the server, show them as not yet sent, and send each exactly once when the app is reachable again. Without IndexedDB a save SHALL fail with the offline error as before.
 
 #### Scenario: Save without a connection
 - **WHEN** the athlete saves a weight while the server cannot be reached
@@ -129,11 +129,19 @@ The client SHALL keep a new meal from the product dialog, a weight and a body fa
 - **WHEN** the athlete chooses "Bearbeiten" on an "abgelehnt" entry and saves in the dialog that opens, filled with the queued values
 - **THEN** the entry is replaced at the same place in the creation order, as waiting with its error cleared and a new `Idempotency-Key`, and a send pass starts; an entry discarded or cleared meanwhile is not brought back, and "Erneut senden" keeps the key.
 
+#### Scenario: Saved meals, composed meals and skinfolds (#4915)
+- **WHEN** the athlete logs a saved meal or a composed meal, or saves a skinfold measurement, while the server cannot be reached
+- **THEN** each waits like any entry and is sent once with its `Idempotency-Key` (`POST /api/nutrition/templates/log`, `POST /api/nutrition/entry`, `PUT /api/body/skinfolds`); a skinfold replay whose key the server already answered pushes nothing to Garmin again, and only a weight, a body fat and a product meal offer "Bearbeiten" on a refused entry.
+
+#### Scenario: Home-screen shortcuts (#4915)
+- **WHEN** the athlete starts the app from the "Mahlzeit eintragen", "Gewicht eintragen" or "Barcode scannen" shortcut of the installed app (`manifest.webmanifest` `shortcuts`)
+- **THEN** the app opens that screen and, after its first render, the matching sheet (`?capture=meal|weight|barcode`, taken from the URL once); an unknown value opens the start screen only.
+
 #### Scenario: Logout and purge
 - **WHEN** the athlete logs out or confirms the local data purge
 - **THEN** the outbox is cleared; a 401 keeps it.
 
-Evidence: `public/outbox.js`, `public/status-strip.js::statusStripAction`, `public/sync-status.js::pollSyncStatus`, `public/auth.js::logout`, `public/settings.js::deletePrivacyData`, `backend/http_api/idempotency.py::IdempotencyStore`, `backend/http_api/handler.py::RequestHandler._handle`; `tests/outbox.test.cjs`, `tests/test_idempotency.py::IdempotencyHttpTests`, `e2e/offline-outbox.spec.js`.
+Evidence: `public/outbox.js`, `public/status-strip.js::statusStripAction`, `public/sync-status.js::pollSyncStatus`, `public/auth.js::logout`, `public/settings.js::deletePrivacyData`, `backend/http_api/idempotency.py::IdempotencyStore`, `backend/http_api/handler.py::RequestHandler._handle`; `public/auth.js::runCaptureShortcut`; `tests/outbox.test.cjs`, `tests/test_idempotency.py::IdempotencyHttpTests`, `e2e/offline-outbox.spec.js`, `e2e/capture-shortcuts.spec.js`.
 
 ### Requirement: One status strip ranks the notices above every screen
 The client SHALL show at most one status strip above every screen: the most severe notice as text, the others behind a count button. Severity SHALL rank the start loading notice, which shows alone, then maintenance, offline, outbox entries, sync error, data load failure, provider attention, Garmin hint and the Intervals.icu key hint, which appears only when nothing else does and can be dismissed.

@@ -70,6 +70,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/components` | Session + CSRF | after access | Remove, resize, swap or add components of a logged meal, and change its day, type or time (#3948, #3985, #4270). |
 | POST | `/api/nutrition/entry/delete` | Session + CSRF | after access | Delete a logged meal. |
 | POST | `/api/nutrition/entry/estimate` | Session + CSRF | after access | Mark a meal's amounts as estimated (restaurant, friends), or clear the mark. |
+| POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
 | POST | `/api/nutrition/products` | Session + CSRF | after access | Save a confirmed product. |
 | PUT | `/api/nutrition/products` | Session + CSRF | before access | Update a confirmed saved product. |
@@ -82,6 +83,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode or name, local products first. |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
+| GET | `/api/nutrition/race-week` | Session | no | The next race's loading, pre-race meal and fuelling plan (#4913). |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
@@ -352,9 +354,12 @@ Request: JSON body `{"date": "YYYY-MM-DD", "folds_mm": {site: number or
 or `triceps`, `suprailiac`, `thigh` (women), each one to three readings of
 2 to 80 mm (comma decimals allowed); the site's value is their median
 (#3556).
-The date must not be in the future.
+The date must not be in the future. A repeated `Idempotency-Key` header
+(UUID) answers the stored result and writes nothing; the same key on
+another path answers 409.
 
-Response: 200 as `GET /api/body/skinfolds`.
+Response: 200 as `GET /api/body/skinfolds`, plus `remote` (the Garmin
+Connect outcome).
 
 Errors: 400 "Das Messdatum fehlt oder ist ungültig."; 400 "Das Messdatum
 darf nicht in der Zukunft liegen."; 400 "Bitte genau drei Stellen messen:
@@ -658,7 +663,10 @@ Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
 `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
 `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
 `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
-`energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
+`energy_expenditure`, `sessions` (the day's Garmin activities: `id`, `sport`,
+`started_at_local`, `elapsed_duration_s`; each `pre_session` or `during_session`
+entry also has `session`, its chosen link or else the one its time falls around,
+those fields plus `automatic`, or null) and, when Garmin reports any, `hydration` (`intake_ml`,
 `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
 macro total is `null` unless every entry reports it. `macro_ranges` maps
 `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
@@ -803,6 +811,20 @@ undo reference. The logged values are never changed (#3100).
 Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
 400 "estimate_uncertain muss true oder false sein."
 
+### `POST /api/nutrition/entry/session`
+
+Request: JSON body `{"id": string, "session_id": string or null}`; `id` is the
+entry id, `session_id` a Garmin activity id, `null` for "no session". The
+choice is kept and wins over the entry's time (#4912).
+
+Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
+undo reference.
+
+Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
+400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
+„Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
+"session_id ist erforderlich." without the key.
+
 ### `GET /api/nutrition/products`
 
 Request: query `q` (search text, optional), `source`, `scope` and `barcode`,
@@ -810,7 +832,14 @@ checked in this order. `source=database` lists the stored food database entries
 (at most 50, newest first without `q`). `scope=all` lists own products and
 stored database foods matching `q`, each with `usage_count` (the logged meals
 that used it): the best name matches of `q` first, then the most used, then by
-name (#3435). A `barcode` looks the product up, local
+name (#3435). With `audit=1` each product also has `audit` (#4923), the
+findings of the read-only product audit, empty when none: `{"kind":
+"kcal_mismatch", "stored", "computed"}`, `{"kind": "off_drift", "fields":
+[{"field", "stored", "current"}]}` (from the last "Alle aktualisieren" run),
+`{"kind": "uncertain_label", "confidence"}` and `{"kind": "duplicate",
+"with": {"id", "name", "brand", "origin"}}`. The checks run in memory over
+the whole catalog, with no network call; only the Produkte list asks for
+them. A `barcode` looks the product up, local
 first, then the food databases. Otherwise the active own products matching `q`,
 favorites first, at most 50.
 
@@ -954,7 +983,11 @@ Request: no query, no body.
 
 Response: 200 `{"running": bool}`, after a start also `total`, `done`,
 `filled`, `unchanged`, `skipped` (own products without an EAN),
-`failed`, `started_at` and, once ended, `finished_at`.
+`failed`, `drifting` (own products whose values differ from the Open Food
+Facts values fetched in the run, #4923), `unchecked` (own products with an
+EAN not compared because the newest stored entry of the EAN is no Open Food
+Facts entry fetched in the run), `started_at` and, once ended,
+`finished_at`.
 
 Errors: none beyond the common ones.
 
@@ -964,6 +997,24 @@ Request: JSON object; its content is ignored. A run already in progress
 is not started again.
 
 Response: 200 as `GET /api/nutrition/products/refresh-all`.
+
+Errors: none beyond the common ones.
+
+### `GET /api/nutrition/race-week`
+
+Request: no query.
+
+Response: 200 `{"ok": true, "race"}` with `race` `null` when neither the
+Intervals.icu calendar window holds an A race nor a plan is stored from
+today on; else also `weight_kg` (the last weigh-in, or `null`),
+`loading` (the 2 days before: `date`, `g_per_kg` `[10, 12]`, `target_g`,
+`carbs_g` logged so far, `entries`, `entries_without_carbs`),
+`pre_race_meal` (`g_per_kg` `[1, 4]`, `hours_before` `[4, 1]`,
+`target_g` and the race-morning entries 4 to 1 h before the plan's
+start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
+(the carbohydrate step of the plan's duration) and `rehearsal`
+(`status` `rehearsed`, `not_rehearsed` or `no_target`, `best_g_per_h`,
+`best_date`, `needed_g_per_h`). Unknown values are `null`, never 0.
 
 Errors: none beyond the common ones.
 
@@ -996,7 +1047,8 @@ oder 365 Tage umfassen." (`week`) or "... 14 oder 84 Tage ..." (`body`); 400 "Da
 Request: no query.
 
 Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
-the runs and rides of at least an hour from the Garmin activity list,
+the activities of at least 90 minutes, or with a linked entry, from the
+Garmin activity list of the last 8 weeks,
 newest first, each with `id` (the Garmin activity id), `sport`,
 `started_at_local`, `duration_s`, `advised` (the carbohydrate step:
 `step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
@@ -1074,7 +1126,9 @@ quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the wei
 to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
 of the saved values and its description names "350 g von 1850 g". The other
 fields are optional and as in `POST /api/nutrition/entry`. The values are
-the saved meal's, scaled by the server.
+the saved meal's, scaled by the server. A repeated `Idempotency-Key` header
+(UUID) answers the stored result and writes nothing; the same key on another
+path answers 409.
 
 Response: 200 `{"ok": true, "entry", "change"}`.
 
@@ -1090,12 +1144,16 @@ the cooked weight; the date, time and type errors of `POST
 Request: query `days` (integer, default `7`; `7`, `28`, `91`, `182` or `365`).
 
 Response: 200 `{"ok": true, "start_date", "end_date", "days", "averages",
-"balance_kcal", "balance_days", "expenditure_source"}`. Each item of `days`
+"balance_kcal", "balance_days", "counted_days", "anomalies",
+"expenditure_source"}`. Each item of `days`
 has `date`, `intake_kcal`, `expenditure_kcal` (the day's "Aus deinen Daten"
 total, `expenditure_source` "own", #3600), `balance_kcal`,
-`energy_expenditure` (the wearable's day), the macro totals and the intake
-fields; unknown values are `null`. `averages` gives `{"value", "days"}` per
-field.
+`energy_expenditure` (the wearable's day), the macro totals, the intake
+fields and `day_status` (`counted`, `reason`, `entries`, `min_entries`,
+`min_kcal`; `null` for a day the energy model does not read, #4922);
+unknown values are `null`. `averages` gives `{"value", "days"}` per
+field; `counted_days` counts the counted days and `anomalies` lists the
+period's likely logging mistakes, newest first.
 
 Errors: 400 "Ungültiger Zeitraum." for a non-integer `days`; 400 "Zeitraum muss
 7, 28, 91, 182 oder 365 Tage umfassen." for another number.

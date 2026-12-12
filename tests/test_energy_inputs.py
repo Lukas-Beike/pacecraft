@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +30,7 @@ from backend.nutrition.energy_balance import (
     EnergyWindow,
     Estimate,
     energy_windows,
+    history_start,
 )
 from backend.nutrition.energy_inputs import (
     EnergySources,
@@ -525,6 +526,12 @@ def weigh(day: date, kg: Any, provider: ProviderId | None = ProviderId.GARMIN) -
 
 
 GARMIN, WAHOO, INTERVALS = ProviderId.GARMIN, ProviderId.WAHOO, ProviderId.INTERVALS
+NO_MULTI = {"days": 0, "timed_days": 0, "spread_days": 0}
+
+
+def replace_ns(observation: Any, **changes: Any) -> Any:
+    """``weigh``'s observation with more attributes, such as its time."""
+    return SimpleNamespace(**{**vars(observation), **changes})
 
 
 class StepLengthTests(unittest.TestCase):
@@ -569,6 +576,28 @@ class StepLengthTests(unittest.TestCase):
 
 
 class StoreAdapterTests(unittest.TestCase):
+    def test_the_earliest_timed_weigh_in_sets_the_day(self) -> None:
+        # #4927: a morning weigh-in and one after a run on one day; read in
+        # either order, the morning's counts; an untimed one never replaces a
+        # timed one, and the counts still see both readings.
+        morning = datetime(2026, 9, 1, 6, 30, tzinfo=UTC)
+        readings = [
+            replace_ns(weigh(DAY1, 72.0), observed_at=morning),
+            replace_ns(weigh(DAY1, 70.9), observed_at=morning.replace(hour=11)),
+            weigh(DAY1, 71.5),
+        ]
+        for order in (readings, readings[::-1]):
+            with self.subTest(reversed=order is not readings):
+                self.assertEqual({DAY1: 72.0}, body_records.weighins(order))
+        self.assertEqual(
+            {"days": 1, "timed_days": 0, "spread_days": 1},
+            body_records.weighin_counts(readings)["multi_days"],
+        )
+        # An entered weight still wins its day over Garmin's morning reading.
+        self.assertEqual(
+            {DAY1: 71.2}, body_records.weighins([*readings, weigh(DAY1, 71.2, None)])
+        )
+
     def test_weighins_keep_the_last_positive_value_per_day(self) -> None:
         observations = [
             weigh(DAY1, 70.4),
@@ -598,6 +627,7 @@ class StoreAdapterTests(unittest.TestCase):
                     {
                         "by_source": {"app": 2, "garmin": 1},
                         "dropped_days": {"garmin": 1, "intervals": 1, "wahoo": 2},
+                        "multi_days": NO_MULTI,
                     },
                     body_records.weighin_counts(order, profile),
                 )
@@ -607,8 +637,26 @@ class StoreAdapterTests(unittest.TestCase):
         echo = [weigh(DAY1, 72.5, None), weigh(DAY1, 72.5, WAHOO)]
         self.assertEqual({DAY1: 72.5}, body_records.weighins(echo))
         self.assertEqual(
-            {"by_source": {"app": 1, "garmin": 0}, "dropped_days": {"wahoo": 1}},
+            {"by_source": {"app": 1, "garmin": 0}, "dropped_days": {"wahoo": 1},
+             "multi_days": NO_MULTI},
             body_records.weighin_counts(echo),
+        )  # fmt: skip
+
+    def test_days_with_more_than_one_weigh_in_are_counted(self) -> None:
+        # #4927: a morning and an evening weigh-in of the winning source;
+        # Garmin's beside an entry is no second weigh-in of that day.
+        at = datetime(2026, 9, 1, 6, 30, tzinfo=UTC)
+        timed = [
+            replace_ns(weigh(DAY1, 72.0), observed_at=at),
+            replace_ns(weigh(DAY1, 72.9), observed_at=at.replace(hour=19)),
+        ]
+        observations = [
+            *timed, weigh(DAY2, 71.8, None), weigh(DAY2, 72.0, None),
+            weigh(DAY3, 71.5, None), weigh(DAY3, 73.0),
+        ]  # fmt: skip
+        self.assertEqual(
+            {"days": 2, "timed_days": 1, "spread_days": 1},
+            body_records.weighin_counts(observations)["multi_days"],
         )
 
     def test_garmin_body_fat_fills_only_days_without_an_app_value(self) -> None:
@@ -732,8 +780,11 @@ class StoreAdapterTests(unittest.TestCase):
             return {"by_source": {"app": 9, "garmin": 2}, "dropped_days": {"wahoo": 28}}
 
         basis = energy_basis(None, replace(sources(), weighin_counts=counts), DAY3)
-        # The window ends yesterday, DAY2, as the view's does (#3617 item 7).
-        self.assertEqual([(DAY2 - timedelta(days=27), DAY2)], seen)
+        # The window ends yesterday, DAY2, as the view's does (#3617 item 7);
+        # the 12 weeks are counted too (#4927).
+        self.assertEqual(
+            [(DAY2 - timedelta(days=27), DAY2), (history_start(DAY2), DAY2)], seen
+        )
         self.assertEqual(
             {"by_source": {"app": 9, "garmin": 2}, "dropped_days": {"wahoo": 28}},
             basis["latest_window_weighin_sources"],
