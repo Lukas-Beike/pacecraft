@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import logging
 import queue
+import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
@@ -75,6 +76,9 @@ RETRY_DAYS: Final = 30
 # the athlete entered that day.
 FAT_NEEDS_ENTERED_WEIGHT: Final = False
 COUNTS_KEY: Final = "garmin_body_push_counts"
+# Counts key of a failure's error class (its name only, never its text).
+ERROR_PREFIX: Final = "error:"
+_ERROR_CLASS: Final = re.compile(r"[a-z][a-z0-9_]{0,59}")
 # Receipt outcomes: written, removed, nothing to do, retried later, not sendable,
 # Garmin not connected for writes, still on its way (#4267).
 SENT, REMOVED, UNCHANGED, PENDING, NEEDS_WEIGHT, OFF, RUNNING = (
@@ -302,7 +306,9 @@ class GarminBodyPushService:
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             if not isinstance(error, _Unlinked):
                 self._record_failure(error)
-            self._store(day, known, done=False, outcome="failed", retry=retry)
+            self._store(
+                day, known, done=False, outcome="failed", retry=retry, error=error
+            )
             return PENDING
         self._record_success()
         self._store(
@@ -441,10 +447,12 @@ class GarminBodyPushService:
         done: bool = False,
         outcome: str | None = None,
         retry: bool = False,
+        error: BaseException | None = None,
     ) -> None:
         """Store the day's link (and count a final outcome) in one transaction.
 
-        A finished day without a linked or sending entry has no link.
+        A finished day without a linked or sending entry has no link. A failure's
+        ``error`` is counted by its class name only (``ERROR_PREFIX``).
         """
         settled = done and known.sending is None
         with self._database_manager.unit_of_work() as db:
@@ -465,7 +473,14 @@ class GarminBodyPushService:
                     ),
                 )
             if outcome is not None:
-                self._count(db, [outcome, *(["retried"] if retry else [])])
+                self._count(
+                    db,
+                    [
+                        outcome,
+                        *(["retried"] if retry else []),
+                        *([ERROR_PREFIX + _error_class(error)] if error else []),
+                    ],
+                )
 
     def _count(self, db: Any, names: list[str]) -> None:
         try:
@@ -477,6 +492,15 @@ class GarminBodyPushService:
         for name in names:
             counts[name] = int(counts.get(name) or 0) + 1
         self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+
+def _error_class(error: BaseException) -> str:
+    """A failure's class name in snake case, never its text; an app error
+    counts by its fixed ``reason`` code (``garmin_sdk_required``) instead."""
+    reason = str(getattr(error, "reason", "") or "")
+    name = reason or re.sub(r"(?<!^)(?=[A-Z])", "_", type(error).__name__.lstrip("_"))
+    name = name.lower()
+    return name if _ERROR_CLASS.fullmatch(name) else "other"
 
 
 def _finish(key: str, outcome: str) -> None:
@@ -595,6 +619,12 @@ def summarize_body_push(db: Any) -> dict[str, Any]:
     names = ("sent", "removed", "failed", "retried")
     return {
         **{name: int(counts.get(name) or 0) for name in names},
+        "failed_by_error": {
+            key.removeprefix(ERROR_PREFIX): int(count or 0)
+            for key, count in sorted(counts.items())
+            if key.startswith(ERROR_PREFIX)
+            and _ERROR_CLASS.fullmatch(key.removeprefix(ERROR_PREFIX))
+        },
         "linked_days": len(links) - len(pending),
         "pending_days": len(pending),
         "unlinked_uploads": sum(1 for link in pending if link.remote_external_id),
@@ -625,7 +655,7 @@ class GarminSdkWriteSession:
             if self._fixture_loader.path() is not None:
                 raise AppError(409, SDK_REQUIRED_MESSAGE, reason="garmin_sdk_required")
             client, login_argument = self._reader._authenticated_client(
-                lambda _service, _operation, call, _details: call()
+                lambda _service, _operation, call, _details: call(), for_write=True
             )
             sdk = client.sdk if isinstance(client, GarminTransportClient) else client
             if sdk is None:
