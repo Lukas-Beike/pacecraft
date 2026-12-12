@@ -69,6 +69,8 @@ PRODUCT_SIZE_FIELDS = (
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
+# The basis-JSON mark of a chosen Garmin activity link (#4912).
+_GARMIN_LINK_CHOSEN = "garmin_link_chosen"
 
 
 _UPDATE_PRODUCT = "UPDATE nutrition_products SET "
@@ -1099,8 +1101,10 @@ class NutritionRepository:
         basis = json.loads(entry["nutrition_basis"])
         # The uncertain-meal flag rides in the basis JSON, no schema change (#3100).
         entry["estimate_uncertain"] = basis.pop("uncertain", False) is True
-        # So is the mark that the athlete or Coach set or cleared the session (#3234).
-        entry["session_chosen"] = basis.pop("session_chosen", False) is True
+        # So is the mark that a write chose the Garmin activity or none (#4912);
+        # the mark of a session link before v36 (#3234) means nothing any more.
+        basis.pop("session_chosen", None)
+        entry["session_chosen"] = basis.pop(_GARMIN_LINK_CHOSEN, False) is True
         entry["nutrition_basis"] = basis
         entry["logged_time_known"] = bool(entry["logged_time_known"])
         return entry
@@ -1133,12 +1137,12 @@ class NutritionRepository:
         basis = {
             key: value
             for key, value in (entry.get("nutrition_basis") or {}).items()
-            if key not in {"uncertain", "session_chosen"}
+            if key not in {"uncertain", "session_chosen", _GARMIN_LINK_CHOSEN}
         }
         if entry.get("estimate_uncertain") is True:
             basis["uncertain"] = True
         if entry.get("session_chosen") is True:
-            basis["session_chosen"] = True
+            basis[_GARMIN_LINK_CHOSEN] = True
         return json.dumps(basis, ensure_ascii=False)
 
     def create(self, db: Any, entry: dict[str, Any]) -> dict[str, Any]:

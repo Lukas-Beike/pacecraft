@@ -27,19 +27,21 @@ def _nested_objects(node, path=""):
 
 
 class CoachToolSchemaTests(unittest.TestCase):
-    def test_nutrition_tools_take_a_volume_and_no_session(self):
-        # #4866: a meal has no activity link and no session slot any more.
+    def test_nutrition_tools_take_a_volume_and_a_session_link(self):
+        # #4912 (partly reversing #4866): a logged meal may name a session slot
+        # and a Garmin activity; a saved meal never does.
         save = _tools()["save_nutrition_entry"]["parameters"]["properties"]["payload"]
         update = _tools()["update_nutrition_entry"]["parameters"]["properties"][
             "changes"
         ]
         template = _tools()["log_nutrition_template"]["parameters"]["properties"]
-        for properties in (save["properties"], update["properties"], template):
+        for properties in (save["properties"], update["properties"]):
             with self.subTest(properties=sorted(properties)[:3]):
                 self.assertIn("volume_ml", properties)
-                self.assertNotIn("session_id", properties)
-                for value in properties.get("meal_type", {}).get("enum", []):
-                    self.assertNotIn("session", value)
+                self.assertEqual(["string", "null"], properties["session_id"]["type"])
+                self.assertIn("during_session", properties["meal_type"]["enum"])
+        self.assertIn("volume_ml", template)
+        self.assertNotIn("session_id", template)
         self.assertNotIn("meal_type", template)
         self.assertEqual(10000, save["properties"]["volume_ml"]["maximum"])
 

@@ -42,7 +42,9 @@ class NutritionGetRoutes:
         local_now: Callable[[], datetime],
         macro_context: Callable[[str], tuple[Any, Any]] | None = None,
         energy_goal: Callable[[], str] | None = None,
+        session_fuelling: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self._session_fuelling = session_fuelling
         self._energy_goal = energy_goal
         self._diary_service = diary_service
         self._meal_library_service = meal_library_service
@@ -133,7 +135,38 @@ class NutritionGetRoutes:
                 self._components,
             ),
         ]
+        if self._session_fuelling is not None:
+            routes.append(
+                Route(
+                    "GET",
+                    "/api/nutrition/session-fuelling",
+                    Access.SESSION,
+                    self._fuelling,
+                )
+            )
         return routes
+
+    def _fuelling(self, handler: Any, _request: RouteRequest) -> None:
+        """The long sessions of the last weeks with their fuelling (#4912).
+
+        Request: no query.
+
+        Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
+        the runs and rides of at least an hour from the Garmin activity list,
+        newest first, each with `id` (the Garmin activity id), `sport`,
+        `started_at_local`, `duration_s`, `advised` (the carbohydrate step:
+        `step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
+        (`entries`, `carbs_g`, `carbs_g_per_h`, `volume_ml`, `ml_per_h`,
+        `entries_without_volume`, `sodium_mg_per_h` from logged salt,
+        `sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
+        `carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
+        `description`, `carbs_g`, `volume_ml`, `linked`). Unknown values are
+        `null`, never 0.
+
+        Errors: none beyond the common ones.
+        """
+        read = self._session_fuelling
+        handler.send_json(200, {"ok": True, **(read() if read else {})})
 
     def _yazio(self, handler: Any, _request: RouteRequest) -> None:
         """Last local Yazio authentication check, without contacting Yazio.

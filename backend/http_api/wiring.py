@@ -328,6 +328,7 @@ def _domain_routes(
             ctx.clock.now,
             nutrition.macro_context,
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
+            nutrition.session_fuelling,
         ),
         NutritionPutRoutes(nutrition.meal_library_service),
         PrivacyRestorePostRoutes(

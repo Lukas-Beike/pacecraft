@@ -83,6 +83,7 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
+| GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
@@ -989,6 +990,24 @@ Anfrageinhalt." for another key; 400 "Ungültiges Datumsformat '{value}'.
 Erwartet wird YYYY-MM-DD." for an invalid `date`; 400 "Der Zeitraum muss 28, 91, 182
 oder 365 Tage umfassen." (`week`) or "... 14 oder 84 Tage ..." (`body`); 400 "Das Datum darf nicht in der Zukunft liegen."; 503
 `provider_busy` "Garmin wird bereits aktualisiert."
+
+### `GET /api/nutrition/session-fuelling`
+
+Request: no query.
+
+Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
+the runs and rides of at least an hour from the Garmin activity list,
+newest first, each with `id` (the Garmin activity id), `sport`,
+`started_at_local`, `duration_s`, `advised` (the carbohydrate step:
+`step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
+(`entries`, `carbs_g`, `carbs_g_per_h`, `volume_ml`, `ml_per_h`,
+`entries_without_volume`, `sodium_mg_per_h` from logged salt,
+`sweat_loss_ml_per_h` from Garmin), `before` (`entries`, `carbs_g`,
+`carbs_g_per_kg`, `minutes_before`) and `entries` (`id`, `side`,
+`description`, `carbs_g`, `volume_ml`, `linked`). Unknown values are
+`null`, never 0.
+
+Errors: none beyond the common ones.
 
 ### `GET /api/nutrition/templates`
 

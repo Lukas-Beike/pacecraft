@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from backend import change_history
+from backend.db import garmin_activity_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository, nutrition_macro_totals
 from backend.errors import AppError
@@ -309,7 +310,7 @@ class NutritionDiaryService:
                     values, local_now_factory=self._local_now
                 )
                 entry["id"] = str(entry.get("id") or uuid.uuid4().hex)
-                return self._create(db, entry)
+                return self._create(db, entry, "session_id" in payload)
         values = self._meal_library.prepare_values(payload)
         if payload.get("product_id"):
             calculation = self._meal_library.product_catalog.calculate_product(
@@ -327,7 +328,7 @@ class NutritionDiaryService:
         if not entry.get("id"):
             entry["id"] = uuid.uuid4().hex
         with self._database_manager.unit_of_work() as db:
-            return self._create(db, entry)
+            return self._create(db, entry, "session_id" in payload)
 
     def get_meal(self, entry_id: str) -> dict[str, Any]:
         clean_id = str(entry_id or "").strip()
@@ -390,7 +391,7 @@ class NutritionDiaryService:
                     "nutrition_basis", {"kind": "manual"}
                 )
             entry["id"] = clean_id
-            updated = self._update(db, existing, entry)
+            updated = self._update(db, existing, entry, "session_id" in payload)
         if not updated:
             raise AppError(404, ENTRY_NOT_FOUND)
         return updated
@@ -538,7 +539,7 @@ class NutritionDiaryService:
             entry = self._apply_meal_correction(
                 db, existing, changes, calculation, resolved_database
             )
-            updated = self._update(db, existing, entry)
+            updated = self._update(db, existing, entry, "session_id" in changes)
         if not updated:
             raise AppError(404, ENTRY_NOT_FOUND)
         return updated
@@ -627,12 +628,39 @@ class NutritionDiaryService:
         return _with_remote({"status": "ok", "deleted_id": clean_id}, remote)
 
     @staticmethod
-    def _without_session(entry: dict[str, Any]) -> dict[str, Any]:
-        """A meal has no activity link any more (#4866)."""
-        return {**entry, "session_id": None, "session_chosen": False}
+    def _linked(
+        db: Any,
+        entry: dict[str, Any],
+        existing: dict[str, Any] | None,
+        chosen: bool,
+    ) -> dict[str, Any]:
+        """The entry's Garmin activity link (#4912, partly reversing #4866).
 
-    def _create(self, db: Any, entry: dict[str, Any]) -> dict[str, Any]:
-        entry = self._without_session(entry)
+        Only a session-slot entry has one. ``chosen``: the write names
+        ``session_id``, a Garmin activity of the list or None for "no session";
+        it is kept as chosen. Otherwise a link chosen before stays, and an entry
+        without one counts by its time when read (``session_fuelling``).
+        """
+        if entry.get("meal_type") not in SESSION_MEAL_TYPES:
+            return {**entry, "session_id": None, "session_chosen": False}
+        if chosen:
+            linked = entry.get("session_id")
+            if linked and not garmin_activity_store.has_activity(db, str(linked)):
+                raise AppError(
+                    400, "Einheit nicht gefunden.", reason="session_not_found"
+                )
+            return {**entry, "session_chosen": True}
+        kept = bool(existing and existing.get("session_chosen"))
+        return {
+            **entry,
+            "session_id": existing.get("session_id") if existing and kept else None,
+            "session_chosen": kept,
+        }
+
+    def _create(
+        self, db: Any, entry: dict[str, Any], session_chosen: bool = False
+    ) -> dict[str, Any]:
+        entry = self._linked(db, entry, None, session_chosen)
         created = self._nutrition_repository.create(db, entry)
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
@@ -644,8 +672,9 @@ class NutritionDiaryService:
         db: Any,
         existing: dict[str, Any],
         entry: dict[str, Any],
+        session_chosen: bool = False,
     ) -> dict[str, Any] | None:
-        entry = self._without_session(entry)
+        entry = self._linked(db, entry, existing, session_chosen)
         updated = self._nutrition_repository.update(db, str(existing["id"]), entry)
         if updated:
             change_history.record_change(
@@ -678,24 +707,32 @@ class NutritionDiaryService:
         current: dict[str, Any] | None,
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
-        """Put one entry back as recorded; the day is marked for sync again, and
-        a restored entry has no activity link (#4866)."""
+        """Put one entry back as recorded, its session link included (#4912);
+        the day is marked for sync again."""
         self._changed(
             db, (current or {}).get("meal_date"), (target or {}).get("meal_date")
         )
         if target is None:
             self._nutrition_repository.delete(db, entity_id)
             return None
-        # A change recorded before schema v32 has neither field: it restores them as empty.
+        # The target holds the changed fields; the stored values stand for the
+        # rest. A deleted entry recorded before schema v32 or #4912 restores the
+        # fields it lacks as empty.
         entry = {
-            **(current or {}),
             "volume_ml": None,
             "session_id": None,
+            "session_chosen": False,
+            **(current or {}),
             **target,
             "id": entity_id,
             "sync_state": "local",
         }
-        entry = self._without_session(entry)
+        linked = entry.get("session_id")
+        if entry.get("meal_type") not in SESSION_MEAL_TYPES or (
+            linked and not garmin_activity_store.has_activity(db, str(linked))
+        ):
+            # A link the list no longer holds, such as a session before v36, goes.
+            entry.update(session_id=None, session_chosen=False)
         if current:
             return self._nutrition_repository.update(db, entity_id, entry)
         return self._nutrition_repository.create(db, entry)

@@ -60,6 +60,7 @@ from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
+from backend.nutrition.session_fuelling import read_long_session_fuelling
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
@@ -191,6 +192,8 @@ class NutritionServices:
     macro_context: Callable[[str], tuple[Any, Any]]
     # One run re-checking every product (#3299); stopped at shutdown.
     product_refresh: ProductRefreshRunner
+    # The long sessions of the last weeks with their fuelling (#4912).
+    session_fuelling: Callable[[], dict[str, Any]]
 
 
 # A read of energy inputs ending on the date it names.
@@ -326,7 +329,6 @@ def build_nutrition(
         )
 
     def diary_service() -> NutritionDiaryService:
-        # Meals carry no session link any more (#4866): no activity summaries.
         return NutritionDiaryService(
             database_manager=ctx.database(),
             nutrition_repository=NutritionRepository(utc_now),
@@ -504,6 +506,12 @@ def build_nutrition(
             return {}
         return availability_weeks(inputs, end - timedelta(days=days - 1), end)
 
+    def session_fuelling() -> dict[str, Any]:
+        with ctx.database().reader() as db:
+            return read_long_session_fuelling(
+                db, energy_sources(), ctx.clock.now().date()
+            )
+
     return NutritionServices(
         # Runtime-only provider tokens for the log redactor.
         secret_values=food_database.yazio_secret_values,
@@ -540,4 +548,5 @@ def build_nutrition(
             utc_now,
             source_timeouts=lambda: off.consecutive_timeouts,
         ),
+        session_fuelling=session_fuelling,
     )
