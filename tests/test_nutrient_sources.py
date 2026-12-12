@@ -409,6 +409,24 @@ class NutrientSourcesTests(unittest.TestCase):
             (12.0, 0),
             (review["protein_g"]["total"], review["protein_g"]["meals_unknown"]),
         )
+        self.assertEqual(0.0, review["carbs_g"]["sources"][0]["estimated_pct"])
+        # A meal holding an estimate: its unclaimed total counts as estimated (Gitar).
+        guess = {"kind": "estimate", "name": "Soße", "amount": 1, "unit": "portion",
+                 "kcal": 100, "carbs_g": None, "protein_g": 6.0, "fat_g": 1.0,
+                 "nutrition_basis": {"kind": "estimate"}}  # fmt: skip
+        estimated = _meal(
+            "z3",
+            "2026-11-20",
+            {"kind": "composite", "version": 1, "components": [parts[0], guess]},
+            200,
+            40.0,
+            12.0,
+        )
+        carbs = sources_review([estimated], START, END)["nutrients"]["carbs_g"]
+        self.assertEqual(
+            [("ohne Produkt", 40.0, 100.0)],
+            [(r["name"], r["value"], r["estimated_pct"]) for r in carbs["sources"]],
+        )
 
     def test_a_component_without_a_unit_has_an_unknown_unit(self) -> None:
         bare = {k: v for k, v in OATS.items() if k != "basis_unit"}

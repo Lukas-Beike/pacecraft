@@ -172,7 +172,12 @@ def _add_meal(
         if unattributed > 0:
             loose = sources.setdefault(None, _Source())
             loose.amounts.setdefault(meal, 0.0)
-            loose.add(key, unattributed, flagged)
+            # The meal's own estimate makes its unclaimed total estimated too.
+            loose.add(
+                key,
+                unattributed,
+                flagged or any(c.get("kind") == "estimate" for c in components),
+            )
 
 
 def sources_review(
