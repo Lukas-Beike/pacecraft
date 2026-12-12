@@ -463,7 +463,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                 },
                 "sessions": {
                     "type": "boolean",
-                    "description": "True reads only session_fuelling: the runs and rides of at least 1 h of the last weeks (Garmin), newest first, with carbs_g_per_h, ml_per_h, sodium_mg_per_h (from logged salt), Garmin's sweat_loss_ml_per_h, the carbohydrates before (carbs_g_per_kg, minutes_before) and advised, the g/h step by duration (Thomas 2016; above 90 g/h not established). Entries count by their time (4 h before the start, start to end) unless a session_id was chosen. Describe, never diagnose; null is unknown, not 0.",
+                    "description": "True reads only session_fuelling: the sessions of at least 90 min (or with a linked entry) of the last 8 weeks (Garmin), newest first, with carbs_g_per_h, ml_per_h, sodium_mg_per_h (from logged salt), Garmin's sweat_loss_ml_per_h, the carbohydrates before (carbs_g_per_kg, minutes_before) and advised, the g/h step by duration (Thomas 2016; above 90 g/h not established). Entries count by their time (before: from 4 h ahead; during: from 15 min before the start to the end) unless a session_id was chosen. Describe, never diagnose; null is unknown, not 0.",
                 },
                 "date": {
                     "type": "string",

@@ -435,16 +435,20 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
 ### Requirement: Fuelling of long sessions
-The system SHALL read, for every run and ride of at least an hour from the Garmin activity list of the last 8 weeks, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised carbohydrate step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` true serve it (#4912).
+The system SHALL read, for every Garmin activity of the last 8 weeks of at least 90 minutes, and every shorter one with a linked entry, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` serve it (#4912).
 
 #### Scenario: A long run with gels and drinks
 - **WHEN** 100 g of carbohydrates and 500 ml are logged during a 2:30 h run
 - **THEN** the read shows 40 g/h and 200 ml/h, the 30-60 g/h step, and an unknown carbohydrate value keeps the rate unknown, never 0.
 
-Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`; `tests/test_nutrition_session_fuelling.py`.
+#### Scenario: Verlauf card
+- **WHEN** the Verlauf is open and the read holds sessions
+- **THEN** the card "Verpflegung lange Einheiten" sits above the Bilanz with one row per session, newest first: date, sport, duration and the g/h value, a 0-120 g/h bar with the advised band dashed (none for the steps without a gram rate), the drink, Garmin sweat and sodium per hour and the carbohydrates before per kg with their lead time; an unknown value shows "–", a session without a logged entry during it says "Nichts während der Einheit eingetragen", a value above 90 g/h adds "noch nicht gesichert", and without a session there is no card.
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `public/nutrition.js::renderNutritionFuelling`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::the Verlauf's fuelling card shows each long session's carbohydrates per hour against the advised band`.
 
 ### Requirement: Entries belong to a session by time or by a chosen link
-An entry with a known time SHALL count by its time, whatever its meal type: before from 4 h ahead of the start up to the start, during from the start to the end; a time inside another session belongs to that one. A `pre_session` or `during_session` entry MAY be linked to a Garmin activity of the list (`session_id`, partly reversing #4866); a chosen link or a chosen "no session" SHALL win over the time until a change names `session_id` again or the entry leaves the session slot.
+An entry with a known time SHALL count by its time, whatever its meal type: before from 4 h ahead of the start to 15 minutes before it, during from then to the end; a time inside another session belongs to that one. A `pre_session` or `during_session` entry MAY be linked to a Garmin activity (`session_id`, partly reversing #4866); a chosen link or "no session" SHALL win over the time until a change names `session_id` again or the entry leaves the slot.
 
 #### Scenario: Link to an activity
 - **WHEN** a during-session entry names a Garmin activity id that the list does not hold
@@ -454,7 +458,11 @@ An entry with a known time SHALL count by its time, whatever its meal type: befo
 - **WHEN** an entry has no chosen link
 - **THEN** it is stored as before and counts only by its time.
 
-Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/diary.py::NutritionDiaryService._linked`; `tests/test_nutrition_session_fuelling.py`.
+#### Scenario: Link in the diary
+- **WHEN** the diary shows a `pre_session` or `during_session` entry
+- **THEN** the day read carries its `session` (`id`, `sport`, `started_at_local`, `elapsed_duration_s`, `automatic`: its chosen link, else the one its time falls around, else null) and the day's activities as `sessions`; the card shows "Einheit: {sport} · {time} · {duration}" with " (automatisch)" by time or "Einheit: keine", and "Einheit ändern" or, without a session, the day's activities and "Keine" send `POST /api/nutrition/entry/session` (`session_id` an activity id or null; CSRF, receipt and undo).
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/session_fuelling.py::entry_sessions`, `backend/nutrition/sync_status.py::_add_sessions`, `backend/nutrition/diary.py::NutritionDiaryService._linked`, `public/nutrition.js::nutritionSessionBlock`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::a diary card names the session of a slot entry and links the one the athlete picks`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

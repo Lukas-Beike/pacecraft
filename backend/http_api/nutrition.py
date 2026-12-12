@@ -152,7 +152,8 @@ class NutritionGetRoutes:
         Request: no query.
 
         Response: 200 `{"ok": true, "weeks", "source", "sessions"}`; `sessions` are
-        the runs and rides of at least an hour from the Garmin activity list,
+        the activities of at least 90 minutes, or with a linked entry, from the
+        Garmin activity list of the last 8 weeks,
         newest first, each with `id` (the Garmin activity id), `sport`,
         `started_at_local`, `duration_s`, `advised` (the carbohydrate step:
         `step`, `low_g`, `high_g`, `established_max_g` above 2.5 h), `during`
@@ -243,7 +244,10 @@ class NutritionGetRoutes:
         `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
         `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
         `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
-        `energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
+        `energy_expenditure`, `sessions` (the day's Garmin activities: `id`, `sport`,
+        `started_at_local`, `elapsed_duration_s`; each `pre_session` or `during_session`
+        entry also has `session`, its chosen link or else the one its time falls around,
+        those fields plus `automatic`, or null) and, when Garmin reports any, `hydration` (`intake_ml`,
         `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
         macro total is `null` unless every entry reports it. `macro_ranges` maps
         `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
@@ -294,6 +298,7 @@ class NutritionPostRoutes:
                     (f"{NUTRITION_ENTRY_PATH}/add-product", self._add_product),
                     (f"{NUTRITION_ENTRY_PATH}/components", self._edit_components),
                     (f"{NUTRITION_ENTRY_PATH}/estimate", self._set_estimate),
+                    (f"{NUTRITION_ENTRY_PATH}/session", self._set_session),
                     ("/api/nutrition/refresh", self._refresh),
                     (TEMPLATES_PATH, self._save_template),
                     (f"{TEMPLATES_PATH}/from-entry", self._template_from_entry),
@@ -694,6 +699,30 @@ class NutritionPostRoutes:
         with change_history.collect_changes() as changes:
             entry = self._diary_service().correct_meal(
                 str(payload.get("id") or ""), {"estimate_uncertain": flag}
+            )
+        handler.send_json(200, {"ok": True, "entry": entry, **_change(changes)})
+
+    def _set_session(self, handler: Any, _request: RouteRequest) -> None:
+        """Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none.
+
+        Request: JSON body `{"id": string, "session_id": string or null}`; `id` is the
+        entry id, `session_id` a Garmin activity id, `null` for "no session". The
+        choice is kept and wins over the entry's time (#4912).
+
+        Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
+        undo reference.
+
+        Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
+        400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
+        „Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
+        "session_id ist erforderlich." without the key.
+        """
+        payload = _read_object(handler)
+        if "session_id" not in payload:
+            raise AppError(400, "session_id ist erforderlich.")
+        with change_history.collect_changes() as changes:
+            entry = self._diary_service().correct_meal(
+                str(payload.get("id") or ""), {"session_id": payload["session_id"]}
             )
         handler.send_json(200, {"ok": True, "entry": entry, **_change(changes)})
 

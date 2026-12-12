@@ -6,13 +6,14 @@ from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from backend.db import garmin_store
+from backend.db import garmin_activity_store, garmin_store
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
 from backend.nutrition.diary_audit import diary_anomalies
 from backend.nutrition.intake_totals import INTAKE_FIELDS, add_intake_totals
-from backend.nutrition.models import validate_iso_date
+from backend.nutrition.models import SESSION_MEAL_TYPES, validate_iso_date
+from backend.nutrition.session_fuelling import entry_sessions
 from backend.performance.daily_health import (
     daily_energy_expenditure,
     hydration_day,
@@ -68,6 +69,7 @@ class NutritionSyncStatusService:
         )
         with self._database_manager.read_snapshot() as db:
             summary = self._nutrition_repository.day_summary(db, validated_date)
+            _add_sessions(db, summary)
             # The Garmin state carries only the daily-stats sync status.
             garmin_snapshot = garmin_store.read_state(db)
             measured = self._filtered_energy(
@@ -236,6 +238,33 @@ class NutritionSyncStatusService:
             # Where expenditure_kcal comes from: "own" (#3600) or "device".
             "expenditure_source": "device" if own is None else "own",
         }
+
+
+def _add_sessions(db: Any, summary: dict[str, Any]) -> None:
+    """The day's Garmin activities as ``sessions``, and each session-slot entry's
+    ``session`` (its chosen link, else the one its time falls around; None when
+    it has none), with ``automatic`` set when its time chose it (#4912)."""
+    day = date.fromisoformat(summary["date"])
+    # An entry near midnight belongs to a session of the next or the day before.
+    near = garmin_activity_store.read_sessions(
+        db, day - timedelta(days=1), day + timedelta(days=1)
+    )
+    found = entry_sessions(near, summary["entries"])
+    brief = ("id", "sport", "started_at_local", "elapsed_duration_s")
+    summary["sessions"] = [
+        {key: s.get(key) for key in brief}
+        for s in near
+        if str(s.get("started_at_local", "")).startswith(summary["date"])
+    ]
+    for entry in summary["entries"]:
+        if entry["meal_type"] not in SESSION_MEAL_TYPES:
+            continue
+        session, automatic = found.get(str(entry["id"]), (None, False))
+        entry["session"] = (
+            None
+            if session is None
+            else {**{key: session.get(key) for key in brief}, "automatic": automatic}
+        )
 
 
 def _week_day(

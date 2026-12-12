@@ -7,7 +7,10 @@ const { expect, test } = require("./today");
 // #3067: every step of the post-release walk runs against the fixture app, so a step whose selector
 // or kind does not match the app's markup fails here and not first in production (#3065).
 // A step the fixture cannot satisfy is named with its reason; it must keep skipping for that reason.
-const FIXTURE_SKIPS = {};
+const FIXTURE_SKIPS = {
+  // The fixture keeps no Garmin activities, so it has no long session (#4912).
+  "Ernährung: Verpflegung lange Einheiten": /^skip \(not found \(no long session in 8 weeks\)\)$/,
+};
 
 // Walks the fixture app's UI walk steps and expects every step to pass and a named one to skip for its
 // reason. `only` limits the walk to the steps it accepts.
