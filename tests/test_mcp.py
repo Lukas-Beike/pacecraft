@@ -20,9 +20,11 @@ from unittest.mock import Mock
 
 from support import dispatch_route, make_config, temp_database
 
+from backend.athlete.body_records import CurrentBody, body_fat_on
 from backend.backup import restore_validation
 from backend.backup.export import application_state
 from backend.coach import mcp_surface
+from backend.coach.context import CoachContextService
 from backend.coach.mcp_credentials import (
     McpCredentialStore,
     McpWrongPeer,
@@ -1559,6 +1561,33 @@ class ResultSizeTests(unittest.TestCase):
         # The product list itself keeps its records.
         self.assertEqual(300, len(facts["diary"]["products"][0]["notes"]))
         self.assertNotIn("z" * 300, json.dumps(facts["last_7_days"]))
+
+    def test_the_meals_pack_fits_a_skinfold_body_fat(self) -> None:
+        # #4901: the newest skinfold's day reached the pack as a date object and
+        # the size count failed; the body section dates are ISO strings.
+        fat = body_fat_on({date(2026, 9, 5): 14.2}, {}, _PACK_TODAY)
+        service = CoachContextService(
+            profile=dict,
+            current_body=lambda: CurrentBody(81.04, fat),
+            products=lambda limit: [],
+            mcp_written=list,
+            today=lambda: _PACK_TODAY,
+        )
+
+        def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            return {"ok": True, "entries": [], "summaries": []}
+
+        reads: Any = SimpleNamespace(
+            execute=execute,
+            context_sections=lambda sections: (
+                sections,
+                service.build(frozenset(sections)),
+            ),
+        )
+        pack = _built_pack(reads, "meals")
+        stored = pack["facts"]["context"]["body"]["body_fat"]
+        self.assertEqual(("skinfold", 14.2), (stored["source"], stored["body_fat_pct"]))
+        self.assertEqual("2026-09-05", stored["measured_on"])
 
     def test_the_meals_pack_of_tomorrow_carries_its_expected_energy(self) -> None:
         # #4591: tomorrow asks the energy read for tomorrow (its expected part);
