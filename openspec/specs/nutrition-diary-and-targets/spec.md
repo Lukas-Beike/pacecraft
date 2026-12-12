@@ -430,6 +430,28 @@ The energy read SHALL carry `water_hint` for this morning's weigh-in (today's, r
 
 Evidence: `backend/nutrition/water_hint.py`, `backend/nutrition/energy_view.py::read_energy_view`; `tests/test_water_hint.py`, `tests/analysis-presentation.test.cjs::body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)`; `tests/test_coach_tool_coverage.py::test_the_energy_read_takes_the_asked_day`.
 
+### Requirement: Fuelling of long sessions
+The system SHALL read, for every run and ride of at least an hour from the Garmin activity list of the last 8 weeks, the carbohydrates, drink and sodium (39.3 % of logged salt) per hour during it, Garmin's sweat loss per hour, the carbohydrates before it per kg body weight with their lead time, and the advised carbohydrate step by duration (Thomas, Erdman and Burke 2016). It stores nothing; `GET /api/nutrition/session-fuelling` and the MCP `read_nutrition` with `sessions` true serve it (#4912).
+
+#### Scenario: A long run with gels and drinks
+- **WHEN** 100 g of carbohydrates and 500 ml are logged during a 2:30 h run
+- **THEN** the read shows 40 g/h and 200 ml/h, the 30-60 g/h step, and an unknown carbohydrate value keeps the rate unknown, never 0.
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`; `tests/test_nutrition_session_fuelling.py`.
+
+### Requirement: Entries belong to a session by time or by a chosen link
+An entry with a known time SHALL count by its time, whatever its meal type: before from 4 h ahead of the start up to the start, during from the start to the end; a time inside another session belongs to that one. A `pre_session` or `during_session` entry MAY be linked to a Garmin activity of the list (`session_id`, partly reversing #4866); a chosen link or a chosen "no session" SHALL win over the time until a change names `session_id` again or the entry leaves the session slot.
+
+#### Scenario: Link to an activity
+- **WHEN** a during-session entry names a Garmin activity id that the list does not hold
+- **THEN** it is refused with 400 `session_not_found`; a known id is stored as chosen and undo restores it.
+
+#### Scenario: Entries without a link
+- **WHEN** an entry has no chosen link
+- **THEN** it is stored as before and counts only by its time.
+
+Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/diary.py::NutritionDiaryService._linked`; `tests/test_nutrition_session_fuelling.py`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

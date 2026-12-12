@@ -115,6 +115,17 @@ def delete_missing(db: Any, start: date, end: date, keep: Collection[str]) -> in
     return len(gone)
 
 
+def has_activity(db: Any, activity_id: str) -> bool:
+    """True when the activity list holds ``activity_id`` (a diary link, #4912)."""
+    return (
+        db.execute(
+            "SELECT 1 FROM garmin_activities WHERE garmin_activity_id = ?",
+            (activity_id,),
+        ).fetchone()
+        is not None
+    )
+
+
 def read_ids(db: Any, start: date) -> list[str]:
     """The ids of the activities from the local day ``start`` on."""
     rows = db.execute(

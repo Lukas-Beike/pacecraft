@@ -83,8 +83,10 @@ class CoachReadToolService:
         nutrition_meal_library: Callable[[], NutritionMealLibraryService] | None = None,
         context_service: Callable[[], CoachContextService] | None = None,
         energy_view: Callable[[str | None], dict[str, Any]] | None = None,
+        session_fuelling: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._energy_view = energy_view
+        self._session_fuelling = session_fuelling
         self._profile_service = profile_service
         self._change_history_service = change_history_service
         self._nutrition_diary = nutrition_diary
@@ -323,6 +325,8 @@ class CoachReadToolService:
             # The view of the asked day, as the diary reads it (#3755), for
             # tomorrow its expected part only (#4591); without a date, yesterday.
             return {"ok": True, "energy": self._energy_view(arguments.get("date"))}
+        if arguments.get("sessions") is True and self._session_fuelling is not None:
+            return {"ok": True, "session_fuelling": self._session_fuelling()}
         if not self._nutrition_diary or not self._nutrition_meal_library:
             return {"ok": False, "error": "NutritionService ist nicht verfügbar."}
         service = self._nutrition_diary()
