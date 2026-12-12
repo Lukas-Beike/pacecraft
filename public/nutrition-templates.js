@@ -126,7 +126,7 @@ const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Al
 function nutritionPotLogFields(template) {
   const pot = template.cooked_weight_g;
   const grams = h("input", { name: "cooked_g", type: "number", min: 0.01, max: pot * 20, step: "any", required: true, inputMode: "decimal" });
-  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(Math.round(pot * share)) }));
+  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(share === 1 ? pot : Math.round(pot * share)) }));
   const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", NUTRITION_POT_SHARES.map(([label], index) =>
     h("label", "chip", radios[index], h("span", null, `${label} · ${nutritionNumber(radios[index].value)} g`)))));
   const live = h("p", { "aria-live": "polite" });
