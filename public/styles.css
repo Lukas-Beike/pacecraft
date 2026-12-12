@@ -649,6 +649,12 @@ h2 {
 .skinfold-readings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 
 .nutrition-add-meal { width: 100%; min-height: 44px; margin-top: 12px; }
+/* The frequent meals of the diary day: one scrolling row, a tap logs the meal again (#4915). */
+.nutrition-relog { display: flex; gap: 8px; min-width: 0; margin: 12px 0; padding: 0 0 4px; border: 0; overflow-x: auto; scroll-snap-type: x proximity; }
+.nutrition-relog[hidden] { display: none; }
+.relog-chip { flex: 0 0 auto; display: grid; justify-items: start; gap: 1px; max-width: 16rem; padding: 8px 14px; text-align: left; scroll-snap-align: start; }
+.relog-chip strong { overflow-wrap: anywhere; }
+.relog-chip small { color: var(--muted); font-weight: 500; }
 
 .change-history-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .change-history-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
