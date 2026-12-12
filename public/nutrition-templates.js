@@ -433,5 +433,53 @@ async function openNutritionAddMeal() {
   }
 }
 
+// One-tap relog (#4915): under the day's totals the most frequent meals of the meal type "+ Mahlzeit" would
+// preselect (server ranking from the diary) and "<meal> vom Vortag". A tap logs the stored meal on the shown
+// day and shows the receipt; offline it waits in the outbox.
+let nutritionRelogReads = 0;
+
+async function renderNutritionRelog(day) {
+  const strip = document.querySelector("#nutritionRelog");
+  if (!strip) return;
+  const read = ++nutritionRelogReads;
+  const type = nutritionAddMealType();
+  let found;
+  try {
+    found = day > todayIso() ? null : await api(`/api/nutrition/frequent?meal_type=${type}&date=${day}`);
+  } catch { found = null; }
+  if (read !== nutritionRelogReads) return;
+  const label = NUTRITION_MEAL_LABELS[type];
+  const chips = (found?.frequent || []).map((meal) => {
+    const chip = h("button", { type: "button", className: "secondary-button relog-chip", title: meal.description }, h("strong", null, meal.description), h("small", null, `${nutritionNumber(meal.kcal)} kcal`));
+    chip.addEventListener("click", () => void relogNutritionMeal(chip, { id: meal.id, meal_date: day, meal_type: type }, `„${meal.description}“`));
+    return chip;
+  });
+  if (found?.previous.count) {
+    const copy = h("button", { type: "button", className: "secondary-button relog-chip" }, h("strong", null, `${label} ${day === todayIso() ? "von gestern" : "vom Vortag"}`));
+    copy.addEventListener("click", () => void relogNutritionMeal(copy, { from_date: found.previous.date, meal_date: day, meal_type: type }, `${label} vom ${dateLabel(found.previous.date)}`));
+    chips.push(copy);
+  }
+  strip.hidden = !chips.length;
+  strip.replaceChildren(h("legend", "sr-only", `Häufig: ${label}`), ...chips);
+}
+
+async function relogNutritionMeal(button, payload, name) {
+  const status = document.querySelector("#nutritionStatus");
+  const generation = state.sessionGeneration;
+  setSaving(button, true);
+  try {
+    const result = await saveOwnEntry({ kind: "meal-relog", method: "POST", path: "/api/nutrition/entry/relog", payload, label: name });
+    if (generation !== state.sessionGeneration) return;
+    if (result.outboxEntry) { setSaving(button, false); status.textContent = `${name} wartet, noch nicht gesendet.`; return; }
+    const reload = async () => { resetEnergy(); await loadNutrition({ preserve: true }); };
+    await reload().catch(() => {});
+    setSaving(button, false);
+    showNutritionReceipt(status, `${name} eingetragen.`, result.changes, reload);
+  } catch (error) {
+    setSaving(button, false);
+    if (!isSessionEndedError(error)) status.textContent = `${name} konnte nicht eingetragen werden: ${error.message}`;
+  }
+}
+
 document.querySelector("#nutritionAddMeal")?.addEventListener("click", () => void openNutritionAddMeal());
 document.addEventListener("app:route-rendered", () => { if (state.route === "nutrition/products") void loadNutritionTemplates(); });

@@ -44,6 +44,7 @@ HEAVY_READ_ROUTES = frozenset({"/api/body/energy", "/api/body/history"})
 REPLAYABLE_ROUTES = frozenset(
     {
         ("POST", "/api/nutrition/entry"),
+        ("POST", "/api/nutrition/entry/relog"),
         ("POST", "/api/nutrition/templates/log"),
         ("PUT", "/api/body/weight"),
         ("PUT", "/api/body/body-fat"),

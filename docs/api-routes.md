@@ -70,7 +70,9 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/components` | Session + CSRF | after access | Remove, resize, swap or add components of a logged meal, and change its day, type or time (#3948, #3985, #4270). |
 | POST | `/api/nutrition/entry/delete` | Session + CSRF | after access | Delete a logged meal. |
 | POST | `/api/nutrition/entry/estimate` | Session + CSRF | after access | Mark a meal's amounts as estimated (restaurant, friends), or clear the mark. |
+| POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
+| GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
 | POST | `/api/nutrition/products` | Session + CSRF | after access | Save a confirmed product. |
 | PUT | `/api/nutrition/products` | Session + CSRF | before access | Update a confirmed saved product. |
@@ -810,6 +812,25 @@ undo reference. The logged values are never changed (#3100).
 Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
 400 "estimate_uncertain muss true oder false sein."
 
+### `POST /api/nutrition/entry/relog`
+
+Request: JSON body `{"id": string, "meal_date": string, "meal_type": string}`
+copies one entry, or `{"from_date": string, "meal_type": string,
+"meal_date": string}` copies every meal of that type of that day (at most 20).
+`meal_date` defaults to today; `meal_type` is `breakfast`, `lunch`, `dinner` or
+`snack` and, with `id`, moves the copy into that meal. Values, nutrient basis
+and estimate flag are the stored ones; a meal of today without a named time
+takes its type's default time, as `POST /api/nutrition/entry`. A repeated
+`Idempotency-Key` header (UUID) answers the stored result and writes nothing;
+the same key on another path answers 409.
+
+Response: 200 `{"ok": true, "entries", "changes", "remote"}`; `changes` are the
+undo references of the new entries, in order.
+
+Errors: 404 "Mahlzeit nicht gefunden."; 404 "An diesem Tag gibt es keine
+Mahlzeit dieser Art."; 400 for a bad date or meal type as in
+`GET /api/nutrition/frequent`.
+
 ### `POST /api/nutrition/entry/session`
 
 Request: JSON body `{"id": string, "session_id": string or null}`; `id` is the
@@ -823,6 +844,20 @@ Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
 400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
 „Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
 "session_id ist erforderlich." without the key.
+
+### `GET /api/nutrition/frequent`
+
+Request: query `meal_type` (`breakfast`, `lunch`, `dinner` or `snack`) and
+`date` (`YYYY-MM-DD`, default today; the day to log on).
+
+Response: 200 `{"ok": true, "meal_type", "frequent", "previous"}`. `frequent`
+lists at most 3 meals of the last 60 days, each `id` (its latest entry),
+`description`, `kcal` and `count`, the most often logged first, then the
+newest. `previous` is `{"date", "count"}`: the day before `date` and how many
+meals of this type it has (at most 20).
+
+Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
+snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
 
 ### `GET /api/nutrition/products`
 

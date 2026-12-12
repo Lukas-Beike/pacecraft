@@ -56,6 +56,7 @@ from backend.nutrition.energy_view import (
 from backend.nutrition.energy_view import own_day_totals as own_totals
 from backend.nutrition.food_database import FoodDatabaseService
 from backend.nutrition.food_mirror import FoodDatabaseMirror
+from backend.nutrition.frequent_meals import FrequentMealsService
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService, PlanReads
@@ -198,6 +199,8 @@ class NutritionServices:
     macro_context: Callable[[str], tuple[Any, Any]]
     # One run re-checking every product (#3299); stopped at shutdown.
     product_refresh: ProductRefreshRunner
+    # The athlete's frequent meals and their one-tap relog (#4915).
+    frequent_meals: Callable[[], FrequentMealsService]
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
     # Meal plan facts for today to today + 3 (#4932).
@@ -347,6 +350,14 @@ def build_nutrition(
             own_day_totals=own_day_totals,
             on_change=intervals_push().changed,
             day_statuses=day_statuses,
+        )
+
+    def frequent_meals() -> FrequentMealsService:
+        return FrequentMealsService(
+            ctx.database(),
+            NutritionRepository(utc_now),
+            ctx.clock.now,
+            intervals_push().changed,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -606,6 +617,7 @@ def build_nutrition(
             utc_now,
             source_timeouts=lambda: off.consecutive_timeouts,
         ),
+        frequent_meals=frequent_meals,
         session_fuelling=session_fuelling,
         meal_plan=meal_plan,
     )
