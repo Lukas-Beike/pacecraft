@@ -45,6 +45,7 @@ from backend.nutrition.energy_balance import (
     LearnedEveryday,
     StoredEnergy,
     WeightChange,
+    day_status,
     day_tef,
     edge_change,
     energy_density,
@@ -822,6 +823,8 @@ def energy_view(
         # The day the source rows show; after ``end`` (today) it is partial.
         "day": day_window.end.isoformat(),
         "day_partial": day_window.end > latest.end,
+        # Whether the model counts the shown day, and why (#4922).
+        "day_status": day_status(inputs.days.get(day_window.end), inputs.rmr_kcal),
         "windows": [w.end.isoformat() for w in windows],
         # Each window's days, weighed TDEE, deficit and source totals (#4558).
         "window_basis": _window_basis(windows, predictions),

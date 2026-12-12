@@ -35,7 +35,7 @@ from backend.errors import AppError
 from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.diary import NutritionDiaryService
-from backend.nutrition.energy_balance import EnergyInputs, history_start
+from backend.nutrition.energy_balance import EnergyInputs, day_status, history_start
 from backend.nutrition.energy_inputs import (
     EnergySources,
     energy_basis,
@@ -338,6 +338,7 @@ def build_nutrition(
             observation_reader=lambda: ctx.canonical_read,
             own_day_totals=own_day_totals,
             on_change=intervals_push().changed,
+            day_statuses=day_statuses,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -497,6 +498,21 @@ def build_nutrition(
             ),
         ),
     }
+
+    def day_statuses(days: list[date]) -> dict[date, dict[str, Any]]:
+        # From the kept inputs of the shortest Verlauf period that holds the
+        # days (#4922); a day outside them, such as today, is absent.
+        end = ctx.clock.now().date() - timedelta(days=1)
+        span = (end - min(days)).days + 1 if days else 0
+        key = next((k for k, n in FIT_PERIODS.items() if n >= span), "365d")
+        inputs = _current_inputs(*period_reads[key], end)
+        if inputs is None:
+            return {}
+        return {
+            day: day_status(inputs.days[day], inputs.rmr_kcal)
+            for day in days
+            if day in inputs.days
+        }
 
     def weekly_availability(days: int) -> dict[str, dict[str, Any] | None]:
         # From the kept inputs: no read of its own unless a day has passed.

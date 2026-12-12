@@ -20,6 +20,7 @@ def build_nutrition_services(
     observation_reader: Any = None,
     own_day_totals: Any = None,
     on_change: Any = None,
+    day_statuses: Any = None,
 ) -> tuple[NutritionDiaryService, NutritionMealLibraryService]:
     food_database = food_database or FoodDatabaseService()
     product_repository = NutritionProductRepository()
@@ -43,5 +44,6 @@ def build_nutrition_services(
         observation_reader=observation_reader or CanonicalTableReader,
         own_day_totals=own_day_totals,
         on_change=on_change,
+        day_statuses=day_statuses,
     )
     return diary, meal_library

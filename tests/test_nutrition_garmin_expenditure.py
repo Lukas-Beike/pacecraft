@@ -298,11 +298,20 @@ class NutritionGarminExpenditureTests(unittest.TestCase):
             asked.append(days)
             return {day: own_totals.get(day) for day in days}
 
+        # The model counts each day but the 18th (#4922); a day it does not read is absent.
+        def statuses(days: list[date]) -> dict[date, dict[str, Any]]:
+            return {
+                day: {"counted": day != date(2026, 9, 18), "reason": "complete"}
+                for day in days
+                if day != date(2026, 9, 23)
+            }
+
         service, _ = build_nutrition_services(
             self.manager,
             lambda: self.fixed_now,
             lambda: datetime(2026, 9, 24, 12, 0, tzinfo=UTC),
             own_day_totals=own,
+            day_statuses=statuses,
         )
         for n in range(7):
             day = (date(2026, 9, 17) + timedelta(days=n)).isoformat()
@@ -330,6 +339,15 @@ class NutritionGarminExpenditureTests(unittest.TestCase):
                          open_day["expenditure_kcal"], open_day["balance_kcal"]))  # fmt: skip
         # The wearable's day stays readable beside it.
         self.assertEqual(2000, open_day["energy_expenditure"]["total_kcal"])
+        # Each day carries the model's status; the count and the anomaly list
+        # are the period's (#4922), one meal a day is no usual slot.
+        self.assertFalse(week["days"][1]["day_status"]["counted"])
+        self.assertIsNone(week["days"][6]["day_status"])
+        self.assertEqual((5, []), (week["counted_days"], week["anomalies"]))
+        ranged = service.get_range_summary("2026-09-17", "2026-09-18")
+        self.assertEqual(
+            [True, False], [day["day_status"]["counted"] for day in ranged]
+        )
 
     def test_history_periods_keep_closed_days_and_missing_values(self) -> None:
         for count in (28, 91, 182, 365):

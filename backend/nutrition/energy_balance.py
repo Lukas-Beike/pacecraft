@@ -308,14 +308,42 @@ def day_tef(day: DayInputs) -> float:
     return macros + TEF_UNCOVERED * day.uncovered_kcal
 
 
+def day_minimum_kcal(day: DayInputs, rmr_kcal: float | None) -> float | None:
+    """The least intake a complete day holds: ``MIN_DAY_REST_SHARE`` of the
+    resting rate plus the day's TEF; None without a resting rate."""
+    if rmr_kcal is None:
+        return None
+    return MIN_DAY_REST_SHARE * (rmr_kcal + day_tef(day))
+
+
+def day_reason(day: DayInputs | None, rmr_kcal: float | None) -> str:
+    """Why the model counts a day or not (#4922): "complete", "no_entries",
+    "few_entries" (below ``MIN_DAY_ENTRIES``) or "below_rest_share"."""
+    if day is None or day.intake_kcal is None or not day.entries:
+        return "no_entries"
+    if day.entries < MIN_DAY_ENTRIES:
+        return "few_entries"
+    least = day_minimum_kcal(day, rmr_kcal)
+    return "below_rest_share" if least and day.intake_kcal < least else "complete"
+
+
 def is_complete(day: DayInputs, rmr_kcal: float | None) -> bool:
     """Enough entries, and an intake of at least ``MIN_DAY_REST_SHARE`` of the
     resting rate plus the day's TEF, whatever the day's training (#3553)."""
-    if day.intake_kcal is None or day.entries < MIN_DAY_ENTRIES:
-        return False
-    if rmr_kcal is None:
-        return True
-    return day.intake_kcal >= MIN_DAY_REST_SHARE * (rmr_kcal + day_tef(day))
+    return day_reason(day, rmr_kcal) == "complete"
+
+
+def day_status(day: DayInputs | None, rmr_kcal: float | None) -> dict[str, Any]:
+    """A day's ``day_reason`` with what it rests on, for the diary audit (#4922)."""
+    reason = day_reason(day, rmr_kcal)
+    least = None if day is None else day_minimum_kcal(day, rmr_kcal)
+    return {
+        "counted": reason == "complete",
+        "reason": reason,
+        "entries": 0 if day is None else day.entries,
+        "min_entries": MIN_DAY_ENTRIES,
+        "min_kcal": None if least is None else round(least),
+    }
 
 
 def below_former_share(day: DayInputs, rmr_kcal: float | None) -> bool:

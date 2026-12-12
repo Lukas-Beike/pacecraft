@@ -389,13 +389,39 @@ function nutritionChartHead(weekly) {
   return h("div", "nutrition-week-chart-head", h("strong", null, weekly ? "Woche" : "Tag"), h("span", null, "Aufnahme · Verbrauch"), h("span", null, "Bilanz"));
 }
 
+// A logged day the energy model does not count carries a chip (#4922); a day without entries is plain.
+function nutritionDayChip(day) {
+  const status = day.day_status;
+  if (day.end_date || !status || status.counted || status.reason === "no_entries") return null;
+  return [h("br"), h("span", "status-chip warning", "zählt nicht")];
+}
+
 // A row of the Tagesverlauf: the day, its two bars and, right, its balance.
 function nutritionChartDayRow(day, scale, goal = null) {
   const bars = h("div", "nutrition-week-chart-bars",
     ...[["intake_kcal", "Aufnahme", "intake"], ["expenditure_kcal", "Verbrauch", "expenditure"]].map((series) => nutritionChartSeries(day, series, scale)));
   return h("div", "nutrition-week-chart-day",
-    h("strong", { "aria-label": (day.end_date && `${nutritionExpenditureDate(day.date)} bis ${nutritionExpenditureDate(day.end_date)}`) || null }, nutritionRowLabel(day)),
+    h("strong", { "aria-label": (day.end_date && `${nutritionExpenditureDate(day.date)} bis ${nutritionExpenditureDate(day.end_date)}`) || null }, nutritionRowLabel(day), nutritionDayChip(day)),
     bars, nutritionChartBalance(day.balance_kcal, goal, day.end_date ? null : day.date));
+}
+
+// One likely logging mistake of the period (#4922) as its sentence.
+function nutritionAnomalyText(item) {
+  const name = String(item.name || "").split(" · ")[0];
+  const amount = (value) => `${formatWhole(value)} ${item.unit}`;
+  if (item.kind === "missing_slot") return `Kein ${NUTRITION_MEAL_LABELS[item.meal_type] || "Mahl"} (sonst an ${item.usual_days} von ${item.logged_days} Tagen)`;
+  if (item.kind === "amount_high") return `${name} ${amount(item.amount)}, sonst ${amount(item.usual_amount)}`;
+  if (item.kind === "duplicate") return `${name} zweimal um ${item.times.join(" und ")}`;
+  if (item.kind === "no_macros") return `${name} ohne Makros`;
+  return `${item.share_pct} % der kcal geschätzt`;
+}
+
+// "Auffälligkeiten": the period's list, newest first; no card without one.
+function renderNutritionAudit(week) {
+  const items = week.anomalies || [];
+  document.querySelector("#nutritionWeekAudit").replaceChildren(...(items.length ? [h("section", "analysis-chart-card",
+    verlaufHead("Auffälligkeiten", verlaufPeriod().label),
+    ...items.map((item) => h("div", "nutrition-audit-row", h("strong", null, nutritionDayLabel(item.date)), h("span", null, nutritionAnomalyText(item)))))] : []));
 }
 
 const NUTRITION_WEEK_MACROS = [["Kohlenhydrate", "carbs_g"], ["Protein", "protein_g"], ["Fett", "fat_g"], ["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]];
@@ -462,8 +488,11 @@ function renderNutritionWeek(week) {
   document.querySelector("#nutritionWeekStatus").textContent = "";
   document.querySelector("#nutritionWeekMacros").replaceChildren(nutritionMacroCard(week));
   document.querySelector("#nutritionWeekChartHeading").textContent = week.days.length > 28 ? "Wochendurchschnitte" : "Tagesverlauf";
-  document.querySelector("#nutritionWeekChartPeriod").textContent = verlaufPeriod().label;
+  // The head names how many days the energy model counts (#4922).
+  const counted = week.days.some((day) => day.day_status && day.day_status.reason !== "no_entries") ?` · ${week.counted_days} von ${week.days.length} Tagen zählen` : "";
+  document.querySelector("#nutritionWeekChartPeriod").textContent = verlaufPeriod().label + counted;
   document.querySelector("#nutritionWeekChartSection").hidden = false;
+  renderNutritionAudit(week);
   // The fit cards, the Bilanz and the rows, which take the goal from the same read.
   renderNutritionFit();
   // Days without data are one row per run, as in the chart: a year is not 365 rows of "–".
@@ -508,6 +537,7 @@ async function loadNutritionWeek(sequence, generation, preserve = false, expecte
     document.querySelector("#nutritionWeekDays").replaceChildren();
     document.querySelector("#nutritionWeekChart").replaceChildren();
     document.querySelector("#nutritionWeekChartSection").hidden = true;
+    document.querySelector("#nutritionWeekAudit").replaceChildren();
     document.querySelector("#nutritionWeekDetails").hidden = true;
   }
   try {
@@ -699,7 +729,7 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionEntries", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
   document.querySelector("#nutritionAddMeal").hidden = true;
   document.querySelector("#nutritionLookupResult").hidden = true;

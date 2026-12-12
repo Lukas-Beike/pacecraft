@@ -190,12 +190,16 @@ class NutritionGetRoutes:
         Request: query `days` (integer, default `7`; `7`, `28`, `91`, `182` or `365`).
 
         Response: 200 `{"ok": true, "start_date", "end_date", "days", "averages",
-        "balance_kcal", "balance_days", "expenditure_source"}`. Each item of `days`
+        "balance_kcal", "balance_days", "counted_days", "anomalies",
+        "expenditure_source"}`. Each item of `days`
         has `date`, `intake_kcal`, `expenditure_kcal` (the day's "Aus deinen Daten"
         total, `expenditure_source` "own", #3600), `balance_kcal`,
-        `energy_expenditure` (the wearable's day), the macro totals and the intake
-        fields; unknown values are `null`. `averages` gives `{"value", "days"}` per
-        field.
+        `energy_expenditure` (the wearable's day), the macro totals, the intake
+        fields and `day_status` (`counted`, `reason`, `entries`, `min_entries`,
+        `min_kcal`; `null` for a day the energy model does not read, #4922);
+        unknown values are `null`. `averages` gives `{"value", "days"}` per
+        field; `counted_days` counts the counted days and `anomalies` lists the
+        period's likely logging mistakes, newest first.
 
         Errors: 400 "Ungültiger Zeitraum." for a non-integer `days`; 400 "Zeitraum muss
         7, 28, 91, 182 oder 365 Tage umfassen." for another number.
