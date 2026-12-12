@@ -59,6 +59,12 @@ class _HttpError(Exception):
         self.response = SimpleNamespace(status_code=status)
 
 
+class _ProviderError(Exception):
+    def __init__(self, text: str) -> None:
+        super().__init__(text)
+        self.reason = text
+
+
 class FakeSdk:
     """Garmin's weigh-ins per day, as the SDK reads and writes them."""
 
@@ -314,22 +320,31 @@ class GarminBodyPushTests(unittest.TestCase):
         # #4900: the next production check shows why a push fails.
         self.sdk.fail = _HttpError(500, f"Server error {SECRET}")
         with self.assertLogs("intervals_coach", logging.WARNING):
-            self.weights.save({"date": "2026-11-15", "kg": 80})
+            self.weights.save({"date": "2026-11-14", "kg": 80})
             self.weights.save({"date": "2026-11-15", "kg": 81})
+            # A provider's own text in `reason` is no class.
+            self.sdk.fail = _ProviderError(f"Not found {SECRET}")
+            self.weights.save({"date": "2026-11-15", "kg": 82})
+
+        opened = []
 
         @contextlib.contextmanager
         def needs_sdk():
+            opened.append(1)
             raise AppError(409, f"text {SECRET}", reason="garmin_sdk_required")
             yield
 
         self.push._sdk_session = needs_sdk
         with self.assertLogs("intervals_coach", logging.WARNING):
-            self.push.retry_pending()
+            # Two pending days, one failed login: the batch stops after it.
+            self.assertEqual(1, self.push.retry_pending())
+        self.assertEqual(1, len(opened))
         counts = self.counts()
         self.assertEqual(
-            {"garmin_sdk_required": 1, "http_error": 2}, counts["failed_by_error"]
+            {"garmin_sdk_required": 1, "http_error": 2, "provider_error": 1},
+            counts["failed_by_error"],
         )
-        self.assertEqual(3, counts["failed"])
+        self.assertEqual(4, counts["failed"])
         self.assertNotIn(SECRET, json.dumps(counts))
 
     def test_a_pending_day_goes_out_with_the_next_refresh_once_garmin_writes(self):

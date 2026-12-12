@@ -43,7 +43,7 @@ import re
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
@@ -207,6 +207,9 @@ class GarminBodyPushService:
         self._skinfold_fat = skinfold_fat
         self._write_ready = write_ready
         self._now = now
+        # Set when the last push could not open its Garmin session (a failed
+        # login, a busy lock): a retry batch then stops instead of logging in again.
+        self._session_failed = False
         self._links = RemoteLinkRepository()
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
 
@@ -277,11 +280,12 @@ class GarminBodyPushService:
             tried = 0
             for day in days:
                 tried += 1
+                self._session_failed = False
                 if (
                     self.push(date.fromisoformat(day), retry=True) == PENDING
-                    and self._paused()
+                    and (self._paused() or self._session_failed)
                 ):
-                    break  # Garmin answered with a rate limit: the pause starts now
+                    break  # a rate limit starts the pause, a failed login would repeat
             return tried
         except Exception as error:  # noqa: BLE001 - must not fail the refresh job
             _LOGGER.warning(
@@ -301,7 +305,12 @@ class GarminBodyPushService:
             self._store(day, known, done=False, outcome="failed", retry=retry)
             return PENDING
         try:
-            with self._sdk_session() as sdk:
+            with ExitStack() as stack:
+                try:
+                    sdk = stack.enter_context(self._sdk_session())
+                except Exception:
+                    self._session_failed = True
+                    raise
                 self._apply(sdk, day, known, wanted)
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             if not isinstance(error, _Unlinked):
@@ -497,7 +506,7 @@ class GarminBodyPushService:
 def _error_class(error: BaseException) -> str:
     """A failure's class name in snake case, never its text; an app error
     counts by its fixed ``reason`` code (``garmin_sdk_required``) instead."""
-    reason = str(getattr(error, "reason", "") or "")
+    reason = str(error.reason or "") if isinstance(error, AppError) else ""
     name = reason or re.sub(r"(?<!^)(?=[A-Z])", "_", type(error).__name__.lstrip("_"))
     name = name.lower()
     return name if _ERROR_CLASS.fullmatch(name) else "other"
