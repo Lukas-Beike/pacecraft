@@ -119,6 +119,24 @@ def assign(
     return found
 
 
+def entry_sessions(
+    sessions: Sequence[Mapping[str, Any]], entries: Iterable[Mapping[str, Any]]
+) -> dict[str, tuple[Mapping[str, Any], bool]]:
+    """Each entry's session by entry id, with whether its time chose it.
+
+    The same rule as ``assign``: a chosen link wins, else the earliest session
+    the entry's time falls around. An entry without a session is left out.
+    """
+    by_id = {str(s["id"]): s for s in sessions}
+    found: dict[str, tuple[Mapping[str, Any], bool]] = {}
+    for sid, parts in assign(sessions, entries).items():
+        for entry in (e for side in parts.values() for e in side):
+            found.setdefault(
+                str(entry["id"]), (by_id[sid], not entry.get("session_chosen"))
+            )
+    return found
+
+
 def _places(
     entry: Mapping[str, Any], windows: Mapping[str, Window | None]
 ) -> list[tuple[str, str]]:
@@ -238,8 +256,7 @@ def is_long(session: Mapping[str, Any]) -> bool:
     """A session of any sport of at least 90 minutes (athlete, F1)."""
     window = session_window(session)
     return (
-        window is not None
-        and (window[1] - window[0]).total_seconds() >= LONG_SESSION_S
+        window is not None and (window[1] - window[0]).total_seconds() >= LONG_SESSION_S
     )
 
 
@@ -261,9 +278,7 @@ def long_session_fuelling(
     result = []
     for session in sessions:
         parts = assigned[str(session["id"])]
-        linked = any(
-            e.get("session_chosen") for side in parts.values() for e in side
-        )
+        linked = any(e.get("session_chosen") for side in parts.values() for e in side)
         if not (is_long(session) or linked):
             continue
         day = wall_clock(session["started_at_local"]).date()

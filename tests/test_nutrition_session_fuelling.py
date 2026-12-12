@@ -17,7 +17,8 @@ from backend.db import garmin_activity_store
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
-from backend.http_api.nutrition import NutritionGetRoutes
+from backend.http_api.nutrition import NutritionGetRoutes, NutritionPostRoutes
+from backend.http_api.route_table import Access
 from backend.nutrition import session_fuelling as sf
 from backend.nutrition.energy_inputs import EnergySources
 
@@ -340,6 +341,77 @@ class DiaryLinkTests(unittest.TestCase):
         self.assertEqual(
             (created["session_id"], created["session_chosen"]), (None, True)
         )
+
+    def test_the_diary_route_links_and_clears_with_csrf(self) -> None:
+        entry = self.service.log_meal(GEL)
+        routes = NutritionPostRoutes(lambda: self.service, Mock)
+        path = "/api/nutrition/entry/session"
+        route = next(r for r in routes.routes() if r.path == path)
+        self.assertEqual(Access.SESSION_CSRF, route.access)
+        handler = Mock()
+        for choice in ("g2", None):
+            handler.read_json.return_value = {"id": entry["id"], "session_id": choice}
+            dispatch_route(routes, handler, path, method="POST")
+            status, body = handler.send_json.call_args.args
+            self.assertEqual(
+                (200, choice, True),
+                (status, body["entry"]["session_id"], body["entry"]["session_chosen"]),
+            )
+            self.assertIn("change", body)
+        handler.read_json.return_value = {"id": entry["id"]}
+        with self.assertRaises(AppError):
+            dispatch_route(routes, handler, path, method="POST")
+
+    def day(self) -> dict[str, Any]:
+        return self.service.sync_status.get_day_summary("2026-12-06")
+
+    def test_the_day_names_its_activities_and_each_slot_entrys_session(self) -> None:
+        timed = self.service.log_meal(GEL)
+        before = self.service.log_meal(
+            {**GEL, "meal_type": "pre_session", "logged_at": "2026-12-06T06:00:00"}
+        )
+        snack = self.service.log_meal({**GEL, "meal_type": "snack"})
+        day = self.day()
+        self.assertEqual(
+            day["sessions"],
+            [
+                {
+                    "id": "g1",
+                    "sport": "run",
+                    "started_at_local": "2026-12-06T09:00:00",
+                    "elapsed_duration_s": 9000,
+                },
+                {
+                    "id": "g2",
+                    "sport": "run",
+                    "started_at_local": "2026-12-06T16:00:00",
+                    "elapsed_duration_s": 3600,
+                },
+            ],
+        )
+        sessions = {e["id"]: e.get("session") for e in day["entries"]}
+        # By time: the 10:00 gel during g1, the 06:00 meal 3 h before it.
+        for found in (timed, before):
+            self.assertEqual(sessions[found["id"]]["id"], "g1")
+            self.assertTrue(sessions[found["id"]]["automatic"])
+        self.assertEqual(sessions[timed["id"]]["elapsed_duration_s"], 9000)
+        # Only a session slot carries the key.
+        self.assertNotIn(
+            "session", next(e for e in day["entries"] if e["id"] == snack["id"])
+        )
+
+    def test_a_chosen_link_wins_over_the_time_in_the_day(self) -> None:
+        chosen = self.service.log_meal({**GEL, "session_id": "g2"})
+        cleared = self.service.log_meal({**GEL, "session_id": None})
+        sessions = {e["id"]: e["session"] for e in self.day()["entries"]}
+        self.assertEqual(sessions[chosen["id"]]["id"], "g2")
+        self.assertFalse(sessions[chosen["id"]]["automatic"])
+        self.assertIsNone(sessions[cleared["id"]])
+
+    def test_an_entry_far_from_any_session_has_none(self) -> None:
+        early = self.service.log_meal({**GEL, "logged_at": "2026-12-06T02:00:00"})
+        self.assertIsNone(self.day()["entries"][0]["session"])
+        self.assertEqual(self.day()["entries"][0]["id"], early["id"])
 
     def test_a_link_mark_from_before_v36_means_nothing(self) -> None:
         created = self.service.log_meal(GEL)

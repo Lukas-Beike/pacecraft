@@ -70,6 +70,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/components` | Session + CSRF | after access | Remove, resize, swap or add components of a logged meal, and change its day, type or time (#3948, #3985, #4270). |
 | POST | `/api/nutrition/entry/delete` | Session + CSRF | after access | Delete a logged meal. |
 | POST | `/api/nutrition/entry/estimate` | Session + CSRF | after access | Mark a meal's amounts as estimated (restaurant, friends), or clear the mark. |
+| POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
 | POST | `/api/nutrition/products` | Session + CSRF | after access | Save a confirmed product. |
 | PUT | `/api/nutrition/products` | Session + CSRF | before access | Update a confirmed saved product. |
@@ -661,7 +662,10 @@ Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
 `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
 `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
 `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
-`energy_expenditure` and, when Garmin reports any, `hydration` (`intake_ml`,
+`energy_expenditure`, `sessions` (the day's Garmin activities: `id`, `sport`,
+`started_at_local`, `elapsed_duration_s`; each `pre_session` or `during_session`
+entry also has `session`, its chosen link or else the one its time falls around,
+those fields plus `automatic`, or null) and, when Garmin reports any, `hydration` (`intake_ml`,
 `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
 macro total is `null` unless every entry reports it. `macro_ranges` maps
 `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
@@ -805,6 +809,20 @@ undo reference. The logged values are never changed (#3100).
 
 Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
 400 "estimate_uncertain muss true oder false sein."
+
+### `POST /api/nutrition/entry/session`
+
+Request: JSON body `{"id": string, "session_id": string or null}`; `id` is the
+entry id, `session_id` a Garmin activity id, `null` for "no session". The
+choice is kept and wins over the entry's time (#4912).
+
+Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
+undo reference.
+
+Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
+400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
+„Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
+"session_id ist erforderlich." without the key.
 
 ### `GET /api/nutrition/products`
 

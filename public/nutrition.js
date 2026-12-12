@@ -161,7 +161,57 @@ function nutritionMealTitle(item) {
   return mealTime ? `${mealTime} · ${mealLabel}` : mealLabel;
 }
 
-function nutritionCard(item, template) {
+const NUTRITION_SPORTS = { run: "Lauf", ride: "Rad", swim: "Schwimmen", walk: "Gehen", hike: "Wandern", strength: "Kraft", row: "Rudern", nordic_ski: "Langlauf", alpine_ski: "Ski alpin", yoga: "Yoga" };
+
+// "2:31 h" for a number of seconds, "" for an unknown one.
+function nutritionHourMinute(seconds) {
+  const minutes = Math.round(Number(seconds) / 60);
+  return Number.isFinite(minutes) && minutes > 0 ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")} h` : "";
+}
+
+// "Lauf · 09:12 · 2:31 h"
+function nutritionSessionLabel(session) {
+  return [NUTRITION_SPORTS[session.sport] || "Einheit", String(session.started_at_local || "").slice(11, 16), nutritionHourMinute(session.elapsed_duration_s)].filter(Boolean).join(" · ");
+}
+
+// Links a session-slot entry to a Garmin activity of the day, or to none (#4912).
+async function chooseNutritionSession(item, sessionId) {
+  const status = document.querySelector("#nutritionStatus");
+  const reload = () => loadNutrition({ preserve: true });
+  try {
+    const result = await api("/api/nutrition/entry/session", { method: "POST", body: JSON.stringify({ id: item.id, session_id: sessionId }) });
+    await reload();
+    showNutritionReceipt(status, sessionId ? "Einheit zugeordnet." : "Einheit entfernt.", result.change, reload);
+  } catch (error) { status.textContent = `Einheit konnte nicht gespeichert werden: ${error.message}`; }
+}
+
+// The session of a "Vor/Während der Einheit" entry: the time rule's or the chosen one, and the day's activities to choose from.
+function nutritionSessionBlock(item, sessions) {
+  if (item.session === undefined) return [];
+  const { session } = item;
+  const automatic = session?.automatic ? " (automatisch)" : "";
+  const info = h("p", "tab-sync-detail", session ? `Einheit: ${nutritionSessionLabel(session)}${automatic}` : "Einheit: keine");
+  const choices = sessions.map((found) => [nutritionSessionLabel(found), found.id]);
+  // "Keine" stays out when the entry already has none by choice.
+  if (session || !item.session_chosen) choices.push(["Keine", null]);
+  const actions = h("div", "nutrition-actions");
+  const showChoices = () => actions.replaceChildren(...choices.map(([label, id]) => {
+    const choice = h("button", { type: "button", className: "secondary-button" }, label);
+    choice.addEventListener("click", async () => {
+      setSaving(choice, true);
+      try { await chooseNutritionSession(item, id); } finally { setSaving(choice, false); }
+    });
+    return choice;
+  }));
+  if (session) {
+    const change = h("button", { type: "button", className: "secondary-button" }, "Einheit ändern");
+    change.addEventListener("click", showChoices);
+    actions.append(change);
+  } else if (sessions.length) showChoices();
+  return [info, actions.childElementCount ? actions : null];
+}
+
+function nutritionCard(item, template, sessions = []) {
   const sourceLabel = NUTRITION_SOURCE_LABELS[item.source] || "Erfasst";
   const basisLabel = nutritionBasisLabel(item.nutrition_basis, sourceLabel);
   // The default (typed in by hand) is not repeated under every meal; any other source is shown.
@@ -173,6 +223,7 @@ function nutritionCard(item, template) {
     template ? title : h("div", "nutrition-card-head", title, nutritionEditButton(item), nutritionDeleteButton(item)),
     h("p", null, item.description),
     h("p", "nutrition-macros", `${nutritionNumber(item.kcal)} kcal · Kohlenhydrate ${nutritionNumber(item.carbs_g, "g")} g · Protein ${nutritionNumber(item.protein_g, "g")} g · Fett ${nutritionNumber(item.fat_g, "g")} g${template ? " / Portion" : ""}${volume}`),
+    template ? null : nutritionSessionBlock(item, sessions),
     sourceText ? h("small", null, sourceText) : null);
   // The meal's ingredients; its estimate mark and "Als Mahlzeit speichern" are in "Mahlzeit bearbeiten" (#4305).
   const details = template ? null : nutritionComponentDetails(item);
@@ -469,6 +520,65 @@ function nutritionBalanceCard(week, goal) {
   return h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "balance" } }, verlaufHead("Bilanz", period), hero, h("div", "stat-tiles is-three", tiles));
 }
 
+// "Verpflegung lange Einheiten" (#4912): each long session's carbohydrates per hour on a 0 to 120 g/h track, the
+// advised band dashed. A value the position stand does not establish says so; an unknown one is "–".
+const NUTRITION_FUELLING_PATH = "/api/nutrition/session-fuelling";
+const NUTRITION_FUELLING_SCALE_G = 120;
+
+function nutritionFuellingTrack(perHour, advised) {
+  const share = (grams) => `${Math.min(Math.max(grams, 0), NUTRITION_FUELLING_SCALE_G) / NUTRITION_FUELLING_SCALE_G * 100}%`;
+  const track = h("span", "nutrition-fuelling-track");
+  if (perHour != null) {
+    const bar = h("span", "nutrition-week-chart-bar");
+    bar.style.width = share(perHour);
+    track.append(bar);
+  }
+  if (advised?.low_g != null && advised.high_g > advised.low_g) {
+    const band = h("span", "nutrition-fuelling-band");
+    band.style.left = share(advised.low_g);
+    band.style.width = share(advised.high_g - advised.low_g);
+    track.append(band);
+  }
+  return track;
+}
+
+function nutritionFuellingRow(session) {
+  const { advised, during, before } = session;
+  const perHour = during.carbs_g_per_h;
+  const unit = (value, text) => (value == null ? "–" : `${AppFormat.number(value, { digits: 0 })} ${text}`);
+  const unsure = perHour != null && advised?.established_max_g != null && perHour > advised.established_max_g;
+  const start = String(session.started_at_local);
+  const title = [`${start.slice(8, 10)}.${start.slice(5, 7)}`, `${NUTRITION_SPORTS[session.sport] || "Einheit"} ${nutritionHourMinute(session.duration_s)}`.trim()].join(" · ");
+  const sweat = during.sweat_loss_ml_per_h == null ? "" : ` (Garmin-Schweiß ${AppFormat.number(during.sweat_loss_ml_per_h, { digits: 0 })})`;
+  const drunk = during.entries ? `Getrunken ${unit(during.ml_per_h, "ml/h")}${sweat} · Natrium ${unit(during.sodium_mg_per_h, "mg/h")}` : "Nichts während der Einheit eingetragen";
+  const lead = before.minutes_before == null ? "" : `, ${nutritionHourMinute(before.minutes_before * 60)} vor Start`;
+  const earlier = before.carbs_g_per_kg == null ? "Vorher –" : `Vorher ${AppFormat.number(before.carbs_g_per_kg, { digits: 1 })} g/kg${lead}`;
+  return h("div", "nutrition-fuelling-row",
+    h("div", "nutrition-fuelling-top", h("strong", null, title), h("strong", null, `${unit(perHour, "g/h")}${unsure ? " · noch nicht gesichert" : ""}`)),
+    nutritionFuellingTrack(perHour, advised),
+    h("span", "nutrition-fuelling-detail", drunk, during.entries || before.entries ? [h("br"), earlier] : null));
+}
+
+function renderNutritionFuelling(read) {
+  const sessions = read.sessions || [];
+  document.querySelector("#nutritionWeekFuelling").replaceChildren(...(sessions.length
+    ? [h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "fuelling" } },
+      verlaufHead("Verpflegung lange Einheiten", `${read.weeks} Wochen · KH pro Stunde, Ziel gestrichelt`), sessions.map(nutritionFuellingRow))]
+    : []));
+}
+
+// Read once per Verlauf load, after the week's own read; the card stays as it was when this read fails.
+async function loadNutritionFuelling(isCurrent) {
+  const cacheEpoch = viewCacheEpoch;
+  showCachedNutritionView(NUTRITION_FUELLING_PATH, renderNutritionFuelling);
+  try {
+    const read = await api(NUTRITION_FUELLING_PATH);
+    if (!isCurrent()) return;
+    renderNutritionFuelling(read);
+    rememberViewCache(NUTRITION_FUELLING_PATH, read, cacheEpoch);
+  } catch { /* the Verlauf shows its other cards */ }
+}
+
 // The parts that depend on the energy goal, drawn again when the read that holds it arrives.
 function renderNutritionGoalParts(week) {
   // The period's aim and, for the 28 days, each day of today's week's own deficit come from its fit scale (#4580).
@@ -540,6 +650,7 @@ async function loadNutritionWeek(sequence, generation, preserve = false, expecte
     document.querySelector("#nutritionWeekAudit").replaceChildren();
     document.querySelector("#nutritionWeekDetails").hidden = true;
   }
+  void loadNutritionFuelling(() => isCurrentNutritionWeekLoad(sequence, generation, cacheEpoch, expectedRoute, expectedView));
   try {
     const week = await api(path);
     if (!isCurrentNutritionWeekLoad(sequence, generation, cacheEpoch, expectedRoute, expectedView)) return;
@@ -610,7 +721,7 @@ function renderNutritionDay(day) {
   totals.hidden = !day.entry_count;
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
-  document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false)));
+  document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false, day.sessions)));
 }
 
 function showNutritionDayLoadError(status, cached, error, dateInput, requestedDate) {
@@ -729,7 +840,7 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionEntries", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
   document.querySelector("#nutritionAddMeal").hidden = true;
   document.querySelector("#nutritionLookupResult").hidden = true;
