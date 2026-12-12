@@ -281,9 +281,8 @@ class GarminBodyPushService:
             for day in days:
                 tried += 1
                 self._session_failed = False
-                if (
-                    self.push(date.fromisoformat(day), retry=True) == PENDING
-                    and (self._paused() or self._session_failed)
+                if self.push(date.fromisoformat(day), retry=True) == PENDING and (
+                    self._paused() or self._session_failed
                 ):
                     break  # a rate limit starts the pause, a failed login would repeat
             return tried
