@@ -1318,11 +1318,12 @@ function previewBodyEntry(path, payload) {
   try { renderBodyAnalysis(state.data?.body_history); } catch { /* shown by the re-read */ }
 }
 
-// The weight and the body fat save wait in the outbox when the server cannot be reached (#3761);
-// a removal, a skinfold measurement and an undo do not.
+// The weight, the body fat and the skinfold save wait in the outbox when the server cannot be
+// reached (#3761, #4915); a removal and an undo do not. A named entry also names its value in the receipt.
 const OUTBOX_BODY_ENTRIES = {
-  "/api/body/weight": { kind: "weight", label: (payload) => `Gewicht ${AppFormat.number(payload.kg, { digits: 1 })} kg` },
-  "/api/body/body-fat": { kind: "body-fat", label: (payload) => `Körperfett ${AppFormat.percent(payload.pct)}` },
+  "/api/body/weight": { kind: "weight", named: true, label: (payload) => `Gewicht ${AppFormat.number(payload.kg, { digits: 1 })} kg` },
+  "/api/body/body-fat": { kind: "body-fat", named: true, label: (payload) => `Körperfett ${AppFormat.percent(payload.pct)}` },
+  "/api/body/skinfolds": { kind: "skinfolds", label: () => "Hautfalten" },
 };
 
 async function sendBodyEntry(dialog, path, payload, button, receipt, replaces = null) {
@@ -1354,7 +1355,7 @@ async function sendBodyEntry(dialog, path, payload, button, receipt, replaces = 
   previewBodyEntry(path, payload);
   // A save names its value and day ("Gewicht 78,4 kg · 27.11. gespeichert."), a removal its kind.
   const own = OUTBOX_BODY_ENTRIES[path];
-  const text = own ? `${own.label(payload)} · ${dateLabel(payload.date)} ${receipt.done}.` : `${receipt.noun} ${receipt.done}.`;
+  const text = own?.named ? `${own.label(payload)} · ${dateLabel(payload.date)} ${receipt.done}.` : `${receipt.noun} ${receipt.done}.`;
   showBodyReceipt({ ...receipt, text, garmin: read?.remote, wahoo: read?.remote_wahoo }, payload.date);
   void bodyEntryChanged();
   return true;

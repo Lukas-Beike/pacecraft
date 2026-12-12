@@ -1,4 +1,5 @@
-// Offline outbox for the athlete's own entries (#3761): a meal, a weight or a body fat
+// Offline outbox for the athlete's own entries (#3761): a meal (a product, a saved or a composed
+// meal), a weight, a body fat or a skinfold measurement (#4915)
 // that never reached the server waits on the device and is sent
 // once the app is reachable again. Every request carries an Idempotency-Key, so the
 // server answers a repeat from its stored result and writes nothing twice.
@@ -10,6 +11,8 @@ const OUTBOX_STORE = "entries";
 const OUTBOX_UNDECIDED_STATUSES = new Set([401, 403, 408, 429]);
 // Server errors (5xx) for one entry before it is set aside as rejected, so later saves go on.
 const OUTBOX_SERVER_ATTEMPTS = 5;
+// The kinds that change the body values: the Körper view reads again after they were sent.
+const OUTBOX_BODY_KINDS = new Set(["weight", "body-fat", "skinfolds"]);
 
 let outboxStorage = null;
 let outboxEntries = [];
@@ -181,7 +184,11 @@ async function outboxPass() {
 function outboxSentNotice(sent) {
   toast(sent.length === 1 ? "1 Eintrag gesendet" : `${sent.length} Einträge gesendet`);
   scheduleSyncPoll(0);
-  if (sent.some((entry) => entry.kind === "weight" || entry.kind === "body-fat") && typeof bodyEntryChanged === "function") void bodyEntryChanged();
+  const body = sent.filter((entry) => OUTBOX_BODY_KINDS.has(entry.kind));
+  if (!body.length || typeof bodyEntryChanged !== "function") return;
+  // A skinfold read is kept until a save, so a sent measurement drops it.
+  if (body.some((entry) => entry.kind === "skinfolds") && typeof resetSkinfolds === "function") resetSkinfolds();
+  void bodyEntryChanged();
 }
 
 async function outboxDiscard(key) {
@@ -214,12 +221,18 @@ async function outboxReplace({ key, epoch }, { payload, label }) {
   return next;
 }
 
+// The dialog that edits a rejected entry of a kind; the other kinds (a saved or composed meal, a
+// skinfold measurement) are sent again or discarded and entered anew.
+function outboxEditor(kind) {
+  return { weight: openWeightDialog, "body-fat": openBodyFatDialog, meal: editQueuedMeal }[kind];
+}
+
 function outboxEdit(key) {
   const edit = outboxEditToken(key);
-  if (!edit) return;
+  const open = edit && outboxEditor(edit.kind);
+  if (!open) return;
   document.querySelector("#outboxDialog")?.close();
-  const open = { weight: openWeightDialog, "body-fat": openBodyFatDialog, meal: editQueuedMeal }[edit.kind];
-  void open?.(edit);
+  void open(edit);
 }
 
 // Logout and the local data purge: nothing the athlete entered stays on the device.
@@ -247,7 +260,7 @@ function outboxRow(entry) {
   discard.addEventListener("click", () => void outboxDiscard(entry.key));
   const edit = messageActionButton("edit", `Eintrag bearbeiten: ${entry.label}`);
   edit.addEventListener("click", () => outboxEdit(entry.key));
-  return h("li", { dataset: { outboxKey: entry.key, state: entry.state } }, h("span", "outbox-text", h("strong", null, entry.label), ` ${text}`), ...(entry.state === "rejected" ? [edit] : []), resend, discard);
+  return h("li", { dataset: { outboxKey: entry.key, state: entry.state } }, h("span", "outbox-text", h("strong", null, entry.label), ` ${text}`), ...(entry.state === "rejected" && outboxEditor(entry.kind) ? [edit] : []), resend, discard);
 }
 
 function renderOutbox() {

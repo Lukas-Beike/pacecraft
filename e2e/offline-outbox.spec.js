@@ -186,3 +186,107 @@ test("@responsive a rejected meal is edited in the product dialog and replaces t
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: productName })).toHaveCount(1);
 });
+
+// #4915: a saved meal, a composed meal and a skinfold measurement wait like the other entries and
+// reach the server once, under the key of their first attempt.
+function recordSends(page, method, pathname) {
+  const sent = [];
+  page.on("request", (request) => {
+    if (request.method() === method && new URL(request.url()).pathname === pathname) sent.push(request.headers()["idempotency-key"]);
+  });
+  return sent;
+}
+
+async function sendQueued(page, url) {
+  await page.context().unroute(url);
+  await page.evaluate(() => globalThis.dispatchEvent(new Event("online")));
+  await expect(page.locator("#statusStrip")).not.toContainText("wartet");
+}
+
+test("@responsive a saved meal logged offline is sent once after reconnecting", async ({ page }) => {
+  const name = `Outbox Gericht ${Date.now()}`;
+  const LOG = "**/api/nutrition/templates/log";
+  await page.setViewportSize({ width: page.viewportSize().width, height: 800 });
+  await page.goto("/#nutrition/products");
+  await expect.poll(() => page.evaluate(() => Boolean(state.data) && state.loadPromise === null)).toBe(true);
+  const id = await page.evaluate(async (title) => (await api("/api/nutrition/templates", { method: "POST", body: JSON.stringify({ name: title, description: title, kcal: 321, carbs_g: 40, protein_g: 20, fat_g: 8 }) })).template.id, name);
+  await page.reload();
+  const sent = recordSends(page, "POST", "/api/nutrition/templates/log");
+  await page.context().route(LOG, (route) => route.abort("internetdisconnected"));
+  const section = page.locator("#nutritionTemplates details");
+  await expect(section).toBeVisible();
+  if (!(await section.evaluate((node) => node.open))) await section.locator("summary").click();
+  await section.locator("article", { hasText: name }).getByRole("button", { name: "Eintragen" }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("wartet, noch nicht gesendet");
+  await expect(page.locator("#statusStrip")).toContainText("1 Eintrag wartet");
+  await sendQueued(page, LOG);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[0]).toMatch(UUID);
+  expect(sent[1]).toBe(sent[0]);
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: name })).toHaveCount(1);
+  await page.evaluate((templateId) => api("/api/nutrition/templates/delete", { method: "POST", body: JSON.stringify({ id: templateId, confirmed: true }) }), id);
+});
+
+test("@responsive a composed meal logged offline is sent once after reconnecting", async ({ page }) => {
+  const name = `Outbox Schätzung ${Date.now()}`;
+  const ENTRY = "**/api/nutrition/entry";
+  await page.setViewportSize({ width: page.viewportSize().width, height: 800 });
+  await page.goto("/#nutrition/products");
+  await expect.poll(() => page.evaluate(() => Boolean(state.data) && state.loadPromise === null)).toBe(true);
+  const sent = recordSends(page, "POST", "/api/nutrition/entry");
+  await page.context().route(ENTRY, (route) => (route.request().method() === "POST" ? route.abort("internetdisconnected") : route.fallback()));
+  const section = page.locator("#nutritionTemplates details");
+  await expect(section).toBeVisible();
+  if (!(await section.evaluate((node) => node.open))) await section.locator("summary").click();
+  await page.getByRole("button", { name: "Mahlzeit zusammenstellen" }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByLabel("Name").fill(name);
+  await dialog.getByRole("button", { name: "Schätzung hinzufügen" }).click();
+  const estimate = dialog.locator("fieldset", { hasText: "Mengen nur geschätzt" });
+  await estimate.getByLabel("Name").fill("Soße");
+  await estimate.getByLabel("kcal").fill("180");
+  await estimate.getByRole("button", { name: "Übernehmen" }).click();
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("wartet, noch nicht gesendet");
+  await expect(page.locator("#statusStrip")).toContainText("1 Eintrag wartet");
+  await sendQueued(page, ENTRY);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toBe(sent[0]);
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: name })).toHaveCount(1);
+});
+
+test("@responsive a skinfold measurement saved offline is sent once after reconnecting", async ({ page }) => {
+  const SKINFOLDS = "**/api/body/skinfolds";
+  await page.setViewportSize({ width: page.viewportSize().width, height: 800 });
+  await page.goto("/#nutrition/body");
+  await expect.poll(() => page.evaluate(() => Boolean(state.data) && state.loadPromise === null)).toBe(true);
+  const sent = recordSends(page, "PUT", "/api/body/skinfolds");
+  await page.context().route(SKINFOLDS, (route) => (route.request().method() === "PUT" ? route.abort("internetdisconnected") : route.fallback()));
+  await page.locator("[data-body-overview] tr[data-metric='body_fat_pct']").getByRole("button", { name: "Körperfett eintragen" }).click();
+  const dialog = page.locator("#bodyFatDialog");
+  await dialog.getByRole("button", { name: "Hautfalten" }).click();
+  await dialog.getByLabel("Brust (mm)").fill("16");
+  await dialog.getByLabel("Bauch (mm)").fill("20");
+  await dialog.getByLabel("Oberschenkel (mm)").fill("17");
+  await dialog.getByRole("button", { name: "Speichern" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#toast")).toContainText("Hautfalten");
+  await expect(page.locator("#toast")).toContainText("wartet, noch nicht gesendet");
+  await expect(page.locator("#statusStrip")).toContainText("1 Eintrag wartet");
+  await sendQueued(page, SKINFOLDS);
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[0]).toMatch(UUID);
+  expect(sent[1]).toBe(sent[0]);
+  const measurements = await page.evaluate(async () => (await api("/api/body/skinfolds")).measurements.length);
+  expect(measurements).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    const day = timezoneDateKey(state.data?.profile?.timezone, new Date());
+    await api("/api/body/skinfolds/remove", { method: "PUT", body: JSON.stringify({ date: day, confirmed: true }) }).catch(() => null);
+  });
+});

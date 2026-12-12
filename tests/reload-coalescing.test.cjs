@@ -87,6 +87,7 @@ function frontend({ eventSource = false } = {}) {
     updateStatusSources(changes) { statusUpdates.push(changes); },
     AppRouter: { baseRoute: () => "nutrition" },
     retryBootstrapAuth() {},
+    runCaptureShortcut() {},
     syncPushSubscription() {},
     reloadForUpdateWhenSafe() {},
     api(requestPath) {

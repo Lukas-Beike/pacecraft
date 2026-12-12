@@ -18,6 +18,7 @@ from backend.http_api import server as http_server_module
 from backend.http_api.idempotency import KEY_PREFIX, valid_key
 from backend.http_api.route_table import Access, Route
 from backend.providers import http as provider_http
+from backend.sync.garmin_body_push import GarminBodyPushService
 
 DAY = (datetime.now(UTC) - timedelta(days=2)).date().isoformat()
 
@@ -220,7 +221,61 @@ class IdempotencyHttpTests(ServerTestCase):
                 (description,),
             ).fetchone()["n"]
 
-    def test_only_weight_and_body_fat_keep_their_answer_after_the_commit(self) -> None:
+    def test_a_saved_meal_log_answers_a_repeat_once(self) -> None:
+        saved = self.send(
+            "POST",
+            "/api/nutrition/templates",
+            {
+                "name": "Haferbrei",
+                "description": "Haferbrei",
+                "components": [
+                    {
+                        "kind": "manual",
+                        "name": "Haferbrei",
+                        "amount": 1,
+                        "unit": "portion",
+                        "kcal": 300,
+                        "carbs_g": 50,
+                        "protein_g": 10,
+                        "fat_g": 5,
+                    }
+                ],
+            },
+        )
+        self.assertEqual(saved[0], 200, saved)
+        template_id = saved[1]["template"]["id"]
+        key = str(uuid.uuid4())
+        body = {"id": template_id, "portions": 1, "meal_date": DAY}
+        first = self.send("POST", "/api/nutrition/templates/log", body, key)
+        self.assertEqual(first[0], 200, first)
+        self.assertEqual(
+            self.send("POST", "/api/nutrition/templates/log", body, key), first
+        )
+        with server.database_manager().reader() as db:
+            logged = db.execute(
+                "SELECT COUNT(*) AS n FROM nutrition_logs WHERE meal_date = ?", (DAY,)
+            ).fetchone()["n"]
+        self.assertEqual(logged, 1)
+
+    def test_a_skinfold_repeat_pushes_to_garmin_once(self) -> None:
+        # The measurement is followed by the Garmin push in the same request, so
+        # its answer is kept after the commit: a replay answers it and pushes nothing.
+        key = str(uuid.uuid4())
+        folds = {"chest": [10.0], "abdomen": [20.0], "thigh": [15.0]}
+        with patch.object(GarminBodyPushService, "push", return_value="ok") as push:
+            first = self.send(
+                "PUT", "/api/body/skinfolds", {"date": DAY, "folds_mm": folds}, key
+            )
+            self.assertEqual(first[0], 200, first)
+            self.assertEqual(
+                self.send(
+                    "PUT", "/api/body/skinfolds", {"date": DAY, "folds_mm": folds}, key
+                ),
+                first,
+            )
+        self.assertEqual(push.call_count, 1)
+
+    def test_only_body_values_keep_their_answer_after_the_commit(self) -> None:
         # Their save is followed by the Garmin push in the same request; one value
         # per day, so a repeat after a lost answer sets the same value again.
         after_commit = {
@@ -229,7 +284,12 @@ class IdempotencyHttpTests(ServerTestCase):
             if route.replayable and not route.replay_with_write
         }
         self.assertEqual(
-            after_commit, {("PUT", "/api/body/weight"), ("PUT", "/api/body/body-fat")}
+            after_commit,
+            {
+                ("PUT", "/api/body/weight"),
+                ("PUT", "/api/body/body-fat"),
+                ("PUT", "/api/body/skinfolds"),
+            },
         )
 
     def test_every_reviewed_replayable_route_is_served(self) -> None:
