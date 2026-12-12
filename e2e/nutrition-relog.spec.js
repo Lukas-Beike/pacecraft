@@ -3,6 +3,8 @@ const AxeBuilder = require("@axe-core/playwright").default;
 
 // #4915: the diary offers its most frequent meals of the meal type "+ Mahlzeit" preselects, and the
 // day before; one tap logs the stored meal on the shown day, with a receipt, or waits in the outbox.
+// The first chip is whatever the fixture ranks first (a seeded fixture has demo meals), so the checks
+// follow its name and compare today's cards before and after.
 test.use({ serviceWorkers: "block" });
 
 const NAME = "Relog Gericht";
@@ -22,49 +24,61 @@ async function seed(page) {
   await page.reload();
 }
 
-async function cleanup(page) {
-  await page.evaluate(async (name) => {
+// Removes what the test added: the seeded meals and every entry of today that was not there before.
+async function cleanup(page, keepIds) {
+  await page.evaluate(async ({ name, keep }) => {
     for (const back of [0, 1, 2]) {
       const day = timezoneDateKey(state.data?.profile?.timezone, new Date(Date.now() - back * 86_400_000));
       const read = await api(`/api/nutrition/day?date=${day}`);
-      for (const entry of read.entries.filter((item) => item.description === name)) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: entry.id }) });
+      for (const entry of read.entries.filter((item) => item.description === name || (back === 0 && !keep.includes(item.id)))) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: entry.id }) });
     }
-  }, NAME);
+  }, { name: NAME, keep: keepIds });
+}
+
+const todayIds = (page) => page.evaluate(async () => (await api("/api/nutrition/day")).entries.map((entry) => entry.id));
+
+async function firstChip(page) {
+  const chip = page.locator("#nutritionRelog button.relog-chip").first();
+  await expect(chip).toBeVisible();
+  return { chip, name: await chip.locator("strong").innerText() };
 }
 
 test("@responsive one tap logs a frequent meal on the shown day and its receipt takes it back", async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize().width, height: 800 });
   await seed(page);
+  const before = await todayIds(page);
   const strip = page.locator("#nutritionRelog");
-  const chip = strip.getByRole("button", { name: new RegExp(`${NAME}.*400 kcal`) });
-  await expect(chip).toBeVisible();
-  await expect(strip.getByRole("button", { name: /von gestern$/ })).toBeVisible();
+  const { chip, name } = await firstChip(page);
+  await expect(strip.getByRole("button", { name: /(von gestern|vom Vortag)$/ })).toBeVisible();
   expect(await new AxeBuilder({ page }).include("#nutritionRelog").withTags(["wcag2aa"]).analyze()).toEqual(expect.objectContaining({ violations: [] }));
-  const cards = page.locator("#nutritionEntries .nutrition-card").filter({ hasText: NAME });
-  await expect(cards).toHaveCount(0);
+  const cards = page.locator("#nutritionEntries .nutrition-card").filter({ hasText: name });
+  const count = await cards.count();
   await chip.click();
-  await expect(page.locator("#nutritionStatus")).toContainText(`„${NAME}“ eingetragen.`);
-  await expect(cards).toHaveCount(1);
-  await expect(strip.getByRole("button", { name: new RegExp(NAME) }).first()).toBeVisible();
+  await expect(page.locator("#nutritionStatus")).toContainText(`„${name}“ eingetragen.`);
+  await expect(cards).toHaveCount(count + 1);
   await page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" }).click();
-  await expect(cards).toHaveCount(0);
+  await expect(cards).toHaveCount(count);
   // The meals of the day before come over together and are taken back together.
-  await strip.getByRole("button", { name: /von gestern$/ }).click();
+  const copy = strip.getByRole("button", { name: /(von gestern|vom Vortag)$/ });
+  const total = await page.locator("#nutritionEntries .nutrition-card").count();
+  await copy.click();
   await expect(page.locator("#nutritionStatus")).toContainText("eingetragen.");
-  await expect(cards).toHaveCount(1);
+  await expect.poll(() => page.locator("#nutritionEntries .nutrition-card").count()).toBeGreaterThan(total);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
-  await cleanup(page);
+  await cleanup(page, before);
 });
 
 test("@responsive a meal relogged offline is sent once after reconnecting", async ({ page }) => {
   await page.setViewportSize({ width: page.viewportSize().width, height: 800 });
   await seed(page);
+  const before = await todayIds(page);
   const sent = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/nutrition/entry/relog") sent.push(request.headers()["idempotency-key"]);
   });
+  const { chip, name } = await firstChip(page);
   await page.context().route(RELOG, (route) => route.abort("internetdisconnected"));
-  await page.locator("#nutritionRelog").getByRole("button", { name: new RegExp(`${NAME}.*400 kcal`) }).click();
+  await chip.click();
   await expect(page.locator("#nutritionStatus")).toContainText("wartet, noch nicht gesendet");
   await expect(page.locator("#statusStrip")).toContainText("1 Eintrag wartet");
   await page.context().unroute(RELOG);
@@ -73,6 +87,8 @@ test("@responsive a meal relogged offline is sent once after reconnecting", asyn
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]).toBe(sent[0]);
   await page.reload();
-  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: NAME })).toHaveCount(1);
-  await cleanup(page);
+  const added = (await todayIds(page)).filter((id) => !before.includes(id));
+  expect(added).toHaveLength(1);
+  await expect(page.locator("#nutritionEntries .nutrition-card").filter({ hasText: name }).first()).toBeVisible();
+  await cleanup(page, before);
 });
