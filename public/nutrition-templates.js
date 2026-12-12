@@ -460,8 +460,7 @@ async function renderNutritionRelog(day) {
     chips.push(copy);
   }
   strip.hidden = !chips.length;
-  strip.setAttribute("aria-label", `Häufig: ${label}`);
-  strip.replaceChildren(...chips);
+  strip.replaceChildren(h("legend", "sr-only", `Häufig: ${label}`), ...chips);
 }
 
 async function relogNutritionMeal(button, payload, name) {
