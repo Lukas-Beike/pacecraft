@@ -159,15 +159,26 @@ def _places(
         chosen = "during" if entry.get("meal_type") == "during_session" else "before"
         return [(linked, chosen)] if linked else []
     moment = _known_time(entry)
-    if moment is None:
-        return []
+    return [] if moment is None else _timed_places(moment, windows)
+
+
+def _timed_places(
+    moment: datetime, windows: Mapping[str, Window | None]
+) -> list[tuple[str, str]]:
+    """``(session id, side)`` of a known time; during one session only: with
+    equal starts the first by start and id keeps it (Gitar on #4936)."""
     places = []
     for sid, window in windows.items():
         others = [w for other, w in windows.items() if other != sid and w]
         side = None if window is None else _side(moment, window, others)
         if side:
             places.append((sid, side))
-    return places
+    during = sorted(
+        (windows[sid] or (moment, moment), sid)
+        for sid, side in places
+        if side == "during"
+    )
+    return [p for p in places if p[1] != "during" or p[0] == during[0][1]]
 
 
 def _known_time(entry: Mapping[str, Any]) -> datetime | None:

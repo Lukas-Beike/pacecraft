@@ -141,6 +141,14 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(found["a1"]["during"]), 1)
         self.assertEqual(found["r1"], {"before": [], "during": []})
 
+    def test_equal_starts_give_an_entry_to_one_session(self) -> None:
+        # Gitar on #4936: two sessions starting at the same time.
+        twin = session("r2", "2026-12-06T09:00:00", 2 * 3600)
+        found = sf.assign([self.RUN, twin], [entry("2026-12-06T08:50:00")])
+        self.assertEqual(
+            sorted(len(found[sid]["during"]) for sid in ("r1", "r2")), [0, 1]
+        )
+
     def test_a_chosen_link_wins_over_the_time(self) -> None:
         other = session("r2", "2026-12-07T09:00:00", 3600)
         linked = entry(
