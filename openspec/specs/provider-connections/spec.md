@@ -278,6 +278,10 @@ The system SHALL write, update or delete the Garmin Connect body-composition ent
 - **WHEN** Garmin fails, answers with a rate limit, or the rate-limit pause holds
 - **THEN** the local value stays, the day is pending and the receipt's push line says "Garmin-Sync fehlgeschlagen – wird erneut versucht.", a later Garmin refresh retries at most five pending days of the last 30, and an upload whose answer was lost is searched for before any new upload.
 
+#### Scenario: Write with a Personal API key
+- **WHEN** a Personal API key is set, which serves every Garmin read, and an entered body value is pushed
+- **THEN** the write logs the SDK in and uploads through it, the Personal API never writes, and a failed push counts in the diagnostics by error class, class names only.
+
 #### Scenario: Body fat without a weight
 - **WHEN** a body fat is entered on a day without an entered weight
 - **THEN** it goes with that day's Garmin-measured weight that is not the echo of the app's own upload, and without one nothing is sent and the receipt says Garmin needs a weight on the same day.
@@ -300,6 +304,8 @@ Evidence: the surviving tests of the code this requirement names (the Coach dial
 - `tests/test_garmin_body_push.py:test_a_rate_limit_keeps_the_local_save_and_a_paced_retry_follows`
 - `tests/test_garmin_body_push.py:test_an_upload_with_a_lost_answer_is_never_sent_twice`
 - `tests/test_garmin_body_push.py:test_a_body_fat_goes_with_the_days_garmin_weight_else_waits`
+- `tests/test_garmin_body_push.py:GarminSdkWriteSessionTests.test_a_personal_api_key_does_not_stop_the_body_write`
+- `tests/test_garmin_body_push.py:test_failures_are_counted_by_error_class_never_by_text`
 
 ### Requirement: Optional Yazio configuration
 The system SHALL treat Yazio as an optional read-only food source configured by server-side environment values, with the account email and password overridable from the PWA provider settings; the application client pair is a built-in constant. Stored values SHALL take precedence, clearing them SHALL restore the environment value, and Yazio SHALL be configured only when both values exist. Status SHALL report only presence and source, never a value.

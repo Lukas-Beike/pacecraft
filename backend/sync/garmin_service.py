@@ -478,17 +478,18 @@ class GarminRemoteReader:
         return call_external
 
     def _authenticated_client(
-        self, call_external: ExternalCall
+        self, call_external: ExternalCall, *, for_write: bool = False
     ) -> tuple[GarminTransportClient, str]:
         """Read through the Personal API; without a key through the logged-in SDK.
 
         Every read of a refresh is a Personal API family, so a key never logs the
         SDK in; the SDK serves the reads only when no key is set, and a failed
-        login or a pending MFA then stops the run.
+        login or a pending MFA then stops the run. A write (``for_write``) always
+        logs the SDK in, key or not, because the Personal API cannot write (#4900).
         """
         personal = self.personal_client()
         login_argument = _garmin_login_argument(self._config, self._garmin_tokens)
-        if personal is not None:
+        if personal is not None and not for_write:
             return GarminTransportClient(personal, None, self._on_call), login_argument
         sdk, mfa_status = garmin_adapter.authenticate_client(
             self._client_factory,
