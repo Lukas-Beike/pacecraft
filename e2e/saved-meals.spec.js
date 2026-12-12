@@ -128,23 +128,24 @@ test("@responsive + Mahlzeit logs a searched food or a saved meal on the shown d
     const template = await api("/api/nutrition/templates/from-entry", { method: "POST", body: JSON.stringify({ id: (entry.entry || entry).id, name: "Porridge gespeichert" }) });
     return { product: (product.product || product).id, template: (template.template || template).id };
   });
-  // A database food comes from the search like a product (the lookup answers here).
+  // #4951: the own products answer a plain search from the server; a database food comes with "Online suchen",
+  // answered here (the fixture asks no provider).
   await page.route("**/api/nutrition/products/lookup", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    await route.fulfill({ response, json: { ...json, foods: [...(json.foods || []), { id: "bls:H861000", name: "Tofu", source: "BLS 4.0", basis_amount: 100, basis_unit: "g", per_100: { kcal: 115, carbs_g: 1, protein_g: 12, fat_g: 7 } }] } });
+    if (!route.request().postDataJSON().online) { await route.fallback(); return; }
+    await route.fulfill({ json: { ok: true, local: false, failed_sources: [], foods: [{ id: "bls:H861000", name: "Tofu", source: "BLS 4.0", basis_amount: 100, basis_unit: "g", per_100: { kcal: 115, carbs_g: 1, protein_g: 12, fat_g: 7 } }] } });
   });
   await page.reload();
   await expect(page.locator(".nutrition-card", { hasText: "Porridge Fixture" })).toBeVisible();
   await expect(add).toBeVisible();
 
   const dialog = page.locator("#nutritionTemplateDialog");
-  for (const [query, name, amount] of [["Skyr Fixture", "Skyr Fixture", "200"], ["Tofu", "Tofu", "150"]]) {
+  for (const [query, name, amount, online] of [["Skyr Fixture", "Skyr Fixture", "200", false], ["Tofu", "Tofu", "150", true]]) {
     await add.click();
     await expect(dialog.getByRole("heading", { name: "Mahlzeit hinzufügen" })).toBeVisible();
     await dialog.getByLabel("Abendessen").check();
     await dialog.getByLabel("Produkt oder Lebensmittel").fill(query);
     await dialog.getByRole("button", { name: "Suchen" }).click();
+    if (online) await dialog.getByRole("button", { name: "Online suchen" }).click();
     await dialog.locator(".swap-result", { hasText: name }).first().click();
     await expect(dialog.getByLabel(`Menge ${name}`)).toBeFocused();
     await dialog.getByLabel(`Menge ${name}`).fill(amount);

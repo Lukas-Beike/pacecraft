@@ -47,12 +47,13 @@ function templateHarness(names, extra = {}) {
       form.reportValidity = () => true;
       const dialog = Object.assign(new FakeElement("dialog"), { close() { dialog.closed = true; } });
       // The nodes are read when asked, so a section filled later is found too.
-      dialogs.push({ title, form, get nodes() { return fields.flatMap((field) => [field, ...field.descendants()]); }, buttons, dialog });
-      return { dialog, form, status: new FakeElement("output") };
+      const status = new FakeElement("output");
+      dialogs.push({ title, form, status, get nodes() { return fields.flatMap((field) => [field, ...field.descendants()]); }, buttons, dialog });
+      return { dialog, form, status };
     },
     ...extra,
   };
-  const context = extractFunctions(["nutrition.js", "nutrition-templates.js"], names, globals);
+  const context = extractFunctions(["nutrition.js", "nutrition-meal-edit.js", "nutrition-templates.js"], names, globals);
   return { context, sent, dialogs };
 }
 const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionQueuedMeal"];
@@ -131,7 +132,7 @@ test("the pencil dialog of a batch meal edits and sends its cooked weight", () =
 
 test("a weighed pot is saved as a pot and not logged directly from the compose dialog", async () => {
   const api = async () => ({ foods: [{ id: "bls:C1", name: "Reis", basis_unit: "g", basis_amount: 100 }] });
-  const { context, sent, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "searchNutritionCompose", "openNutritionCompose"], {
+  const { context, sent, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], {
     api, isSessionEndedError: () => false, normalizeNutritionProduct: (food) => food, NUTRITION_MEAL_UNITS: new Set(["g"]), NUTRITION_FOOD_ID: /^(\w+):/, NUTRITION_FOOD_ORIGINS: { bls: "BLS" }, nutritionDatabaseLabel: () => "",
   });
   context.openNutritionCompose();
@@ -141,8 +142,8 @@ test("a weighed pot is saved as a pot and not logged directly from the compose d
   form.elements.query.value = "Reis";
   named(nodes, "Suchen").fire("click");
   await new Promise((resolve) => setImmediate(resolve));
-  const results = nodes.find((node) => node.className === "swap-results");
-  results.descendants().find((node) => node.className === "swap-result").fire("click");
+  // "Online suchen" is no result; the own product is the pick.
+  dialogs[0].nodes.find((node) => node.className === "swap-result").fire("click");
   const weight = form.elements.cooked_weight_g;
   weight.value = "1850";
   weight.fire("input");
@@ -157,6 +158,109 @@ test("a weighed pot is saved as a pot and not logged directly from the compose d
   assert.equal(sent.length, 2);
   assert.deepEqual(sent[0][1], { name: "Chili", description: "Reis", components: [{ kind: "database", food_id: "bls:C1", amount: 100, unit: "g" }], cooked_weight_g: 1850 });
   assert.equal("cooked_weight_g" in sent[1][1], false);
+});
+
+// #4951: a keyword search shows the own products and "Online suchen"; the databases are asked only by the tap.
+const OWN = { id: "p1", name: "Skyr natur", basis_unit: "g", basis_amount: 100, kcal: 63 };
+const ONLINE = [
+  { id: "off:1", name: "Skyr Natur", brand: "Arla", basis_unit: "g", basis_amount: 100 },
+  { id: "bls:C1", name: "Skyr, isländisch", basis_unit: "g", basis_amount: 100 },
+  { id: "yazio:1", name: "Skyr Vanille", basis_unit: "g", basis_amount: 100 },
+  { id: "off:2", name: "Skyr in Portionen", basis_unit: "stk", basis_amount: 1 },
+];
+const SEARCH_GLOBALS = { isSessionEndedError: () => false, normalizeNutritionProduct: (food) => food, NUTRITION_MEAL_UNITS: new Set(["g", "ml", "portion"]), NUTRITION_FOOD_ID: /^(bls|off|yazio):/, NUTRITION_FOOD_ORIGINS: { bls: "BLS", off: "Open Food Facts", yazio: "Yazio" }, nutritionDatabaseLabel: () => "" };
+const heading = (node) => node.descendants().filter((child) => child.tag === "h3").map(textOf);
+const labels = (node) => node.descendants().filter((child) => child.className === "swap-result").map(textOf);
+
+test("the add-meal search lists the own products and asks the online databases only after the tap", async () => {
+  const calls = [];
+  const answers = { online: { foods: ONLINE, failed_sources: ["yazio"] } };
+  const api = async (path, options) => {
+    if (path.endsWith("/templates")) return { templates: [] };
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    return body.online ? answers.online : { foods: [OWN], local: true };
+  };
+  const { context, dialogs } = templateHarness(["nutritionNumber", "NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionComposeRow", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionAddMeal"], { ...SEARCH_GLOBALS, api, nutritionAddMealType: () => "snack" });
+  await context.openNutritionAddMeal();
+  const { form, nodes } = dialogs[0];
+  form.elements.query.value = " Skyr ";
+  named(nodes, "Suchen").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  // The first search is a plain one: own products, the button and no request to a database.
+  assert.deepEqual(calls, [{ query: "Skyr" }]);
+  const sections = nodes.find((node) => node.className === "swap-sections");
+  assert.deepEqual(heading(sections), ["Deine Produkte"]);
+  assert.deepEqual(labels(sections), ["Skyr naturEigenes Produkt"]);
+  const ask = named(sections.descendants(), "Online suchen");
+  assert.ok(ask);
+  // The term is the one searched, not what the field holds by the tap.
+  form.elements.query.value = "Quark";
+  await ask.fire("click");
+  assert.deepEqual(calls, [{ query: "Skyr" }, { query: "Skyr", online: true }]);
+  assert.deepEqual(heading(sections), ["Deine Produkte", "Online-Datenbanken"]);
+  // Each hit names its source; a food counted in another unit is not offered.
+  assert.deepEqual(labels(sections).slice(1), ["Arla · Skyr NaturOpen Food Facts", "Skyr, isländischBLS", "Skyr VanilleYazio"]);
+  assert.equal(textOf(dialogs[0].status), "Yazio nicht erreichbar.");
+});
+
+test("a pending online search no longer touches the status after a new search or a pick, and shows the hints", async () => {
+  const pending = [];
+  const api = async (path, options) => {
+    if (path.endsWith("/templates")) return { templates: [] };
+    const body = JSON.parse(options.body);
+    if (!body.online) return { foods: [OWN], local: true };
+    return new Promise((resolve) => { pending.push(resolve); });
+  };
+  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], { ...SEARCH_GLOBALS, api });
+  context.openNutritionCompose();
+  const { form, nodes, status } = dialogs[0];
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  const search = async () => { form.elements.query.value = "Skyr"; named(nodes, "Suchen").fire("click"); await settle(); };
+  const ask = () => named(nodes.find((node) => node.className === "swap-sections").descendants(), "Online suchen");
+  const answer = { foods: ONLINE, failed_sources: ["yazio"], failed_reasons: { yazio: "food_database_auth_failed" }, hints: ["Yazio-Zugangsdaten prüfen."] };
+  // A second search while the first online request is pending: the old answer is dropped.
+  await search();
+  ask().fire("click");
+  await search();
+  pending[0](answer);
+  await settle();
+  assert.equal(textOf(status), "");
+  assert.deepEqual(labels(nodes.find((node) => node.className === "swap-sections")), ["Skyr naturEigenes Produkt"]);
+  // The answer of a current request shows its hint, and a rejected login is no "nicht erreichbar".
+  ask().fire("click");
+  pending[1](answer);
+  await settle();
+  assert.equal(textOf(status), "Yazio-Zugangsdaten prüfen.");
+  // A pick while a request is pending also makes it stale.
+  await search();
+  ask().fire("click");
+  nodes.find((node) => node.className === "swap-sections").descendants().find((node) => node.className === "swap-result").fire("click");
+  pending[2]({ ...answer, failed_sources: ["open_food_facts"], failed_reasons: {}, hints: [] });
+  await settle();
+  assert.equal(textOf(status).includes("nicht erreichbar"), false);
+});
+
+test("the meal swap keeps its unit filter in both sections and names a failed source", async () => {
+  const calls = [];
+  const nodes = { query: { value: "Skyr" }, results: new FakeElement("div"), swapStatus: new FakeElement("output") };
+  const row = { unit: "g", originalUnit: "g" };
+  const api = async (path, options) => {
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    return body.online ? { foods: ONLINE, failed_sources: ["open_food_facts"] } : { foods: [OWN, { ...OWN, id: "p2", basis_unit: "ml" }] };
+  };
+  const { searchNutritionMealSwap } = extractFunctions("nutrition-meal-edit.js", ["nutritionSearchSections", "searchNutritionMealSwap"], {
+    ...SEARCH_GLOBALS, api, document: fakeDocument(), state: { sessionGeneration: 1 }, nutritionMealEdit: { swapRow: row, generation: 1, searchSequence: 0 },
+    nutritionMealEditNodes: () => nodes, nutritionMealSwapResult: (swapRow, food) => { const item = new FakeElement("li"); item.className = "swap-result"; item.textContent = food.id; return item; },
+    NUTRITION_SOURCE_NAMES: { open_food_facts: "Open Food Facts" },
+  });
+  await searchNutritionMealSwap();
+  assert.deepEqual([calls, labels(nodes.results)], [[{ query: "Skyr" }], ["p1"]]);
+  await named(nodes.results.descendants(), "Online suchen").fire("click");
+  assert.deepEqual(calls[1], { query: "Skyr", online: true });
+  assert.deepEqual(labels(nodes.results), ["p1", "off:1", "bls:C1", "yazio:1"]);
+  assert.equal(nodes.swapStatus.textContent, "Open Food Facts nicht erreichbar.");
 });
 
 test("the one-tap log of a saved meal opens the batch dialog for a pot and logs a plain meal at once", async () => {
