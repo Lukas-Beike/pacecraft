@@ -229,6 +229,45 @@ def measurement_sd_pct(
     return found.sd_pct * MEDIAN_GAIN[round(statistics.median(counts))]
 
 
+def _sum_sd_mm(measurement: SkinfoldMeasurement, sd_mm: float) -> float:
+    """One measurement's SD of its site sum: the one-reading SD of each site,
+    times the gain of the median of its own readings (#4928)."""
+    readings = measurement.readings or {}
+    counts = [len(readings.get(site, (0.0,))) for site in measurement.folds_mm]
+    return (
+        sd_mm * math.sqrt(len(counts)) * MEDIAN_GAIN[round(statistics.median(counts))]
+    )
+
+
+def skinfold_sum(measurements: Sequence[SkinfoldMeasurement]) -> dict[str, Any] | None:
+    """The newest measurement's site sum in mm, its change since the previous
+    measurement of the same sites, and the smallest change that is real at
+    95 %: 1.96 x the SD of the difference of two measurements (#4928). The band
+    is None until the athlete's repeatability is known (``MIN_REPEAT_SITES``)."""
+    if not measurements:
+        return None
+    newest = measurements[0]
+    total = sum(newest.folds_mm.values())
+    before = next(
+        (m for m in measurements[1:] if set(m.folds_mm) == set(newest.folds_mm)), None
+    )
+    sd_mm = repeatability(measurements).sd_mm
+    band = (
+        None
+        if sd_mm is None or before is None
+        else 1.96 * math.hypot(_sum_sd_mm(newest, sd_mm), _sum_sd_mm(before, sd_mm))
+    )
+    change = None if before is None else total - sum(before.folds_mm.values())
+    return {
+        "mm": round(total, 1),
+        "measured_on": newest.measured_on.isoformat(),
+        "since": None if before is None else before.measured_on.isoformat(),
+        "change_mm": None if change is None else round(change, 1),
+        "band_mm": None if band is None else round(band, 1),
+        "beyond_band": None if band is None or change is None else abs(change) > band,
+    }
+
+
 def birth_year_of(profile_json: str | None) -> int | None:
     """The profile's birth year, or None when it is missing or unreadable."""
     try:
@@ -257,6 +296,7 @@ def public_measurement(measurement: SkinfoldMeasurement) -> dict[str, Any]:
         ],
         "body_fat_pct": measurement.body_fat_pct,
         "age_outside_fit": measurement.age_outside_fit,
+        "sum_mm": round(sum(measurement.folds_mm.values()), 1),
     }
 
 
@@ -308,6 +348,8 @@ class SkinfoldService:
             "measurements": [public_measurement(item) for item in found[:LIST_LIMIT]],
             # "Deine Messgenauigkeit: ± 0,9 %-Punkte (aus 24 Wiederholungen)" (#3556).
             "repeatability": _public_repeatability(found),
+            # The site sum, its change and the band a real change exceeds (#4928).
+            "sum": skinfold_sum(found),
             "birth_year_known": birth_year is not None,
             "sites": {sex.value: list(sites) for sex, sites in SKINFOLD_SITES.items()},
         }

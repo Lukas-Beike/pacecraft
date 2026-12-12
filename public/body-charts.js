@@ -913,6 +913,21 @@ function waterHintText(hint, reading) {
   return named.length ? "Wahrscheinlich Wasser: gestern viel Salz und Kohlenhydrate" : null;
 }
 
+// "Hautfalten-Summe" (#4928): the newest site sum, its change since the previous measurement and
+// whether it lies beyond the athlete's own measurement error; no row without a measurement.
+function skinfoldSumRow(sum) {
+  if (!sum) return null;
+  const mm = (value) => AppFormat.number(Math.abs(value), { digits: 1, minDigits: 1 });
+  let note = `Hautfalten · ${dateLabel(sum.measured_on)}`;
+  if (sum.since) {
+    const change = `${sum.change_mm < 0 ? "−" : "+"}${mm(sum.change_mm)} mm seit ${dateLabel(sum.since)}`;
+    const side = sum.beyond_band ? "über" : "innerhalb";
+    const error = sum.band_mm == null ? "Messfehler noch unbekannt" : `${side} deinem Messfehler (± ${mm(sum.band_mm)} mm)`;
+    note = `${change} · ${error}`;
+  }
+  return bodyOverviewRow("skinfold_sum", "Hautfalten-Summe", "mm", { value: sum.mm, note }, null);
+}
+
 function bodyOverviewRow(metric, title, unit, reading, edit) {
   return h("tr", { dataset: { metric } }, h("th", { scope: "row" }, title, reading.note && h("small", null, reading.note), reading.hint && h("small", { className: "water-hint" }, reading.hint)),
     h("td", null, reading.value == null ? reading.text : analysisValue(reading.value, unit)), h("td", null, edit));
@@ -1505,7 +1520,7 @@ function renderBodyAnalysis(body) {
   const fatAction = fat.failed ? bodyRetryButton() : bodyEditButton("Körperfett eintragen", openBodyFatDialog);
   const fatRow = bodyOverviewRow("body_fat_pct", "Körperfett", "%", fat, fatAction);
   fatRow.addEventListener("click", (event) => { if (!event.target.closest("button")) void openBodyFatDialog(); });
-  const rows = [bodyOverviewRow("weight_kg", "Gewicht", "kg", weight, bodyEditButton("Gewicht eintragen", openWeightDialog)), fatRow];
+  const rows = [bodyOverviewRow("weight_kg", "Gewicht", "kg", weight, bodyEditButton("Gewicht eintragen", openWeightDialog)), fatRow, skinfoldSumRow(skinfoldRead?.sum)].filter(Boolean);
   // The fat-free mass stays derived from the two values, without a pencil (#3402).
   if (weight.value != null && fat.value != null && !fat.device) rows.push(bodyOverviewRow("lean_mass_kg", "Fettfreie Masse", "kg", { value: bodyLeanMass(weight, fat, energyRead?.body) }, null));
   // The scale's other values, Garmin's newest each, read-only (#4799).
