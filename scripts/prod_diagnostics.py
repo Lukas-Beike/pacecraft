@@ -211,6 +211,16 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
                 "wahoo",
                 "intervals",
             ),
+            # Days with more than one weigh-in, in the window and the 12 weeks (#4927).
+            *_under(
+                "latest_window_weighin_sources.multi_days",
+                *(multi := ("days", "timed_days", "spread_days")),
+            ),
+            *_under("history_weighin_sources.multi_days", *multi),
+            *_under("history_weighin_sources.by_source", "app", "garmin"),
+            *_under(
+                "history_weighin_sources.dropped_days", "garmin", "wahoo", "intervals"
+            ),
             # Complete days the former activity-scaled rule dropped (#3553), the
             # fit's estimated windows per store rule (#3554).
             "latest_window_former_rule_days",

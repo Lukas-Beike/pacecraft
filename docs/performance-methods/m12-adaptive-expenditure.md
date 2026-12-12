@@ -468,6 +468,7 @@ bias that is the same on every day is not visible in the band.
 | `RESTING_LOOKBACK_DAYS` | `90` | `backend/athlete/body_records.py` | How far back a weigh-in or body fat still counts for a current value. |
 | `BODY_GRACE_DAYS` | `1` | `backend/athlete/body_records.py` | A skinfold taken up to a day after the view's end still counts (#3336). |
 | `APP_SOURCE` | `'app'` | `backend/athlete/body_records.py` | The weigh-in source rule (athlete decisions, #3557): the app's own records, entered (no provider) or a dated profile value (app), win their day; Garmin's are copies of them and fill only a day without one. Any other provider's value, such as Wahoo's stored profile weight, never counts. |
+| `MULTI_SPREAD_KG` | `0.5` | `backend/athlete/body_records.py` | Two weigh-ins of one day further apart than this count as a real difference (#4927). |
 | `SKINFOLD_LABEL` | `'Hautfalten'` | `backend/athlete/body_records.py` |  |
 | `ENTERED_LABEL` | `'Lokal'` | `backend/athlete/body_records.py` |  |
 <!-- END GENERATED CONSTANTS -->
