@@ -354,6 +354,7 @@ def _domain_routes(
             nutrition.product_refresh,
             nutrition.product_cleanup,
             nutrition.race_plan,
+            nutrition.product_reprice,
         ),
         SyncCommandPostRoute(sync_command_endpoint),
         PrivacyDeletePostRoutes(privacy_delete),

@@ -936,7 +936,13 @@ function nutritionProductForm(product = {}) {
   setNutritionProductMetadata(form, product);
   setNutritionProductConfidence(form, product);
   if (product.origin && nutritionIsDatabaseProduct(product)) lockNutritionDatabaseFields(form);
+  form.dataset.values = nutritionProductValues(form);
   return form;
+}
+
+// The values a saved meal prices from; a save that changes one may offer to correct the past meals (#4926).
+function nutritionProductValues(form) {
+  return JSON.stringify([...Object.keys(NUTRITION_FIELD_NAMES), "basis_amount", "basis_unit"].map((key) => form.elements.namedItem(key)?.value ?? ""));
 }
 
 // A database owns name, brand, EAN and basis of its entry: shown, not editable.
@@ -1156,6 +1162,79 @@ async function runNutritionCleanup() {
     showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `${result.count} ${result.count === 1 ? "Produkt" : "Produkte"} gelöscht.`, result.change, () => reloadNutritionProducts());
   } catch (error) {
     document.querySelector("#nutritionCleanupStatus").textContent = error.message;
+    setSaving(confirm, false);
+  }
+}
+
+// "Frühere Einträge korrigieren?" (#4926): after a product's values changed, the meals that used it hold the
+// old ones, which bends the 12-week windows. The server names the meals and the change; nothing is
+// preselected, "Nur das Produkt" keeps the past as it is, and one confirmed run corrects the meals with one undo.
+const NUTRITION_REPRICE_MACROS = [["carbs_g", "Kohlenhydrate"], ["protein_g", "Protein"], ["fat_g", "Fett"]];
+const NUTRITION_REPRICE_LISTED = 3;
+let nutritionRepriceProductId = null;
+
+function nutritionRepriceSigned(value) {
+  return `${value < 0 ? "−" : "+"}${AppFormat.number(Math.abs(value), { digits: 1 })}`;
+}
+
+function nutritionRepriceText({ product, count, days, totals }) {
+  const changes = NUTRITION_REPRICE_MACROS.filter(([key]) => totals[key]).map(([key, label]) => `${label} ${nutritionRepriceSigned(totals[key])} g`);
+  if (totals.kcal) changes.unshift(`${nutritionRepriceSigned(totals.kcal)} kcal`);
+  const entries = count === 1 ? "1 früheren Eintrag" : `${count} früheren Einträgen`;
+  const dayText = days === 1 ? "1 Tag" : `${days} Tagen`;
+  const where = `${entries} an ${dayText}`;
+  const effect = changes.length ? `Mit den neuen Werten: ${changes.join(", ")}.` : "Mit den neuen Werten ändern sich Zucker, Ballaststoffe oder Salz.";
+  return `${product.name} steckt in ${where}. ${effect}`;
+}
+
+function nutritionRepriceLines(entries) {
+  const whole = (kcal) => AppFormat.number(Math.round(kcal), { digits: 0 });
+  const lines = entries.slice(0, NUTRITION_REPRICE_LISTED).map((entry) => {
+    const day = `${entry.meal_date.slice(8, 10)}.${entry.meal_date.slice(5, 7)}.`;
+    return `${day} · ${NUTRITION_STORED_MEAL_LABELS[entry.meal_type] || "Mahlzeit"} · ${whole(entry.kcal_before)} → ${whole(entry.kcal_after)} kcal`;
+  });
+  if (entries.length > NUTRITION_REPRICE_LISTED) lines.push(`… ${entries.length - NUTRITION_REPRICE_LISTED} weitere`);
+  return lines;
+}
+
+function showNutritionReprice(preview) {
+  nutritionRepriceProductId = preview.product.id;
+  document.querySelector("#nutritionRepriceText").textContent = nutritionRepriceText(preview);
+  const list = document.querySelector("#nutritionRepriceList");
+  list.open = false;
+  list.querySelector("ul").replaceChildren(...nutritionRepriceLines(preview.entries).map((line) => h("li", null, line)));
+  const confirm = document.querySelector("#nutritionRepriceConfirm");
+  confirm.textContent = `${preview.count} ${preview.count === 1 ? "Eintrag" : "Einträge"} korrigieren`;
+  setSaving(confirm, false);
+  document.querySelector("#nutritionRepriceStatus").textContent = "";
+  document.querySelector("#nutritionRepriceDialog").showModal();
+}
+
+// Asked only after a saved edit that changed the values; the product is saved either way, so a failed
+// preview simply offers nothing.
+async function offerNutritionReprice(productId) {
+  const generation = state.sessionGeneration;
+  try {
+    const preview = await api(`/api/nutrition/products/reprice?id=${encodeURIComponent(productId)}`);
+    if (generation === state.sessionGeneration && preview.count > 0) showNutritionReprice(preview);
+  } catch {
+    // Nothing past changes without the athlete's answer.
+  }
+}
+
+async function runNutritionReprice() {
+  const confirm = document.querySelector("#nutritionRepriceConfirm");
+  const generation = state.sessionGeneration;
+  setSaving(confirm, true);
+  try {
+    const result = await api("/api/nutrition/products/reprice", { method: "POST", body: JSON.stringify({ id: nutritionRepriceProductId, confirmed: true }) });
+    if (generation !== state.sessionGeneration) return;
+    document.querySelector("#nutritionRepriceDialog").close();
+    resetEnergy();
+    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `${result.count} ${result.count === 1 ? "Eintrag" : "Einträge"} korrigiert.`, result.change, () => { resetEnergy(); return reloadNutritionProducts(); });
+  } catch (error) {
+    if (generation !== state.sessionGeneration) return;
+    document.querySelector("#nutritionRepriceStatus").textContent = error.message;
     setSaving(confirm, false);
   }
 }
@@ -1594,6 +1673,8 @@ async function submitNutritionProductForm(form) {
     showNutritionReceipt(status, message, saved.change, () => reloadNutritionProducts());
     // A new product is selected for a meal at once, no search needed (#3435).
     if (!payload.id && saved.product?.id && saved.product.basis_unit) void useNutritionProduct(normalizeNutritionProduct(saved.product));
+    // An edit that changed the values may correct the past meals too (#4926).
+    if (payload.id && saved.product?.id && nutritionProductValues(form) !== form.dataset.values) void offerNutritionReprice(saved.product.id);
   } catch (error) {
     if (generation === state.sessionGeneration) status.textContent = `Produkt konnte nicht gespeichert werden: ${error.message}`;
   } finally {
@@ -1675,6 +1756,8 @@ document.querySelector("#nutritionCleanupButton")?.addEventListener("click", () 
 document.querySelector("#nutritionCleanupDays")?.addEventListener("change", () => void loadNutritionCleanup());
 document.querySelector("#nutritionCleanupCancel")?.addEventListener("click", () => document.querySelector("#nutritionCleanupDialog").close());
 document.querySelector("#nutritionCleanupForm")?.addEventListener("submit", (event) => { event.preventDefault(); void runNutritionCleanup(); });
+document.querySelector("#nutritionRepriceForm")?.addEventListener("submit", (event) => { event.preventDefault(); void runNutritionReprice(); });
+document.querySelector("#nutritionRepriceSkip")?.addEventListener("click", () => document.querySelector("#nutritionRepriceDialog").close());
 document.querySelector("#nutritionProductManual")?.addEventListener("click", () => saveNutritionProduct({ source: "manual", basis_amount: 100, basis_unit: "g" }));
 document.querySelector("#nutritionBarcodeButton")?.addEventListener("click", () => void scanNutritionBarcode());
 document.querySelector("#nutritionBarcodeCancel")?.addEventListener("click", () => document.querySelector("#nutritionBarcodeDialog")?.close());

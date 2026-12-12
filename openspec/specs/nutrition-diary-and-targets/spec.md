@@ -196,7 +196,7 @@ The system SHALL compute displayed sugar and salt from the quantity and nutrient
 
 #### Scenario: Product changes after consumption
 - **WHEN** a product's current nutrient definition changes after a meal was recorded
-- **THEN** historical sugar and salt continue to use the consumed product snapshot.
+- **THEN** historical sugar and salt continue to use the consumed product snapshot, except where the athlete confirms the correction of the past meals of that product, which re-prices their snapshots with the new values (athlete, 2026-12-12, #4926).
 
 #### Scenario: Composite or database recipe
 - **WHEN** a consumed recipe contains multiple frozen ingredients or scaled portions

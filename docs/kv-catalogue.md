@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-155 keys and 13 key patterns; `<value>` stands for a value the code computes.
+155 keys and 14 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -130,6 +130,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `morning_checkin_running` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `morning_checkin_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `nutrition_product_cleanup:<value>` | backend/nutrition/product_cleanup.py:ProductCleanupService.run | backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs<br>backend/nutrition/product_cleanup.py:ProductCleanupService.restore_in_transaction | yes | - | - |
+| `nutrition_product_reprice:<value>` | backend/nutrition/product_reprice.py:ProductRepriceService.run | backend/nutrition/product_reprice.py:ProductRepriceService._prune_runs<br>backend/nutrition/product_reprice.py:ProductRepriceService.restore_in_transaction | yes | - | - |
 | `openai_conversation_id` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_rate_limits` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
@@ -210,6 +211,7 @@ read. A new key needs no entry: it appears here when its write is added.
 - `threshold_zone_preview:` is deleted by prefix by `backend/db/migrations.py:_v36_rows`
 - `idempotency:` is deleted by prefix by `backend/http_api/idempotency.py:IdempotencyStore.store`
 - `nutrition_product_cleanup:` is deleted by prefix by `backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs`
+- `nutrition_product_reprice:` is deleted by prefix by `backend/nutrition/product_reprice.py:ProductRepriceService._prune_runs`
 - `garmin_calls_` is deleted by prefix by `backend/sync/garmin_call_counts.py:GarminCallCounts._flush`
 - `garmin_snapshot` is left out of the export; nothing writes it
 - `garmin_snapshot_legacy` is left out of the export; nothing writes it

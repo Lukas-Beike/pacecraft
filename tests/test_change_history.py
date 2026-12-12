@@ -168,6 +168,9 @@ RELEASED_AUDIT_FIELDS = {
     "nutrition_product_cleanup": frozenset(
         ["days", "operation_id", "products", "removed_at"]
     ),
+    "nutrition_product_reprice": frozenset(
+        ["entries", "operation_id", "product_id", "repriced_at"]
+    ),
     "nutrition_template": frozenset(
         [
             "carbs_g",

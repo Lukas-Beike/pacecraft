@@ -136,6 +136,32 @@ class NutritionProductHttpContractTests(unittest.TestCase):
         )
         self.handler.send_json.assert_called_once_with(200, result)
 
+    def test_reprice_previews_by_query_and_runs_only_on_a_body(self):
+        # #4926: the GET reads, the POST hands the body to the run, which checks the confirmation.
+        reprice = Mock()
+        routes = NutritionPostRoutes(
+            diary_service=lambda: self.diary,
+            meal_library_service=lambda: self.meal_library,
+            product_reprice=lambda: reprice,
+        )
+        self.handler.path = "/api/nutrition/products/reprice?id=off%3A1"
+        reprice.preview.return_value = {"count": 2}
+        dispatch_route(routes, self.handler, "/api/nutrition/products/reprice")
+        reprice.preview.assert_called_once_with("off:1")
+        reprice.run.assert_not_called()
+        self.handler.send_json.assert_called_once_with(200, {"count": 2})
+
+        self.handler.reset_mock()
+        self.handler.read_json.return_value = {"id": "off:1", "confirmed": True}
+        reprice.run.return_value = {"ok": True, "count": 2, "change": None}
+        dispatch_route(
+            routes, self.handler, "/api/nutrition/products/reprice", method="POST"
+        )
+        reprice.run.assert_called_once_with({"id": "off:1", "confirmed": True})
+        self.handler.send_json.assert_called_once_with(
+            200, {"ok": True, "count": 2, "change": None}
+        )
+
     def test_get_products_barcode_uses_local_first_lookup_contract(self):
         self.handler.path = "/api/nutrition/products?barcode=4006381333931"
         self.meal_library.product_catalog.lookup_product.return_value = {
