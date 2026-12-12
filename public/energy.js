@@ -342,6 +342,12 @@ function energySourceName(row) {
   return row.split.learned_kcal == null ? name : `${name} mit übrigem Alltag`;
 }
 
+// "Krafttraining 07:10 · 45 min" and the session's net kcal, "–" when it is unpriced.
+function energySessionRow(session) {
+  const name = [session.label, session.start].filter(Boolean).join(" ") + (session.duration_min ? ` · ${session.duration_min} min` : "");
+  return h("li", { className: "energy-session" }, h("span", null, name), h("span", null, session.kcal == null ? "–" : formatWhole(session.kcal)));
+}
+
 // The diary's "Verbrauch" (#3703): the outlined source only, as a stacked bar and a row per part,
 // then the day total with its band; the comparison of all sources is Verlauf's.
 function energyUsage(read) {
@@ -350,7 +356,10 @@ function energyUsage(read) {
   if (!row?.split) return h("div", { className: "energy-usage" }, head, h("p", "muted", "Noch keine Quelle"));
   const parts = energyRowParts(row.split);
   const texts = parts.map((part) => energyPartText(read, row, part));
-  const items = parts.map(([, part, label], index) => h("li", { dataset: { part } }, h("span", null, label), h("span", null, texts[index])));
+  // Under Sport one row per session, the prices summed into it; Garmin's own Sport is not their sum (#4946).
+  const sessions = row.source === "device" ? [] : (read.day_sports || []);
+  const items = parts.flatMap(([, part, label], index) => [h("li", { dataset: { part } }, h("span", null, label), h("span", null, texts[index])),
+    ...(part === "sport" ? sessions.map(energySessionRow) : [])]);
   // A part whose data has not arrived says so in its row and draws no segment (#3784).
   const drawn = parts.filter(([, part]) => !row.pending_parts?.includes(part));
   const bar = energySplitBar(row.split, drawn, parts.map(([, , label], index) => `${label} ${texts[index]}`).join(" · "));

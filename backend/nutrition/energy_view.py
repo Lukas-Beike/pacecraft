@@ -33,6 +33,7 @@ from backend.athlete.body_records import weight_trend
 from backend.athlete.profile import LEARNED_EVERYDAY_FIELD
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
+from backend.nutrition.day_sports import day_sports
 from backend.nutrition.energy_balance import (
     BAND_Z,
     SHORT_EDGE_DAYS,
@@ -2027,6 +2028,8 @@ def read_energy_view(
         for cost in costs
         if cost.day == day and cost.met is not None
     ]
+    # The sessions behind the day's Sport value, with the prices already summed (#4946).
+    view["day_sports"] = day_sports(costs, day)
     return view
 
 

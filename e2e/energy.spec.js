@@ -216,6 +216,22 @@ test("@responsive the early-morning card totals its rest and names the parts wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
+// #4946: a strength session and a run show as two rows under Sport whose kcal add up to it.
+test("@responsive the energy card lists each session under Sport, adding up to the Sport row", async ({ page }) => {
+  await shapeEnergy(page, (data) => ({ ...data, day_partial: false, outlined: "katch_mcardle", best: null, wellness: null, goal: null,
+    day_sports: [
+      { sport: "strength", label: "Krafttraining", start: "07:10", duration_min: 45, kcal: 120, method: "met" },
+      { sport: "run", label: "Laufen", start: "18:00", duration_min: 60, kcal: 173, method: "minetti" },
+    ],
+    rows: [...data.rows.filter((row) => row.source !== "katch_mcardle"),
+      formulaRow("katch_mcardle", { resting_kcal: 1800, neat_kcal: 400, sport_kcal: 293, tef_kcal: 200 }, { total_kcal: 2693 })] }));
+  await page.goto("/#nutrition/diary");
+  const card = page.locator("#nutritionEnergy [data-energy]");
+  await expect(card.locator(".energy-parts li")).toHaveText(["Ruhe1.800", "Schritte & Treppen400", "Sport293", "Krafttraining 07:10 · 45 min120", "Laufen 18:00 · 60 min173", "Verdauung200", /^Tag gesamt2\.693/]);
+  await expect(card.locator(".energy-session")).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 // #3395: the card shows the diary's selected day; switching the date reads that day.
 test("@responsive the energy card follows the diary date: sport per day, today bis jetzt", async ({ page }) => {
   const asked = [];

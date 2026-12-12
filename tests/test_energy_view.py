@@ -851,6 +851,11 @@ class EnergyViewTests(unittest.TestCase):
         # it; without a rating MET 3.5: 2.5 x 1,680 x 3,600 / 86,400 = 175.
         self.assertEqual([], view["strength"])
         self.assertEqual([{"rpe": None, "met": 3.5, "kcal": 175}], day3["strength"])
+        # #4946: the day's sessions by start, the unpriced swim unknown.
+        self.assertEqual(
+            [("swim", None), ("strength", 175)],
+            [(s["sport"], s["kcal"]) for s in day3["day_sports"]],
+        )
         # 70 kg at 12 %: 61.6 kg lean mass, Katch-McArdle 370 + 21.6 x 61.6.
         self.assertEqual(1701, row(view, "katch_mcardle")["resting_kcal"])
         self.assertEqual(DAY1.isoformat(), view["body"]["date"])

@@ -172,7 +172,10 @@ class AthleteGetRoutes:
         without a goal, and `goal_days`, for `28d` with the goal `lose` the
         effective deficit of each day of today's week by date, else null; #4580),
         `strength` (the day's strength sessions with `rpe`, local first, the
-        `met` it set and `kcal`, #3530), `flagged` (meals marked as estimated: `days` in
+        `met` it set and `kcal`, #3530), `day_sports` (the day's sessions by start
+        with `sport`, its German `label`, `start` as `HH:MM` or null, `duration_min`,
+        net `kcal` or null and the `method` that priced it; with every session priced
+        their kcal add up to the Sport value, #4946), `flagged` (meals marked as estimated: `days` in
         the latest window, `unflagged` from the latest window without any
         flagged day or null, `corrected` with the learned per-entry correction
         or null, `bias_pct` and `bias_band_pct` or null), `basis` (`days`, `complete_days`,

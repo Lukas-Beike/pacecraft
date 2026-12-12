@@ -433,7 +433,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energySessionRow", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -1045,4 +1045,30 @@ test("one period table serves every Körper and Ernährung selector (#3839)", ()
   // 4 Wochen draw days, every longer period calendar weeks of 4, 13, 26 and 52.
   assert.equal(JSON.stringify(ANALYSIS_PERIODS.map((item) => [analysisPeriodWeekly(item.key), item.weeks])), JSON.stringify([[false, 4], [true, 13], [true, 26], [true, 52]]));
   assert.equal(analysisPeriod("unknown").key, "28d");
+});
+
+// #4946: under Sport one indented row per session; their kcal add up to the Sport row.
+test("the usage card lists each session under Sport, none for a day without one or for Garmin's own row", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const { energyUsage } = extractFunctions(["body-charts.js", "energy.js"], ENERGY_CARD_FUNCTIONS, ENERGY_CARD_GLOBALS(h));
+  const split = { resting_kcal: 1850, neat_kcal: 420, sport_kcal: 293, tef_kcal: 210 };
+  const read = {
+    outlined: "own", day_partial: false, basis: { days: 28, complete_days: 24, insufficient: null }, body: { source: "skinfold" },
+    rows: [
+      { source: "own", split, total_kcal: 2773, total_band_kcal: 150 },
+      { source: "device", label: "Synthetic Watch", split: { ...split, sport_kcal: 255 }, total_kcal: 2735 },
+    ],
+    day_sports: [
+      { sport: "strength", label: "Krafttraining", start: "07:10", duration_min: 45, kcal: 120, method: "met" },
+      { sport: "run", label: "Laufen", start: "18:00", duration_min: 60, kcal: 173, method: "minetti" },
+      { sport: "swim", label: "Schwimmen", start: null, duration_min: null, kcal: null, method: "unknown" },
+    ],
+  };
+  const list = (card) => card.children[2];
+  const items = list(energyUsage(read)).children;
+  assert.deepEqual(items.map(textOf).slice(2, 7), ["Sport293", "Krafttraining 07:10 · 45 min120", "Laufen 18:00 · 60 min173", "Schwimmen–", "Verdauung210"]);
+  assert.deepEqual(items.slice(3, 6).map((item) => item.className), ["energy-session", "energy-session", "energy-session"]);
+  assert.equal(120 + 173, split.sport_kcal);
+  assert.equal(list(energyUsage({ ...read, day_sports: [] })).children.length, 5, "a day without a session has no sub-rows");
+  assert.equal(list(energyUsage({ ...read, outlined: "device" })).children.length, 5, "Garmin's Sport is its own value, not the sum of the sessions");
 });
