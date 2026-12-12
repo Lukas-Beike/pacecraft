@@ -17,7 +17,7 @@ ErrorFactory = Callable[[str], Exception]
 INTERVALS_API_BASE_URL = "https://intervals.icu/api/v1"
 # Pacecraft sends no training to Intervals.icu (#4866): it reads, and writes one
 # thing, a day's nutrition totals (#4867).
-TRAINING_WRITES_STOPPED = "Pacecraft sendet kein Training an Intervals.icu."
+TRAINING_WRITES_STOPPED = "Fuelcraft sendet kein Training an Intervals.icu."
 # The only fields of the one allowed write: kcal consumed, carbohydrates,
 # protein and total fat of a day's wellness record (Intervals.icu API docs).
 NUTRITION_WELLNESS_FIELDS = frozenset(

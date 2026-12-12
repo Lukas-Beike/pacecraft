@@ -472,7 +472,7 @@ Each credential field SHALL state its source ("In der App gespeichert", "Server-
 Evidence: `public/provider-connections.js::credentialSourceView`; `public/provider-connections.js::submitGarminLogin`; `public/provider-connections.js::submitGarminMfa`; `public/sync-actions.js::fullResync`; `public/sync-actions.js::waitForFullResync`; `public/sync-actions.js::syncGarmin`; `public/wahoo-connection.js::takeWahooReturnOutcome`. Tests: `tests/provider-connections.test.cjs::a discarded pending login returns from the MFA step to the login form`; `tests/wahoo-connection.test.cjs::a slow resync is polled, not reported as a failure, even when a single poll fails`; `e2e/wahoo-connection.spec.js::the OAuth return outcome is announced once and removed from the address`.
 
 ### Requirement: One Intervals.icu write, a day's nutrition totals
-The system SHALL refuse every non-GET request to Intervals.icu before it leaves the process with 409 `training_writes_stopped` ("Pacecraft sendet kein Training an Intervals.icu."), except `put_nutrition_totals`, which sends the four nutrition fields of one ISO day to its wellness record (athlete decisions, 2026-12-09, #4866 and #4867).
+The system SHALL refuse every non-GET request to Intervals.icu before it leaves the process with 409 `training_writes_stopped` ("Fuelcraft sendet kein Training an Intervals.icu."), except `put_nutrition_totals`, which sends the four nutrition fields of one ISO day to its wellness record (athlete decisions, 2026-12-09, #4866 and #4867).
 
 #### Scenario: Write attempt
 - **WHEN** code calls `post`, `put` or `delete` on the Intervals.icu client, or `put_nutrition_totals` with another field, a missing field, a non-number or a day that is not an ISO date

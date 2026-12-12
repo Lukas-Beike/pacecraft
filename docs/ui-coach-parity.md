@@ -87,4 +87,4 @@ Write routes that are no athlete action on data: `POST /api/login`,
 `POST /api/logout`, `POST /api/diagnostics/delete`, `POST /api/logs/delete`.
 
 Training, plans, competitions, check-ins, equipment and the calendar left
-Pacecraft with #4866; they live in Intervals.icu.
+Fuelcraft with #4866; they live in Intervals.icu.

@@ -1,6 +1,6 @@
-# Pacecraft
+# Fuelcraft
 
-Nutrition, body values and energy balance for one athlete. Pacecraft is a private, mobile-first PWA that keeps a food diary, products and saved meals, weight, body fat and skinfolds, and an energy model that prices each day from the athlete's Garmin activities, in an encrypted local database. Coaching runs in the athlete's MCP client ([privacy](docs/operations.md)). Training lives in Intervals.icu: Pacecraft reads its calendar for the next days and writes only each diary day's totals (kcal, carbohydrates, protein, fat) to its wellness record, and sends nothing but weight and body fat to Garmin and the profile weight to Wahoo ([every call](docs/provider-endpoints.md)).
+Nutrition, body values and energy balance for one athlete. Fuelcraft is a private, mobile-first PWA that keeps a food diary, products and saved meals, weight, body fat and skinfolds, and an energy model that prices each day from the athlete's Garmin activities, in an encrypted local database. Coaching runs in the athlete's MCP client ([privacy](docs/operations.md)). Training lives in Intervals.icu: Fuelcraft reads its calendar for the next days and writes only each diary day's totals (kcal, carbohydrates, protein, fat) to its wellness record, and sends nothing but weight and body fat to Garmin and the profile weight to Wahoo ([every call](docs/provider-endpoints.md)).
 
 It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale). Never expose it directly to the internet; use an authenticated TLS reverse proxy if it must be reachable from outside.
 
@@ -90,7 +90,7 @@ Releases keep the athlete's encrypted database. Schema v26 (release 2.0.5, the f
 
 ## Medical disclaimer
 
-Pacecraft is a personal nutrition and energy tracker, not a medical device. The app's own calculations are local methods; recommendations come from the AI model of your MCP client. Consult a physician before a large energy deficit or when recovering from illness or injury.
+Fuelcraft is a personal nutrition and energy tracker, not a medical device. The app's own calculations are local methods; recommendations come from the AI model of your MCP client. Consult a physician before a large energy deficit or when recovering from illness or injury.
 
 ## License
 

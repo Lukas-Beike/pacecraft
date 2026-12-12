@@ -147,7 +147,7 @@ class TurnWriteGateTests(unittest.TestCase):
                 denial = denied(make_gate(), tool, remote_flag)
                 self.assertEqual(denial["gate_reason"], "remote_not_requested")
                 self.assertEqual(denial["reason"], "write_not_authorized")
-                self.assertIn("Pacecraft", denial["message"])
+                self.assertIn("Fuelcraft", denial["message"])
                 for provider in ("Garmin", "Wahoo", "Intervals"):
                     self.assertNotIn(provider, denial["message"])
         denial = denied(make_gate(), "start_provider_refresh", {"full_resync": True})

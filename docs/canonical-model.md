@@ -1,6 +1,6 @@
 # Canonical data model
 
-Every provider speaks its own vocabulary. Pacecraft maps all of it once, at the edge, into provider-neutral records, and every reader (API, UI, Coach, derived metrics) works on those records only. The field-by-field reference is the [canonical field map](canonical-field-map.md); this page explains how the pieces fit together.
+Every provider speaks its own vocabulary. Fuelcraft maps all of it once, at the edge, into provider-neutral records, and every reader (API, UI, Coach, derived metrics) works on those records only. The field-by-field reference is the [canonical field map](canonical-field-map.md); this page explains how the pieces fit together.
 
 ## Provider-neutral records
 

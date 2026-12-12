@@ -156,7 +156,7 @@ class McpWriteTests(unittest.TestCase):
         self.assertEqual(replaced["status"], "not_performed")
         self.assertEqual(replaced["gate_reason"], "impact_not_confirmed")
         # MCP guidance names the app, not a question in this chat.
-        self.assertIn("Pacecraft-App", replaced["message"])
+        self.assertIn("Fuelcraft-App", replaced["message"])
         self.assertNotIn("clarify_coach_request", replaced["message"])
 
     def test_skinfolds_are_saved_and_pushed_like_the_app(self) -> None:

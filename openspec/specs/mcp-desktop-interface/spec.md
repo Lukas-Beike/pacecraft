@@ -208,7 +208,7 @@ The system SHALL check every MCP write with the Coach write gate by the credenti
 
 #### Scenario: Removing or bulk call
 - **WHEN** an offered tool's call archives, deletes or replaces records, or is a bulk call, that no table names
-- **THEN** it is denied with `impact_not_confirmed`, nothing is written, and the guidance names the Pacecraft app; no count of writes or records makes a call bulk
+- **THEN** it is denied with `impact_not_confirmed`, nothing is written, and the guidance names the Fuelcraft app; no count of writes or records makes a call bulk
 
 #### Scenario: Guards keyed on an athlete-started turn
 - **WHEN** a call needs what an athlete's message or a classifier once confirmed (full resync, an unnamed sync, delete or bulk change)
@@ -356,7 +356,7 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 Evidence: `backend/coach/mcp_packs.py`; `tests/test_mcp.py`.
 
 ### Requirement: MD17 MCP-native skills and coaching texts
-The system SHALL serve the skill as version 14 (`metadata.version` in the frontmatter, each file with its sha256 digest), starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope (#4401).
+The system SHALL serve the skill as version 15 (`metadata.version` in the frontmatter, each file with its sha256 digest), starting with its context pack, and SHALL keep the skills, prompts and playbooks free of tools MCP does not offer and of the in-app envelope (#4401).
 
 #### Scenario: Offered tools only
 - **WHEN** any skill file, prompt or playbook text is read over MCP
@@ -364,7 +364,7 @@ The system SHALL serve the skill as version 14 (`metadata.version` in the frontm
 
 #### Scenario: Pack first
 - **WHEN** a client reads the SKILL.md of `meal-logging`
-- **THEN** it starts with `read_context_pack` and the task `meals`, and the frontmatter carries the current skill version (14)
+- **THEN** it starts with `read_context_pack` and the task `meals`, and the frontmatter carries the current skill version (15)
 
 #### Scenario: Rule kept in MCP wording
 - **WHEN** a playbook rule asks the athlete via the in-app clarification tool
