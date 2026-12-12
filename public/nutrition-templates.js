@@ -45,10 +45,23 @@ function nutritionTemplateCard(template) {
   edit.addEventListener("click", () => openNutritionTemplateEdit(template));
   const remove = messageActionButton("trash", `Gespeicherte Mahlzeit löschen: ${template.name}`);
   remove.addEventListener("click", () => void deleteNutritionTemplate(template, remove));
+  const lines = template.cooked_weight_g
+    ? nutritionPotLines(template)
+    : [`${nutritionNumber(template.kcal)} kcal · KH ${nutritionNumber(template.carbs_g, "g")} g · Protein ${nutritionNumber(template.protein_g, "g")} g · Fett ${nutritionNumber(template.fat_g, "g")} g`];
   return h("article", { className: "nutrition-card", dataset: { templateId: template.id } },
     h("h3", null, template.name),
-    h("p", null, `${nutritionNumber(template.kcal)} kcal · KH ${nutritionNumber(template.carbs_g, "g")} g · Protein ${nutritionNumber(template.protein_g, "g")} g · Fett ${nutritionNumber(template.fat_g, "g")} g`),
+    ...lines.map((line) => h("p", null, line)),
     h("div", "nutrition-template-actions", log, edit, remove));
+}
+
+// A batch meal (#4916) stores the whole pot's values with its cooked weight: the card names both and
+// the values per 100 g of the cooked pot.
+function nutritionPotLines(template) {
+  const per100 = (value) => (value == null ? null : (Number(value) * 100) / template.cooked_weight_g);
+  return [
+    `Topf · ${nutritionNumber(template.cooked_weight_g)} g gekocht · ${nutritionNumber(template.kcal)} kcal`,
+    `pro 100 g: ${nutritionNumber(per100(template.kcal))} kcal · KH ${nutritionNumber(per100(template.carbs_g))} g · Protein ${nutritionNumber(per100(template.protein_g))} g · Fett ${nutritionNumber(per100(template.fat_g))} g`,
+  ];
 }
 
 // After a change: the list and the diary read again, the receipt names what happened.
@@ -81,10 +94,10 @@ function nutritionTemplateMealFields(form) {
   return Object.fromEntries([["meal_date", field("meal_date")], ["meal_time", field("meal_time")], ["meal_type", field("meal_type")]].filter(([, value]) => value));
 }
 
-const nutritionTemplateDayFields = (date = todayIso()) => [
+const nutritionTemplateDayFields = (date = todayIso(), type = "") => [
   h("label", null, "Tag", h("input", { name: "meal_date", type: "date", required: true, value: date })),
   h("label", null, "Uhrzeit", h("input", { name: "meal_time", type: "time" })),
-  h("label", null, "Mahlzeit", nutritionMealTypeSelect()),
+  h("label", null, "Mahlzeit", nutritionMealTypeSelect(type)),
 ];
 
 // Sends one request from a dialog: its button waits, a refusal shows in the dialog and keeps the entries.
@@ -106,25 +119,59 @@ async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.que
   await nutritionTemplateChanged(done, result.change, result);
 }
 
-function openNutritionTemplateLog(template) {
-  const portions = h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }));
+// A batch meal is logged by the cooked grams eaten, never by portions (#4916).
+const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Alles", 1]];
+
+// The chips for a share of the pot and the line with the values of the typed grams, as the server will scale them.
+function nutritionPotLogFields(template) {
+  const pot = template.cooked_weight_g;
+  const grams = h("input", { name: "cooked_g", type: "number", min: 0.01, max: pot * 20, step: "any", required: true, inputMode: "decimal" });
+  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(Math.round(pot * share)) }));
+  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", NUTRITION_POT_SHARES.map(([label], index) =>
+    h("label", "chip", radios[index], h("span", null, `${label} · ${nutritionNumber(radios[index].value)} g`)))));
+  const live = h("p", { "aria-live": "polite" });
+  const show = (event) => {
+    // A chip fills the grams; a typed amount keeps a chip only while it is that chip's amount.
+    if (event.target.name === "pot_share") grams.value = event.target.value;
+    else for (const chip of radios) chip.checked = Number(chip.value) === Number(grams.value) && chip.checked;
+    const amount = Number(grams.value);
+    const scaled = (value) => nutritionNumber(value == null ? null : (Number(value) * amount) / pot);
+    live.replaceChildren(...(grams.value !== "" && amount > 0
+      ? [h("strong", null, `${Math.round((template.kcal * amount) / pot)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
+      : []));
+  };
+  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
+}
+
+function openNutritionTemplateLog(template, mealType = "") {
+  const pot = Boolean(template.cooked_weight_g);
+  const amount = pot
+    ? nutritionPotLogFields(template)
+    : { fields: [h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }))] };
   const save = h("button", { type: "submit" }, "Eintragen");
-  const ui = nutritionTemplateDialog(template.name, [portions, ...nutritionTemplateDayFields(nutritionSelectedDay())], save);
+  const ui = nutritionTemplateDialog(template.name, [...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
+  if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: Number(ui.form.elements.portions.value), ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.");
+    const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
+    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.");
   });
   showAccessibleDialog(ui.dialog);
 }
 
+// The weighed cooked total of a whole pot (#4916); a saved pot always keeps one.
+const nutritionPotWeightField = (value = "", required = false) => h("label", null, "Gekocht gewogen, ganzer Topf (g)", h("input", { name: "cooked_weight_g", type: "number", min: 0.01, max: 50000, step: "any", required, value, inputMode: "decimal" }));
+
 function openNutritionTemplateEdit(template) {
   const name = h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off", value: template.name }));
   const description = h("label", null, "Beschreibung", h("textarea", { name: "description", rows: 2, maxLength: 500, required: true, value: template.description || "" }));
+  const pot = template.cooked_weight_g ? nutritionPotWeightField(template.cooked_weight_g, true) : null;
   const save = h("button", { type: "submit", className: "push-button" }, "Speichern");
-  const ui = nutritionTemplateDialog("Gespeicherte Mahlzeit", [name, description], save);
+  const ui = nutritionTemplateDialog("Gespeicherte Mahlzeit", [name, description, ...(pot ? [pot] : [])], save);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void nutritionTemplateSend(ui, "/api/nutrition/templates", { id: template.id, name: ui.form.elements.name.value.trim(), description: ui.form.elements.description.value.trim() }, "Gespeicherte Mahlzeit geändert.");
+    const weight = pot ? { cooked_weight_g: Number(ui.form.elements.cooked_weight_g.value) } : {};
+    void nutritionTemplateSend(ui, "/api/nutrition/templates", { id: template.id, name: ui.form.elements.name.value.trim(), description: ui.form.elements.description.value.trim(), ...weight }, "Gespeicherte Mahlzeit geändert.");
   });
   showAccessibleDialog(ui.dialog);
 }
@@ -217,11 +264,13 @@ function openNutritionCompose() {
   const keep = h("button", { type: "button", className: "secondary-button" }, "Als Mahlzeit speichern");
   const search = h("button", { type: "button", className: "secondary-button" }, "Suchen");
   const estimate = h("button", { type: "button", className: "secondary-button" }, "Schätzung hinzufügen");
+  const pot = nutritionPotWeightField();
   const fields = [
     h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off" })),
     list,
     h("label", null, "Zutat suchen", h("input", { name: "query", type: "search", autocomplete: "off", placeholder: "Name, Marke oder EAN" })),
     search, estimate, results,
+    pot,
     ...nutritionTemplateDayFields(nutritionSelectedDay()),
   ];
   const ui = nutritionTemplateDialog("Mahlzeit zusammenstellen", fields, keep, log);
@@ -269,10 +318,17 @@ function openNutritionCompose() {
     const { name, components, estimate_uncertain } = body();
     void nutritionTemplateSend(ui, "/api/nutrition/entry", { description: name, components, ...(estimate_uncertain ? { estimate_uncertain } : {}), ...nutritionTemplateMealFields(ui.form) }, "Mahlzeit eingetragen.", log);
   });
+  // A weighed pot is kept as a saved meal and logged per portion from there, never directly.
+  const weight = ui.form.elements.cooked_weight_g;
+  weight.addEventListener("input", () => {
+    keep.textContent = weight.value.trim() ? "Als Topf speichern" : "Als Mahlzeit speichern";
+    log.hidden = Boolean(weight.value.trim());
+  });
   keep.addEventListener("click", () => {
     if (!ready()) return;
     const { name, components } = body();
-    void nutritionTemplateSend(ui, "/api/nutrition/templates", { name, description: rows.map((row) => row.name).join(", ").slice(0, 500), components }, "Mahlzeit gespeichert.", keep);
+    const pot = weight.value.trim() ? { cooked_weight_g: Number(weight.value) } : {};
+    void nutritionTemplateSend(ui, "/api/nutrition/templates", { name, description: rows.map((row) => row.name).join(", ").slice(0, 500), components, ...pot }, "Mahlzeit gespeichert.", keep);
   });
   showAccessibleDialog(ui.dialog);
 }
@@ -353,7 +409,13 @@ async function openNutritionAddMeal() {
     if (!ui.dialog.isConnected || !templates.length) return;
     saved.replaceChildren(h("h3", null, "Gespeicherte Mahlzeiten"), h("div", "chip-group", templates.map((template) => {
       const pick = h("button", { type: "button", className: "secondary-button" }, template.name);
-      pick.addEventListener("click", () => void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: ui.form.elements.meal_type.value }, `„${template.name}“ eingetragen.`, pick));
+      // A pot is never logged whole at one tap: its dialog asks for the grams.
+      pick.addEventListener("click", () => {
+        const mealType = ui.form.elements.meal_type.value;
+        if (!template.cooked_weight_g) { void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: mealType }, `„${template.name}“ eingetragen.`, pick); return; }
+        ui.dialog.close();
+        openNutritionTemplateLog(template, mealType);
+      });
       return pick;
     })));
   } catch (error) {

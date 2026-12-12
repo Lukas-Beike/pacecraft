@@ -166,3 +166,64 @@ test("@responsive + Mahlzeit logs a searched food or a saved meal on the shown d
     api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id: product, confirmed: true }) }),
   ]), ids);
 });
+
+// #4916: a batch recipe is composed with the weighed cooked weight of the whole pot, saved as a pot (no direct
+// "Eintragen"), shown per 100 g, and logged by the cooked grams eaten, from the list and from "+ Mahlzeit".
+test("@responsive a pot is composed with its cooked weight and logged by grams", async ({ page }) => {
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const product = await page.evaluate(async () => (await api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ confirmed: true, name: "Reis Fixture", basis_amount: 100, basis_unit: "g", kcal: 350, carbs_g: 78, protein_g: 7, fat_g: 1 }) })).product.id);
+  await page.reload();
+  const section = await openTemplates(page);
+  await page.getByRole("button", { name: "Mahlzeit zusammenstellen" }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByLabel("Name").fill("Reis-Topf");
+  await dialog.getByLabel("Zutat suchen").fill("Reis Fixture");
+  await dialog.getByRole("button", { name: "Suchen" }).click();
+  await dialog.locator(".swap-result", { hasText: "Reis Fixture" }).click();
+  await dialog.getByLabel("Menge Reis Fixture").fill("500");
+  await expect(dialog.getByRole("button", { name: "Eintragen" })).toBeVisible();
+  await dialog.getByLabel("Gekocht gewogen, ganzer Topf (g)").fill("1000");
+  await expect(dialog.getByRole("button", { name: "Eintragen" })).toBeHidden();
+  await dialog.getByRole("button", { name: "Als Topf speichern" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit gespeichert.");
+
+  const card = section.locator("article", { hasText: "Reis-Topf" });
+  await expect(card).toContainText("Topf · 1.000 g gekocht · 1.750 kcal");
+  await expect(card).toContainText("pro 100 g: 175 kcal · KH 39 g · Protein 3,5 g · Fett 0,5 g");
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog.getByLabel("Portionen")).toHaveCount(0);
+  const grams = dialog.getByLabel("Menge (g)");
+  const half = dialog.locator(".chip", { hasText: "½ · 500 g" });
+  await expect(dialog.locator(".chip")).toHaveText(["¼ · 250 g", "⅓ · 333 g", "½ · 500 g", "Alles · 1.000 g"]);
+  await half.click();
+  await expect(grams).toHaveValue("500");
+  await expect(dialog.getByText("875 kcal · KH 195 g · Protein 17,5 g · Fett 2,5 g")).toBeVisible();
+  await grams.fill("200");
+  await expect(half.locator("input")).not.toBeChecked();
+  await expect(dialog.getByText("350 kcal · KH 78 g · Protein 7 g · Fett 1 g")).toBeVisible();
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator(".nutrition-card", { hasText: "Reis-Topf · 200 g von 1000 g" })).toContainText("350 kcal");
+
+  // The one-tap list of "+ Mahlzeit" asks for the grams instead of logging the whole pot.
+  await page.getByRole("button", { name: "+ Mahlzeit", exact: true }).click();
+  await dialog.getByRole("button", { name: "Reis-Topf" }).click();
+  await expect(dialog.getByRole("heading", { name: "Reis-Topf" })).toBeVisible();
+  await expect(dialog.getByLabel("Menge (g)")).toBeVisible();
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.goto("/#nutrition/products");
+  await openTemplates(page);
+  await page.getByRole("button", { name: "Gespeicherte Mahlzeit bearbeiten: Reis-Topf" }).click();
+  await expect(dialog.getByLabel("Gekocht gewogen, ganzer Topf (g)")).toHaveValue("1000");
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+  await page.getByRole("button", { name: "Gespeicherte Mahlzeit löschen: Reis-Topf" }).click();
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Gespeicherte Mahlzeit gelöscht.");
+  await page.evaluate((id) => api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) }), product);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
