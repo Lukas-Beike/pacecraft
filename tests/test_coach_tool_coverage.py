@@ -1616,6 +1616,46 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(
             700, server.APP.nutrition.diary_service().get_meal(drafts[1]["id"])["kcal"]
         )
+        # Moving today's draft to tomorrow while taking it over is refused before
+        # anything is written: the draft stays on today.
+        moving = self.run_tool(
+            "save_nutrition_entry",
+            {
+                "payload": {
+                    "meal_date": today.isoformat(),
+                    "meal_type": "snack",
+                    "description": "Synthetic snack",
+                    "kcal": 200,
+                    "planned": True,
+                }
+            },
+            ["local_nutrition"],
+            message="Plane einen Snack.",
+        )["entry"]
+        refused, _ = self.turn(
+            "Ich habe den Snack gegessen.",
+            [
+                lambda _: self.call(
+                    "update_nutrition_entry",
+                    {
+                        "id": moving["id"],
+                        "eaten": True,
+                        "changes": {
+                            "meal_date": (today + timedelta(days=1)).isoformat()
+                        },
+                    },
+                    ["local_nutrition"],
+                ),
+                {"output_text": "Synthetischer Ergebnistext."},
+            ],
+        )
+        self.assertEqual(
+            "draft_in_future", refused["command_receipts"][0]["result"].get("reason")
+        )
+        kept = server.APP.nutrition.diary_service().get_meal(moving["id"])
+        self.assertEqual(
+            (today.isoformat(), True), (kept["meal_date"], kept["planned"])
+        )
 
     @covers("check_meal_plan:success")
     def test_a_proposed_day_is_checked_without_a_write(self):

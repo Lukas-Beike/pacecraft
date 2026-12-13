@@ -735,12 +735,19 @@ class NutritionDiaryService:
             raise AppError(404, ENTRY_NOT_FOUND)
         return updated
 
-    def check_confirmable(self, entry_id: str) -> None:
-        """Refuse what ``confirm_draft`` would refuse, before a change to it."""
+    def check_confirmable(self, entry_id: str, changes: Any = None) -> None:
+        """Refuse what ``confirm_draft`` would refuse, before a change to it:
+        for the day the ``changes`` would give the draft, too."""
+        day = None
+        if isinstance(changes, dict):
+            named = _canonical_meal_changes(changes).get("meal_date")
+            day = None if named is None else validate_iso_date(named)
         with self._database_manager.reader() as db:
-            self._confirmable(db, entry_id)
+            self._confirmable(db, entry_id, day)
 
-    def _confirmable(self, db: Any, entry_id: str) -> dict[str, Any]:
+    def _confirmable(
+        self, db: Any, entry_id: str, meal_date: str | None = None
+    ) -> dict[str, Any]:
         clean_id = str(entry_id or "").strip()
         if not clean_id:
             raise AppError(400, INVALID_ENTRY_ID)
@@ -749,7 +756,9 @@ class NutritionDiaryService:
             raise AppError(404, ENTRY_NOT_FOUND)
         if not existing["planned"]:
             raise AppError(409, "Die Mahlzeit ist schon erfasst.", reason="not_a_draft")
-        if str(existing["meal_date"]) > self._local_now().date().isoformat():
+        if (
+            meal_date or str(existing["meal_date"])
+        ) > self._local_now().date().isoformat():
             raise AppError(
                 409,
                 "Ein Entwurf eines späteren Tages kann noch nicht gegessen sein.",

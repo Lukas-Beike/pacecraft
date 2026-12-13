@@ -256,9 +256,10 @@ class CoachAthleteRecordToolService:
             # A draft meal taken over as eaten, unchanged (#4932).
             entry = nutrition.confirm_draft(entry_id)
         else:
-            if arguments.get("eaten") is True:
-                nutrition.check_confirmable(entry_id)
             changes = arguments.get("changes")
+            if arguments.get("eaten") is True:
+                # Refuse before anything is written, for the day the changes give.
+                nutrition.check_confirmable(entry_id, changes)
             entry = nutrition.correct_meal(entry_id, changes)
             if arguments.get("eaten") is True:
                 # A time the athlete named stays; else the time of this call.
