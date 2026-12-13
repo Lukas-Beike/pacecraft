@@ -228,7 +228,7 @@ test("@responsive the page heading stays at one height between tabs on a wide sc
   // The status strip is no part of this measure and may join at any moment.
   await page.evaluate(() => document.querySelector("#statusStrip").style.setProperty("display", "none", "important"));
   const heights = [];
-  for (const route of ["nutrition/diary", "nutrition/week", "nutrition/body", "nutrition/products", "more/app", "more/connections"]) {
+  for (const route of ["nutrition/diary", "nutrition/fuelling", "nutrition/week", "nutrition/body", "nutrition/products", "more/app", "more/connections"]) {
     await page.evaluate((target) => AppRouter.navigate(target, { historyMode: "replace" }), route);
     const panel = await page.evaluate((target) => AppNavigation.routes[target], route);
     // The Mehr pages share one heading beside the panels.

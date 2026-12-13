@@ -637,15 +637,21 @@ test.describe("race week card", () => {
     await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
     await page.route("**/api/nutrition/race-plan", (route) => { saved = route.request().postDataJSON(); return route.fulfill({ json: { ok: true, plan, change: { id: "c1", after_hash: "h1" } } }); });
     await page.route("**/api/change-history/undo", (route) => { undone = true; return route.fulfill({ json: { ok: true } }); });
+    // The diary keeps one line; the card is in the Verpflegung tab (#4984).
     await page.goto("/#nutrition/diary");
+    const pointer = page.locator("#nutritionRacePointer a");
+    await expect(pointer).toHaveText("Rennwoche: Hannover-Marathon→");
+    await expect(page.locator("#nutritionRace [data-race-card]")).toBeHidden();
+    await pointer.click();
+    await expect(page).toHaveURL(/#nutrition\/fuelling$/);
     const card = page.locator("#nutritionRace [data-race-card]");
     await expect(card).toContainText("Rennwoche: Hannover-Marathon");
     await expect(card).toContainText("Gut zum Laden");
     await expect(card).toContainText("Ziel 700–840 g (10–12 g/kg bei 70 kg) · noch nichts eingetragen");
     await expect(card.locator("[data-race-caffeine]")).toHaveText("Koffein: mindestens 100 mg (1,4 mg/kg, 1 Schritt unbekannt) · −60 min 100 mg");
     await expect(card.locator("[data-race-caffeine-reference]")).toHaveText("Richtwert: 3 mg/kg etwa 60 min vor dem Start, ab 2 h spät 1–2 mg/kg; EFSA: höchstens 200 mg auf einmal, 400 mg am Tag");
-    // The card stands above the date row.
-    expect(await page.evaluate(() => document.querySelector("#nutritionRace").getBoundingClientRect().bottom <= document.querySelector(".nutrition-toolbar").getBoundingClientRect().top)).toBe(true);
+    // The card stands above the long sessions.
+    expect(await page.evaluate(() => document.querySelector("#nutritionRace").getBoundingClientRect().bottom <= document.querySelector("#nutritionFuellingCards").getBoundingClientRect().top)).toBe(true);
     await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
     await card.getByRole("button", { name: "+ Schritt" }).click();
     const steps = card.locator(".nutrition-race-step");
@@ -653,11 +659,11 @@ test.describe("race week card", () => {
     await steps.nth(1).getByLabel("Produkt").fill("Iso-Getränk");
     await steps.nth(1).getByLabel("KH g").fill("45");
     await card.getByRole("button", { name: "Speichern" }).click();
-    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gespeichert.");
+    await expect(page.locator("#nutritionFuellingStatus")).toContainText("Verpflegungsplan gespeichert.");
     expect(saved).toEqual({ race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [
       { minute: 30, product: "Gel Orange", volume_ml: 150, carbs_g: 40 }, { minute: 90, product: "Iso-Getränk", carbs_g: 45 }] });
-    await page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" }).click();
-    await expect(page.locator("#nutritionStatus")).toHaveText("Zurückgenommen.");
+    await page.locator("#nutritionFuellingStatus").getByRole("button", { name: "Rückgängig" }).click();
+    await expect(page.locator("#nutritionFuellingStatus")).toHaveText("Zurückgenommen.");
     expect(undone).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
   });
@@ -674,7 +680,7 @@ test.describe("race week card", () => {
     const deleted = [];
     await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: read }));
     await page.route("**/api/nutrition/race-plan/delete", (route) => { deleted.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true, deleted: plan, change: { id: "c2", after_hash: "h2" } } }); });
-    await page.goto("/#nutrition/diary");
+    await page.goto("/#nutrition/fuelling");
     const card = page.locator("#nutritionRace [data-race-card]");
     await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
     await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
@@ -684,8 +690,32 @@ test.describe("race week card", () => {
     expect(deleted).toEqual([]);
     await card.getByRole("button", { name: "Verpflegungsplan löschen" }).click();
     await dialog.getByRole("button", { name: "Löschen" }).click();
-    await expect(page.locator("#nutritionStatus")).toContainText("Verpflegungsplan gelöscht.");
-    await expect(page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+    await expect(page.locator("#nutritionFuellingStatus")).toContainText("Verpflegungsplan gelöscht.");
+    await expect(page.locator("#nutritionFuellingStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
     expect(deleted).toEqual([{ race_date: "2027-04-25" }]);
+  });
+
+  // Race morning without a connection (#4984): the tab shows the card the device stored, saying the read failed.
+  test("@responsive the Verpflegung tab shows the stored race week card when the reads fail", async ({ page }) => {
+    const loading = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+    const plan = { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: 30, product: "Gel Orange", carbs_g: 40 }] };
+    const read = {
+      ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+      loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [],
+      pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+      plan, plan_g_per_h: 40, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+    };
+    let online = true;
+    await page.route("**/api/nutrition/race-week", (route) => (online ? route.fulfill({ json: read }) : route.abort()));
+    await page.route("**/api/nutrition/session-fuelling", (route) => (online ? route.fulfill({ json: { ok: true, weeks: 8, sessions: [], products: [] } }) : route.abort()));
+    await page.goto("/#nutrition/fuelling");
+    await expect(page.locator("#nutritionRace [data-race-card]")).toContainText("Rennwoche: Hannover-Marathon");
+    await expect(page.locator("#nutritionFuellingCards")).toHaveText("Keine langen Einheiten in den letzten 8 Wochen.");
+    await expect.poll(() => page.evaluate(() => readViewCache("/api/nutrition/race-week") !== null && readViewCache("/api/nutrition/session-fuelling") !== null)).toBe(true);
+    online = false;
+    await page.reload();
+    await expect(page.locator("#nutritionRace [data-race-card]")).toContainText("Rennwoche: Hannover-Marathon");
+    await expect(page.locator("#nutritionRace [data-race-card]")).toContainText("Gel Orange");
+    await expect(page.locator("#nutritionFuellingStatus")).toContainText("Gespeicherter Stand. Aktualisierung fehlgeschlagen");
   });
 });

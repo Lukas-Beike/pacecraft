@@ -462,9 +462,9 @@ The system SHALL read, for every Garmin activity of the last 8 weeks of at least
 - **WHEN** 100 g of carbohydrates and 500 ml are logged during a 2:30 h run
 - **THEN** the read shows 40 g/h and 200 ml/h, the 30-60 g/h step, and an unknown carbohydrate value keeps the rate unknown, never 0.
 
-#### Scenario: Verlauf card
-- **WHEN** the Verlauf is open and the read holds sessions
-- **THEN** the card "Verpflegung lange Einheiten" sits above the Bilanz with one row per session, newest first: date, sport, duration and the g/h value, a 0-120 g/h bar with the advised band dashed (none for the steps without a gram rate), the drink, Garmin sweat and sodium per hour and the carbohydrates before per kg with their lead time; an unknown value shows "–", a session without a logged entry during it says "Nichts während der Einheit eingetragen", a value above 90 g/h adds "noch nicht gesichert", and without a session there is no card.
+#### Scenario: Verpflegung card
+- **WHEN** the Verpflegung tab is open and the read holds sessions
+- **THEN** the card "Verpflegung lange Einheiten" sits under the race week card (#4984) with one row per session, newest first: date, sport, duration and the g/h value, a 0-120 g/h bar with the advised band dashed (none for the steps without a gram rate), the drink, Garmin sweat and sodium per hour and the carbohydrates before per kg with their lead time; an unknown value shows "–", a session without a logged entry during it says "Nichts während der Einheit eingetragen", a value above 90 g/h adds "noch nicht gesichert", and without a session the tab says "Keine langen Einheiten in den letzten 8 Wochen.".
 
 Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `public/nutrition.js::renderNutritionFuelling`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::the Verlauf's fuelling card shows each long session's carbohydrates per hour against the advised band`.
 
@@ -525,7 +525,7 @@ The system SHALL read for the next A race of the calendar window, else the first
 Evidence: `backend/nutrition/race_plan.py::read_race_week`, `backend/nutrition/race_plan.py::rehearsal`; `tests/test_nutrition_race_plan.py`.
 
 ### Requirement: Race week card and loading foods
-The system SHALL show the race week at the top of the Tagebuch while a race is read, offline from the view cache, with each loading day's logged fibre and fat (unknown stays unknown) and `loading_foods`: the athlete's own products and saved meals of 12 weeks with at least 20 g carbohydrate and a known fibre value, the 10 with most carbohydrate per fibre first; the editor saves the plan (#4913, #4929).
+The system SHALL show the race week at the top of the Verpflegung tab (one line in the Tagebuch opens it) while a race is read, offline from the view cache, with each loading day's logged fibre and fat (unknown stays unknown) and `loading_foods`: the athlete's own products and saved meals of 12 weeks with at least 20 g carbohydrate and a known fibre value, the 10 with most carbohydrate per fibre first; the editor saves the plan (#4913, #4929).
 
 #### Scenario: Ranking
 - **WHEN** a food has 0 g fibre, another 70 g carbohydrate on 1 g, and a third 15 g carbohydrate

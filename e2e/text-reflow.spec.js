@@ -2,6 +2,7 @@ const { test, expect } = require("@playwright/test");
 
 const routes = [
   ["nutrition/diary", (page) => page.locator("#nutritionTotals .nutrition-total").first()],
+  ["nutrition/fuelling", (page) => page.locator("#nutritionFuelling")],
   ["nutrition/week", (page) => page.locator("#nutritionWeek .nutrition-week-chart-day").first()],
   ["nutrition/body", (page) => page.locator("#bodyAnalysisCharts [data-body-overview]")],
   ["nutrition/products", (page) => page.locator("#nutritionProductsPanel")],
@@ -68,8 +69,24 @@ test("@responsive pages do not scroll horizontally at 200 % text size", async ({
 // that would fit on its own line. The check reads boxes, not pixels, so a hidden clip is found too.
 const WHOLE_SCREENS = [
   "more/app", "more/profile", "more/connections", "more/operations",
-  "nutrition/products", "nutrition/diary", "nutrition/body", "nutrition/week",
+  "nutrition/products", "nutrition/diary", "nutrition/body", "nutrition/week", "nutrition/fuelling",
 ];
+
+// The fixture has no race and no long session: the Verpflegung tab and the diary's pointer are measured on shaped reads (#4984).
+const loadingDay = { g_per_kg: [10, 12], target_g: [700, 840], entries: 0, entries_without_carbs: 0, carbs_g: null, fiber_g: null, fat_g: null };
+const RACE_WEEK = {
+  ok: true, race: { date: "2027-04-25", name: "Hannover-Marathon", from_calendar: true }, weight_kg: 70,
+  loading: [{ ...loadingDay, date: "2027-04-23" }, { ...loadingDay, date: "2027-04-24" }], loading_foods: [{ name: "Reis", carbs_g: 70, fiber_g: 1, carbs_per_fiber_g: 70 }],
+  pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
+  plan: { race_date: "2027-04-25", race_name: "Hannover-Marathon", start_time: "09:30", duration_s: 12600, target_carbs_g_per_h: null, items: [{ minute: -60, product: "Koffein-Gel", carbs_g: 25, volume_ml: 100 }, { minute: 30, product: "Gel Orange", carbs_g: 40, volume_ml: 150 }] },
+  plan_g_per_h: 40, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+  caffeine: { steps: [{ minute: -60, product: "Koffein-Gel", mg: 100 }], total_mg: 100, unknown_steps: 0, mg_per_kg: 1.4, above_max: false,
+    reference: { pre_mg_per_kg: 3, pre_minutes_before: 60, late_mg_per_kg: [1, 2], max_mg_per_kg: 6, efsa_single_mg: 200, efsa_day_mg: 400 } },
+};
+const fuellingSession = (id, day, tolerance) => ({ id, sport: "run", started_at_local: `2026-12-${day}T09:00:00`, duration_s: 9060, tolerance,
+  advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, during: { entries: 2, carbs_g_per_h: 74, ml_per_h: 480, sweat_loss_ml_per_h: 910, sodium_mg_per_h: 310 }, before: { entries: 1, carbs_g_per_kg: 1.6, minutes_before: 160 }, entries: [] });
+const SESSION_FUELLING = { ok: true, weeks: 8, source: "Thomas, Erdman und Burke 2016", sessions: [fuellingSession("g1", "06", { mark: "mild", symptoms: ["stitch", "nausea"] }), fuellingSession("g2", "02", null)],
+  products: [{ name: "Gel Orange", sessions: 2, max_g_per_h: 74, good: 1 }] };
 
 // Small helpers, installed once in the page so each check below stays short.
 function installReflowHelpers() {
@@ -155,6 +172,8 @@ test("@responsive whole screens keep their controls and words intact at 200 % te
   test.skip(page.viewportSize().width > 480, "the phone layout is the one the text size breaks");
   test.setTimeout(240_000);
   expect((await request.get("/api/fixture/demo")).ok()).toBeTruthy();
+  await page.route("**/api/nutrition/race-week", (route) => route.fulfill({ json: RACE_WEEK }));
+  await page.route("**/api/nutrition/session-fuelling", (route) => route.fulfill({ json: SESSION_FUELLING }));
   await page.goto("/#nutrition/diary");
   await page.waitForFunction(() => state.initialStateLoaded);
   await page.evaluate(() => document.documentElement.style.setProperty("font-size", "200%", "important"));
