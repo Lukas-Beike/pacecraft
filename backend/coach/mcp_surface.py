@@ -170,8 +170,8 @@ _RULES_FILE = "coach-rules.md"
 # the context pack first, offered tools only (#4401); versions 3 to 13 added
 # the training skills and rules (#4402 to #4585); version 14 keeps meal
 # logging only: Pacecraft plans no training (#4866); version 16 adds the
-# shopping list to Home Assistant (#4996).
-SKILL_VERSION = 16
+# shopping list to Home Assistant (#4996); version 17 the week's plan (#4994).
+SKILL_VERSION = 17
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "
