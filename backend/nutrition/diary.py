@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -50,8 +50,9 @@ from backend.runtime.ports import ObservationReader
 INVALID_ENTRY_ID = "Ungültige Eintrags-ID."
 ENTRY_NOT_FOUND = "Ernährungseintrag nicht gefunden."
 ENTITY_TYPE = "nutrition_entry"
-# Draft meals of a meal plan reach from today this many days ahead (#4932).
-DRAFT_DAYS_AHEAD = 3
+# Draft meals of a meal plan reach from today this many days ahead (#4932),
+# a week since #4994.
+DRAFT_DAYS_AHEAD = 7
 # Alternative names the Coach and API clients use for stored entry fields.
 MEAL_FIELD_ALIASES = {
     "date": "meal_date",
@@ -194,10 +195,14 @@ class NutritionDiaryService:
         own_day_totals: OwnDayTotals | None = None,
         on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
         day_statuses: DayStatuses | None = None,
+        on_draft: Callable[[Any, Mapping[str, Any]], None] | None = None,
     ) -> None:
         # Told the changed days inside the entry's transaction, also an undone
         # one: the Intervals.icu nutrition totals (#4867). Returns the receipt state.
         self._on_change = on_change
+        # Told a saved or edited draft inside its transaction: the day's target
+        # it was planned against is kept with it (#4994).
+        self._on_draft = on_draft
         self._database_manager = database_manager
         self._nutrition_repository = nutrition_repository
         self._utc_now = utc_now
@@ -401,7 +406,7 @@ class NutritionDiaryService:
 
     def _as_draft(self, entry: dict[str, Any], planned: Any) -> dict[str, Any]:
         """The entry as a draft meal of a meal plan when ``planned`` is true
-        (#4932): only for today to today + 3, and it counts nowhere until
+        (#4932): only for today to today + 7, and it counts nowhere until
         confirmed."""
         if planned is None or planned is False:
             return entry
@@ -419,7 +424,7 @@ class NutritionDiaryService:
         ):
             raise AppError(
                 400,
-                "Entwürfe gibt es nur für heute bis in drei Tagen.",
+                "Entwürfe gibt es nur für heute bis in sieben Tagen.",
                 reason="draft_out_of_range",
             )
 
@@ -846,6 +851,8 @@ class NutritionDiaryService:
         )
         if created["planned"]:
             # A draft changes no total, so nothing is sent (#4932).
+            if self._on_draft is not None:
+                self._on_draft(db, created)
             return created
         return _with_remote(created, self._changed(db, created["meal_date"]))
 
@@ -858,7 +865,7 @@ class NutritionDiaryService:
     ) -> dict[str, Any] | None:
         entry = self._linked(db, entry, existing, session_chosen)
         if entry.get("planned", existing["planned"]):
-            # A draft keeps to today..today + 3 when its day is edited (#4932).
+            # A draft keeps to today..today + 7 when its day is edited (#4932).
             self._draft_day(str(entry["meal_date"]))
         updated = self._nutrition_repository.update(db, str(existing["id"]), entry)
         if updated:
@@ -866,6 +873,8 @@ class NutritionDiaryService:
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
             if existing["planned"] and updated["planned"]:
+                if self._on_draft is not None:
+                    self._on_draft(db, updated)
                 return updated
             return _with_remote(
                 updated,

@@ -1,4 +1,4 @@
-"""The shopping list of the draft meals of today to today + 3 (#4933).
+"""The shopping list of the draft meals of today to today + 7 (#4933, #4994).
 
 One row per product (a saved product or a database food) and unit: the total
 amount over every draft's components, from the snapshot each draft stored,
@@ -19,9 +19,11 @@ from datetime import date, timedelta
 from typing import Any, Final
 
 from backend.errors import AppError
+from backend.nutrition.diary import DRAFT_DAYS_AHEAD
 
 KV_KEY: Final = "shopping_checks"
-HORIZON_DAYS: Final = 3
+# Every draft day, today to today + 7 since #4994.
+HORIZON_DAYS: Final = DRAFT_DAYS_AHEAD
 UNKNOWN_ITEM: Final = "Der Posten steht nicht mehr auf der Liste."
 
 

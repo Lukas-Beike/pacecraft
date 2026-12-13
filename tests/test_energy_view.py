@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
+from backend.nutrition.diary import DRAFT_DAYS_AHEAD
 from backend.nutrition.energy_balance import (
     DayInputs,
     EnergyInputs,
@@ -1526,6 +1527,9 @@ class WeekScheduleTests(unittest.TestCase):
                 )
         days = read_energy_view(None, source, DAY3, sunday, plan=True)["plan_days"]
         self.assertEqual(("2026-10-05", 0), (days[1]["date"], days[1]["deficit_kcal"]))
+        # #4994: today to today + 7, the diary's draft window.
+        self.assertEqual("2026-10-11", days[-1]["date"])
+        self.assertEqual(DRAFT_DAYS_AHEAD + 1, len(days))
 
 
 # #3555: a share of 0.80, 28 % of it from the measurements.

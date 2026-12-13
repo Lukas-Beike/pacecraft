@@ -60,7 +60,12 @@ from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.frequent_meals import FrequentMealsService
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
-from backend.nutrition.meal_plan import MealPlanService, PlanReads
+from backend.nutrition.meal_plan import (
+    PLAN_TARGETS_KEY,
+    MealPlanService,
+    PlanReads,
+    snapshots_with,
+)
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.product_reprice import ProductRepriceService
@@ -228,7 +233,7 @@ class NutritionServices:
     proven_meals: Callable[[], dict[str, Any]]
     # The days of loading water around a race, no tissue (#4913).
     water_days: Callable[[Any, date, date], Collection[date]]
-    # Meal plan facts for today to today + 3 (#4932).
+    # Meal plan facts for today to today + 7 (#4932, #4994).
     meal_plan: Callable[[], MealPlanService]
     # The shopping list of those days' draft meals and its check marks (#4933).
     shopping_list: Callable[[], ShoppingListService]
@@ -408,7 +413,20 @@ def build_nutrition(
             own_day_totals=own_day_totals,
             on_change=intervals_push().changed,
             day_statuses=day_statuses,
+            on_draft=keep_plan_target,
         )
+
+    def keep_plan_target(db: Any, draft: Mapping[str, Any]) -> None:
+        # Inside the draft's transaction: a refused save keeps nothing (#4994).
+        day = date.fromisoformat(str(draft["meal_date"]))
+        kept = snapshots_with(
+            ctx.key_values.get(db, PLAN_TARGETS_KEY),
+            str(draft["id"]),
+            day,
+            meal_plan().day_target(day),
+            ctx.clock.now().date(),
+        )
+        ctx.key_values.set(db, PLAN_TARGETS_KEY, kept)
 
     def frequent_meals() -> FrequentMealsService:
         return FrequentMealsService(
@@ -627,7 +645,7 @@ def build_nutrition(
             )
 
     def plan_energy() -> dict[str, Any]:
-        # Today's view with today to today + 3's expected totals (#4932).
+        # Today's view with today to today + 7's expected totals (#4932).
         today = ctx.clock.now().date()
         with ctx.database().reader() as db:
             return read_energy_view(
@@ -688,6 +706,9 @@ def build_nutrition(
                 template=lambda template_id: meal_library_service().get_template(
                     template_id
                 ),
+                planned_targets=lambda: KeyValueService(
+                    ctx.database, ctx.key_values
+                ).get(PLAN_TARGETS_KEY),
             )
         )
 

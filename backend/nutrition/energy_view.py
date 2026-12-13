@@ -91,6 +91,8 @@ from backend.providers.source_labels import SourceView, provider_label
 
 # The fit needs this many windows shared by every compared source (#3187).
 MIN_SHARED_WINDOWS = 4
+# The meal plan's days, today to today + 7 as the diary's draft window (#4994).
+PLAN_DAYS = 8
 FORMULAS = {
     "katch_mcardle": RestingFormula.KATCH_MCARDLE,
     "cunningham": RestingFormula.CUNNINGHAM,
@@ -693,7 +695,7 @@ def energy_view(
     ``planned_kcal`` is today's and tomorrow's planned units' net kcal (#3917);
     with today's, today's read carries the expected day total, and with
     tomorrow's, the next day's, as ``tomorrow_expected_total_kcal`` (#4591);
-    with four, today to today + 3 as ``plan_days`` with each day's deficit of
+    with more, today onwards as ``plan_days`` with each day's deficit of
     the goal "lose" for the meal plan (#4932). ``protected`` are the days that take
     no deficit in the shown week and in today's (``read_protected_days``,
     #4580); without it the goal's deficit is the same every day.
@@ -882,7 +884,7 @@ def energy_view(
             day_window.end,
             True,
         ),
-        # Today to today + 3 for the meal plan (#4932), when the read asks for it.
+        # Today to today + 7 for the meal plan (#4932), when the read asks for it.
         **(
             {
                 "plan_days": [
@@ -1946,7 +1948,7 @@ def read_energy_view(
 ) -> dict[str, Any]:
     """Read the 12-week history ending on ``end`` and build the view of ``day``.
 
-    ``plan`` adds today to today + 3 as ``plan_days`` for the meal plan (#4932).
+    ``plan`` adds today to today + 7 as ``plan_days`` for the meal plan (#4932).
 
     ``today`` brings this morning's weigh-in for the water hint (#4047); the
     history itself still ends on ``end``.
@@ -1972,8 +1974,8 @@ def read_energy_view(
     # Today's planned units priced by the sports' own 28 days (#3917).
     # Tomorrow's too, with the same rates (#4591).
     rates = usual_kcal_per_hour(costs, end)
-    # The meal plan reads today to today + 3 the same way (#4932).
-    ahead_days = (0, 1, 2, 3) if plan else (0, 1)
+    # The meal plan reads today to today + 7 the same way (#4932, #4994).
+    ahead_days = tuple(range(PLAN_DAYS)) if plan else (0, 1)
     planned = tuple(
         planned_net_kcal(
             sources.planned(db, day + timedelta(days=ahead)), rates, inputs.rmr_kcal

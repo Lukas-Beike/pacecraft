@@ -54,7 +54,7 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 780 kcal");
 });
 
-// #4978: "+ Entwurf" creates a draft for today to today + 3 through the real server; the day then says in
+// #4978: "+ Entwurf" creates a draft for today to today + 7 through the real server; the day then says in
 // words where Gegessenes + Entwürfe stand against the targets. "+ Mahlzeit" stays for today and the past.
 test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan against the targets", async ({ page }) => {
   await page.goto("/#nutrition/diary");
@@ -102,8 +102,10 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   expect(overflow).toEqual([]);
   // A draft is never queued: the day's totals do not count it.
   await expect(page.locator("#nutritionTotals .nutrition-total")).toHaveCount(0);
-  // Today and the day after tomorrow's three days keep the button; four days ahead has none.
-  for (const reach of [1, 1, 1]) await page.locator("#nutritionNext").click();
+  // Today to today + 7 keep the button (#4994); eight days ahead has none.
+  for (let reach = 2; reach <= 7; reach += 1) await page.locator("#nutritionNext").click();
+  await expect(draft).toBeVisible();
+  await page.locator("#nutritionNext").click();
   await expect(draft).toBeHidden();
   // The draft and the product of this test go again.
   await page.evaluate(async (id) => {
@@ -163,7 +165,7 @@ test("@responsive an eating-out placeholder plans estimated kcal and stays off t
   expect(read.listed).not.toContain("Restaurant: Italiener");
 });
 
-// #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 3 with their
+// #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 7 with their
 // totals and packages; a check holds while the total is unchanged and goes when more is planned.
 test("@responsive the shopping list totals the drafts and a check goes when the total changes", async ({ page }) => {
   await page.goto("/#nutrition/diary");

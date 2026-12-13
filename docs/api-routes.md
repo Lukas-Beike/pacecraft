@@ -95,7 +95,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | POST | `/api/nutrition/session-tolerance` | Session + CSRF | after access | Store the gut tolerance of one fuelled session, replacing its mark (#4925). |
-| GET | `/api/nutrition/shopping` | Session | no | The shopping list of the draft meals of today to today + 3 (#4933). |
+| GET | `/api/nutrition/shopping` | Session | no | The shopping list of the draft meals of today to today + 7 (#4933). |
 | PUT | `/api/nutrition/shopping/check` | Session + CSRF | before access | Mark a row of the shopping list bought or open (#4933). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
@@ -686,7 +686,7 @@ macro total is `null` unless every entry reports it. `macro_ranges` maps
 `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
 calendar allow it. `drafts` lists the day's draft meals of a meal plan (#4932),
 entries with `planned` true that no total, range or sync counts; a past day
-has none. `plan` (a day with drafts from today to today + 3, else null)
+has none. `plan` (a day with drafts from today to today + 7, else null)
 holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
 `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
 `target`, `status` below, within, above or unknown), `protein_target` and
@@ -727,7 +727,7 @@ and 18:00, other types today the current time, else no known time),
 `during_session`; default derived from the time, never a session slot),
 `volume_ml` (drink volume above 0 up to 10000, absent when not stated),
 `source` (`manual`, `voice`, `photo`, `coach`; anything else is
-`manual`), `planned` (`true` saves a draft meal for today to today + 3 that
+`manual`), `planned` (`true` saves a draft meal for today to today + 7 that
 counts nowhere until it is taken over, #4932; else 400 `draft_out_of_range`),
 `packaging_label` (`true` marks label values), `food_ingredients`
 (list of `{food_id, amount, unit}`) or `product_id` with `amount` and `unit`
@@ -1327,7 +1327,7 @@ name errors of `POST /api/nutrition/templates`.
 Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
 "meal_date": string, "meal_time": string, "meal_type": string,
 "volume_ml": number, "planned": boolean}`; `planned` true saves a draft meal
-for today to today + 3 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
+for today to today + 7 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
 batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
 quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
 to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`

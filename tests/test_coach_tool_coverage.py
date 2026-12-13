@@ -1070,9 +1070,10 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertTrue(pack["projection"]["complete"])
 
     def test_the_plan_pack_reads_the_real_wiring(self):
-        # #4932: today to today + 3, yesterday's meal among the usual ones.
+        # #4932: today to today + 7 (#4994), yesterday's meal among the usual ones.
         today = server.ATHLETE_CLOCK.now().date()
-        server.APP.nutrition.diary_service().log_meal(
+        diary = server.APP.nutrition.diary_service()
+        diary.log_meal(
             {
                 "meal_date": (today - timedelta(days=1)).isoformat(),
                 "meal_type": "lunch",
@@ -1080,20 +1081,36 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 "kcal": 650,
             }
         )
+        # #4994: a saved draft keeps the target it was planned against.
+        last = (today + timedelta(days=7)).isoformat()
+        draft = diary.log_meal(
+            {"meal_date": last, "description": "Topf", "kcal": 700, "planned": True}
+        )
+        with server.database_manager().reader() as db:
+            kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
+        self.assertEqual(last, kept[draft["id"]]["date"])
         pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
         facts = pack["facts"]
         self.assertEqual(
-            [(today + timedelta(days=n)).isoformat() for n in range(4)],
+            [(today + timedelta(days=n)).isoformat() for n in range(8)],
             [day["date"] for day in facts["days"]],
         )
+        self.assertNotIn("target_changed", facts["days"][7])
+        # Another carbohydrate range than the one planned against shows.
+        kept[draft["id"]]["carbs_g"] = [1, 2]
+        with server.database_manager().unit_of_work() as db:
+            server.APP.key_values.set(db, "plan_targets", json.dumps(kept))
+        pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
+        changed = pack["facts"]["days"][7]["target_changed"]
+        self.assertEqual([1, 2], changed["planned_with"]["carbs_g"])
         self.assertEqual("Reis mit Huhn", facts["usual_meals"][0]["name"])
         self.assertEqual(
             ["durable_profile", "nutrition_products"], sorted(facts["context"])
         )
 
     def test_the_shopping_pack_totals_the_drafts_of_the_next_days(self):
-        # #4933: two drafts of one saved product, tomorrow's included; a draft
-        # of today + 4 and an eaten meal are not on the list.
+        # #4933: two drafts of one saved product, tomorrow's included; an eaten
+        # meal is not on the list.
         today = server.ATHLETE_CLOCK.now().date()
         diary = server.APP.nutrition.diary_service()
         product = (

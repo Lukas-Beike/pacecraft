@@ -435,7 +435,7 @@ function saveNutritionEatOut(ui, add) {
   }, `„${name}“ als ${NUTRITION_MEAL_LABELS[mealType]} (Entwurf) geplant.`, add);
 }
 
-// "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 3: it saves with `planned`
+// "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 7: it saves with `planned`
 // and counts nowhere until "Gegessen".
 async function openNutritionAddMeal(draft = false) {
   const rows = [];
@@ -535,7 +535,7 @@ async function relogNutritionMeal(button, payload, name) {
   }
 }
 
-// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to today + 3 with
+// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to today + 7 with
 // their totals, a sheet with a check per row. The last list is kept on the device, so the sheet opens offline;
 // a check shows at once and waits in the outbox when offline (the server keeps it only while the row's total
 // stays the same).
@@ -557,7 +557,7 @@ async function renderNutritionShopping(day) {
   if (!button) return;
   const read = ++nutritionShoppingReads;
   let list = null;
-  if (day >= todayIso() && day <= addDateKey(todayIso(), 3)) {
+  if (day >= todayIso() && day <= addDateKey(todayIso(), NUTRITION_DRAFT_DAYS)) {
     const epoch = viewCacheEpoch;
     try {
       list = await api(NUTRITION_SHOPPING);

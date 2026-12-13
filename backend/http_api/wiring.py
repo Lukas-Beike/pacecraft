@@ -201,7 +201,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
             today=_local_today(ctx),
             entries=nutrition.diary_service().sync_status.list_entries,
         ),
-        # The meal plan facts of today to today + 3 (#4932) and the meals
+        # The meal plan facts of today to today + 7 (#4932, #4994) and the meals
         # before long sessions marked good (#5001).
         plan=lambda: {
             **nutrition.meal_plan().facts(),

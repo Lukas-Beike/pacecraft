@@ -139,7 +139,8 @@ PACK_DESCRIPTION = (
     "and saved products), weeks (a block's calendar weeks up to 12 months: "
     "intake, own expenditure, balance, weight, body fat, energy availability, "
     "the period's deficit), sources (the top products of kcal, carbohydrate, "
-    "protein, fibre and salt over up to 12 months) or plan (today to +3 days: "
+    "protein, fibre and salt over up to 12 months) or plan (today to +7 days, "
+    "+4 to +7 as a skeleton of dinners and pots: "
     "kcal target and "
     "carbohydrate, protein and fat ranges, the planned sessions with the "
     "carbohydrates before, during and after them, today's intake so far, each "
@@ -177,7 +178,7 @@ class McpContextPacks:
         self._read_tools = read_tools
         self._today = today
         self._reviews = {"weeks": weeks, "sources": sources}
-        # The facts of today to today + 3: the meal plan (#4932) and the
+        # The facts of today to today + 7: the meal plan (#4932) and the
         # shopping list of its drafts (#4933).
         self._ahead = {"plan": plan, "shopping": shopping}
 
