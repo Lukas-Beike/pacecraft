@@ -343,7 +343,7 @@ The system SHALL keep every MCP read result under 60,000 characters (about 20,00
 Evidence: `backend/coach/mcp_surface.py`; `tests/test_mcp.py`.
 
 ### Requirement: MD16 Task-keyed context packs
-The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `meals`, `weeks`, `sources` and `plan` (#4401, #4866, #4914, #4924, #4932): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day or a year of weeks or sources, without an in-app Coach turn, request classification or `_request` envelope.
+The system SHALL offer every MCP credential the read tool `read_context_pack` with the tasks `meals`, `weeks`, `sources`, `plan` and `shopping` (#4401, #4866, #4914, #4924, #4932, #4933): one deterministic pack from the local reads, with `pack_version`, the task's facts and the tools that read more, at most 60,000 characters for a typical day or a year of weeks or sources, without an in-app Coach turn, request classification or `_request` envelope.
 
 #### Scenario: Meals pack
 - **WHEN** a client reads the `meals` pack of a day or of today

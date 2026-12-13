@@ -19,11 +19,13 @@ from backend.nutrition.meal_plan import MealPlanService
 from backend.nutrition.models import validate_iso_date
 from backend.nutrition.race_plan import RaceFuellingPlanService
 from backend.nutrition.session_tolerance import SessionToleranceService
+from backend.nutrition.shopping_list import ShoppingListService
 
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
 DAY_MARK_PATH = "/api/nutrition/day-mark"
+SHOPPING_PATH = "/api/nutrition/shopping"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
 REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
@@ -51,8 +53,10 @@ class NutritionGetRoutes:
         session_fuelling: Callable[[], dict[str, Any]] | None = None,
         race_week: Callable[[], dict[str, Any]] | None = None,
         meal_plan: Callable[[], MealPlanService] | None = None,
+        shopping: Callable[[], ShoppingListService] | None = None,
     ) -> None:
         self._meal_plan = meal_plan
+        self._shopping = shopping
         self._session_fuelling = session_fuelling
         self._race_week = race_week
         self._energy_goal = energy_goal
@@ -180,7 +184,32 @@ class NutritionGetRoutes:
             routes.append(
                 Route("GET", "/api/nutrition/race-week", Access.SESSION, self._race)
             )
+        if self._shopping is not None:
+            routes.append(
+                Route("GET", SHOPPING_PATH, Access.SESSION, self._shopping_list)
+            )
         return routes
+
+    def _shopping_list(self, handler: Any, _request: RouteRequest) -> None:
+        """The shopping list of the draft meals of today to today + 3 (#4933).
+
+        Request: no query.
+
+        Response: 200 `{"ok": true, "start", "end", "items", "without_product",
+        "open"}`. `items` has one row per saved product or database food and unit:
+        `key`, `kind` (`product` or `food`), `name`, `amount` (the total of every
+        draft's components) with `unit`, `packages` (whole packages, `null` unless
+        the saved product's package size is known in that unit) with `package_size`
+        (`amount`, `unit`), `meals` (the drafts it stands in) and `checked` (the
+        athlete's mark, which holds only while `amount` is unchanged).
+        `without_product` lists drafts and components without a product as `key`,
+        `name`, `meals` and `checked`. `open` counts the rows not checked. Reads
+        only.
+
+        Errors: none beyond the common ones.
+        """
+        if self._shopping is not None:
+            handler.send_json(200, self._shopping().read())
 
     def _race(self, handler: Any, _request: RouteRequest) -> None:
         """The next race's loading, pre-race meal and fuelling plan (#4913).
@@ -1290,9 +1319,11 @@ class NutritionPutRoutes:
         self,
         meal_library_service: Callable[[], NutritionMealLibraryService],
         day_marks: Callable[[], DiaryDayMarkService] | None = None,
+        shopping: Callable[[], ShoppingListService] | None = None,
     ) -> None:
         self._meal_library_service = meal_library_service
         self._day_marks = day_marks
+        self._shopping = shopping
 
     def routes(self) -> list[Route]:
         routes = [
@@ -1307,7 +1338,36 @@ class NutritionPutRoutes:
             routes.append(
                 Route("PUT", DAY_MARK_PATH, Access.SESSION_CSRF, self._set_day_mark)
             )
+        if self._shopping is not None:
+            routes.append(
+                Route(
+                    "PUT",
+                    f"{SHOPPING_PATH}/check",
+                    Access.SESSION_CSRF,
+                    self._check_shopping,
+                    replayable=True,
+                )
+            )
         return routes
+
+    def _check_shopping(self, handler: Any, _request: RouteRequest) -> None:
+        """Mark a row of the shopping list bought or open (#4933).
+
+        Request: JSON body `{"key": string, "checked": boolean}`; `key` is a row's
+        `key` of `GET /api/nutrition/shopping`. The mark stays while the row's
+        total is unchanged and goes with the row. The same call again changes
+        nothing.
+
+        Response: 200 the list as `GET /api/nutrition/shopping`.
+
+        Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 404
+        `unknown_shopping_item` "Der Posten steht nicht mehr auf der Liste.".
+        """
+        payload = _read_object(handler)
+        if self._shopping is not None:
+            handler.send_json(
+                200, self._shopping().check(payload.get("key"), payload.get("checked"))
+            )
 
     def _set_day_mark(self, handler: Any, _request: RouteRequest) -> None:
         """Set or clear the athlete's mark of a diary day for the energy model (#4922).

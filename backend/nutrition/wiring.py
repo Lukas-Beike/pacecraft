@@ -74,6 +74,8 @@ from backend.nutrition.session_tolerance import (
     SessionToleranceService,
     read_session_fuelling,
 )
+from backend.nutrition.shopping_list import KV_KEY as SHOPPING_KEY
+from backend.nutrition.shopping_list import ShoppingListService
 from backend.nutrition.training_calendar import IntervalsCalendar
 from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
@@ -225,6 +227,8 @@ class NutritionServices:
     water_days: Callable[[Any, date, date], Collection[date]]
     # Meal plan facts for today to today + 3 (#4932).
     meal_plan: Callable[[], MealPlanService]
+    # The shopping list of those days' draft meals and its check marks (#4933).
+    shopping_list: Callable[[], ShoppingListService]
     # The race fuelling plans and the race week read (#4913).
     race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
@@ -625,6 +629,28 @@ def build_nutrition(
                 plan=True,
             )
 
+    def shopping_list() -> ShoppingListService:
+        state = KeyValueService(ctx.database, ctx.key_values)
+
+        def drafts(start: date, end: date) -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return NutritionRepository(utc_now).list_by_range(
+                    db, start.isoformat(), end.isoformat(), planned=True
+                )
+
+        def saved(ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+            with ctx.database().reader() as db:
+                found = {pid: products.get_any(db, pid) for pid in ids}
+            return {pid: product for pid, product in found.items() if product}
+
+        return ShoppingListService(
+            lambda: ctx.clock.now().date(),
+            drafts,
+            saved,
+            lambda: state.get(SHOPPING_KEY),
+            lambda value: state.set(SHOPPING_KEY, value),
+        )
+
     def meal_plan() -> MealPlanService:
         def entries(
             start: date, end: date, planned: bool = False
@@ -703,6 +729,7 @@ def build_nutrition(
         session_fuelling=session_fuelling,
         water_days=_water_days(calendar),
         meal_plan=meal_plan,
+        shopping_list=shopping_list,
         race_plan=lambda: RaceFuellingPlanService(
             ctx.database(), utc_now, lambda: ctx.clock.now().date()
         ),

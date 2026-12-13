@@ -751,6 +751,7 @@ function setNutritionAddButtons(day) {
   const today = todayIso();
   document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
   document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, 3);
+  if (day === null) document.querySelector("#nutritionShopping").hidden = true;
 }
 
 function renderNutritionDay(day) {
@@ -778,6 +779,7 @@ function renderNutritionDay(day) {
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
   void renderNutritionRelog(day.date);
+  void renderNutritionShopping(day.date);
   // Draft meals of a meal plan count in no total (#4932): one line under the totals.
   if (drafts.length) {
     const planned = drafts.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);

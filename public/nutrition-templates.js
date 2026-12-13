@@ -500,6 +500,96 @@ async function relogNutritionMeal(button, payload, name) {
   }
 }
 
+// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to today + 3 with
+// their totals, a sheet with a check per row. The last list is kept on the device, so the sheet opens offline;
+// a check shows at once and waits in the outbox when offline (the server keeps it only while the row's total
+// stays the same).
+const NUTRITION_SHOPPING = "/api/nutrition/shopping";
+let nutritionShoppingReads = 0;
+let nutritionShoppingList = null;
+
+function nutritionShoppingRows(list) {
+  return [...list.items, ...list.without_product];
+}
+
+function nutritionShoppingCount(button, list) {
+  button.hidden = !list || !nutritionShoppingRows(list).length;
+  button.textContent = `Einkaufsliste (${list?.open ?? 0})`;
+}
+
+async function renderNutritionShopping(day) {
+  const button = document.querySelector("#nutritionShopping");
+  if (!button) return;
+  const read = ++nutritionShoppingReads;
+  let list = null;
+  if (day >= todayIso() && day <= addDateKey(todayIso(), 3)) {
+    const epoch = viewCacheEpoch;
+    try {
+      list = await api(NUTRITION_SHOPPING);
+      rememberViewCache(NUTRITION_SHOPPING, list, epoch);
+    } catch { list = readViewCache(NUTRITION_SHOPPING); }
+  }
+  if (read !== nutritionShoppingReads) return;
+  nutritionShoppingList = list;
+  nutritionShoppingCount(button, list);
+}
+
+// "900 g", "2 Packungen", "3 Portionen" for a row's total.
+function nutritionShoppingAmount(item) {
+  const number = AppFormat.number(item.amount, { digits: Number.isInteger(item.amount) ? 0 : 1 });
+  if (item.unit === "package") return `${number} ${item.amount === 1 ? "Packung" : "Packungen"}`;
+  if (item.unit === "portion") return `${number} ${item.amount === 1 ? "Portion" : "Portionen"}`;
+  return `${number} ${item.unit}`;
+}
+
+function nutritionShoppingPacks(item) {
+  if (!item.packages || !item.package_size) return "";
+  return `${item.packages} ${item.packages === 1 ? "Packung" : "Packungen"} (à ${AppFormat.number(item.package_size.amount, { digits: 0 })} ${item.package_size.unit})`;
+}
+
+function nutritionShoppingRow(item, onCheck) {
+  const box = h("input", { type: "checkbox", checked: item.checked });
+  box.addEventListener("change", () => onCheck(item, box.checked));
+  const detail = [item.amount === undefined ? "" : nutritionShoppingAmount(item), item.packages ? nutritionShoppingPacks(item) : ""].filter(Boolean).join(" · ");
+  return h("li", "shop-row" + (item.checked ? " is-done" : ""),
+    h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`))));
+}
+
+async function openNutritionShopping() {
+  const list = nutritionShoppingList;
+  if (!list) return;
+  const items = h("ul", "shop-list");
+  const without = h("ul", "shop-list");
+  const heading = h("h3", null, "Ohne Produkt");
+  const info = h("p", "tab-sync-detail", `Entwürfe vom ${dateLabel(list.start)} bis ${dateLabel(list.end)}`);
+  const ui = nutritionTemplateDialog("Einkaufsliste", [info, items, heading, without]);
+  ui.dialog.querySelector(".dialog-actions button").textContent = "Schließen";
+  const draw = () => {
+    // Open rows first, checked ones below, struck through.
+    const order = (rows) => [...rows.filter((row) => !row.checked), ...rows.filter((row) => row.checked)];
+    items.replaceChildren(...order(list.items).map((item) => nutritionShoppingRow(item, check)));
+    without.replaceChildren(...order(list.without_product).map((item) => nutritionShoppingRow(item, check)));
+    heading.hidden = without.hidden = !list.without_product.length;
+    list.open = nutritionShoppingRows(list).filter((row) => !row.checked).length;
+    nutritionShoppingCount(document.querySelector("#nutritionShopping"), list);
+    rememberViewCache(NUTRITION_SHOPPING, list, viewCacheEpoch);
+  };
+  async function check(item, checked) {
+    item.checked = checked;
+    draw();
+    try {
+      await saveOwnEntry({ kind: "shopping-check", method: "PUT", path: `${NUTRITION_SHOPPING}/check`, payload: { key: item.key, checked }, label: `„${item.name}“ ${checked ? "abgehakt" : "wieder offen"}` });
+    } catch (error) {
+      item.checked = !checked;
+      draw();
+      if (!isSessionEndedError(error)) ui.status.textContent = error.message;
+    }
+  }
+  draw();
+  showAccessibleDialog(ui.dialog);
+}
+
+document.querySelector("#nutritionShopping")?.addEventListener("click", () => void openNutritionShopping());
 document.querySelector("#nutritionAddMeal")?.addEventListener("click", () => void openNutritionAddMeal());
 document.querySelector("#nutritionAddDraft")?.addEventListener("click", () => void openNutritionAddMeal(true));
 document.addEventListener("app:route-rendered", () => { if (state.route === "nutrition/products") void loadNutritionTemplates(); });

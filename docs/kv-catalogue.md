@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-155 keys and 14 key patterns; `<value>` stands for a value the code computes.
+156 keys and 14 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -156,6 +156,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `session_analysis_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `session_metrics_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `session_rebundle_state` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `shopping_checks` | backend/nutrition/wiring.py:build_nutrition.shopping_list | - | yes | - | - |
 | `stream_backfill_state:garmin` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `stream_backfill_state:wahoo` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `sync_<value>_last_attempt_at` | backend/sync/daily.py:mark_daily_sync_attempt | - | yes | - | - |
