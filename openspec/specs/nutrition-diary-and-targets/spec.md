@@ -115,7 +115,7 @@ The system SHALL let the athlete remove a component of a logged meal, change its
 - **THEN** its nutrients scale with the amount from its stored origin, the other components stay as stored, and the meal totals follow.
 
 #### Scenario: The description follows the components
-- **WHEN** components change and the description starts with an amount in g or ml (a component list the Coach wrote), also by a Coach correction of the components that names no description
+- **WHEN** components change and the description starts with an amount in g, ml, portions or packages (a component list the Coach wrote), also by a Coach correction of the components that names no description
 - **THEN** it is rebuilt as "<amount> <name>, ..." from the stored component names (#4969); any other name, or a description the correction names, stays, and undo restores it with the components.
 
 #### Scenario: Swap a component

@@ -559,8 +559,36 @@ class MealComponentEditTests(unittest.TestCase):
             meal["id"], {"components": components, "description": "Skyr pur"}
         )
         self.assertEqual(named["description"], "Skyr pur")
-        again = self.diary.update_meal(meal["id"], {"components": components})
-        self.assertEqual(again["description"], "Skyr pur")
+        other = self.listed_meal("150 g Bio Tofu, 200 g Skyr Natur")
+        again = self.diary.update_meal(other["id"], {"components": components})
+        self.assertEqual(again["description"], "80 g Skyr")
+
+    def test_portions_packages_and_a_long_list_are_rebuilt_whole(self) -> None:
+        meal = self.listed_meal("150 g Bio Tofu, 200 g Skyr Natur")
+        manual = {"kcal": 10, "carbs_g": 1, "protein_g": 1, "fat_g": 0}
+        components = [
+            {
+                "kind": "manual",
+                "name": "Riegel",
+                "amount": 2,
+                "unit": "package",
+                **manual,
+            },
+            {"kind": "manual", "name": "Gel", "amount": 1, "unit": "portion", **manual},
+        ]
+        updated = self.diary.correct_meal(meal["id"], {"components": components})
+        self.assertEqual(updated["description"], "2 Packungen Riegel, 1 Portion Gel")
+        again = self.edit(meal["id"], [{"index": 1, "amount": 3}])
+        self.assertEqual(again["description"], "2 Packungen Riegel, 3 Portionen Gel")
+
+        long = [
+            {**components[1], "name": f"Zutat {n} " + "x" * 60, "amount": 5}
+            for n in range(12)
+        ]
+        cut = self.diary.correct_meal(meal["id"], {"components": long})
+        self.assertLessEqual(len(cut["description"]), 500)
+        self.assertTrue(cut["description"].endswith("…"))
+        self.assertNotIn("Zutat 11", cut["description"])
 
     def test_the_edit_is_undone_with_its_change_reference(self) -> None:
         with change_history.collect_changes() as changes:

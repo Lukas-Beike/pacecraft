@@ -862,7 +862,7 @@ class NutritionPostRoutes:
         most once, other components stay as stored. The server scales the nutrients from
         the stored snapshot or calculates them from the food or product and the amount;
         the client sends none. The meal becomes a composite; a description that starts
-        with an amount in g or ml is rebuilt from the components ("166 g Brötchen, 14 g Salami"),
+        with an amount in g, ml, portions or packages is rebuilt from the components ("166 g Brötchen, 14 g Salami"),
         any other name stays; templates and saved meals are not changed.
 
         Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
