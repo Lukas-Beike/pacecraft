@@ -13,6 +13,7 @@ from backend.nutrition.food_database import (
     FoodDatabaseService,
     _bls_foods,
     ambiguity,
+    matches_all_terms,
     names_the_food,
     rank_products,
 )
@@ -237,6 +238,15 @@ class FoodDatabaseTests(unittest.TestCase):
         self.assertTrue(any("Steak" in name for name in steaks))
         self.assertTrue(all("gebraten" in name for name in steaks))
         self.assertEqual(names("Xqzvw"), [])
+
+    def test_one_letter_typo_matches_but_a_different_food_does_not(self):
+        # #4992: one wrong letter or one swap in a word of five or more letters.
+        for query, text in (("Gauda", "Gouda"), ("Gouad", "Gouda"), ("Schinkem", "Schinken")):
+            with self.subTest(query=query):
+                self.assertTrue(matches_all_terms(query, text))
+        for query, text in (("Rinderhüftsteak", "Rumpsteak"), ("Gaudi", "Gouda"), ("Reis", "Reh")):
+            with self.subTest(query=query):
+                self.assertFalse(matches_all_terms(query, text))
 
     def test_unknown_macros_are_not_zero_and_units_are_not_guessed(self):
         off = Mock()
