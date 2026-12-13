@@ -17,6 +17,7 @@ function harness(apiImpl) {
     document: { querySelector: (selector) => elements[selector] || null },
     api: apiImpl,
     renderNutritionProducts: (products, options) => rendered.push([products, options]),
+    renderNutritionOnlineSearch() {},
     saveNutritionProduct: async () => {},
     normalizeNutritionProduct: (product) => product,
   });
@@ -236,7 +237,7 @@ test("product editor follows the barcode result before the product lists", () =>
 });
 
 // The product page: one merged list in two sections (#2267).
-const LIST_FUNCTIONS = ["showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
+const LIST_FUNCTIONS = ["clearNutritionOnlineSearch", "nutritionOnlineQuery", "showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
 const OWN = { id: "own-1", name: "Whey", brand: "Fixture", barcode: "4000000000017", basis_amount: 100, basis_unit: "g", origin: "own", fetched_at: null, favorite: 1, kcal: 380, carbs_g: 5, protein_g: 72, fat_g: 6, sugar_g: 2, fiber_g: 1, salt_g: 0.1, missing_fields: [] };
 const FOOD = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", basis_amount: 100, basis_unit: "ml", origin: "open_food_facts", source: "open_food_facts", fetched_at: "2026-10-01T08:00:00+00:00", favorite: 0, kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: null, fiber_g: 0, salt_g: null, missing_fields: ["sugar_g", "salt_g"] };
 

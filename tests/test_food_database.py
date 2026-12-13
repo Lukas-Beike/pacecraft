@@ -241,10 +241,18 @@ class FoodDatabaseTests(unittest.TestCase):
 
     def test_one_letter_typo_matches_but_a_different_food_does_not(self):
         # #4992: one wrong letter or one swap in a word of five or more letters.
-        for query, text in (("Gauda", "Gouda"), ("Gouad", "Gouda"), ("Schinkem", "Schinken")):
+        for query, text in (
+            ("Gauda", "Gouda"),
+            ("Gouad", "Gouda"),
+            ("Schinkem", "Schinken"),
+        ):
             with self.subTest(query=query):
                 self.assertTrue(matches_all_terms(query, text))
-        for query, text in (("Rinderhüftsteak", "Rumpsteak"), ("Gaudi", "Gouda"), ("Reis", "Reh")):
+        for query, text in (
+            ("Rinderhüftsteak", "Rumpsteak"),
+            ("Gaudi", "Gouda"),
+            ("Reis", "Reh"),
+        ):
             with self.subTest(query=query):
                 self.assertFalse(matches_all_terms(query, text))
 
