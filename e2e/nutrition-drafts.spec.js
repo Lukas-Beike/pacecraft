@@ -169,3 +169,33 @@ test("@responsive the shopping list totals the drafts and a check goes when the 
     await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id: product, confirmed: true }) });
   }, ids);
 });
+
+// #4992: the sheets of "+ Mahlzeit" and "+ Entwurf" offer "Online suchen" below the own hits, with and without one.
+// A plain search asks no database; only the tap does.
+for (const [button, heading] of [["+ Mahlzeit", "Mahlzeit hinzufügen"], ["+ Entwurf", "Entwurf hinzufügen"]]) {
+  test(`@responsive ${button} offers Online suchen below the own products, with or without a hit`, async ({ page }) => {
+    const asked = [];
+    const food = { id: "off:1", name: "Online Gouda", brand: "Violife", basis_amount: 100, basis_unit: "g", kcal: 300, carbs_g: 1, protein_g: 1, fat_g: 25, per_100: { kcal: 300, carbs_g: 1, protein_g: 1, fat_g: 25 }, source: "Open Food Facts" };
+    const own = { id: "own-1", name: "Gouda Geschmack", brand: "Violife", basis_amount: 100, basis_unit: "g", kcal: 280, carbs_g: 2, protein_g: 1, fat_g: 24 };
+    await page.route("**/api/nutrition/products/lookup", (route) => {
+      const body = route.request().postDataJSON();
+      asked.push(Boolean(body.online));
+      return route.fulfill({ json: body.online ? { ok: true, foods: [food], local: false, failed_sources: [] } : { ok: true, foods: body.query === "Gouda" ? [own] : [], local: true } });
+    });
+    await page.goto("/#nutrition/diary");
+    await page.getByRole("button", { name: button, exact: true }).click();
+    const dialog = page.locator("#nutritionTemplateDialog");
+    await expect(dialog.getByRole("heading", { name: heading })).toBeVisible();
+    for (const [query, hit] of [["Gouda", true], ["Tofu", false]]) {
+      await dialog.getByLabel("Produkt oder Lebensmittel").fill(query);
+      await dialog.getByRole("button", { name: "Suchen", exact: true }).click();
+      await expect(dialog.getByRole("heading", { name: "Deine Produkte" })).toBeVisible();
+      await expect(dialog.locator(".swap-result", { hasText: "Gouda Geschmack" })).toHaveCount(hit ? 1 : 0);
+      expect(asked).not.toContain(true);
+      await dialog.getByRole("button", { name: "Online suchen" }).click();
+      await expect(dialog.getByRole("heading", { name: "Online-Datenbanken" })).toBeVisible();
+      await expect(dialog.locator(".swap-result", { hasText: "Online Gouda" })).toHaveCount(1);
+      asked.length = 0;
+    }
+  });
+}

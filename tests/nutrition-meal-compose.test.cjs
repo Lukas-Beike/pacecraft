@@ -132,7 +132,7 @@ test("the pencil dialog of a batch meal edits and sends its cooked weight", () =
 
 test("a weighed pot is saved as a pot and not logged directly from the compose dialog", async () => {
   const api = async () => ({ foods: [{ id: "bls:C1", name: "Reis", basis_unit: "g", basis_amount: 100 }] });
-  const { context, sent, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], {
+  const { context, sent, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionOnlineLookup", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], {
     api, isSessionEndedError: () => false, normalizeNutritionProduct: (food) => food, NUTRITION_MEAL_UNITS: new Set(["g"]), NUTRITION_FOOD_ID: /^(\w+):/, NUTRITION_FOOD_ORIGINS: { bls: "BLS" }, nutritionDatabaseLabel: () => "",
   });
   context.openNutritionCompose();
@@ -181,7 +181,7 @@ test("the add-meal search lists the own products and asks the online databases o
     calls.push(body);
     return body.online ? answers.online : { foods: [OWN], local: true };
   };
-  const { context, dialogs } = templateHarness(["nutritionNumber", "NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionComposeRow", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionAddMeal"], { ...SEARCH_GLOBALS, api, nutritionAddMealType: () => "snack" });
+  const { context, dialogs } = templateHarness(["nutritionNumber", "NUTRITION_ADD_TYPES", "nutritionSelectedDay", "nutritionComposeRow", "nutritionOnlineLookup", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionAddMeal"], { ...SEARCH_GLOBALS, api, nutritionAddMealType: () => "snack" });
   await context.openNutritionAddMeal();
   const { form, nodes } = dialogs[0];
   form.elements.query.value = " Skyr ";
@@ -212,7 +212,7 @@ test("a pending online search no longer touches the status after a new search or
     if (!body.online) return { foods: [OWN], local: true };
     return new Promise((resolve) => { pending.push(resolve); });
   };
-  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], { ...SEARCH_GLOBALS, api });
+  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionComposeComponents", "nutritionOnlineLookup", "nutritionSearchSections", "NUTRITION_SOURCE_NAMES", "searchNutritionCompose", "openNutritionCompose"], { ...SEARCH_GLOBALS, api });
   context.openNutritionCompose();
   const { form, nodes, status } = dialogs[0];
   const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -250,7 +250,7 @@ test("the meal swap keeps its unit filter in both sections and names a failed so
     calls.push(body);
     return body.online ? { foods: ONLINE, failed_sources: ["open_food_facts"] } : { foods: [OWN, { ...OWN, id: "p2", basis_unit: "ml" }] };
   };
-  const { searchNutritionMealSwap } = extractFunctions("nutrition-meal-edit.js", ["nutritionSearchSections", "searchNutritionMealSwap"], {
+  const { searchNutritionMealSwap } = extractFunctions("nutrition-meal-edit.js", ["nutritionOnlineLookup", "nutritionSearchSections", "searchNutritionMealSwap"], {
     ...SEARCH_GLOBALS, api, document: fakeDocument(), state: { sessionGeneration: 1 }, nutritionMealEdit: { swapRow: row, generation: 1, searchSequence: 0 },
     nutritionMealEditNodes: () => nodes, nutritionMealSwapResult: (swapRow, food) => { const item = new FakeElement("li"); item.className = "swap-result"; item.textContent = food.id; return item; },
     NUTRITION_SOURCE_NAMES: { open_food_facts: "Open Food Facts" },

@@ -706,6 +706,24 @@ class NutritionProductContractTests(unittest.TestCase):
             len(self.library.product_catalog.list_products(query="nudeln brokkoli")), 1
         )
 
+    def test_search_finds_an_own_product_by_any_whole_word_and_one_wrong_letter(self):
+        # #4992: "Gouda" and "Geschmack" find the product whether its name is
+        # hyphenated or not; "Gauda" (one wrong letter in a five-letter word) too.
+        for name in ("Gouda Geschmack", "Gouda-Geschmack"):
+            saved = self.library.product_catalog.save_product(
+                self.product_payload(barcode=None, name=name, brand="Violife")
+            )
+            for query in ("Gouda", "gouda", "Geschmack", "Violife", "Gauda", "Gouad"):
+                with self.subTest(name=name, query=query):
+                    result = self.library.product_catalog.lookup_product(
+                        {"query": query}, online_fallback=False
+                    )
+                    self.assertEqual([p["name"] for p in result["foods"]], [name])
+            self.library.product_catalog.archive_product(saved["id"])
+        self.assertEqual(
+            self.library.product_catalog.list_products(query="Goudas Käse"), []
+        )
+
     def test_search_tolerates_plurals_umlauts_and_typos_but_needs_every_word(self):
         self.library.product_catalog.save_product(
             self.product_payload(barcode=None, name="Champignon braun", brand=None)
