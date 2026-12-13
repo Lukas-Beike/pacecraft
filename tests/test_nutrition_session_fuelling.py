@@ -682,8 +682,8 @@ class ProvenMealTests(unittest.TestCase):
             session("d", "2026-11-15T09:00:00", 7200),
             # Shorter than 90 minutes: never counted, even when marked.
             session("short", "2026-12-10T09:00:00", 3600),
-            # Older than 16 weeks before 2026-12-12.
-            session("old", "2026-08-01T09:00:00", 9000),
+            # The day before the 16 weeks up to 2026-12-12 (from 2026-08-23).
+            session("old", "2026-08-22T09:00:00", 9000),
         ]
         self.diary = []
         for day, eve in (
@@ -692,7 +692,7 @@ class ProvenMealTests(unittest.TestCase):
             ("2026-11-22", "2026-11-21"),
             ("2026-11-15", "2026-11-14"),
             ("2026-12-10", "2026-12-09"),
-            ("2026-08-01", "2026-07-31"),
+            ("2026-08-22", "2026-08-21"),
         ):
             self.diary += [
                 meal(eve, "19:00", "dinner", "Pasta · 1 Portion"),
@@ -768,7 +768,8 @@ class ProvenMealTests(unittest.TestCase):
                     "good": 2,
                     "mild": 1,
                     "stopped": 1,
-                    "last_date": "2026-12-06",
+                    # The dinner's own day, the evening before.
+                    "last_date": "2026-12-05",
                 }
             ],
         )

@@ -179,10 +179,11 @@ def proven_meals(
         mark = marks.get(str(session["id"]))
         if mark is None or not is_long(session):
             continue
-        day = str(session["started_at_local"])[:10]
         for slot, eaten in _slots(session, entries).items():
-            # One count per session, however often the meal was logged.
+            # One count per session, however often the meal was logged; the
+            # date is the meal's own day, as in usual_meals (Fable on #5001).
             for key, ref in dict(meal_key(e, names) for e in eaten).items():
+                day = str(eaten[0]["meal_date"])
                 row = found[slot].setdefault(
                     key, {**ref, **dict.fromkeys(MARKS, 0), "last_date": day}
                 )
