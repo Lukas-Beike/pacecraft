@@ -39,6 +39,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V35,
     SHAPE_SCHEMA_V36,
     SHAPE_SCHEMA_V37,
+    SHAPE_SCHEMA_V38,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1055,6 +1056,21 @@ def _session_tolerance(db: Any) -> None:
     execute_ddl(db, _V38_SESSION_TOLERANCE_DDL)
 
 
+# Frozen copy of the v39 diary day marks table (#4922); the live DDL may change later.
+_V39_DIARY_DAY_MARKS_DDL: Final = """
+    CREATE TABLE diary_day_marks (
+        day TEXT PRIMARY KEY CHECK (day IS date(day)),
+        mark TEXT NOT NULL CHECK (mark IN ('complete', 'exclude')),
+        updated_at TEXT NOT NULL
+    )"""
+
+
+def _diary_day_marks(db: Any) -> None:
+    """Schema v39: an empty table for the athlete's marks of diary days
+    (#4922); no stored row changes."""
+    execute_ddl(db, _V39_DIARY_DAY_MARKS_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1068,5 +1084,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V34: (SHAPE_SCHEMA_V35, _retire_coach_conversations),
     SHAPE_SCHEMA_V35: (SHAPE_SCHEMA_V36, _retire_training),
     SHAPE_SCHEMA_V36: (SHAPE_SCHEMA_V37, _race_fuelling_plans),
-    SHAPE_SCHEMA_V37: (SHAPE_CURRENT, _session_tolerance),
+    SHAPE_SCHEMA_V37: (SHAPE_SCHEMA_V38, _session_tolerance),
+    SHAPE_SCHEMA_V38: (SHAPE_CURRENT, _diary_day_marks),
 }

@@ -1261,6 +1261,14 @@ class NutritionRepository:
         ).fetchall()
         return [self._entry(row) for row in rows]
 
+    @staticmethod
+    def count_on(db: Any, day: str) -> int:
+        """The number of meals of one local day."""
+        row = db.execute(
+            "SELECT COUNT(*) AS count FROM nutrition_logs WHERE meal_date = ?", (day,)
+        ).fetchone()
+        return int(row["count"])
+
     def list_by_product(self, db: Any, product_id: str) -> list[dict[str, Any]]:
         """The meals that used a saved product or database food, newest first."""
         rows = db.execute(

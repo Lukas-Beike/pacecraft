@@ -23,6 +23,7 @@ _ENTITY_NAMES = {
     "race_caffeine": "Koffein",
     "race_fuelling_plan": "Verpflegungsplan",
     "session_tolerance": "Verträglichkeit",
+    "diary_day_mark": "Tageswertung",
 }
 _SUBJECT_FIELDS = ("name", "description", "race_name")
 _DATE_FIELDS = (

@@ -49,6 +49,8 @@ PRIVACY_DELETE_SCOPE = (
             "race_fuelling_plans",
             # The gut tolerance of fuelled sessions (#4925).
             "session_tolerance",
+            # The athlete's marks of diary days (#4922).
+            "diary_day_marks",
         ),
     ),
     ("sessions", "Anmeldesitzungen", ("sessions",)),

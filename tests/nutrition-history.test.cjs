@@ -419,3 +419,64 @@ test("a diary card names the session of a slot entry and links the one the athle
   assert.equal(block({}).length, 0);
 });
 
+// #4922: the diary card marks the day by hand; the Verlauf row says so.
+test("the diary card offers Automatisch, Vollständig and Nicht werten and saves a choice at once", async () => {
+  const document = fakeDocument();
+  const status = document.querySelector("#nutritionStatus");
+  const calls = [];
+  const loads = [];
+  const receipts = [];
+  let resets = 0;
+  let failure = null;
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document });
+  const energy = extractFunctions("energy.js", ["ENERGY_DAY_MARKS", "energyDayMarkChoice", "energyDayStatusCard"], {
+    h, formatWhole: String, energyDay: () => "2026-12-05", todayIso: () => "2026-12-06", saveDiaryDayMark: (...args) => calls.push(["save", ...args.slice(0, 2)]),
+  });
+  const ctx = extractFunctions("nutrition.js", ["DIARY_DAY_MARK_RECEIPTS", "saveDiaryDayMark"], {
+    document, resetEnergy: () => { resets += 1; }, loadNutrition: async (options) => { loads.push(options); },
+    api: async (path, options) => { calls.push([path, options.method, JSON.parse(options.body)]); if (failure) throw failure; return { change: { id: "c1" } }; },
+    showNutritionReceipt: (_status, message, change) => receipts.push([message, change.id]),
+  });
+  const card = (status) => energy.energyDayStatusCard({ day_status: { counted: false, entries: 3, min_entries: 2, min_kcal: 1422, mark: null, ...status } });
+  // A day without a mark: three equal choices, Automatisch pressed, the rule's reason.
+  const plain = card({ reason: "below_rest_share" });
+  const choice = plain.children[2];
+  assert.equal(choice.className, "segmented-control energy-day-mark");
+  assert.deepEqual(choice.children.map((button) => [textOf(button), button.attributes["aria-pressed"], button.disabled]), [["Automatisch", "true", false], ["Vollständig", "false", false], ["Nicht werten", "false", false]]);
+  choice.children[2].fire("click");
+  choice.children[1].fire("click");
+  choice.children[0].fire("click");
+  assert.deepEqual(calls.splice(0), [["save", "2026-12-05", "exclude"], ["save", "2026-12-05", "complete"], ["save", "2026-12-05", null]]);
+  // A marked day names the athlete's mark as its reason and presses that choice; "Vollständig" needs an entry.
+  const complete = card({ counted: true, reason: "marked_complete", mark: "complete" });
+  assert.deepEqual([textOf(complete.children[0]), textOf(complete.children[1])], ["Zählt für dein Modellja", "Von dir als vollständig markiert"]);
+  assert.deepEqual(complete.children[2].children.map((button) => button.attributes["aria-pressed"]), ["false", "true", "false"]);
+  const excluded = card({ reason: "marked_exclude", mark: "exclude", entries: 0 });
+  assert.equal(textOf(excluded.children[1]), "Von dir als nicht gewertet markiert");
+  assert.deepEqual(excluded.children[2].children.map((button) => [button.attributes["aria-pressed"], button.disabled]), [["false", false], ["false", true], ["true", false]]);
+  // A choice sends the day and the mark, reads the energy and the diary again and offers the undo.
+  const button = h("button");
+  await ctx.saveDiaryDayMark("2026-12-05", "exclude", button);
+  await ctx.saveDiaryDayMark("2026-12-05", null, button);
+  assert.deepEqual(calls.splice(0), [["/api/nutrition/day-mark", "PUT", { date: "2026-12-05", mark: "exclude" }], ["/api/nutrition/day-mark", "PUT", { date: "2026-12-05", mark: null }]]);
+  assert.deepEqual(JSON.parse(JSON.stringify([resets, loads, receipts])), [2, [{ preserve: true }, { preserve: true }], [["Als nicht gewertet markiert.", "c1"], ["Wertung automatisch.", "c1"]]]);
+  failure = new Error("Ein Tag ohne Einträge kann nicht als vollständig markiert werden.");
+  await ctx.saveDiaryDayMark("2026-12-05", "complete", button);
+  assert.equal(status.textContent, "Wertung konnte nicht gespeichert werden: Ein Tag ohne Einträge kann nicht als vollständig markiert werden.");
+  assert.equal(receipts.length, 2);
+});
+
+test("a Verlauf day marked by hand carries its own chip, an uncounted day 'zählt nicht' (#4922)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const { nutritionDayChip } = extractFunctions("nutrition.js", ["nutritionDayChip"], { h });
+  const chip = (day) => { const found = nutritionDayChip(day); return found ? [found[1].className, textOf(found[1])] : null; };
+  assert.deepEqual(chip({ day_status: { counted: true, reason: "marked_complete", mark: "complete" } }), ["status-chip success", "markiert"]);
+  assert.deepEqual(chip({ day_status: { counted: false, reason: "marked_exclude", mark: "exclude" } }), ["status-chip warning", "nicht gewertet"]);
+  assert.deepEqual(chip({ day_status: { counted: false, reason: "few_entries", mark: null } }), ["status-chip warning", "zählt nicht"]);
+  assert.equal(chip({ day_status: { counted: true, reason: "complete", mark: null } }), null);
+  assert.equal(chip({ day_status: { counted: false, reason: "no_entries", mark: null } }), null);
+  assert.equal(chip({ day_status: null }), null);
+  // A week's row has no mark of its own.
+  assert.equal(chip({ end_date: "2026-12-06", day_status: { counted: false, reason: "marked_exclude" } }), null);
+});
+

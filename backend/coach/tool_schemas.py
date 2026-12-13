@@ -821,6 +821,19 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
             },
         )
     )
+    COACH_STRUCTURED_TOOLS.append(
+        _canonical_coach_tool(
+            "set_diary_day_mark",
+            "Set or clear the athlete's own mark of one diary day for the energy model (scope local_nutrition); only what the athlete states in this message. date is today or a past day. mark complete counts the day as completely logged, even with one entry or a low intake, but only a day with at least one entry; exclude keeps the day out of every figure built on complete days (its weigh-in stays); null clears the mark, so the completeness rule decides again. read_nutrition's energy and range reads show each day's day_status with reason and mark. Describe, never diagnose.",
+            {
+                "date": {"type": "string", "format": "date"},
+                "mark": {
+                    "type": ["string", "null"],
+                    "enum": ["complete", "exclude", None],
+                },
+            },
+        )
+    )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
     fold = {"type": "number", "minimum": 2, "maximum": 80}
     skinfold_tools = (

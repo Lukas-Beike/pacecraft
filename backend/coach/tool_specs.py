@@ -294,6 +294,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(CA6, "nutrition-diary-and-targets/Gut tolerance per session"),
     ),
     ToolSpec(
+        "set_diary_day_mark",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Tageswertung gespeichert",
+        action="Tageswertung speichern",
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Diary day mark"),
+    ),
+    ToolSpec(
         "save_skinfolds",
         ATHLETE_RECORDS,
         domain=BODY,

@@ -117,6 +117,8 @@ RELEASED_AUDIT_FIELDS = {
     ),
     # #4925: the gut tolerance of one fuelled session.
     "session_tolerance": frozenset(["date", "mark", "symptoms"]),
+    # #4922: the athlete's mark of one diary day.
+    "diary_day_mark": frozenset(["date", "mark"]),
     "metric_export": frozenset(
         [
             "body_fat",

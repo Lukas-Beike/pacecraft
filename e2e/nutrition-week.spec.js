@@ -201,9 +201,20 @@ test("@responsive nutrition week shows coverage, signed balance and missing days
 
 // #4922: whether the energy model counts a day, and the period's likely logging mistakes.
 test("@responsive the diary audit marks uncounted days and lists anomalies", async ({ page }) => {
+  // The athlete's mark of the shown diary day, once the card's PUT went through (#4922).
+  let marked = null;
+  const putBodies = [];
+  await page.route("**/api/nutrition/day-mark", (route) => {
+    const body = route.request().postDataJSON();
+    putBodies.push(body);
+    marked = body.mark;
+    return route.fulfill({ json: { ok: true, date: body.date, mark: body.mark, change: null } });
+  });
   await page.route("**/api/nutrition/week?days=*", (route) => {
     const read = weekRead(28);
-    read.days = read.days.map((day, index) => ({ ...day, day_status: { counted: index !== 2, reason: index === 2 ? "few_entries" : "complete", entries: index === 2 ? 1 : 3, min_entries: 2, min_kcal: 1422 } }));
+    read.days = read.days.map((day, index) => ({ ...day, day_status: marked === "exclude" && index === 2
+      ? { counted: false, reason: "marked_exclude", mark: "exclude", entries: 1, min_entries: 2, min_kcal: 1422 }
+      : { counted: index !== 2, reason: index === 2 ? "few_entries" : "complete", entries: index === 2 ? 1 : 3, min_entries: 2, min_kcal: 1422 } }));
     return route.fulfill({ json: { ...read, counted_days: 27, anomalies: [
       { date: "2026-10-05", kind: "amount_high", name: "Haferflocken · 600 g", amount: 600, unit: "g", usual_amount: 80 },
       { date: "2026-10-04", kind: "duplicate", name: "Skyr", times: ["07:42", "07:44"] },
@@ -215,7 +226,10 @@ test("@responsive the diary audit marks uncounted days and lists anomalies", asy
   await page.route("**/api/body/energy*", async (route) => {
     try {
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), day_status: { counted: false, reason: "below_rest_share", entries: 3, min_entries: 2, min_kcal: 1422 } } });
+      const status = marked === "exclude"
+        ? { counted: false, reason: "marked_exclude", mark: "exclude", entries: 3, min_entries: 2, min_kcal: 1422 }
+        : { counted: false, reason: "below_rest_share", mark: null, entries: 3, min_entries: 2, min_kcal: 1422 };
+      await route.fulfill({ response, json: { ...(await response.json()), day_status: status } });
     } catch (error) {
       if (!GONE.test(String(error))) throw error;
     }
@@ -237,6 +251,20 @@ test("@responsive the diary audit marks uncounted days and lists anomalies", asy
   await expect(card.locator("h3")).toHaveText("Zählt für dein Modell");
   await expect(card.locator(".status-chip")).toHaveText("nein");
   await expect(card.locator("p")).toHaveText("Unter 1.422 kcal (70 % von Ruhe + Verdauung)");
+  // The choice under it: Automatisch is pressed; "Nicht werten" saves at once and the card says so (#4922).
+  const choice = card.getByRole("group", { name: "Wertung des Tages" });
+  await expect(choice.getByRole("button")).toHaveText(["Automatisch", "Vollständig", "Nicht werten"]);
+  await expect(choice.getByRole("button", { name: "Automatisch" })).toHaveAttribute("aria-pressed", "true");
+  await choice.getByRole("button", { name: "Nicht werten" }).click();
+  const excluded = page.locator('[data-day-status="marked_exclude"]');
+  await expect(excluded.locator("p")).toHaveText("Von dir als nicht gewertet markiert");
+  await expect(excluded.locator(".status-chip")).toHaveText("nein");
+  await expect(excluded.getByRole("button", { name: "Nicht werten" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#nutritionStatus")).toContainText("Als nicht gewertet markiert.");
+  expect(putBodies).toEqual([{ date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), mark: "exclude" }]);
+  // Verlauf names the day as not valued by the athlete.
+  await page.locator('[data-nutrition-segment="week"]').click();
+  await expect(week.locator("#nutritionWeekChart .status-chip")).toHaveText(["nicht gewertet"]);
 });
 
 test("@responsive nutrition history switches between 4 weeks, 3, 6 and 12 months", async ({ page }) => {

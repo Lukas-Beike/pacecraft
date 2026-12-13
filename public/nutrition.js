@@ -84,6 +84,23 @@ async function markNutritionEstimate(item) {
   } catch (error) { status.textContent = `Markierung konnte nicht gespeichert werden: ${error.message}`; }
 }
 
+// Marks the shown day for the energy model, or clears the mark (#4922); the energy read and the diary read again.
+const DIARY_DAY_MARK_RECEIPTS = { complete: "Als vollständig markiert.", exclude: "Als nicht gewertet markiert." };
+
+async function saveDiaryDayMark(day, mark, button) {
+  const status = document.querySelector("#nutritionStatus");
+  const reload = () => { resetEnergy(); return loadNutrition({ preserve: true }); };
+  setSaving(button, true);
+  try {
+    const result = await api("/api/nutrition/day-mark", { method: "PUT", body: JSON.stringify({ date: day, mark }) });
+    await reload();
+    showNutritionReceipt(status, DIARY_DAY_MARK_RECEIPTS[mark] || "Wertung automatisch.", result.change, reload);
+  } catch (error) {
+    setSaving(button, false);
+    status.textContent = `Wertung konnte nicht gespeichert werden: ${error.message}`;
+  }
+}
+
 // "Open Food Facts" or "Yazio" for a product from a database; "" for an own product.
 function nutritionDatabaseLabel(product) {
   if (!product?.origin || product.origin === "own") return "";
@@ -449,10 +466,14 @@ function nutritionChartHead(weekly) {
   return h("div", "nutrition-week-chart-head", h("strong", null, weekly ? "Woche" : "Tag"), h("span", null, "Aufnahme · Verbrauch"), h("span", null, "Bilanz"));
 }
 
-// A logged day the energy model does not count carries a chip (#4922); a day without entries is plain.
+// A logged day the energy model does not count carries a chip, a day the athlete marked says so (#4922);
+// a day without entries is plain.
 function nutritionDayChip(day) {
   const status = day.day_status;
-  if (day.end_date || !status || status.counted || status.reason === "no_entries") return null;
+  if (day.end_date || !status) return null;
+  if (status.reason === "marked_complete") return [h("br"), h("span", "status-chip success", "markiert")];
+  if (status.reason === "marked_exclude") return [h("br"), h("span", "status-chip warning", "nicht gewertet")];
+  if (status.counted || status.reason === "no_entries") return null;
   return [h("br"), h("span", "status-chip warning", "zählt nicht")];
 }
 
