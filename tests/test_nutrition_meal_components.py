@@ -580,6 +580,10 @@ class MealComponentEditTests(unittest.TestCase):
         self.assertEqual(updated["description"], "2 Packungen Riegel, 1 Portion Gel")
         again = self.edit(meal["id"], [{"index": 1, "amount": 3}])
         self.assertEqual(again["description"], "2 Packungen Riegel, 3 Portionen Gel")
+        quarter = self.edit(meal["id"], [{"index": 1, "amount": 0.25}])
+        self.assertEqual(
+            quarter["description"], "2 Packungen Riegel, 0,25 Portionen Gel"
+        )
 
         long = [
             {**components[1], "name": f"Zutat {n} " + "x" * 60, "amount": 5}

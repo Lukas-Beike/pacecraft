@@ -31,8 +31,7 @@ INVALID_EDIT = "Ungültige Änderung der Mahlzeitenkomponenten."
 
 def _amount_text(component: dict[str, Any]) -> str:
     amount = float(component["amount"])
-    number = f"{amount:.0f}" if amount == round(amount) else f"{amount:.1f}"
-    number = number.replace(".", ",")
+    number = f"{amount:.2f}".rstrip("0").rstrip(".").replace(".", ",")
     unit = component.get("unit")
     if unit in {"g", "ml"}:
         return f"{number} {unit}"
