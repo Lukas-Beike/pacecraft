@@ -901,7 +901,8 @@ fields next to `confirmed`. Product fields: `name` (required, at most 200
 characters), `brand` (cut to 120), `barcode` (8, 12, 13 or 14 digits, else
 dropped), `basis_amount` (above 0 up to 10000) and `basis_unit` (`g`, `ml`,
 `portion`), both required, `kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`,
-`fiber_g`, `salt_g` (0 to 10000, empty is unknown), `confidence` (clamped to 0
+`fiber_g`, `salt_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
+per basis, empty is unknown), `confidence` (clamped to 0
 to 1), `source` (`packaging_label` default, `manual`, `open_food_facts`,
 `yazio`, `bls`, `fddb_export`), `source_url` (cut to 500), `external_id` (cut to
 200), `id` (saves over that product) and `status` (`active` or `archived`).
@@ -1124,8 +1125,12 @@ start), `plan` (the stored plan or `null`), `plan_g_per_h`, `advised`
 (the carbohydrate step of the plan's duration) and `rehearsal`
 (`status` `rehearsed`, `not_rehearsed` or `no_target`: a run reached 90 %
 of the plan's g/h and was marked `good`; `best_g_per_h`, `best_date`,
-`best_tolerance` the mark of that best run or `null`, `needed_g_per_h`).
-Unknown values are `null`, never 0.
+`best_tolerance` the mark of that best run or `null`, `needed_g_per_h`)
+and `caffeine` (`null` without a plan; else `steps` with `minute`, `product`,
+`mg` and `above_efsa_single`, `total_mg` of the known steps,
+`unknown_steps`, `mg_per_kg`, `above_max` and `reference` with
+`pre_mg_per_kg`, `pre_minutes_before`, `late_mg_per_kg`, `max_mg_per_kg`,
+`efsa_single_mg` and `efsa_day_mg`). Unknown values are `null`, never 0.
 
 Errors: none beyond the common ones.
 

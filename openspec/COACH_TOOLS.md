@@ -300,6 +300,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.portion_unit` (string/null; one of `"g"`, `"ml"`, `null`)
 - `payload.package_amount` (number/null; >0; ≤10000)
 - `payload.package_unit` (string/null; one of `"g"`, `"ml"`, `null`)
+- `payload.caffeine_mg` (number/null; ≥0; ≤1000)
 - `_request`* (the envelope above)
 
 ### `save_nutrition_template`
