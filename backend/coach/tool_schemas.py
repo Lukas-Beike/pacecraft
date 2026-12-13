@@ -785,7 +785,10 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                                 "minLength": 1,
                                 "maxLength": 200,
                             },
-                            "product_id": {"type": ["string", "null"]},
+                            "product_id": {
+                                "type": ["string", "null"],
+                                "description": "id of the own product from read_nutrition; links the step for caffeine",
+                            },
                             "carbs_g": {**amount, "maximum": 500},
                             "volume_ml": {**amount, "maximum": 3000},
                             "sodium_mg": {**amount, "maximum": 5000},

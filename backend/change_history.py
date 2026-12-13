@@ -542,6 +542,14 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 }
 
 
+# Added fields whose value belongs to an older state of the record (a caffeine
+# counts per basis): once set, a row recorded without them no longer matches,
+# so its undo goes stale instead of leaving the value on another basis (#4930).
+_AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
+    "nutrition_product": frozenset({"caffeine_mg"}),
+}
+
+
 def accepted_audit_hashes(entity_type: str, value: dict[str, Any] | None) -> set[str]:
     """Return the hashes a current projection may match for a recorded row."""
     accepted = {audit_hash(value)}
@@ -549,8 +557,11 @@ def accepted_audit_hashes(entity_type: str, value: dict[str, Any] | None) -> set
         return accepted
     generations = [dict(value)]
     legacy = dict(value)
+    ending = _AUDIT_FIELDS_ENDING_LEGACY_MATCH.get(entity_type, frozenset())
     for added in reversed(_FIELDS_ADDED_TO_AUDIT.get(entity_type, ())):
         if any(field in legacy for field in added):
+            if any(legacy.get(field) is not None for field in ending & set(added)):
+                break
             legacy = {key: item for key, item in legacy.items() if key not in added}
             generations.append(legacy)
     if retired := _FIELDS_RETIRED_FROM_AUDIT.get(entity_type):

@@ -10,6 +10,7 @@ from support import temp_database
 from backend import change_history
 from backend.athlete.profile import DEFAULT_PROFILE, DEFAULT_TIMEZONE
 from backend.errors import AppError
+from backend.history.undo_service import HistoryUndoService
 
 # #3497: each entity's audit projection fields as first released, before any
 # later generation. A field added to a projection must be listed in a new
@@ -822,6 +823,43 @@ class ChangeHistoryTests(unittest.TestCase):
             (stored["basis_unit"], stored["portion_amount"], stored["portion_unit"]),
             ("ml", 150.0, "ml"),
         )
+
+    def test_undoing_an_old_basis_change_after_caffeine_is_stale(self):
+        # #4930: a row recorded before caffeine matches while the product has
+        # none; once a caffeine per basis is set, its undo would leave that
+        # value on the other basis, so the row goes stale (409).
+        manager = temp_database(self, schema=True)
+        now = datetime(2026, 12, 13, 8, tzinfo=UTC)
+        catalog = build_nutrition_services(manager, now.isoformat, lambda: now)[
+            1
+        ].product_catalog
+        product = catalog.save_product(
+            {"name": "Gel", "basis_amount": 100, "basis_unit": "ml", "kcal": 250}
+        )
+
+        def legacy_hash() -> str:
+            with manager.reader() as db:
+                _current, projection = catalog.current(db, product["id"])
+            assert projection is not None
+            legacy = {k: v for k, v in projection.items() if k != "caffeine_mg"}
+            return change_history.audit_hash(legacy)
+
+        def require(after_hash: str) -> None:
+            with manager.reader() as db:
+                _current, projection = catalog.current(db, product["id"])
+            HistoryUndoService._require_current_hash(
+                "nutrition_product", projection, after_hash
+            )
+
+        row_hash = legacy_hash()
+        require(row_hash)
+        catalog.update_product(product["id"], {"caffeine_mg": 40})
+        with self.assertRaises(AppError) as caught:
+            require(legacy_hash())
+        self.assertEqual(caught.exception.status, 409)
+        # Emptied again, the legacy row matches once more.
+        catalog.update_product(product["id"], {"caffeine_mg": None})
+        require(legacy_hash())
 
     def test_preferred_sources_are_audited_and_older_rows_stay_matchable(self):
         value = {"name": "Ada", "preferred_source_body": "intervals"}

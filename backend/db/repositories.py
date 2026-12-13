@@ -538,6 +538,17 @@ class NutritionProductRepository:
         ]
         return product
 
+    @staticmethod
+    def active_ids_by_name(db: Any) -> dict[str, builtins.list[str]]:
+        """The ids of the active own products by case-folded, trimmed name."""
+        found: dict[str, builtins.list[str]] = {}
+        for row in db.execute(
+            "SELECT id, name FROM nutrition_products "
+            "WHERE origin = 'own' AND status = 'active'"
+        ):
+            found.setdefault(str(row["name"]).strip().casefold(), []).append(row["id"])
+        return found
+
     def get(self, db: Any, product_id: str) -> dict[str, Any] | None:
         row = db.execute(
             self._SELECT + " WHERE id = ? AND origin = 'own'", (product_id,)

@@ -274,12 +274,16 @@ def caffeine(
         {
             "minute": item["minute"],
             "product": item["product"],
-            "mg": mg,
-            "above_efsa_single": mg is not None and mg > CAFFEINE_EFSA_SINGLE_MG,
+            "mg": _step_caffeine(item, products.get(item.get("product_id") or "")),
         }
         for item in plan["items"]
-        for mg in [_step_caffeine(item, products.get(item.get("product_id") or ""))]
     ]
+    # An intake is what is taken at one minute: its steps count together.
+    at_once: dict[int, float] = {}
+    for step in steps:
+        at_once[step["minute"]] = at_once.get(step["minute"], 0) + (step["mg"] or 0)
+    for step in steps:
+        step["above_efsa_single"] = at_once[step["minute"]] > CAFFEINE_EFSA_SINGLE_MG
     total = _total(step["mg"] for step in steps)
     long_race = (plan.get("duration_s") or 0) >= CAFFEINE_LATE_FROM_S
     return {
@@ -391,13 +395,28 @@ def _known_time(entry: Mapping[str, Any]) -> datetime | None:
         return None
 
 
-def _linked_products(db: Any, plan: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The own products the plan's steps link to, by id."""
+def _linked_products(
+    db: Any, plan: Mapping[str, Any] | None
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """The plan with every step linked and the own products it links to, by id.
+
+    A step without a ``product_id`` (the app's editor sets none) links to the
+    one active own product named like the step's product (trimmed, case-folded);
+    with none or several it stays unlinked, so its caffeine is unknown.
+    """
+    if plan is None:
+        return None, {}
     products = NutritionProductRepository()
-    ids = {
-        i["product_id"] for i in (plan or {}).get("items", []) if i.get("product_id")
-    }
-    return {pid: found for pid in ids if (found := products.get(db, pid))}
+    named = products.active_ids_by_name(db)
+    items = []
+    for item in plan["items"]:
+        matches = named.get(item["product"].strip().casefold(), [])
+        if not item.get("product_id") and len(matches) == 1:
+            item = {**item, "product_id": matches[0]}
+        items.append(item)
+    ids = {item["product_id"] for item in items if item.get("product_id")}
+    found = {pid: product for pid in ids if (product := products.get(db, pid))}
+    return {**plan, "items": items}, found
 
 
 def read_race_week(
@@ -446,6 +465,7 @@ def read_race_week(
             }
         )
     target = None if plan is None else plan_g_per_h(plan)
+    linked_plan, linked_products = _linked_products(db, plan)
     return {
         "race": {
             "date": race_day.isoformat(),
@@ -465,7 +485,7 @@ def read_race_week(
         "plan_g_per_h": target,
         "advised": carbohydrate_per_hour(None if plan is None else plan["duration_s"]),
         "rehearsal": rehearsal(target, session_fuelling().get("sessions") or []),
-        "caffeine": caffeine(plan, weight, _linked_products(db, plan)),
+        "caffeine": caffeine(linked_plan, weight, linked_products),
     }
 
 

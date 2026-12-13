@@ -312,12 +312,107 @@ class RuleTests(unittest.TestCase):
         assert nowhere is not None
         self.assertEqual((nowhere["mg_per_kg"], nowhere["above_max"]), (None, False))
         self.assertEqual(nowhere["total_mg"], 330.0)
+        # "At once" is per intake: two steps of one minute count together (EFSA).
+        pair = {"carbs_g": 25}
+        together = rp.caffeine(
+            {
+                **plan,
+                "items": [
+                    {"minute": -60, "product": "A", "product_id": "a", **pair},
+                    {"minute": -60, "product": "B", "product_id": "b", **pair},
+                    {"minute": 30, "product": "A", "product_id": "a", **pair},
+                    {
+                        "minute": 30,
+                        "product": "C",
+                        "carbs_g": 25,
+                    },  # unknown, 100 mg alone
+                ],
+            },
+            70.0,
+            {
+                "a": {"caffeine_mg": 100.0, "carbs_g": 25.0},
+                "b": {"caffeine_mg": 150.0, "carbs_g": 25.0},
+            },
+        )
+        assert together is not None
+        # -60: 100 + 150 = 250 mg at once, so both are flagged; 30: 100 mg, not.
+        self.assertEqual(
+            [(s["mg"], s["above_efsa_single"]) for s in together["steps"]],
+            [(100.0, True), (150.0, True), (100.0, False), (None, False)],
+        )
         # Exactly 2 h counts as long; no known step leaves the total unknown.
         two_hours = rp.caffeine({**plan, "duration_s": 7200, "items": []}, 70.0, {})
         assert two_hours is not None
         self.assertEqual(two_hours["reference"]["late_mg_per_kg"], [1, 2])
         self.assertEqual((two_hours["total_mg"], two_hours["steps"]), (None, []))
         self.assertIsNone(rp.caffeine(None, 70.0, {}))
+
+    def test_a_step_without_a_link_takes_the_one_active_own_product_of_its_name(
+        self,
+    ) -> None:
+        # #4930: the app's editor sets no product_id, so the name links the step.
+        manager = temp_database(self, "race_caffeine_names.db", schema=True)
+
+        def product(ident: str, name: str, status: str = "active") -> dict[str, Any]:
+            return {
+                "id": ident,
+                "name": name,
+                "brand": "",
+                "source_url": "",
+                "external_id": "",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "carbs_g": 50.0,
+                "caffeine_mg": 100.0,
+                "source": "manual",
+                "provenance": {},
+                "status": status,
+                "created_at": STAMP,
+                "updated_at": STAMP,
+            }
+
+        names = ["Koffein-Gel", "Twin", "Twin", "Altes Gel", "Gel Orange", "Gel Orange"]
+        items = [
+            {"minute": n * 10, "product": f" {name.upper()} ", "carbs_g": 25}
+            for n, name in enumerate(names)
+        ]
+        with manager.unit_of_work() as db:
+            products = NutritionProductRepository()
+            for ident, name, status in (
+                ("gel", "Koffein-Gel", "active"),
+                ("twin1", "Twin", "active"),
+                ("twin2", "twin", "active"),
+                ("old", "Altes Gel", "archived"),
+                # An archived product does not make a second match.
+                ("orange1", "Gel Orange", "active"),
+                ("orange2", "Gel Orange", "archived"),
+            ):
+                products.save(db, product(ident, name, status))
+            race_plan_store.put(
+                db,
+                {
+                    **rp.validated_plan({**PLAN, "items": items}, TODAY),
+                    "updated_at": STAMP,
+                },
+            )
+        with manager.reader() as db:
+            week = rp.read_race_week(
+                db,
+                sources({}, {date(2027, 4, 18): 70.0}),
+                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+                lambda: {"sessions": []},
+                list,
+                TODAY,
+            )
+        # Name match (case and spaces ignored); two of one name, an archived
+        # product and an unknown name stay unknown; a second archived one
+        # does not block the active match.
+        self.assertEqual(
+            [s["mg"] for s in week["caffeine"]["steps"]],
+            [50.0, None, None, None, 50.0, 50.0],
+        )
+        # The stored plan is read unchanged: no link is written into it.
+        self.assertIsNone(week["plan"]["items"][0]["product_id"])
 
     def test_the_race_week_reads_caffeine_from_the_linked_own_products(self) -> None:
         manager = temp_database(self, "race_caffeine.db", schema=True)
