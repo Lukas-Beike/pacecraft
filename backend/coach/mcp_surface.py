@@ -169,8 +169,9 @@ _RULES_FILE = "coach-rules.md"
 # Version 1 was the in-app Coach's text (#4391); version 2 is MCP-native:
 # the context pack first, offered tools only (#4401); versions 3 to 13 added
 # the training skills and rules (#4402 to #4585); version 14 keeps meal
-# logging only: Pacecraft plans no training (#4866).
-SKILL_VERSION = 15
+# logging only: Pacecraft plans no training (#4866); version 16 adds the
+# shopping list to Home Assistant (#4996).
+SKILL_VERSION = 16
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "
