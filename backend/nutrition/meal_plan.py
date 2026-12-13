@@ -740,16 +740,33 @@ class MealPlanService:
         items = [
             self._resolved(day, item) for item in proposed_items(arguments.get("items"))
         ]
+        return {"ok": True, "items": items, **self._checked(day, items)}
+
+    def _checked(self, day: date, items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """``items`` with what the day already holds against its targets."""
         weight = self._reads.weight_kg()
-        kcal = kcal_targets(self._reads.energy_view(), days)[day]
+        kcal = kcal_targets(self._reads.energy_view(), self._days())[day]
         facts = self._day(day, weight, kcal, self._sessions([day], weight)[day])
         eaten = self._reads.entries(day, day)
         return {
-            "ok": True,
-            "items": items,
             **check_day(facts, items, eaten, weight),
             "targets": facts["targets"],
         }
+
+    def draft_day(self, day: date) -> dict[str, Any] | None:
+        """A day's draft meals checked as ``check`` checks a proposal (#4978), so
+        the diary and the MCP tool give one answer; None outside today to
+        today + 3 or without drafts."""
+        if day not in self._days():
+            return None
+        drafts = self._reads.drafts(day, day)
+        if not drafts:
+            return None
+        items = [
+            {**d, "at": d.get("logged_at") if d.get("logged_time_known") else None}
+            for d in drafts
+        ]
+        return self._checked(day, items)
 
     def _resolved(self, day: date, item: Mapping[str, Any]) -> dict[str, Any]:
         """One item with its nutrients from the saved product or meal, or its

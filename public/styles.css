@@ -649,6 +649,9 @@ h2 {
 .skinfold-readings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 
 .nutrition-add-meal { width: 100%; min-height: 44px; margin-top: 12px; }
+/* "+ Mahlzeit" and "+ Entwurf" share the row, whichever is shown (#4978). */
+.nutrition-add-row { display: flex; gap: 8px; }
+.nutrition-add-row > .nutrition-add-meal { flex: 1; min-width: 0; }
 /* The frequent meals of the diary day: one scrolling row, a tap logs the meal again (#4915). */
 .nutrition-relog { display: flex; gap: 8px; min-width: 0; margin: 12px 0; padding: 0 0 4px; border: 0; overflow-x: auto; scroll-snap-type: x proximity; }
 .nutrition-relog[hidden] { display: none; }
@@ -854,6 +857,11 @@ textarea,
 .nutrition-card.nutrition-draft { border-style: dashed; background: var(--transparent); box-shadow: none; }
 .nutrition-draft > p { color: var(--muted); }
 .nutrition-draft-actions { margin-top: 10px; }
+.nutrition-plan { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.nutrition-plan > h3 { grid-column: 1 / -1; margin: 4px 0 0; color: var(--muted); font-size: .85rem; font-weight: 650; }
+.nutrition-plan-tile { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; overflow-wrap: anywhere; }
+.nutrition-plan-tile strong { font-size: 1.05rem; }
+.nutrition-plan-tile small { color: var(--muted); }
 .nutrition-draft-total { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .85rem; }
 .nutrition-total { min-width: 0; overflow-wrap: break-word; hyphens: auto; }
 .nutrition-total.nutrition-below-range { box-shadow: inset 0 -3px 0 var(--orange), var(--shadow-soft); }

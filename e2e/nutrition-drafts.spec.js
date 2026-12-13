@@ -1,4 +1,4 @@
-const { test, expect } = require("@playwright/test");
+const { test, expect } = require("./helpers/today");
 
 // Draft meals of a meal plan (#4932): between the eaten meals by time, outside the totals, "Gegessen" takes one over.
 const meal = (day, id, time, description, kcal, planned) => ({
@@ -52,4 +52,63 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
   await expect(page.locator("#nutritionStatus")).toContainText("Als gegessen erfasst.");
   await expect(page.locator("#nutritionEntries .nutrition-draft")).toHaveCount(1);
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 780 kcal");
+});
+
+// #4978: "+ Entwurf" creates a draft for today to today + 3 through the real server; the day then says in
+// words where Gegessenes + Entwürfe stand against the targets. "+ Mahlzeit" stays for today and the past.
+test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan against the targets", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const add = page.getByRole("button", { name: "+ Mahlzeit", exact: true });
+  const draft = page.getByRole("button", { name: "+ Entwurf", exact: true });
+  await expect(add).toBeVisible();
+  await expect(draft).toBeVisible();
+  const product = await page.evaluate(async () => (await api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ confirmed: true, name: "Entwurf Skyr", basis_amount: 100, basis_unit: "g", kcal: 60, carbs_g: 4, protein_g: 11, fat_g: 0.2 }) })).product.id);
+  await page.reload();
+  await page.locator("#nutritionNext").click();
+  // Tomorrow has no meals to log yet, only a plan.
+  await expect(add).toBeHidden();
+  await expect(draft).toBeVisible();
+  await draft.click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await expect(dialog.getByRole("heading", { name: "Entwurf hinzufügen" })).toBeVisible();
+  await dialog.getByLabel("Abendessen").check();
+  await dialog.getByLabel("Produkt oder Lebensmittel").fill("Entwurf Skyr");
+  await dialog.getByRole("button", { name: "Suchen" }).click();
+  await dialog.locator(".swap-result", { hasText: "Entwurf Skyr" }).first().click();
+  await dialog.getByLabel("Menge Entwurf Skyr").fill("300");
+  await dialog.getByRole("button", { name: "Als Entwurf eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toContainText("als Abendessen (Entwurf) geplant.");
+  const card = page.locator(".nutrition-card.nutrition-draft", { hasText: "Entwurf Skyr" });
+  await expect(card).toContainText("Entwurf");
+  await expect(card).toContainText("180 kcal");
+  // The plan of the day: four tiles, each with its target and a word.
+  const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
+  await expect(tiles).toHaveCount(4);
+  await expect(tiles.first()).toContainText("Energie");
+  await expect(tiles.nth(1)).toContainText("Kohlenhydrate");
+  // The tiles keep their words inside the screen at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const width = document.documentElement.clientWidth;
+    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  // A draft is never queued: the day's totals do not count it.
+  await expect(page.locator("#nutritionTotals .nutrition-total")).toHaveCount(0);
+  // Today and the day after tomorrow's three days keep the button; four days ahead has none.
+  for (const reach of [1, 1, 1]) await page.locator("#nutritionNext").click();
+  await expect(draft).toBeHidden();
+  // The draft and the product of this test go again.
+  await page.evaluate(async (id) => {
+    const { drafts } = await api(`/api/nutrition/day?date=${addDateKey(todayIso(), 1)}`);
+    for (const item of drafts) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) });
+  }, product);
 });
