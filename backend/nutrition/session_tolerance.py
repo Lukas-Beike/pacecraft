@@ -5,14 +5,15 @@ The mark is the athlete's own: ``good``, ``mild`` or ``stopped`` (the fuelling
 was abandoned), with optional symptoms from a fixed list; no free text. The app
 and an MCP client write it through ``SessionToleranceService``; both read it
 with the long sessions' fuelling, together with a table per product over the
-sessions listed there (athlete decisions G1 to G3, #4925). Describe, never
+sessions listed there (athlete decisions G1 to G3, #4925). The meal plan reads
+the meals eaten before long sessions marked good (#5001). Describe, never
 diagnose.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Final
 
 from backend import change_history
@@ -22,12 +23,22 @@ from backend.errors import AppError
 from backend.nutrition.energy_inputs import EnergySources
 from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_plan import meal_key, template_ids
-from backend.nutrition.session_fuelling import read_long_session_fuelling
+from backend.nutrition.session_fuelling import (
+    is_long,
+    read_long_session_fuelling,
+    wall_clock,
+)
 
 ENTITY_TYPE: Final = "session_tolerance"
 MARKS: Final = ("good", "mild", "stopped")
 SYMPTOMS: Final = ("nausea", "stitch", "bloating", "diarrhoea", "reflux")
 PRODUCT_LIMIT: Final = 40
+# Meals before long sessions: the last 16 weeks, listed after two sessions
+# marked good, at most 10 per slot (athlete, #5001).
+PROVEN_WEEKS: Final = 16
+PROVEN_MIN_GOOD: Final = 2
+PROVEN_LIMIT: Final = 10
+SLOTS: Final = ("dinner_before", "breakfast")
 
 
 def _refuse(detail: str) -> AppError:
@@ -129,6 +140,83 @@ def read_session_fuelling(
         {**s, "tolerance": _view(marks.get(str(s["id"])))} for s in result["sessions"]
     ]
     return {**result, "sessions": sessions, "products": product_rows(sessions)}
+
+
+def _slots(
+    session: Mapping[str, Any], entries: Sequence[Mapping[str, Any]]
+) -> dict[str, list[Mapping[str, Any]]]:
+    """The dinner of the day before and the day's breakfast before the start
+    or without a time (athlete, #5001)."""
+    start = wall_clock(session["started_at_local"])
+    day, eve = start.date().isoformat(), (start.date() - timedelta(days=1)).isoformat()
+    return {
+        "dinner_before": [
+            e
+            for e in entries
+            if e.get("meal_date") == eve and e.get("meal_type") == "dinner"
+        ],
+        "breakfast": [
+            e
+            for e in entries
+            if e.get("meal_date") == day
+            and e.get("meal_type") == "breakfast"
+            and (not e.get("logged_time_known") or wall_clock(e["logged_at"]) < start)
+        ],
+    }
+
+
+def proven_meals(
+    sessions: Sequence[Mapping[str, Any]],
+    entries: Sequence[Mapping[str, Any]],
+    marks: Mapping[str, Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Per slot, the meals before at least ``PROVEN_MIN_GOOD`` long sessions
+    marked ``good``, with how often each mark followed them (#5001)."""
+    names = template_ids(templates)
+    found: dict[str, dict[tuple[str, str], dict[str, Any]]] = {s: {} for s in SLOTS}
+    for session in sessions:
+        mark = marks.get(str(session["id"]))
+        if mark is None or not is_long(session):
+            continue
+        for slot, eaten in _slots(session, entries).items():
+            # One count per session, however often the meal was logged; the
+            # date is the meal's own day, as in usual_meals (Fable on #5001).
+            for key, ref in dict(meal_key(e, names) for e in eaten).items():
+                day = str(eaten[0]["meal_date"])
+                row = found[slot].setdefault(
+                    key, {**ref, **dict.fromkeys(MARKS, 0), "last_date": day}
+                )
+                row[mark["mark"]] += 1
+                row["last_date"] = max(row["last_date"], day)
+    return {
+        slot: sorted(
+            (r for r in rows.values() if r["good"] >= PROVEN_MIN_GOOD),
+            key=lambda r: (-r["good"], r["mild"] + r["stopped"], r["name"].casefold()),
+        )[:PROVEN_LIMIT]
+        for slot, rows in found.items()
+    }
+
+
+def read_proven_meals(
+    db: Any,
+    sources: EnergySources,
+    today: date,
+    templates: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """``proven_meals`` over the marked long sessions of the last
+    ``PROVEN_WEEKS`` weeks; the diary from the day before the first."""
+    first = today - timedelta(weeks=PROVEN_WEEKS) + timedelta(days=1)
+    sessions = [s for s in sources.sessions(db, first, today) if is_long(s)]
+    marks = session_tolerance_store.by_ids(db, [str(s["id"]) for s in sessions])
+    diary = sources.diary(db, first - timedelta(days=1), today)
+    return {
+        "weeks": PROVEN_WEEKS,
+        "min_good": PROVEN_MIN_GOOD,
+        "marked_sessions": len(marks),
+        "note": "Zusammenhang, keine Ursache.",
+        **proven_meals(sessions, diary, marks, templates),
+    }
 
 
 def _dated(db: Any, tolerance: dict[str, Any] | None) -> dict[str, Any] | None:
