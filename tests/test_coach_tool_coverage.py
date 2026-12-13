@@ -1695,6 +1695,24 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             (saved["tolerance"]["mark"], saved["tolerance"]["symptoms"]),
         )
 
+    @covers("set_diary_day_mark:success")
+    def test_the_coach_marks_a_diary_day_for_the_energy_model_and_clears_it(self):
+        # #4922: a tracked local write under local_nutrition; a clear is a null mark.
+        marked = self.run_tool(
+            "set_diary_day_mark",
+            {"date": "2026-09-06", "mark": "exclude"},
+            ["local_nutrition"],
+            message="Zähle den 6. September 2026 nicht für mein Modell.",
+        )
+        self.assertEqual(("2026-09-06", "exclude"), (marked["date"], marked["mark"]))
+        cleared = self.run_tool(
+            "set_diary_day_mark",
+            {"date": "2026-09-06", "mark": None},
+            ["local_nutrition"],
+            message="Nimm die Markierung vom 6. September 2026 wieder weg.",
+        )
+        self.assertEqual((None, True), (cleared["mark"], cleared["ok"]))
+
     @covers("manage_nutrition_products:favorite")
     def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
         # #3958, #4595: Produkte's card and list actions; MCP names only the

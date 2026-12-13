@@ -32,6 +32,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "save_race_fuelling_plan",
         # The gut tolerance of one session (#4925).
         "save_session_tolerance",
+        # The athlete's mark of one diary day (#4922).
+        "set_diary_day_mark",
     }
 )
 

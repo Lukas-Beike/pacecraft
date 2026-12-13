@@ -132,6 +132,25 @@ class EnergyInputsReaderTests(unittest.TestCase):
         self.assertAlmostEqual(second.sport_kcal or 0.0, 790.421, places=2)
         self.assertEqual((third.neat_kcal, third.sport_kcal), (None, None))
 
+    def test_each_day_carries_the_athletes_mark_also_for_an_older_day(self) -> None:
+        # #4922: the marks of the span's days, and of the older day added before it.
+        marks = {DAY1: "exclude", DAY2: "complete"}
+        marked = replace(
+            sources(),
+            day_marks=lambda _db, s, e: {d: m for d, m in marks.items() if s <= d <= e},
+        )
+        inputs, _ = read_energy_inputs(None, marked, DAY1, DAY3)
+        self.assertEqual(
+            [inputs.days[d].mark for d in (DAY1, DAY2, DAY3)],
+            ["exclude", "complete", None],
+        )
+        later, _ = read_energy_inputs(None, marked, DAY2, DAY3, older_day=DAY1)
+        self.assertEqual(
+            (later.days[DAY1].mark, later.days[DAY2].mark), ("exclude", "complete")
+        )
+        plain, _ = read_energy_inputs(None, sources(), DAY1, DAY3)
+        self.assertEqual({d.mark for d in plain.days.values()}, {None})
+
     def test_a_strength_session_is_priced_over_its_elapsed_time(self) -> None:
         # #3530: Garmin's moving time of a strength session leaves out the rests
         # between sets, which its MET covers: 19.4 of 45 minutes gave 70 kcal.

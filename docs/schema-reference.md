@@ -31,11 +31,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `38` (`PRAGMA user_version`).
+Schema version: `39` (`PRAGMA user_version`).
 
-Shape digest: `ab45a94cb8b1c0c4367c7f2b0974bf301c34159e1a678986fa3ba43420169ab0`.
+Shape digest: `b5d9447e46f208861d7d41a86f896a6fadd7f995f1a3475a2b0cd19765ea6555`.
 
-19 tables and 19 named indexes, in signature order.
+20 tables and 19 named indexes, in signature order.
 
 ### index `idx_change_history_created_at`
 
@@ -185,6 +185,16 @@ CREATE TABLE coach_commands (
     receipt TEXT,
     error_class TEXT,
     created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+```
+
+### table `diary_day_marks`
+
+```sql
+CREATE TABLE diary_day_marks (
+    day TEXT PRIMARY KEY CHECK (day IS date(day)),
+    mark TEXT NOT NULL CHECK (mark IN ('complete', 'exclude')),
     updated_at TEXT NOT NULL
 );
 ```

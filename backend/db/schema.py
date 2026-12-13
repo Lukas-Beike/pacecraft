@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 38
+CURRENT_SCHEMA_VERSION = 39
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -256,6 +256,15 @@ SESSION_TOLERANCE_DDL = """
         updated_at TEXT NOT NULL
     )"""
 
+# Schema version 39: the athlete's own mark of one diary day, ``complete`` or
+# ``exclude``, which replaces the energy model's completeness rule (#4922).
+DIARY_DAY_MARKS_DDL = """
+    CREATE TABLE diary_day_marks (
+        day TEXT PRIMARY KEY CHECK (day IS date(day)),
+        mark TEXT NOT NULL CHECK (mark IN ('complete', 'exclude')),
+        updated_at TEXT NOT NULL
+    )"""
+
 
 def execute_ddl(db: Any, ddl: str) -> None:
     """Run DDL statement by statement inside the caller's transaction.
@@ -404,6 +413,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, GARMIN_ACTIVITIES_DDL)
     execute_ddl(db, RACE_FUELLING_PLANS_DDL)
     execute_ddl(db, SESSION_TOLERANCE_DDL)
+    execute_ddl(db, DIARY_DAY_MARKS_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

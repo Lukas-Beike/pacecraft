@@ -328,7 +328,7 @@ def version_problems(card: str) -> list[str]:
 # is renewed with the same version and a reason in the PR (a refactor).
 METHOD_NUMBER_PINS = {
     "backend/athlete/body_composition.py": (5, "8d13a81b8c901c9c"),
-    "backend/nutrition/energy_balance.py": (27, "eedc33b459ce0e3d"),
+    "backend/nutrition/energy_balance.py": (28, "396532a95ae88d42"),
     "backend/performance/activity_energy.py": (9, "2f8d9ed9d8373b27"),
 }
 

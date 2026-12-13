@@ -47,6 +47,7 @@ _NUTRITION_TOOLS = frozenset(
 
 _RACE_PLAN_TOOLS = frozenset({"save_race_fuelling_plan"})
 _TOLERANCE_TOOLS = frozenset({"save_session_tolerance"})
+_DAY_MARK_TOOLS = frozenset({"set_diary_day_mark"})
 
 
 class CoachAthleteRecordToolService:
@@ -72,6 +73,10 @@ class CoachAthleteRecordToolService:
         self._session_tolerance = (
             None if nutrition_services is None else nutrition_services.session_tolerance
         )
+        # The athlete's marks of diary days (#4922).
+        self._day_marks = (
+            None if nutrition_services is None else nutrition_services.day_marks
+        )
         # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
         self._nutrition_diary = nutrition_diary
@@ -91,6 +96,7 @@ class CoachAthleteRecordToolService:
                     (_NUTRITION_TOOLS, self._execute_nutrition),
                     (_RACE_PLAN_TOOLS, self._execute_race_plan),
                     (_TOLERANCE_TOOLS, self._execute_tolerance),
+                    (_DAY_MARK_TOOLS, self._execute_day_mark),
                 )
                 if name in tools
             ),
@@ -133,6 +139,24 @@ class CoachAthleteRecordToolService:
         # An identical mark writes nothing: no change for the turn's undo.
         status = {} if saved["changed"] else {"status": "unchanged"}
         return {"ok": True, "tolerance": saved["tolerance"], **status}
+
+    def _execute_day_mark(
+        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Set or clear the mark of one diary day (#4922)."""
+        self._authorize(
+            intent,
+            name,
+            "Die strukturierte Coach-Autorisierung erlaubt diese Tageswertung nicht.",
+        )
+        require_coach_scope(intent, "local_nutrition")
+        if self._day_marks is None:
+            raise AppError(500, _NUTRITION_UNAVAILABLE)
+        payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
+        saved = self._day_marks().save(payload)
+        # An identical mark writes nothing: no change for the turn's undo.
+        status = {} if saved["changed"] else {"status": "unchanged"}
+        return {"ok": True, "date": saved["date"], "mark": saved["mark"], **status}
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

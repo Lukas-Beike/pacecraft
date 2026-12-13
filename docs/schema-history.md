@@ -16,7 +16,7 @@ required when the athlete explicitly chooses to start over. Future schema
 changes add explicit, versioned and transactional migrations from the baseline
 with upgrade regression tests; the baseline moves only after the athlete
 confirms a newer production schema from the diagnostics report.
-The current schema is version 38. This table is the only place that lists
+The current schema is version 39. This table is the only place that lists
 which releases wrote each schema; other documents name a schema by the release
 that introduced it ("v29, since 2.1.17"), so a release with an unchanged schema
 needs no documentation edit (#3130).
@@ -42,8 +42,9 @@ needs no documentation edit (#3130).
 | 36 | 3.0.0 to 3.0.8 |
 | 37 | 3.0.9 to 3.0.11 |
 | 38 | since 3.0.12 |
+| 39 | not released yet |
 
-Versions 27 to 37 keep only their shape digests; each enters the chain at its own
+Versions 27 to 38 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
 (streams, laps and zone times), version 11 the food-database mirror, version 12
 stores the Garmin collection as one keyed row per element instead of one large
@@ -169,6 +170,12 @@ client marks per fuelled session, keyed by its Garmin activity id (#4925); the
 upgrade creates the empty table and changes no stored row. The privacy export
 adds `session_tolerance.jsonl` (export format 28), and the local data purge
 deletes the marks with the diary.
+Version 39 adds `diary_day_marks`, the athlete's own mark of a diary day
+(`complete` or `exclude`) that replaces the energy model's completeness rule for
+that day, set in the app or by an MCP client (#4922); the upgrade creates the
+empty table and changes no stored row. The privacy export adds
+`diary_day_marks.jsonl` (export format 29), and the local data purge deletes the
+marks with the diary.
 Release
 2.0.5 upgrades a version 21 to 25 database or backup to it in place within one
 transaction, and a failed upgrade leaves it unchanged. Change-history entries

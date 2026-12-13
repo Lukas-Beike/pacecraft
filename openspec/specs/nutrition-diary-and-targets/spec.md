@@ -551,6 +551,19 @@ The system SHALL read a plan step's caffeine from its linked own product's optio
 
 Evidence: `backend/nutrition/race_plan.py::caffeine`, `backend/nutrition/catalog.py::_caffeine`; `tests/test_nutrition_race_plan.py`, `tests/test_nutrition_products.py`, `tests/nutrition-race.test.cjs`.
 
+### Requirement: Diary day mark
+The system SHALL let the athlete mark a diary day `complete` or `exclude` for the energy model (schema v39, #4922); the mark replaces the completeness rule for that day. The app (`PUT /api/nutrition/day-mark`) and the Schreibend MCP credential (`set_diary_day_mark`) set or clear it with receipt and undo.
+
+#### Scenario: Marked day
+- **WHEN** a day is marked `complete` with at least one entry, or `exclude`
+- **THEN** every figure built on complete days counts the first whatever its entries and intake and leaves out the second, whose weigh-in stays; the anomaly list ignores the mark.
+
+#### Scenario: Refused mark
+- **WHEN** a mark names a day after today, an unknown mark, or `complete` on a day without entries
+- **THEN** it is refused with 400 `invalid_day_mark` or `day_mark_without_entries` and nothing is stored.
+
+Evidence: `backend/nutrition/diary_day_marks.py`, `backend/nutrition/energy_balance.py::day_reason`; `tests/test_nutrition_day_marks.py`, `tests/test_energy_balance.py`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

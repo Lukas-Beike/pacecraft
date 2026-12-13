@@ -23,7 +23,7 @@ from backend.athlete.body_records import (
 )
 from backend.athlete.profile import profile_body_fat_history, profile_weight_history
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
-from backend.db import garmin_activity_store, race_plan_store
+from backend.db import diary_day_mark_store, garmin_activity_store, race_plan_store
 from backend.db.key_value import KeyValueService
 from backend.db.manager import kept_until_change
 from backend.db.repositories import (
@@ -35,6 +35,7 @@ from backend.errors import AppError
 from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
 from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.diary_day_marks import DiaryDayMarkService
 from backend.nutrition.energy_balance import EnergyInputs, day_status, history_start
 from backend.nutrition.energy_inputs import (
     EnergySources,
@@ -229,6 +230,8 @@ class NutritionServices:
     race_week: Callable[[], dict[str, Any]]
     # The gut tolerance of fuelled sessions (#4925).
     session_tolerance: Callable[[], SessionToleranceService]
+    # The athlete's marks of diary days for the energy model (#4922).
+    day_marks: Callable[[], DiaryDayMarkService]
 
 
 # A read of energy inputs ending on the date it names.
@@ -513,6 +516,7 @@ def build_nutrition(
             competition_days=calendar.competition_days,
             next_race=calendar.next_race,
             water_days=_water_days(calendar),
+            day_marks=diary_day_mark_store.in_range,
         )
 
     def yesterdays_periods(days: int) -> tuple[date, EnergyInputs | None]:
@@ -695,4 +699,10 @@ def build_nutrition(
         ),
         race_week=race_week,
         session_tolerance=lambda: SessionToleranceService(ctx.database(), utc_now),
+        day_marks=lambda: DiaryDayMarkService(
+            ctx.database(),
+            utc_now,
+            lambda: ctx.clock.now().date(),
+            NutritionRepository.count_on,
+        ),
     )

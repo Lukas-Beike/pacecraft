@@ -1,8 +1,8 @@
 # M12 — Adaptive daily expenditure from intake and the weight trend
 
 - **Card:** M12
-- **Card version:** 27
-- **Method ID:** adaptive-expenditure v27 (#3100, #3187, #3255, #3552, #3551, #3553, #3555, #3554, #3586, #3603, #3612, #3614, #3617, #3577, #3616, #3618, #3604, #3667, #3687, #3689, #3684, #3690, #3723, #3739, #4927)
+- **Card version:** 28
+- **Method ID:** adaptive-expenditure v28 (#3100, #3187, #3255, #3552, #3551, #3553, #3555, #3554, #3586, #3603, #3612, #3614, #3617, #3577, #3616, #3618, #3604, #3667, #3687, #3689, #3684, #3690, #3723, #3739, #4927, #4922)
 - **Status:** method implemented (`backend/nutrition/energy_balance.py`, the weigh-in line in `backend/athlete/body_records.py`, #3640); the reader, diagnostics and display follow (#3100, #3099)
 - **Classification:** model estimate
 - **Literature checked:** 2026-11-15
@@ -325,6 +325,12 @@ bias that is the same on every day is not visible in the band.
   raise the threshold, so a fully logged long day counts while the window's
   stored energy covers it anyway. The diagnostics count the complete days the
   former rule (60 % of resting + own activity + TEF) would have dropped.
+- The athlete's own mark of a day replaces this rule for that day everywhere
+  the model uses complete days (athlete decision, #4922): "complete" counts a
+  day with at least one entry whatever its entries and intake (a day without
+  entries stays out), "exclude" keeps it out of the intake, the own
+  expenditure, the deficit card and the energy availability, while its
+  weigh-in stays in the weight line. Without a mark the rule above decides.
 - A window needs 14 complete days, and 8 weigh-ins with 21 days between the
   first and last of them inside its complete days' span (#3667), so the
   latest window needs 22 logged days in a row from its first complete day.
@@ -428,7 +434,7 @@ bias that is the same on every day is not visible in the band.
 | Constant | Value | Module | Code comment |
 | --- | --- | --- | --- |
 | `METHOD_ID` | `'adaptive-expenditure'` | `backend/nutrition/energy_balance.py` |  |
-| `METHOD_VERSION` | `27` | `backend/nutrition/energy_balance.py` | Bump when a formula or constant below changes the estimate. |
+| `METHOD_VERSION` | `28` | `backend/nutrition/energy_balance.py` | Bump when a formula or constant below changes the estimate. |
 | `WINDOW_DAYS` | `28` | `backend/nutrition/energy_balance.py` | Days per window and windows per week of the rolling view (#3099, #3100). |
 | `MIN_COMPLETE_DAYS` | `14` | `backend/nutrition/energy_balance.py` | A window needs this many complete logging days, weigh-ins and days between its first and last weigh-in; otherwise it gives its reason, never a formula. |
 | `MIN_WEIGHINS` | `8` | `backend/nutrition/energy_balance.py` |  |
@@ -467,6 +473,7 @@ bias that is the same on every day is not visible in the band.
 | `LEARNED_EVERYDAY_FLOOR` | `-250.0` | `backend/nutrition/energy_balance.py` | A formula can overshoot too, so the term may reduce a row, down to this floor (kcal/day); it is offered and applied only with this many stable windows that share no day, or a posterior SD up to this (kcal/day) (#3689). |
 | `LEARNED_EVERYDAY_MIN_INDEPENDENT` | `3` | `backend/nutrition/energy_balance.py` |  |
 | `LEARNED_EVERYDAY_MAX_SD` | `150.0` | `backend/nutrition/energy_balance.py` |  |
+| `COUNTED_REASONS` | `('complete', 'marked_complete')` | `backend/nutrition/energy_balance.py` |  |
 | `CURRENT_WEIGHT_DAYS` | `28` | `backend/athlete/body_records.py` | A day's current weight is the least-squares line through the weigh-ins of this many days up to it, at its latest weigh-in, so a steady change has no lag (#3551); with fewer weigh-ins or a shorter span, their mean. |
 | `MIN_LINE_WEIGHINS` | `3` | `backend/athlete/body_records.py` |  |
 | `MIN_LINE_SPAN_DAYS` | `7` | `backend/athlete/body_records.py` |  |

@@ -64,6 +64,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/logs/delete` | Session + CSRF | after access | Clear the server log. |
 | GET | `/api/logs/download` | Session | no | Download the redacted server log as JSON lines. |
 | GET | `/api/nutrition/day` | Session | no | Nutrition day summary with macro ranges. |
+| PUT | `/api/nutrition/day-mark` | Session + CSRF | before access | Set or clear the athlete's mark of a diary day for the energy model (#4922). |
 | POST | `/api/nutrition/entry` | Session + CSRF | after access | Log a meal; returns a `change` undo reference. |
 | POST | `/api/nutrition/entry/add-product` | Session + CSRF | after access | Add a saved product to a logged meal as one more component. |
 | GET | `/api/nutrition/entry/components` | Session | no | The components of a logged meal, as the edit addresses them (#3948). |
@@ -685,6 +686,22 @@ calendar allow it.
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
 an invalid `date`.
 
+### `PUT /api/nutrition/day-mark`
+
+Request: JSON body `{"date": "JJJJ-MM-TT", "mark": "complete" | "exclude" |
+null}`. `complete` makes the day count with at least one entry, whatever
+its entries and intake; `exclude` keeps it out of every figure built on
+complete days, its weigh-in stays; `null` clears the mark, so the
+completeness rule decides again. Only today and past days. The same mark the
+MCP tool `set_diary_day_mark` stores.
+
+Response: 200 `{"ok": true, "date", "mark", "change"}` with the mark after
+the call and the undo reference; `change` is `null` when nothing changed.
+
+Errors: 400 `invalid_day_mark` for an unknown field or mark, a bad date or a
+day after today; 400 `day_mark_without_entries` for `complete` on a day
+without entries.
+
 ### `POST /api/nutrition/entry`
 
 Request: JSON body, either `components` alone or one meal. Meal fields:
@@ -1285,8 +1302,10 @@ Response: 200 `{"ok": true, "start_date", "end_date", "days", "averages",
 has `date`, `intake_kcal`, `expenditure_kcal` (the day's "Aus deinen Daten"
 total, `expenditure_source` "own", #3600), `balance_kcal`,
 `energy_expenditure` (the wearable's day), the macro totals, the intake
-fields and `day_status` (`counted`, `reason`, `entries`, `min_entries`,
-`min_kcal`; `null` for a day the energy model does not read, #4922);
+fields and `day_status` (`counted`, `reason`, `mark`, `entries`,
+`min_entries`, `min_kcal`; `mark` is the athlete's `complete` or
+`exclude` or `null`, `reason` then `marked_complete` or `marked_exclude`;
+`null` for a day the energy model does not read, #4922);
 unknown values are `null`. `averages` gives `{"value", "days"}` per
 field; `counted_days` counts the counted days and `anomalies` lists the
 period's likely logging mistakes, newest first.

@@ -4,7 +4,7 @@
 
 Preserve durable athlete state through encrypted creation, bounded transactions, supported schema upgrades and restarts.
 
-Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v37 (production's since 3.0.9 is v37) are accepted by their digests; the current schema is v38; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
+Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v38 (production's since 3.0.9 is v37) are accepted by their digests; the current schema is v39; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
 
 ## Requirements
 
@@ -223,7 +223,7 @@ The current schema SHALL key `garmin_activities` by a 1 to 64 character Garmin a
 Evidence: `backend/db/schema.py`; `tests/test_db_migrations.py`.
 
 ### Requirement: Released schemas enter the chain by their digests
-A database of a released later schema, v27 (since 2.1.2) up to v37 (since 3.0.9), SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
+A database of a released later schema, v27 (since 2.1.2) up to v38, SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
 
 #### Scenario: Populated v35 database
 - **WHEN** a v35 database with training tables and rows is opened by this build
@@ -249,4 +249,8 @@ A database of a released later schema, v27 (since 2.1.2) up to v37 (since 3.0.9)
 - **WHEN** a v37 database with a stored race fuelling plan is opened by this build
 - **THEN** one transaction creates the empty `session_tolerance` table (#4925) and keeps every row; a failing step leaves version 37 with its shape and rows, and the frozen v37 shape equals the schema reference of the releases since 3.0.9.
 
-Evidence: `backend/db/migrations.py:_session_tolerance`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v37_gains_an_empty_tolerance_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_tolerance_step_failing_leaves_v37_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v37_shape_is_v36_after_its_race_plan_step`; `backend/db/migrations.py:_race_fuelling_plans`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v36_gains_an_empty_race_plan_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_race_plan_step_failing_leaves_v36_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v36_shape_is_v35_after_its_training_step`; `backend/db/migrations.py:_retire_training`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v35_training_goes_and_every_kept_row_stays`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_training_step_failing_at_any_point_leaves_v35_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v35_shape_is_v34_after_its_coach_conversation_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_baseline_reaches_v36_with_foreign_keys_on`.
+#### Scenario: Populated v38 database
+- **WHEN** a v38 database with a stored gut tolerance mark is opened by this build
+- **THEN** one transaction creates the empty `diary_day_marks` table (#4922) and keeps every row; a failing step leaves version 38 with its shape and rows, and the frozen v38 shape is the schema after the gut tolerance step.
+
+Evidence: `backend/db/migrations.py:_diary_day_marks`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v38_gains_an_empty_day_marks_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_day_marks_step_failing_leaves_v38_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v38_shape_is_v37_after_its_tolerance_step`; `backend/db/migrations.py:_session_tolerance`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v37_gains_an_empty_tolerance_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_tolerance_step_failing_leaves_v37_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v37_shape_is_v36_after_its_race_plan_step`; `backend/db/migrations.py:_race_fuelling_plans`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v36_gains_an_empty_race_plan_table_with_every_row`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_race_plan_step_failing_leaves_v36_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v36_shape_is_v35_after_its_training_step`; `backend/db/migrations.py:_retire_training`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v35_training_goes_and_every_kept_row_stays`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_training_step_failing_at_any_point_leaves_v35_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v35_shape_is_v34_after_its_coach_conversation_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_baseline_reaches_v36_with_foreign_keys_on`.

@@ -100,7 +100,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # (schema v37, #4913).
 # Version 28 adds session_tolerance.jsonl, the gut tolerance of fuelled sessions
 # (schema v38, #4925).
-PRIVACY_EXPORT_FORMAT_VERSION = 28
+# Version 29 adds diary_day_marks.jsonl, the athlete's marks of diary days
+# (schema v39, #4922).
+PRIVACY_EXPORT_FORMAT_VERSION = 29
 
 
 class PrivacyArchiveExportService:
@@ -438,6 +440,7 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "nutrition_products",
             "race_fuelling_plans",
             "session_tolerance",
+            "diary_day_marks",
         )
     ),
     (

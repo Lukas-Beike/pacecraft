@@ -59,6 +59,9 @@ ENTITY_TYPES = {
     # The gut tolerance of one fuelled session; its entity id is the Garmin
     # activity id (#4925).
     "session_tolerance",
+    # The athlete's mark of one diary day for the energy model; its entity id is
+    # the day (#4922).
+    "diary_day_mark",
 }
 RACE_FUELLING_PLAN_FIELDS = (
     "race_date",
@@ -418,6 +421,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
         # The session's local day names the line; it is read, never restored.
         "session_tolerance": {"mark", "symptoms", "date"},
+        "diary_day_mark": {"mark", "date"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:
