@@ -13,7 +13,7 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
 - Preserve all athlete data, including records, snapshots, settings, and sync
   state.
 - Upgrades start only at the baseline or a later released schema. Production
-  runs v37 since release 3.0.9 (releases in
+  runs v38 since release 3.0.12 (releases in
   `docs/schema-history.md`); the frozen
   baseline fixture is v26 (release 2.0.5), v27 to v37 are accepted by their
   frozen digests, and v38 is the current schema. Older schemas are refused
