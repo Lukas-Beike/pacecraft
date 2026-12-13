@@ -158,10 +158,25 @@ def _word_score(variants: set[str], words: list[str], joined: str) -> int:
     return best
 
 
+def _one_letter_off(term: str, word: str) -> bool:
+    """One wrong letter or two swapped neighbours ("Gauda" for "Gouda"), which
+    the similarity cutoff misses in a five- or six-letter word."""
+    if len(term) != len(word):
+        return False
+    wrong = [i for i, (a, b) in enumerate(zip(term, word, strict=True)) if a != b]
+    return len(wrong) == 1 or (
+        len(wrong) == 2
+        and wrong[1] == wrong[0] + 1
+        and term[wrong[0]] == word[wrong[1]]
+        and term[wrong[1]] == word[wrong[0]]
+    )
+
+
 def _typo_matches(term: str, words: Any) -> list[str]:
     if len(term) < 5:
         return []
-    return difflib.get_close_matches(term, words, n=3, cutoff=_TYPO_CUTOFF)
+    close = difflib.get_close_matches(term, words, n=3, cutoff=_TYPO_CUTOFF)
+    return close or [word for word in words if _one_letter_off(term, word)][:3]
 
 
 def significant_terms(query: str) -> list[str]:
