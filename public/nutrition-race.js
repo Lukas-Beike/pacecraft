@@ -79,7 +79,7 @@ function nutritionRaceNote(read) {
 // "Koffein: mindestens 210 mg (3,0 mg/kg, 1 Schritt unbekannt) · −60 min 100 mg" and the reference line under it; nothing
 // without a step of known caffeine. An unknown step is never counted as 0 (#4930).
 function nutritionRaceCaffeine(caffeine) {
-  if (!caffeine || caffeine.total_mg == null) return [];
+  if (caffeine?.total_mg == null) return [];
   const mg = (value) => `${AppFormat.number(value, { digits: 0 })} mg`;
   const ref = caffeine.reference;
   const unknown = caffeine.unknown_steps;

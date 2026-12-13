@@ -115,6 +115,43 @@ def sources(diary: dict[date, list[dict[str, Any]]], weights: dict[date, float])
     )
 
 
+def caffeine_product(ident: str, name: str, status: str = "active") -> dict[str, Any]:
+    """An own gel with 50 g carbohydrate and 100 mg caffeine per 100 g (#4930)."""
+    return {
+        "id": ident,
+        "name": name,
+        "brand": "",
+        "source_url": "",
+        "external_id": "",
+        "basis_amount": 100,
+        "basis_unit": "g",
+        "carbs_g": 50.0,
+        "caffeine_mg": 100.0,
+        "source": "manual",
+        "provenance": {},
+        "status": status,
+        "created_at": STAMP,
+        "updated_at": STAMP,
+    }
+
+
+def store_plan(db: Any, items: list[dict[str, Any]]) -> None:
+    race_plan_store.put(
+        db, {**rp.validated_plan({**PLAN, "items": items}, TODAY), "updated_at": STAMP}
+    )
+
+
+def marathon_week(db: Any, weights: dict[date, float]) -> dict[str, Any]:
+    return rp.read_race_week(
+        db,
+        sources({}, weights),
+        lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+        lambda: {"sessions": []},
+        list,
+        TODAY,
+    )
+
+
 class RuleTests(unittest.TestCase):
     def test_a_plan_is_validated_and_sorted(self) -> None:
         plan = rp.validated_plan(PLAN, TODAY)
@@ -352,25 +389,6 @@ class RuleTests(unittest.TestCase):
     ) -> None:
         # #4930: the app's editor sets no product_id, so the name links the step.
         manager = temp_database(self, "race_caffeine_names.db", schema=True)
-
-        def product(ident: str, name: str, status: str = "active") -> dict[str, Any]:
-            return {
-                "id": ident,
-                "name": name,
-                "brand": "",
-                "source_url": "",
-                "external_id": "",
-                "basis_amount": 100,
-                "basis_unit": "g",
-                "carbs_g": 50.0,
-                "caffeine_mg": 100.0,
-                "source": "manual",
-                "provenance": {},
-                "status": status,
-                "created_at": STAMP,
-                "updated_at": STAMP,
-            }
-
         names = ["Koffein-Gel", "Twin", "Twin", "Altes Gel", "Gel Orange", "Gel Orange"]
         items = [
             {"minute": n * 10, "product": f" {name.upper()} ", "carbs_g": 25}
@@ -387,23 +405,10 @@ class RuleTests(unittest.TestCase):
                 ("orange1", "Gel Orange", "active"),
                 ("orange2", "Gel Orange", "archived"),
             ):
-                products.save(db, product(ident, name, status))
-            race_plan_store.put(
-                db,
-                {
-                    **rp.validated_plan({**PLAN, "items": items}, TODAY),
-                    "updated_at": STAMP,
-                },
-            )
+                products.save(db, caffeine_product(ident, name, status))
+            store_plan(db, items)
         with manager.reader() as db:
-            week = rp.read_race_week(
-                db,
-                sources({}, {date(2027, 4, 18): 70.0}),
-                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
-                lambda: {"sessions": []},
-                list,
-                TODAY,
-            )
+            week = marathon_week(db, {date(2027, 4, 18): 70.0})
         # Name match (case and spaces ignored); two of one name, an archived
         # product and an unknown name stay unknown; a second archived one
         # does not block the active match.
@@ -418,44 +423,22 @@ class RuleTests(unittest.TestCase):
         manager = temp_database(self, "race_caffeine.db", schema=True)
         with manager.unit_of_work() as db:
             NutritionProductRepository().save(
-                db,
-                {
-                    "id": "gel",
-                    "name": "Koffein-Gel",
-                    "brand": "",
-                    "source_url": "",
-                    "external_id": "",
-                    "basis_amount": 100,
-                    "basis_unit": "g",
-                    "carbs_g": 50.0,
-                    "caffeine_mg": 100.0,
-                    "source": "manual",
-                    "provenance": {},
-                    "status": "active",
-                    "created_at": STAMP,
-                    "updated_at": STAMP,
-                },
+                db, caffeine_product("gel", "Koffein-Gel")
             )
-            items = [
-                {"minute": -60, "product": "Gel", "product_id": "gel", "carbs_g": 25},
-                {"minute": 60, "product": "Cola", "carbs_g": 30},
-            ]
-            race_plan_store.put(
+            store_plan(
                 db,
-                {
-                    **rp.validated_plan({**PLAN, "items": items}, TODAY),
-                    "updated_at": STAMP,
-                },
+                [
+                    {
+                        "minute": -60,
+                        "product": "Gel",
+                        "product_id": "gel",
+                        "carbs_g": 25,
+                    },
+                    {"minute": 60, "product": "Cola", "carbs_g": 30},
+                ],
             )
         with manager.reader() as db:
-            week = rp.read_race_week(
-                db,
-                sources({}, {date(2027, 4, 18): 70.0}),
-                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
-                lambda: {"sessions": []},
-                list,
-                TODAY,
-            )
+            week = marathon_week(db, {date(2027, 4, 18): 70.0})
         caffeine = week["caffeine"]
         # 25 g of a gel with 50 g carbohydrate and 100 mg per basis: 50 mg.
         self.assertEqual([s["mg"] for s in caffeine["steps"]], [50.0, None])
@@ -466,14 +449,7 @@ class RuleTests(unittest.TestCase):
         with manager.unit_of_work() as db:
             race_plan_store.delete(db, "2027-04-25")
         with manager.reader() as db:
-            planless = rp.read_race_week(
-                db,
-                sources({}, {}),
-                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
-                lambda: {"sessions": []},
-                list,
-                TODAY,
-            )
+            planless = marathon_week(db, {})
         self.assertIsNone(planless["caffeine"])
 
     def test_loading_water_runs_from_the_first_loading_day_to_three_days_after(
