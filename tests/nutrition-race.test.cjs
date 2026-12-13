@@ -10,7 +10,7 @@ function raceContext() {
   extractFunctions("nutrition-tolerance.js", ["NUTRITION_TOLERANCE_MARKS"], context);
   extractFunctions("nutrition-race.js", [
     "NUTRITION_RACE_FOODS_SHOWN", "NUTRITION_RACE_BASE_KEYS", "nutritionRaceBases", "nutritionRaceRead", "nutritionRaceDay", "nutritionRaceGrams", "nutritionRaceLoadingRow", "nutritionRaceMealWindow",
-    "nutritionRaceMealRow", "nutritionRaceFoods", "nutritionRaceNote", "nutritionRaceCaffeine", "nutritionRacePlanSection", "nutritionRaceCard", "drawNutritionRace", "nutritionRaceHourMinute", "nutritionRaceDuration", "nutritionRaceItem", "nutritionRacePayload",
+    "nutritionRaceMealRow", "nutritionRaceFoods", "nutritionRaceNote", "nutritionRaceCaffeine", "nutritionRacePlanSection", "nutritionRaceCard", "nutritionRacePointer", "drawNutritionRace", "nutritionRaceHourMinute", "nutritionRaceDuration", "nutritionRaceItem", "nutritionRacePayload",
   ], context);
   return { context, document };
 }
@@ -39,6 +39,16 @@ function card(read) {
   context.drawNutritionRace(read);
   return document.querySelector("#nutritionRace").children[0];
 }
+
+test("the diary shows one line in race week that opens the Verpflegung tab, and none without a race (#4984)", () => {
+  const { context, document } = raceContext();
+  context.drawNutritionRace(READ);
+  const [pointer] = document.querySelector("#nutritionRacePointer").children;
+  assert.equal(textOf(pointer), "Rennwoche: Hannover-Marathon→");
+  assert.equal(pointer.href, "#nutrition/fuelling");
+  context.drawNutritionRace({ ...READ, race: null });
+  assert.equal(document.querySelector("#nutritionRacePointer").children.length, 0);
+});
 
 test("the race week card shows both loading days, the morning meal, the best foods and the plan", () => {
   const section = card(READ);

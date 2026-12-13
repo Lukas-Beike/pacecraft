@@ -152,19 +152,19 @@ function nutritionPotLogFields(template) {
   return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
 }
 
-function openNutritionTemplateLog(template, mealType = "") {
+function openNutritionTemplateLog(template, mealType = "", draft = false) {
   const pot = Boolean(template.cooked_weight_g);
   const amount = pot
     ? nutritionPotLogFields(template)
     : { fields: [h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }))] };
-  const save = h("button", { type: "submit" }, "Eintragen");
+  const save = h("button", { type: "submit" }, draft ? "Als Entwurf eintragen" : "Eintragen");
   const ui = nutritionTemplateDialog(template.name, [...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
     const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
     const fields = nutritionTemplateMealFields(ui.form);
-    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields }, "Mahlzeit eingetragen.", undefined, nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
+    void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields, ...(draft ? { planned: true } : {}) }, draft ? "Entwurf geplant." : "Mahlzeit eingetragen.", undefined, draft ? null : nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
   });
   showAccessibleDialog(ui.dialog);
 }
@@ -366,25 +366,36 @@ function nutritionAddMealType() {
   return hour >= 18 && hour < 23 ? "dinner" : "snack";
 }
 
-async function logNutritionAddedMeal(ui, row, log) {
+// The body of a picked product or database food as a new meal of the shown day; a draft carries `planned`.
+function nutritionAddedMealPayload(row, mealType, draft) {
+  const base = { amount: Number(row.amount), unit: row.unit, meal_type: mealType, meal_date: nutritionSelectedDay(), source: "manual", ...(draft ? { planned: true } : {}) };
+  if (row.key === "product_id") return { product_id: row.id, ...base };
+  const { amount, unit, ...meal } = base;
+  return { description: row.name, components: [{ kind: "database", food_id: row.id, amount, unit }], ...meal };
+}
+
+// A draft is never queued: an outbox copy would lose its mark and log an eaten meal.
+function nutritionAddedMealSave(row, payload, label, draft) {
+  if (draft) return api("/api/nutrition/entry", { method: "POST", body: JSON.stringify(payload) });
+  // A product waits as an editable "meal"; a food of the database as a composed one.
+  return saveOwnEntry({ kind: row.key === "product_id" ? "meal" : "meal-composed", method: "POST", path: "/api/nutrition/entry", payload, queuedPayload: queuedMealPayload(payload), label: `„${row.name}“ als ${label}` });
+}
+
+async function logNutritionAddedMeal(ui, row, log, draft = false) {
   const mealType = ui.form.elements.meal_type.value;
-  const label = NUTRITION_MEAL_LABELS[mealType];
-  const base = { amount: Number(row.amount), unit: row.unit, meal_type: mealType, meal_date: nutritionSelectedDay(), source: "manual" };
-  const payload = row.key === "product_id"
-    ? { product_id: row.id, ...base }
-    : { description: row.name, components: [{ kind: "database", food_id: row.id, amount: base.amount, unit: base.unit }], meal_type: mealType, meal_date: base.meal_date, source: "manual" };
+  const label = NUTRITION_MEAL_LABELS[mealType] + (draft ? " (Entwurf)" : "");
+  const payload = nutritionAddedMealPayload(row, mealType, draft);
   // One write at a time: every button of the dialog waits.
   const buttons = [...ui.form.querySelectorAll("button")];
   for (const button of buttons) button.disabled = true;
   setSaving(log, true);
   const generation = state.sessionGeneration;
   try {
-    // A product waits as an editable "meal"; a food of the database as a composed one.
-    const result = await saveOwnEntry({ kind: row.key === "product_id" ? "meal" : "meal-composed", method: "POST", path: "/api/nutrition/entry", payload, queuedPayload: queuedMealPayload(payload), label: `„${row.name}“ als ${label}` });
+    const result = await nutritionAddedMealSave(row, payload, label, draft);
     if (generation !== state.sessionGeneration) return;
     ui.dialog.close();
     if (result.outboxEntry) { nutritionTemplateStatus().textContent = `„${row.name}“ wartet, noch nicht gesendet.`; return; }
-    await nutritionTemplateChanged(`„${row.name}“ als ${label} erfasst.`, result.change, result);
+    await nutritionTemplateChanged(`„${row.name}“ als ${label} ${draft ? "geplant" : "erfasst"}.`, result.change, result);
   } catch (error) {
     for (const button of buttons) button.disabled = false;
     setSaving(log, false);
@@ -392,12 +403,14 @@ async function logNutritionAddedMeal(ui, row, log) {
   }
 }
 
-async function openNutritionAddMeal() {
+// "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 3: it saves with `planned`
+// and counts nowhere until "Gegessen".
+async function openNutritionAddMeal(draft = false) {
   const rows = [];
   const list = h("ul", "edit-list");
   const results = h("div", "swap-sections");
   const saved = h("div", "nutrition-add-saved");
-  const log = h("button", { type: "button", className: "push-button", hidden: true }, "Eintragen");
+  const log = h("button", { type: "button", className: "push-button", hidden: true }, draft ? "Als Entwurf eintragen" : "Eintragen");
   const search = h("button", { type: "button", className: "secondary-button" }, "Suchen");
   const chosen = nutritionAddMealType();
   const types = h("fieldset", "chip-field", h("legend", null, "Mahlzeit"), h("div", "chip-group", NUTRITION_ADD_TYPES.map((type) =>
@@ -407,7 +420,7 @@ async function openNutritionAddMeal() {
     h("label", null, "Produkt oder Lebensmittel", h("input", { name: "query", type: "search", autocomplete: "off" })),
     search, results, list, saved,
   ];
-  const ui = nutritionTemplateDialog("Mahlzeit hinzufügen", fields, log);
+  const ui = nutritionTemplateDialog(draft ? "Entwurf hinzufügen" : "Mahlzeit hinzufügen", fields, log);
   // One food per meal here: a new pick replaces the earlier one.
   const redraw = () => {
     rows.splice(0, rows.length - 1);
@@ -418,7 +431,7 @@ async function openNutritionAddMeal() {
   search.addEventListener("click", () => void searchNutritionCompose(ui, rows, redraw, results));
   ui.form.elements.query.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); search.click(); } });
   ui.form.addEventListener("submit", (event) => event.preventDefault());
-  log.addEventListener("click", () => { if (rows.length && ui.form.reportValidity()) void logNutritionAddedMeal(ui, rows[0], log); });
+  log.addEventListener("click", () => { if (rows.length && ui.form.reportValidity()) void logNutritionAddedMeal(ui, rows[0], log, draft); });
   showAccessibleDialog(ui.dialog);
   try {
     const { templates = [] } = await api("/api/nutrition/templates");
@@ -428,9 +441,9 @@ async function openNutritionAddMeal() {
       // A pot is never logged whole at one tap: its dialog asks for the grams.
       pick.addEventListener("click", () => {
         const mealType = ui.form.elements.meal_type.value;
-        if (!template.cooked_weight_g) { void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: mealType }, `„${template.name}“ eingetragen.`, pick, nutritionQueuedMeal("meal-saved", template.name, mealType)); return; }
+        if (!template.cooked_weight_g) { void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, portions: 1, meal_date: nutritionSelectedDay(), meal_type: mealType, ...(draft ? { planned: true } : {}) }, `„${template.name}“ ${draft ? "als Entwurf geplant" : "eingetragen"}.`, pick, draft ? null : nutritionQueuedMeal("meal-saved", template.name, mealType)); return; }
         ui.dialog.close();
-        openNutritionTemplateLog(template, mealType);
+        openNutritionTemplateLog(template, mealType, draft);
       });
       return pick;
     })));
@@ -488,4 +501,5 @@ async function relogNutritionMeal(button, payload, name) {
 }
 
 document.querySelector("#nutritionAddMeal")?.addEventListener("click", () => void openNutritionAddMeal());
+document.querySelector("#nutritionAddDraft")?.addEventListener("click", () => void openNutritionAddMeal(true));
 document.addEventListener("app:route-rendered", () => { if (state.route === "nutrition/products") void loadNutritionTemplates(); });

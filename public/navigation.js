@@ -1,6 +1,7 @@
 const NAV_ROUTES = Object.freeze({
   nutrition: "nutritionPanel",
   "nutrition/diary": "nutritionPanel",
+  "nutrition/fuelling": "nutritionPanel",
   "nutrition/week": "nutritionPanel",
   "nutrition/body": "nutritionPanel",
   "nutrition/products": "nutritionPanel",
@@ -23,7 +24,8 @@ const NAV_VIEWS = (() => {
   return Object.freeze({
     nutrition: diary,
     "nutrition/diary": diary,
-    "nutrition/week": view(["/api/nutrition/week", "/api/nutrition/session-fuelling"], ["Ernährung aktualisieren", ...PERIODS, "Tageswerte anzeigen"], ENTRIES),
+    "nutrition/fuelling": view(["/api/nutrition/race-week", "/api/nutrition/session-fuelling"], ["Ernährung aktualisieren", "Verpflegungsplan bearbeiten", "Speichern", "Eintragen", "Magen-Eintrag ändern"], ENTRIES),
+    "nutrition/week": view(["/api/nutrition/week"], ["Ernährung aktualisieren", ...PERIODS, "Tageswerte anzeigen"], ENTRIES),
     "nutrition/products": view(["/api/nutrition/products?scope=all", "/api/nutrition/products/refresh-all"], ["Barcode scannen", "Produkt manuell erfassen", "Suchen", "Alle aktualisieren", "Aufräumen"], ENTRIES),
     "nutrition/body": view(["/api/body/history", "/api/body/skinfolds", "/api/body/energy"], ["Ernährung aktualisieren", ...PERIODS, "Gewicht eintragen", "Körperfett eintragen", "Prozent", "Hautfalten", "Speichern", "Löschen", "Abbrechen"], ENTRIES),
     more: profile,

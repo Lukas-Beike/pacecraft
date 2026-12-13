@@ -462,9 +462,9 @@ The system SHALL read, for every Garmin activity of the last 8 weeks of at least
 - **WHEN** 100 g of carbohydrates and 500 ml are logged during a 2:30 h run
 - **THEN** the read shows 40 g/h and 200 ml/h, the 30-60 g/h step, and an unknown carbohydrate value keeps the rate unknown, never 0.
 
-#### Scenario: Verlauf card
-- **WHEN** the Verlauf is open and the read holds sessions
-- **THEN** the card "Verpflegung lange Einheiten" sits above the Bilanz with one row per session, newest first: date, sport, duration and the g/h value, a 0-120 g/h bar with the advised band dashed (none for the steps without a gram rate), the drink, Garmin sweat and sodium per hour and the carbohydrates before per kg with their lead time; an unknown value shows "–", a session without a logged entry during it says "Nichts während der Einheit eingetragen", a value above 90 g/h adds "noch nicht gesichert", and without a session there is no card.
+#### Scenario: Verpflegung card
+- **WHEN** the Verpflegung tab is open and the read holds sessions
+- **THEN** the card "Verpflegung lange Einheiten" sits under the race week card (#4984) with one row per session, newest first: date, sport, duration and the g/h value, a 0-120 g/h bar with the advised band dashed (none for the steps without a gram rate), the drink, Garmin sweat and sodium per hour and the carbohydrates before per kg with their lead time; an unknown value shows "–", a session without a logged entry during it says "Nichts während der Einheit eingetragen", a value above 90 g/h adds "noch nicht gesichert", and without a session the tab says "Keine langen Einheiten in den letzten 8 Wochen.".
 
 Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `public/nutrition.js::renderNutritionFuelling`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::the Verlauf's fuelling card shows each long session's carbohydrates per hour against the advised band`.
 
@@ -525,7 +525,7 @@ The system SHALL read for the next A race of the calendar window, else the first
 Evidence: `backend/nutrition/race_plan.py::read_race_week`, `backend/nutrition/race_plan.py::rehearsal`; `tests/test_nutrition_race_plan.py`.
 
 ### Requirement: Race week card and loading foods
-The system SHALL show the race week at the top of the Tagebuch while a race is read, offline from the view cache, with each loading day's logged fibre and fat (unknown stays unknown) and `loading_foods`: the athlete's own products and saved meals of 12 weeks with at least 20 g carbohydrate and a known fibre value, the 10 with most carbohydrate per fibre first; the editor saves the plan (#4913, #4929).
+The system SHALL show the race week at the top of the Verpflegung tab (one line in the Tagebuch opens it) while a race is read, offline from the view cache, with each loading day's logged fibre and fat (unknown stays unknown) and `loading_foods`: the athlete's own products and saved meals of 12 weeks with at least 20 g carbohydrate and a known fibre value, the 10 with most carbohydrate per fibre first; the editor saves the plan (#4913, #4929).
 
 #### Scenario: Ranking
 - **WHEN** a food has 0 g fibre, another 70 g carbohydrate on 1 g, and a third 15 g carbohydrate
@@ -581,6 +581,15 @@ A diary entry MAY be a draft meal (`planned`) for today to today + 3, saved by a
 - **THEN** the day's totals and the Intervals.icu totals do not change until it is eaten, and then hold 650 kcal at the time of the tap (athlete decision), or at a time the client names.
 
 Evidence: `backend/nutrition/diary.py::NutritionDiaryService.confirm_draft`, `backend/db/repositories.py::NutritionRepository.list_by_range`; `tests/test_nutrition.py`, `tests/test_intervals_nutrition_push.py`.
+
+### Requirement: Planning drafts in the diary
+The diary SHALL offer "+ Entwurf" for today to today + 3 (the athlete's "+ Mahlzeit" stays for today and the past) and save the draft through the entry and saved-meal routes with `planned`; a draft is never queued offline. A day with drafts SHALL carry `plan` (#4978): what it holds and plans (eaten + drafts) against its targets, answered by the same service as `check_meal_plan` for that day.
+
+#### Scenario: Planned totals against targets
+- **WHEN** a day holds a 520 kcal breakfast and drafts of 1,470 kcal
+- **THEN** the diary shows the four tiles with 1,990 kcal against the day's kcal target and the macros against their ranges, and `plan` equals the `check_meal_plan` answer for the same drafts.
+
+Evidence: `backend/nutrition/meal_plan.py::MealPlanService.draft_day`, `backend/http_api/nutrition.py::NutritionGetRoutes._plan_of`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_api_and_sync.py`, `e2e/nutrition-drafts.spec.js`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

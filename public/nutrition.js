@@ -7,22 +7,21 @@ function restoreNutritionPeriod() {
 
 function renderNutritionSegments(route) {
   const week = route === "nutrition/week";
+  const fuelling = route === "nutrition/fuelling";
   const products = route === "nutrition/products";
   const body = route === "nutrition/body";
   // A failed skinfold read is read again on the next visit of Körper (#4455).
   if (body) forgetFailedSkinfolds();
-  const names = { "nutrition/diary": "Tagebuch", "nutrition/week": "Verlauf", "nutrition/body": "Körper", "nutrition/products": "Produkte" };
+  const names = { "nutrition/diary": "Tagebuch", "nutrition/fuelling": "Verpflegung", "nutrition/week": "Verlauf", "nutrition/body": "Körper", "nutrition/products": "Produkte" };
   document.querySelector("#nutritionRefreshButton").setAttribute("aria-label", `Ernährung aktualisieren: ${names[route] || "Tagebuch"}`);
-  document.querySelector("#nutritionDiary").hidden = week || products || body;
+  document.querySelector("#nutritionDiary").hidden = week || fuelling || products || body;
+  document.querySelector("#nutritionFuelling").hidden = !fuelling;
   document.querySelector("#bodyAnalysisCharts").hidden = !body;
-  document.querySelector("#nutritionStatus").hidden = week || products || body;
+  document.querySelector("#nutritionStatus").hidden = week || fuelling || products || body;
   document.querySelector("#nutritionWeek").hidden = !week;
   document.querySelector("#nutritionProductsPanel").hidden = !products;
   document.querySelectorAll("[data-nutrition-segment]").forEach((link) => {
-    let activeSegment = "diary";
-    if (week) activeSegment = "week";
-    if (body) activeSegment = "body";
-    if (products) activeSegment = "products";
+    const activeSegment = Object.keys(names).includes(route) ? route.split("/")[1] : "diary";
     const active = link.dataset.nutritionSegment === activeSegment;
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page");
@@ -597,24 +596,34 @@ function nutritionFuellingRow(session) {
 
 function renderNutritionFuelling(read) {
   const sessions = read.sessions || [];
-  document.querySelector("#nutritionWeekFuelling").replaceChildren(...(sessions.length
+  document.querySelector("#nutritionFuellingCards").replaceChildren(...(sessions.length
     ? [h("section", { className: "analysis-chart-card", dataset: { verlaufCard: "fuelling" } },
       verlaufHead("Verpflegung lange Einheiten", `${read.weeks} Wochen · KH pro Stunde, Ziel gestrichelt`), sessions.map(nutritionFuellingRow)),
     nutritionProductsCard(read)].filter(Boolean)
-    : []));
+    : [h("p", "tab-sync-detail", `Keine langen Einheiten in den letzten ${read.weeks} Wochen.`)]));
 }
 
-// Read once per Verlauf load, after the week's own read; the card stays as it was when this read fails.
-// A read after a saved mark (`fresh`) does not draw the stored one first.
-async function loadNutritionFuelling(isCurrent, fresh = false) {
+// The Verpflegung tab (#4984): the race week card and the sessions' own read, both drawn from the device's last
+// answer at once. A read after a saved mark (`fresh`) does not draw the stored one first; a failed read leaves
+// what is shown and says so.
+async function loadNutritionFuelling(isCurrent, fresh = false, throwOnError = false) {
   const cacheEpoch = viewCacheEpoch;
+  const status = document.querySelector("#nutritionFuellingStatus");
   if (!fresh) showCachedNutritionView(NUTRITION_FUELLING_PATH, renderNutritionFuelling);
+  const shown = document.querySelector("#nutritionFuellingCards").childElementCount > 0;
+  if (!shown) status.textContent = "Verpflegung wird geladen…";
+  if (!fresh) void loadNutritionRace(isCurrent);
   try {
     const read = await api(NUTRITION_FUELLING_PATH);
     if (!isCurrent()) return;
     renderNutritionFuelling(read);
     rememberViewCache(NUTRITION_FUELLING_PATH, read, cacheEpoch);
-  } catch { /* the Verlauf shows its other cards */ }
+    if (!shown) status.textContent = "";
+  } catch (error) {
+    if (!isCurrent()) return;
+    status.textContent = shown ? `Gespeicherter Stand. Aktualisierung fehlgeschlagen: ${error.message}` : `Verpflegung konnte nicht geladen werden: ${error.message}`;
+    if (throwOnError) throw error;
+  }
 }
 
 // The parts that depend on the energy goal, drawn again when the read that holds it arrives.
@@ -688,7 +697,6 @@ async function loadNutritionWeek(sequence, generation, preserve = false, expecte
     document.querySelector("#nutritionWeekAudit").replaceChildren();
     document.querySelector("#nutritionWeekDetails").hidden = true;
   }
-  void loadNutritionFuelling(() => isCurrentNutritionWeekLoad(sequence, generation, cacheEpoch, expectedRoute, expectedView));
   try {
     const week = await api(path);
     if (!isCurrentNutritionWeekLoad(sequence, generation, cacheEpoch, expectedRoute, expectedView)) return;
@@ -738,6 +746,13 @@ function syncNutritionDateName() {
   document.querySelector("#nutritionToday").disabled = shown === today;
 }
 
+// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 3 (#4978); a day of null shows neither.
+function setNutritionAddButtons(day) {
+  const today = todayIso();
+  document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
+  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, 3);
+}
+
 function renderNutritionDay(day) {
   document.querySelector("#nutritionDate").value = day.date;
   syncNutritionDateName();
@@ -755,7 +770,7 @@ function renderNutritionDay(day) {
   const drafts = Array.isArray(day.drafts) ? day.drafts : [];
   empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
-  document.querySelector("#nutritionAddMeal").hidden = day.date > todayIso();
+  setNutritionAddButtons(day.date);
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();
@@ -767,11 +782,40 @@ function renderNutritionDay(day) {
   if (drafts.length) {
     const planned = drafts.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
     totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
+    if (day.plan) totals.append(nutritionPlanTiles(day.plan));
   }
   // Drafts stand between the eaten meals by their time (athlete, layout A).
   const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
   cards.sort(([a], [b]) => String(a.logged_at).localeCompare(String(b.logged_at)));
   document.querySelector("#nutritionEntries").replaceChildren(...cards.map(([, card]) => card));
+}
+
+// "Tag mit Plan" (#4978): what the day holds and plans (eaten + drafts) against its targets, as the MCP tool
+// check_meal_plan answers for the same day; each tile says in words where the value stands.
+function nutritionPlanTiles(plan) {
+  const grams = (value) => (value === null || value === undefined ? null : `${AppFormat.number(value, { digits: 0 })} g`);
+  const against = (key) => plan.against_targets?.[key] || {};
+  // A single target (kcal, the athlete's protein): within 5 % counts as reached.
+  const single = (check, format) => {
+    if (check.value === null || check.value === undefined || !check.target) return [format(check.value), check.target ? `Ziel ${format(check.target)}` : "kein Ziel", "nicht bekannt"];
+    const gap = (check.value - check.target) / check.target;
+    const where = Math.abs(gap) <= 0.05 ? "erreicht" : { true: "unter dem Ziel", false: "über dem Ziel" }[gap < 0];
+    return [format(check.value), `Ziel ${format(check.target)}`, where];
+  };
+  const range = (check) => {
+    const target = Array.isArray(check.target) ? `Ziel ${check.target[0]}–${check.target[1]} g` : "kein Ziel";
+    return [grams(check.value), target, { below: "darunter", within: "im Bereich", above: "darüber" }[check.status] || "nicht bekannt"];
+  };
+  const kcal = (value) => (value === null || value === undefined ? "–" : `${AppFormat.number(value, { digits: 0 })} kcal`);
+  const rows = [
+    ["Energie", ...single(against("kcal"), kcal)],
+    ["Kohlenhydrate", ...range(against("carbs_g"))],
+    ["Protein", ...single(plan.protein_target || {}, (value) => grams(value) || "–")],
+    ["Fett", ...range(against("fat_g"))],
+  ];
+  return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
+    h("h3", null, "Tag mit Plan"),
+    ...rows.map(([label, value, target, where]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, `${target} · ${where}`))));
 }
 
 // A draft meal of a meal plan (#4932): dashed, marked "Entwurf"; "Gegessen" takes it over at the tap's time.
@@ -808,7 +852,7 @@ function showNutritionDayLoadError(status, cached, error, dateInput, requestedDa
   }
   // The requested day stays in the date field so ← and → still have a day to move from.
   document.querySelector("#nutritionEmptyDay").hidden = true;
-  document.querySelector("#nutritionAddMeal").hidden = true;
+  setNutritionAddButtons(null);
   dateInput.value = requestedDate;
   syncNutritionDateName();
   const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
@@ -822,6 +866,10 @@ async function loadNutrition({ preserve = false, expectedRoute = null, expectedD
   const generation = state.sessionGeneration;
   if (state.route === "nutrition/body") return;
   if (state.route === "nutrition/week") return loadNutritionWeek(sequence, generation, preserve, expectedRoute, expectedDate, throwOnError);
+  if (state.route === "nutrition/fuelling") {
+    const cacheEpoch = viewCacheEpoch;
+    return loadNutritionFuelling(() => isCurrentNutritionWeekLoad(sequence, generation, cacheEpoch, expectedRoute, null), false, throwOnError);
+  }
   const dateInput = document.querySelector("#nutritionDate");
   const status = document.querySelector("#nutritionStatus");
   const path = dateInput.value ? `/api/nutrition/day?date=${encodeURIComponent(dateInput.value)}` : "/api/nutrition/day";
@@ -835,7 +883,7 @@ async function loadNutrition({ preserve = false, expectedRoute = null, expectedD
   if (!cached && !preserve) {
     status.textContent = "Ernährung wird geladen…";
     document.querySelector("#nutritionEmptyDay").hidden = true;
-    document.querySelector("#nutritionAddMeal").hidden = true;
+    setNutritionAddButtons(null);
     document.querySelector("#nutritionEntries").replaceChildren();
     document.querySelector("#nutritionTotals").replaceChildren();
   }
@@ -874,7 +922,7 @@ const nutritionRefresh = AppViewRefresh.create({
     const path = "/api/nutrition/refresh";
     if (route === "nutrition/products") return { path, body: { area: "products" } };
     if (route === "nutrition/body") return { path, body: { area: "body" } };
-    if (route === "nutrition/week") return { path, body: { area: "week", days: verlaufPeriod().days } };
+    if (route === "nutrition/week" || route === "nutrition/fuelling") return { path, body: { area: "week", days: verlaufPeriod().days } };
     return { path, body: { area: "diary", date: document.querySelector("#nutritionDate").value || todayIso() } };
   },
   getViewKey: (route) => {
@@ -895,6 +943,7 @@ const nutritionRefresh = AppViewRefresh.create({
       renderBodyAnalysis(state.data.body_history);
     });
     if (route === "nutrition/week") return loadNutrition({ preserve: true, expectedRoute: route, expectedDate: nutritionHistoryPeriod, throwOnError: true });
+    if (route === "nutrition/fuelling") return loadNutrition({ preserve: true, expectedRoute: route, throwOnError: true });
     // The diary holds the energy table since #3252, so its refresh reads it again too.
     resetEnergy();
     return loadNutrition({ preserve: true, expectedRoute: route, expectedDate: document.querySelector("#nutritionDate").value, throwOnError: true });
@@ -919,9 +968,9 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionFuellingCards", "nutritionFuellingStatus", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionRacePointer","nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
-  document.querySelector("#nutritionAddMeal").hidden = true;
+  setNutritionAddButtons(null);
   document.querySelector("#nutritionLookupResult").hidden = true;
   document.querySelector("#nutritionWeekChartSection").hidden = true;
   const editor = document.querySelector("#nutritionExtraction"); if (editor) { editor.replaceChildren(); editor.hidden = true; }

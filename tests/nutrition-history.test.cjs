@@ -30,8 +30,8 @@ test("logout clears the diary's energy table and a diary refresh reads it again"
   const document = { getElementById: (id) => node(id), querySelector: (selector) => node(selector) };
   let resets = 0;
   const loads = [];
-  const ctx = extractFunctions("nutrition.js", ["resetNutritionView", "nutritionRefresh", "syncNutritionDateName", "nutritionDayName"], {
-    document, resetSkinfolds() {}, stopNutritionBarcode() {}, resetEnergy: () => { resets += 1; },
+  const ctx = extractFunctions("nutrition.js", ["resetNutritionView", "nutritionRefresh", "syncNutritionDateName", "nutritionDayName", "setNutritionAddButtons"], {
+    document, addDateKey: () => "2026-11-19", resetSkinfolds() {}, stopNutritionBarcode() {}, resetEnergy: () => { resets += 1; },
     loadNutrition: (options) => loads.push(options),
     nutritionLoadSequence: 0, nutritionProductLoadSequence: 0, nutritionLookupResultShown: false,
     nutritionProductSectionsOpen: {}, nutritionProductSearchShown: "", nutritionProductSectionsBeforeSearch: null, nutritionProductForUse: null,
@@ -272,7 +272,7 @@ test("the Verlauf's fuelling card shows each long session's carbohydrates per ho
     "NUTRITION_TOLERANCE_MARKS", "NUTRITION_TOLERANCE_SYMPTOMS", "nutritionToleranceText", "nutritionToleranceLine", "nutritionProductsCard"], { document, verlaufHead });
   const high = { step: "high", low_g: 60, high_g: 120, established_max_g: 90 };
   const session = (extra) => ({ id: "a", sport: "run", started_at_local: "2026-12-06T09:00:00", duration_s: 9060, advised: high, during: { entries: 2, carbs_g_per_h: 74, ml_per_h: 480, sweat_loss_ml_per_h: 910, sodium_mg_per_h: 310 }, before: { entries: 1, carbs_g_per_kg: 1.57, minutes_before: 160 }, ...extra });
-  const card = (sessions) => { ctx.renderNutritionFuelling({ weeks: 8, sessions }); return document.querySelector("#nutritionWeekFuelling").children[0]; };
+  const card = (sessions) => { ctx.renderNutritionFuelling({ weeks: 8, sessions }); return document.querySelector("#nutritionFuellingCards").children[0]; };
   const [first] = card([session()]).children.slice(1).flat();
   assert.match(textOf(first.children[0]), /^06\.12 · Lauf 2:31 h74 g\/h$/);
   assert.equal(textOf(first.children[2]), "Getrunken 480 ml/h (Garmin-Schweiß 910) · Natrium 310 mg/hVorher 1,6 g/kg, 2:40 h vor Start");
@@ -302,7 +302,7 @@ test("the Verlauf's fuelling card shows each long session's carbohydrates per ho
   assert.equal(over.children[1].children[0].style.width, "100%");
   const [ninety] = card([session({ during: { entries: 1, carbs_g_per_h: 90 } })]).children.slice(1).flat();
   assert.doesNotMatch(textOf(ninety.children[0]), /gesichert/);
-  assert.equal(card([]), undefined, "no card without a session");
+  assert.equal(textOf(card([])), "Keine langen Einheiten in den letzten 8 Wochen.", "no card without a session, the tab says so");
 });
 
 // #4925: each fuelling row names the gut tolerance and opens a small dialog; a second card lists it per product.

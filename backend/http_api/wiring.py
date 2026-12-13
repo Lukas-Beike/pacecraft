@@ -340,6 +340,7 @@ def _domain_routes(
             lambda: ctx.athlete_profile.get().get("energy_goal", ""),
             nutrition.session_fuelling,
             nutrition.race_week,
+            nutrition.meal_plan,
         ),
         NutritionPutRoutes(nutrition.meal_library_service, nutrition.day_marks),
         NutritionRelogRoutes(nutrition.frequent_meals),

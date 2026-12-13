@@ -31,8 +31,9 @@ Default route: `#nutrition/diary`.
 | `#nutrition` | `nutritionPanel` | `/api/nutrition/day`, `/api/nutrition/frequent`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Einheit ändern, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
 | `#nutrition/body` | `nutritionPanel` | `/api/body/history`, `/api/body/skinfolds`, `/api/body/energy` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Gewicht eintragen, Körperfett eintragen, Prozent, Hautfalten, Speichern, Löschen, Abbrechen | loading, empty, error, offline |
 | `#nutrition/diary` | `nutritionPanel` | `/api/nutrition/day`, `/api/nutrition/frequent`, `/api/body/energy` | Ernährung aktualisieren, Vorheriger Tag, Nächster Tag, Heute, Mahlzeit bearbeiten, Mahlzeit löschen, Einheit ändern, Als geschätzt markieren, Markierung entfernen, Als Mahlzeit speichern, Rückgängig, Erneut laden | loading, empty, error, offline |
+| `#nutrition/fuelling` | `nutritionPanel` | `/api/nutrition/race-week`, `/api/nutrition/session-fuelling` | Ernährung aktualisieren, Verpflegungsplan bearbeiten, Speichern, Eintragen, Magen-Eintrag ändern | loading, empty, error, offline |
 | `#nutrition/products` | `nutritionPanel` | `/api/nutrition/products?scope=all`, `/api/nutrition/products/refresh-all` | Barcode scannen, Produkt manuell erfassen, Suchen, Alle aktualisieren, Aufräumen | loading, empty, error, offline |
-| `#nutrition/week` | `nutritionPanel` | `/api/nutrition/week`, `/api/nutrition/session-fuelling` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Tageswerte anzeigen | loading, empty, error, offline |
+| `#nutrition/week` | `nutritionPanel` | `/api/nutrition/week` | Ernährung aktualisieren, 4 Wochen, 3 Monate, 6 Monate, 12 Monate, Tageswerte anzeigen | loading, empty, error, offline |
 
 Mehr segments: `profile`, `connections`, `app`, `operations`.
 

@@ -97,7 +97,55 @@ class NutritionHttpApiTests(unittest.TestCase):
                 "total_kcal": 2000,
                 "entry_count": 3,
                 "drafts": [],
+                "plan": None,
             },
+        )
+
+    def test_a_day_with_drafts_carries_the_plan_of_the_check_service(self) -> None:
+        # #4978: the same service as check_meal_plan, only for a day with drafts.
+        found = {
+            "proposed": {"kcal": 400},
+            "eaten": {"kcal": 520},
+            "total": {"kcal": 920},
+            "against_targets": {"kcal": {"status": "below"}},
+            "protein_target": {"status": "below"},
+            "targets": {"kcal": 2700},
+            "sessions": [{"name": "left out"}],
+        }
+        plan = Mock()
+        plan.draft_day.return_value = found
+        routes = NutritionGetRoutes(
+            diary_service=lambda: self.diary_service,
+            meal_library_service=lambda: self.meal_library_service,
+            local_now=self.local_now,
+            meal_plan=lambda: plan,
+        )
+        self.handler.path = "/api/nutrition/day?date=2026-09-24"
+        self.diary_service.sync_status.get_day_summary.return_value = {
+            "date": "2026-09-24"
+        }
+        self.diary_service.drafts.return_value = [{"id": "d1"}]
+        dispatch_route(routes, self.handler, "/api/nutrition/day")
+        sent = self.handler.send_json.call_args.args[1]
+        plan.draft_day.assert_called_once_with(date(2026, 9, 24))
+        self.assertEqual(
+            {
+                "proposed",
+                "eaten",
+                "total",
+                "against_targets",
+                "protein_target",
+                "targets",
+            },
+            set(sent["plan"]),
+        )
+        # A failing check leaves the day readable without a plan.
+        plan.draft_day.side_effect = AppError(503, "weg")
+        self.handler.send_json.reset_mock()
+        dispatch_route(routes, self.handler, "/api/nutrition/day")
+        self.assertIsNone(self.handler.send_json.call_args.args[1]["plan"])
+        self.assertEqual(
+            [{"id": "d1"}], self.handler.send_json.call_args.args[1]["drafts"]
         )
 
     def test_day_reference_uses_weight_and_logged_energy(self) -> None:

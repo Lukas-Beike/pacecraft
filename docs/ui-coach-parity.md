@@ -40,7 +40,8 @@ that added a row conflicted on it (#4092).
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |
 | Nutrition | Take a draft meal of a meal plan over as eaten (#4932) | Tagebuch draft "Gegessen" `POST /api/nutrition/entry/confirm` | `update_nutrition_entry` (`eaten`) | receipt, undo | both | |
-| Nutrition | Sum a draft day against its targets (#4932) | Tagebuch draft day `GET /api/nutrition/day` | `check_meal_plan` | stores nothing | both | |
+| Nutrition | Plan a draft meal for today to today + 3 (#4978) | Tagebuch "+ Entwurf" `POST /api/nutrition/entry`, `POST /api/nutrition/templates/log` (`planned`) | `save_nutrition_entry`, `log_nutrition_template` (`planned`) | receipt, undo | both | |
+| Nutrition | Sum a draft day against its targets (#4932, #4978) | Tagebuch "Tag mit Plan" `GET /api/nutrition/day` (`plan`) | `check_meal_plan` | stores nothing | both | |
 | Nutrition | Log a saved product as a meal | Produkt dialog `POST /api/nutrition/entry` | `save_nutrition_entry` | receipt, undo | both | |
 | Nutrition | Log a composed meal from several foods, with an estimated component ("Schätzung hinzufügen": name, kcal, macros, "Mengen nur geschätzt") | Produkte "Mahlzeit zusammenstellen" `POST /api/nutrition/entry` (`estimate` component, `estimate_uncertain`) | `save_nutrition_entry` | receipt, undo | both | |
 | Nutrition | Add a saved product to a meal | Tagebuch card `POST /api/nutrition/entry/add-product` | `update_nutrition_entry` (`components`) | receipt, undo | both | |
@@ -50,11 +51,11 @@ that added a row conflicted on it (#4092).
 | Nutrition | Link a session-slot entry to a Garmin activity or to none | Tagebuch card "Einheit ändern" `POST /api/nutrition/entry/session` | `update_nutrition_entry` (`session_id`) | receipt, undo | both | |
 | Nutrition | Delete a meal | Tagebuch card `POST /api/nutrition/entry/delete` | `delete_nutrition_entry` | delete confirmation, undo | both | |
 | Nutrition | Create, edit or delete a saved meal | Produkte "Gespeicherte Mahlzeiten" `GET /api/nutrition/templates`, `POST /api/nutrition/templates`, `POST /api/nutrition/templates/from-entry`, `POST /api/nutrition/templates/delete` | `save_nutrition_template`, `delete_nutrition_template` | receipt, undo | both | |
-| Nutrition | Race fuelling plan (read the race week, save the plan) | Tagebuch "Rennwoche" `GET /api/nutrition/race-week`, `POST /api/nutrition/race-plan` | `read_nutrition` (`race`), `save_race_fuelling_plan` | receipt, undo | both | |
+| Nutrition | Race fuelling plan (read the race week, save the plan) | Verpflegung "Rennwoche" `GET /api/nutrition/race-week`, `POST /api/nutrition/race-plan` | `read_nutrition` (`race`), `save_race_fuelling_plan` | receipt, undo | both | |
 | Nutrition | Log a saved meal | Produkte "Eintragen" `POST /api/nutrition/templates/log` | `log_nutrition_template` | receipt, undo | both | |
-| Nutrition | Delete a race fuelling plan | Tagebuch "Rennwoche" editor `POST /api/nutrition/race-plan/delete` | — | delete confirmation, undo | UI only | |
+| Nutrition | Delete a race fuelling plan | Verpflegung "Rennwoche" editor `POST /api/nutrition/race-plan/delete` | — | delete confirmation, undo | UI only | |
 | Nutrition | Log a frequent meal or the day before's meals again | Tagebuch row `GET /api/nutrition/frequent`, `POST /api/nutrition/entry/relog` | — | receipt, undo | UI only | |
-| Nutrition | Mark the gut tolerance of a fuelled session | Verlauf "Verpflegung lange Einheiten" "Eintragen"/"Ändern" `GET /api/nutrition/session-fuelling`, `POST /api/nutrition/session-tolerance` | `read_nutrition` (`sessions`), `save_session_tolerance` | receipt, undo | both | |
+| Nutrition | Mark the gut tolerance of a fuelled session | Verpflegung "Verpflegung lange Einheiten" "Eintragen"/"Ändern" `GET /api/nutrition/session-fuelling`, `POST /api/nutrition/session-tolerance` | `read_nutrition` (`sessions`), `save_session_tolerance` | receipt, undo | both | |
 | Nutrition | Mark a diary day as complete or not to be counted, or clear the mark | Tagebuch "Zählt für dein Modell" choice `GET /api/body/energy`, `PUT /api/nutrition/day-mark` | `read_nutrition` (`day_status`), `set_diary_day_mark` | receipt, undo | both | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
 | Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |
