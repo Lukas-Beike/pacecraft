@@ -858,6 +858,14 @@ textarea,
 .nutrition-card.nutrition-draft { border-style: dashed; background: var(--transparent); box-shadow: none; }
 .nutrition-draft > p { color: var(--muted); }
 .nutrition-draft-actions { margin-top: 10px; }
+/* The shopping list sheet (#4933): one row per product with a check; checked rows sink, struck through. */
+.shop-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.shop-row label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; min-height: 52px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.shop-row input { width: 26px; height: 26px; }
+.shop-row strong, .shop-row small { display: block; overflow-wrap: anywhere; }
+.shop-row small { color: var(--muted); }
+.shop-row.is-done { opacity: .6; }
+.shop-row.is-done strong { text-decoration: line-through; }
 .nutrition-plan { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .nutrition-plan > h3 { grid-column: 1 / -1; margin: 4px 0 0; color: var(--muted); font-size: .85rem; font-weight: 650; }
 .nutrition-plan-tile { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; overflow-wrap: anywhere; }

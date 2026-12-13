@@ -23,7 +23,7 @@ from backend.errors import AppError
 
 PACK_TOOL = "read_context_pack"
 PACK_VERSION = 1
-TASKS = ("meals", "weeks", "sources", "plan")
+TASKS = ("meals", "weeks", "sources", "plan", "shopping")
 PACK_CHARS = 58_000
 # Coaching context sections per task, read through read_coach_context.
 _CONTEXT = {
@@ -31,6 +31,7 @@ _CONTEXT = {
     "weeks": ("durable_profile", "body"),
     "sources": ("durable_profile",),
     "plan": ("durable_profile", "nutrition_products"),
+    "shopping": ("durable_profile",),
 }
 _MORE = {
     "meals": (
@@ -49,6 +50,10 @@ _MORE = {
     "plan": (
         "check_meal_plan with date and items for the exact sums of a proposed "
         "day; read_nutrition with date for a day's entries and drafts"
+    ),
+    "shopping": (
+        "read_context_pack task plan for the draft meals behind the list; "
+        "read_nutrition with date for a day's drafts"
     ),
 }
 # The review of the last n closed days a task reads (#4914, #4924) and the key
@@ -139,8 +144,10 @@ PACK_DESCRIPTION = (
     "carbohydrate, protein and fat ranges, the planned sessions with the "
     "carbohydrates before, during and after them, today's intake so far, each "
     "day's draft meals, the meals eaten in the last 28 days and the saved "
-    "meals; check a proposal with check_meal_plan). Read-only; start every "
-    "task with it."
+    "meals; check a proposal with check_meal_plan) or shopping (the shopping "
+    "list of those draft meals: one row per product with its total amount and "
+    "packages, rows without a product, and what is checked off). Read-only; "
+    "start every task with it."
 )
 
 
@@ -164,26 +171,29 @@ class McpContextPacks:
         weeks: PeriodReview | None = None,
         sources: PeriodReview | None = None,
         plan: Callable[[], dict[str, Any]] | None = None,
+        shopping: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._read_tools = read_tools
         self._today = today
         self._reviews = {"weeks": weeks, "sources": sources}
-        # The meal plan facts of today to today + 3 (#4932).
-        self._plan = plan
+        # The facts of today to today + 3: the meal plan (#4932) and the
+        # shopping list of its drafts (#4933).
+        self._ahead = {"plan": plan, "shopping": shopping}
 
     def build(self, arguments: dict[str, Any]) -> dict[str, Any]:
         task = arguments.get("task")
         review = self._reviews.get(task) if task in TASKS else None
-        missing = review is None and (task != "plan" or self._plan is None)
+        ahead = self._ahead.get(task) if task in TASKS else None
+        missing = review is None and ahead is None
         if task not in TASKS or (task != "meals" and missing):
             raise AppError(400, "Unbekannte Aufgabe.", reason="unknown_pack")
         reads = self._read_tools()
         if review is not None:
             facts = {_PERIOD_FACTS[task]: review(arguments.get("days", 365))}
-        elif self._plan is not None and task == "plan":
+        elif ahead is not None:
             # Days, usual and saved meals are parts of their own, so the
             # budget cuts the longest first.
-            facts = self._plan()
+            facts = ahead()
         else:
             facts = self._meals(
                 reads, self._day(arguments.get("date")) or self._today()

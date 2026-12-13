@@ -201,7 +201,7 @@ API: `GET /api/settings/mcp`, `POST /api/settings/mcp`, `POST /api/settings/mcp/
 - **Claude Code:** the same command in a `.mcp.json` of a dedicated folder, locked down as below.
 
 **What is offered.** The local read tools with their own schemas: `read_coach_context` (sections `durable_profile`, `body`, `nutrition_products`, `mcp_changes`, `source_policy`), `read_profile`, `list_change_history`, `read_nutrition` (day, range of up to 31 days, `energy`), `list_incomplete_nutrition_products` (with `audit` true: the read-only product audit, flagged products most used first), `check_meal_plan`, `lookup_food` and `calculate_food_nutrition` (30 calls per hour, "Schreibend" only) and `get_sync_job`.
-The pack `read_context_pack` has the tasks `meals`, `weeks`, `sources` and `plan`, and the nutrition playbook is `get_coaching_playbook`.
+The pack `read_context_pack` has the tasks `meals`, `weeks`, `sources`, `plan` and `shopping`, and the nutrition playbook is `get_coaching_playbook`.
 Training, plans, the calendar and session analysis are not offered; they live in Intervals.icu.
 Playbooks, prompts and the skill `meal-logging` (version 14) are the Coach's own texts with a short MCP note, never athlete data.
 The skill starts with its context pack, and these texts are reference data that let no tool do more than the server allows.
@@ -238,6 +238,7 @@ The task `plan` prepares meal suggestions for today to today + 3 (#4932): each d
 A portion suits the window before a session (`pre_session.fits`) with at least 50 % of its energy from carbohydrate, at most 25 % from fat and from protein and at most 8 g fibre (athlete decision); it decides on the known values and names the missing ones.
 The app suggests nothing itself; `check_meal_plan` returns the exact sums of a proposed day (saved products, saved meals by portions or cooked grams, or stated values) with what the day already holds, against its targets and session windows, and stores nothing.
 Each day also lists its draft meals with their sums, which count nowhere until eaten.
+The task `shopping` (#4933) is the shopping list of those drafts, as the app shows it: one row per saved product or database food and unit with the total amount over every draft's components, the whole packages where the product's package size is known in that unit, the number of drafts it stands in and whether it is checked off, and the drafts and components without a product as text rows; a check holds only while the row's total is unchanged, and only the app sets one.
 The playbook kind `nutrition` maps to it.
 The pack names the tools that read more, so start every meal task with it.
 A pack stays under 58,000 characters.

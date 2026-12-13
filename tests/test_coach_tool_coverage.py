@@ -1091,6 +1091,53 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             ["durable_profile", "nutrition_products"], sorted(facts["context"])
         )
 
+    def test_the_shopping_pack_totals_the_drafts_of_the_next_days(self):
+        # #4933: two drafts of one saved product, tomorrow's included; a draft
+        # of today + 4 and an eaten meal are not on the list.
+        today = server.ATHLETE_CLOCK.now().date()
+        diary = server.APP.nutrition.diary_service()
+        product = (
+            server.APP.nutrition.meal_library_service().product_catalog.save_product(
+                {
+                    "name": "Skyr Liste",
+                    "basis_amount": 100,
+                    "basis_unit": "g",
+                    "kcal": 60,
+                    "package_amount": 450,
+                    "package_unit": "g",
+                }
+            )
+        )
+        for days, amount in ((0, 300), (1, 250)):
+            diary.log_meal(
+                {
+                    "meal_date": (today + timedelta(days=days)).isoformat(),
+                    "product_id": product["id"],
+                    "amount": amount,
+                    "unit": "g",
+                    "planned": True,
+                }
+            )
+        diary.log_meal(
+            {
+                "meal_date": today.isoformat(),
+                "product_id": product["id"],
+                "amount": 999,
+                "unit": "g",
+            }
+        )
+        pack = http_wiring._context_packs(server.APP).build({"task": "shopping"})
+        listed = pack["facts"]["shopping"]
+        row = next(r for r in listed["items"] if r["name"] == "Skyr Liste")
+        self.assertEqual(
+            (550.0, "g", 2, 2),
+            (row["amount"], row["unit"], row["packages"], row["meals"]),
+        )
+        marked = server.APP.nutrition.shopping_list().check(row["key"], True)
+        self.assertTrue(
+            next(r for r in marked["items"] if r["key"] == row["key"])["checked"]
+        )
+
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
         # one it stays yesterday, and a future day is refused like the route.
