@@ -193,6 +193,14 @@ function closeNutritionMealSwap() {
 // hits follow as "Online-Datenbanken", each labelled by its source. `keep` drops the foods the caller
 // cannot use, `entry` draws one hit, `current` tells whether the search is still the one shown.
 
+// One tap on "Online suchen": the databases for the term. A rejected login or app version has its own hint;
+// the other failing sources are named as "nicht erreichbar".
+async function nutritionOnlineLookup(query) {
+  const { foods = [], failed_sources: failed = [], failed_reasons: reasons = {}, hints = [] } = await api("/api/nutrition/products/lookup", { method: "POST", body: JSON.stringify({ query, online: true }) });
+  const lost = failed.filter((source) => !["food_database_auth_failed", "food_database_version_blocked"].includes(reasons[source])).map((source) => NUTRITION_SOURCE_NAMES[source] || source);
+  return { foods, notes: [lost.length ? `${lost.join(", ")} nicht erreichbar.` : "", ...hints].filter(Boolean) };
+}
+
 function nutritionSearchSections({ results, status, query, own, keep, entry, current = () => true, empty = "Keine Treffer." }) {
   const ask = h("button", { type: "button", className: "secondary-button" }, "Online suchen");
   const online = h("div", "swap-sections");
@@ -201,12 +209,10 @@ function nutritionSearchSections({ results, status, query, own, keep, entry, cur
     setSaving(ask, true, "Suche läuft …");
     status.textContent = "";
     try {
-      const { foods = [], failed_sources: failed = [], failed_reasons: reasons = {}, hints = [] } = await api("/api/nutrition/products/lookup", { method: "POST", body: JSON.stringify({ query, online: true }) });
+      const { foods, notes } = await nutritionOnlineLookup(query);
       if (!current()) return;
       const found = keep(foods);
-      // A rejected login or app version has its own hint; the other failures are "nicht erreichbar".
-      const lost = failed.filter((source) => !["food_database_auth_failed", "food_database_version_blocked"].includes(reasons[source])).map((source) => NUTRITION_SOURCE_NAMES[source] || source);
-      status.textContent = [found.length ? "" : empty, lost.length ? `${lost.join(", ")} nicht erreichbar.` : "", ...hints].filter(Boolean).join(" ");
+      status.textContent = [found.length ? "" : empty, ...notes].filter(Boolean).join(" ");
       online.replaceChildren(h("h3", null, "Online-Datenbanken"), h("ul", "swap-results", found.map(entry)));
     } catch (error) {
       if (current() && !isSessionEndedError(error)) status.textContent = `Online-Suche fehlgeschlagen: ${error.message}`;

@@ -963,6 +963,7 @@ function resetNutritionView() {
   nutritionProductSectionsOpen.favorites = nutritionProductSectionsOpen.all = false;
   nutritionProductSearchShown = "";
   nutritionProductSectionsBeforeSearch = null;
+  clearNutritionOnlineSearch();
   stopNutritionBarcode();
   document.querySelector("#nutritionBarcodeDialog")?.close();
   document.querySelector("#nutritionProductUseDialog")?.close();
@@ -1517,6 +1518,57 @@ function nutritionProductCard(product, local) {
   return card;
 }
 
+// "Online suchen" under a search of this list (#4992, #4951): the databases are asked only by the tap, for the term
+// shown, never per keystroke. Each hit is a card of its source with "Lokal speichern", the product form.
+let nutritionOnlineQuery = "";
+
+function clearNutritionOnlineSearch() {
+  nutritionOnlineQuery = "";
+  const target = document.querySelector("#nutritionOnlineSearch");
+  if (target) { target.hidden = true; target.replaceChildren(); }
+}
+
+// A hit of a database as a product card; a BLS food has no id the product table knows, so it is saved as a new one.
+function nutritionOnlineCard(food) {
+  const prefix = NUTRITION_FOOD_ID.exec(String(food.id))?.[1];
+  const product = normalizeNutritionProduct(food);
+  if (prefix === "bls") { Object.assign(product, { source: "bls", external_id: food.id }); delete product.id; }
+  const card = nutritionProductCard(product, false);
+  card.querySelector(".nutrition-origin").textContent = NUTRITION_FOOD_ORIGINS[prefix] || "Datenbank";
+  return card;
+}
+
+function renderNutritionOnlineSearch(search) {
+  const target = document.querySelector("#nutritionOnlineSearch");
+  const term = search.trim();
+  if (!target) return;
+  if (term.length < 2) { clearNutritionOnlineSearch(); return; }
+  // A background read of the same search keeps the answer shown.
+  if (nutritionOnlineQuery === term && !target.hidden) return;
+  nutritionOnlineQuery = term;
+  const ask = h("button", { type: "button", className: "secondary-button" }, "Online suchen");
+  const status = h("output", { className: "tab-sync-detail", "aria-live": "polite" });
+  const found = h("div", "nutrition-list");
+  target.replaceChildren(h("div", "nutrition-actions", ask), status, found);
+  target.hidden = false;
+  ask.addEventListener("click", async () => {
+    const generation = state.sessionGeneration;
+    const current = () => generation === state.sessionGeneration && nutritionOnlineQuery === term;
+    setSaving(ask, true, "Suche läuft …");
+    status.textContent = "";
+    try {
+      const { foods, notes } = await nutritionOnlineLookup(term);
+      if (!current()) return;
+      status.textContent = [foods.length ? "" : "Keine Treffer.", ...notes].filter(Boolean).join(" ");
+      found.replaceChildren(...(foods.length ? [h("h3", null, `Online-Datenbanken (${foods.length})`), ...foods.map(nutritionOnlineCard)] : []));
+    } catch (error) {
+      if (current() && !isSessionEndedError(error)) status.textContent = `Online-Suche fehlgeschlagen: ${error.message}`;
+    } finally {
+      setSaving(ask, false);
+    }
+  });
+}
+
 let nutritionProductSearchShown = "";
 // What was open before a search; clearing the search restores it.
 let nutritionProductSectionsBeforeSearch = null;
@@ -1770,6 +1822,7 @@ async function loadNutritionProducts(query = "", { background = false, throwOnEr
     if (!isCurrentNutritionProductLoad(sequence, generation, expectedQuery)) return;
     renderNutritionProducts(result.products || [], { search: query });
     if (!quiet || status.textContent === searching) status.textContent = result.products?.length ? "" : "Keine Produkte gefunden.";
+    renderNutritionOnlineSearch(query);
   } catch (error) {
     showNutritionProductLoadError(quiet && status.textContent !== searching, sequence, generation, expectedQuery, error);
     if (throwOnError) throw error;
@@ -1787,7 +1840,10 @@ async function submitNutritionProductForm(form) {
     const saved = await api("/api/nutrition/products", { method: payload.id ? "PUT" : "POST", body: JSON.stringify({ ...payload, confirmed: true }) });
     if (generation !== state.sessionGeneration) return;
     // The list is read again with the search the athlete is in.
-    editor.hidden = true; editor.replaceChildren(); await reloadNutritionProducts();
+    editor.hidden = true; editor.replaceChildren();
+    // The saved hit is an own product now: the search offers "Online suchen" afresh.
+    clearNutritionOnlineSearch();
+    await reloadNutritionProducts();
     const name = saved.product?.name || "Produkt";
     const message = form.dataset.database === "true" ? `Nährwerte von „${name}“ gespeichert.` : `Produkt „${name}“ lokal gespeichert.`;
     if (generation !== state.sessionGeneration) return;
@@ -1896,6 +1952,7 @@ function handleNutritionRoute(route) {
   for (const node of document.querySelector("#nutritionProducts")?.children || []) if (node.dataset?.section) node.open = false;
   nutritionProductSearchShown = "";
   nutritionProductSectionsBeforeSearch = null;
+  clearNutritionOnlineSearch();
   const query = document.querySelector("#nutritionProductQuery"); if (query) query.value = "";
   stopNutritionBarcode(); document.querySelector("#nutritionBarcodeDialog")?.close();
 }
