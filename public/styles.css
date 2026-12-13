@@ -304,6 +304,7 @@ h2 {
 /* Hover only where a pointer hovers: a tap on a phone leaves no highlighted tab behind. */
 @media (hover: hover) { .plan-segment-nav a:hover { color: var(--ink); background: var(--accent-soft); } }
 .plan-segment-nav a:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+.plan-segment-nav:has(> a:nth-child(5)) a { padding-inline: 4px; }
 /* Five segments no longer fit one row on the smallest phones. */
 @media (max-width: 360px) { .plan-segment-nav:has(> a:nth-child(5)) { flex-wrap: wrap; } .plan-segment-nav:has(> a:nth-child(5)) a { flex-basis: 30%; } }
 .analysis-history-charts { display: grid; gap: 16px; margin-bottom: 24px; }
@@ -986,8 +987,11 @@ textarea,
 .nutrition-fuelling-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
 .energy-day-mark { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr)); margin-top: 8px; }
 .energy-day-mark > button { padding-inline: 4px; font-size: .85rem; }
-.nutrition-fuelling-stomach { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nutrition-fuelling-stomach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.nutrition-fuelling-stomach > span { flex: 1 1 10em; min-width: 0; }
 .nutrition-race-card { margin-bottom: 14px; }
+.nutrition-race-card .nutrition-fuelling-detail { font-size: .78rem; }
+.nutrition-race-pointer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; text-decoration: none; }
 .nutrition-race-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }
 .nutrition-race-head h4 { margin: 0; font-size: .9rem; }
 .nutrition-race-table { width: 100%; border-collapse: collapse; font-size: .76rem; font-variant-numeric: tabular-nums; }

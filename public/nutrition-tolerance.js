@@ -59,7 +59,7 @@ async function saveNutritionTolerance() {
     document.querySelector("#nutritionToleranceDialog").close();
     const reload = () => loadNutritionFuelling(() => true, true);
     await reload();
-    showNutritionReceipt(document.querySelector("#nutritionWeekStatus"), "Magen gespeichert.", result.change, reload);
+    showNutritionReceipt(document.querySelector("#nutritionFuellingStatus"), "Magen gespeichert.", result.change, reload);
   } catch (error) {
     document.querySelector("#nutritionToleranceStatus").textContent = error.message;
   } finally {

@@ -39,6 +39,7 @@
         <div class="section-heading"><div><h2>Ernährung</h2></div><div class="heading-actions"><div class="view-refresh"><button type="button" class="icon-button" id="nutritionRefreshButton" aria-label="Ernährung aktualisieren: Tagebuch"><svg aria-hidden="true"><use href="#icon-refresh"></use></svg></button><output id="nutritionRefreshStatus" aria-live="polite"></output></div><button type="button" class="icon-button" id="moreMenuButton" aria-label="Mehr" aria-haspopup="dialog" aria-keyshortcuts="Alt+2"><svg aria-hidden="true"><use href="#icon-more"></use></svg></button></div></div>
         <nav class="plan-segment-nav" aria-label="Ernährungsbereiche">
           <a href="#nutrition/diary" data-nutrition-segment="diary">Tagebuch</a>
+          <a href="#nutrition/fuelling" data-nutrition-segment="fuelling">Verpflegung</a>
           <a href="#nutrition/week" data-nutrition-segment="week">Verlauf</a>
           <a href="#nutrition/body" data-nutrition-segment="body">Körper</a>
           <a href="#nutrition/products" data-nutrition-segment="products">Produkte</a>
@@ -68,7 +69,6 @@
         <div id="nutritionWeek" hidden>
           <div id="nutritionHistoryPeriod"></div>
           <output id="nutritionWeekStatus" class="tab-sync-detail" aria-live="polite"></output>
-          <div id="nutritionWeekFuelling"></div>
           <div id="nutritionWeekBalance"></div>
           <div id="nutritionWeekMacros"></div>
           <div id="nutritionFitScale"></div>
@@ -80,8 +80,13 @@
           </section>
           <div id="nutritionWeekAudit"></div>
         </div>
-        <section id="nutritionDiary" aria-label="Ernährungstagebuch">
+        <section id="nutritionFuelling" aria-label="Verpflegung" hidden>
+          <output id="nutritionFuellingStatus" class="tab-sync-detail" aria-live="polite"></output>
           <div id="nutritionRace"></div>
+          <div id="nutritionFuellingCards"></div>
+        </section>
+        <section id="nutritionDiary" aria-label="Ernährungstagebuch">
+          <div id="nutritionRacePointer"></div>
           <div class="nutrition-toolbar"><button class="secondary-button" type="button" id="nutritionPrevious" aria-label="Vorheriger Tag">←</button><label><span id="nutritionDateName" class="nutrition-date-name">Tag</span><input type="date" id="nutritionDate"></label><button class="secondary-button" type="button" id="nutritionNext" aria-label="Nächster Tag">→</button><button class="secondary-button" type="button" id="nutritionToday">Heute</button></div>
           <div id="nutritionTotals" class="nutrition-totals"></div>
           <fieldset id="nutritionRelog" class="nutrition-relog" hidden></fieldset>

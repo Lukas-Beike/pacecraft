@@ -153,8 +153,8 @@ const CASES = [
     write: ["POST", /\/api\/nutrition\/session-tolerance$/],
     async open(page) {
       await page.route("**/api/nutrition/session-fuelling", (route) => route.fulfill({ json: FUELLING }));
-      await page.goto("/#nutrition/week");
-      await page.locator("#nutritionWeekFuelling").getByRole("button", { name: "Eintragen", exact: true }).click();
+      await page.goto("/#nutrition/fuelling");
+      await page.locator("#nutritionFuellingCards").getByRole("button", { name: "Eintragen", exact: true }).click();
       const dialog = page.locator("#nutritionToleranceDialog");
       await dialog.getByLabel("gut vertragen").check();
       return { button: dialog.getByRole("button", { name: "Speichern", exact: true }) };

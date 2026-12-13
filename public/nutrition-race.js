@@ -1,4 +1,4 @@
-// The race week card on top of the diary (#4913): the two loading days, the race-morning meal and the fuelling plan, with the
+// The race week card on top of the Verpflegung tab (#4913, #4984): the two loading days, the race-morning meal and the fuelling plan, with the
 // plan's editor. The server reads and stores; plan text is the athlete's or an MCP client's, shown as text only.
 const NUTRITION_RACE_PATH = "/api/nutrition/race-week";
 const NUTRITION_RACE_PLAN_PATH = "/api/nutrition/race-plan";
@@ -123,9 +123,15 @@ function nutritionRaceCard(read) {
     nutritionRacePlanSection(read));
 }
 
+// The diary's one line in race week: it opens the card in the Verpflegung tab.
+function nutritionRacePointer(race) {
+  return h("a", { className: "secondary-button nutrition-race-pointer", href: "#nutrition/fuelling" }, h("span", null, `Rennwoche: ${race.name}`), h("span", { "aria-hidden": "true" }, "→"));
+}
+
 function drawNutritionRace(read) {
   nutritionRaceRead = read;
   document.querySelector("#nutritionRace").replaceChildren(...(read.race ? [nutritionRaceCard(read)] : []));
+  document.querySelector("#nutritionRacePointer").replaceChildren(...(read.race ? [nutritionRacePointer(read.race)] : []));
 }
 
 // A read that arrives while the editor is open leaves the editor as it is.
@@ -134,7 +140,7 @@ function renderNutritionRace(read) {
   else drawNutritionRace(read);
 }
 
-// Read once per diary load: the cached read shows at once, the card stays as it was when this read fails.
+// Read once per diary or Verpflegung load: the cached read shows at once, the card stays as it was when this read fails.
 async function loadNutritionRace(isCurrent) {
   const cacheEpoch = viewCacheEpoch;
   showCachedNutritionView(NUTRITION_RACE_PATH, renderNutritionRace);
@@ -230,7 +236,7 @@ async function saveNutritionRacePlan(form, read) {
     const result = await api(NUTRITION_RACE_PLAN_PATH, { method: "POST", body: JSON.stringify(payload) });
     // The save is committed: a failed re-read never turns it into an error.
     await refreshNutritionRace().catch(() => {});
-    showNutritionReceipt(document.querySelector("#nutritionStatus"), result.change ? "Verpflegungsplan gespeichert." : "Verpflegungsplan unverändert.", result.change, () => refreshNutritionRace().catch(() => {}));
+    showNutritionReceipt(document.querySelector("#nutritionFuellingStatus"), result.change ? "Verpflegungsplan gespeichert." : "Verpflegungsplan unverändert.", result.change, () => refreshNutritionRace().catch(() => {}));
   } catch (error) {
     setSaving(save, false);
     status.textContent = `Verpflegungsplan konnte nicht gespeichert werden: ${error.message}`;
@@ -244,7 +250,7 @@ async function deleteNutritionRacePlan(form, plan) {
   try {
     const result = await api(`${NUTRITION_RACE_PLAN_PATH}/delete`, { method: "POST", body: JSON.stringify({ race_date: plan.race_date }) });
     await refreshNutritionRace().catch(() => {});
-    showNutritionReceipt(document.querySelector("#nutritionStatus"), "Verpflegungsplan gelöscht.", result.change, () => refreshNutritionRace().catch(() => {}));
+    showNutritionReceipt(document.querySelector("#nutritionFuellingStatus"), "Verpflegungsplan gelöscht.", result.change, () => refreshNutritionRace().catch(() => {}));
   } catch (error) {
     status.textContent = `Verpflegungsplan konnte nicht gelöscht werden: ${error.message}`;
   }
