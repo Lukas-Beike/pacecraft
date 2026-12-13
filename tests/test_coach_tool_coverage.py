@@ -1560,6 +1560,124 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(reread["entries"][0]["id"], entry["id"])
         self.assertEqual(reread["entries"][0]["kcal"], 600)
 
+    @covers("save_nutrition_entry:success", "update_nutrition_entry:success")
+    def test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten(self):
+        # #4932: drafts for today and tomorrow stay out of the day's entries and
+        # totals; "eaten" with a change takes today's over, tomorrow's is refused.
+        today = server.ATHLETE_CLOCK.now().date()
+        drafts = [
+            self.run_tool(
+                "save_nutrition_entry",
+                {
+                    "payload": {
+                        "meal_date": day.isoformat(),
+                        "meal_type": "dinner",
+                        "description": "Synthetic pasta",
+                        "kcal": 700,
+                        "planned": True,
+                    }
+                },
+                ["local_nutrition"],
+                message="Plane mein Abendessen.",
+            )["entry"]
+            for day in (today, today + timedelta(days=1))
+        ]
+        day = self.run_tool("read_nutrition", {"date": today.isoformat()})
+        self.assertEqual((0, 0), (day["entry_count"], day["total_kcal"]))
+        self.assertEqual([drafts[0]["id"]], [d["id"] for d in day["drafts"]])
+        eaten = self.run_tool(
+            "update_nutrition_entry",
+            {"id": drafts[0]["id"], "eaten": True, "changes": {"kcal": 650}},
+            ["local_nutrition"],
+            message="Ich habe die Pasta gegessen, etwas weniger.",
+        )["entry"]
+        self.assertEqual((False, 650), (eaten["planned"], eaten["kcal"]))
+        day = self.run_tool("read_nutrition", {"date": today.isoformat()})
+        self.assertEqual(
+            (1, 650, []), (day["entry_count"], day["total_kcal"], day["drafts"])
+        )
+        refused, _ = self.turn(
+            "Ich habe die Pasta von morgen gegessen.",
+            [
+                lambda _: self.call(
+                    "update_nutrition_entry",
+                    {"id": drafts[1]["id"], "eaten": True, "changes": {"kcal": 600}},
+                    ["local_nutrition"],
+                ),
+                {"output_text": "Synthetischer Ergebnistext."},
+            ],
+        )
+        self.assertEqual(
+            "draft_in_future", refused["command_receipts"][0]["result"].get("reason")
+        )
+        self.assertTrue(
+            server.APP.nutrition.diary_service().get_meal(drafts[1]["id"])["planned"]
+        )
+        self.assertEqual(
+            700, server.APP.nutrition.diary_service().get_meal(drafts[1]["id"])["kcal"]
+        )
+        # Moving today's draft to tomorrow while taking it over is refused before
+        # anything is written: the draft stays on today.
+        moving = self.run_tool(
+            "save_nutrition_entry",
+            {
+                "payload": {
+                    "meal_date": today.isoformat(),
+                    "meal_type": "snack",
+                    "description": "Synthetic snack",
+                    "kcal": 200,
+                    "planned": True,
+                }
+            },
+            ["local_nutrition"],
+            message="Plane einen Snack.",
+        )["entry"]
+        refused, _ = self.turn(
+            "Ich habe den Snack gegessen.",
+            [
+                lambda _: self.call(
+                    "update_nutrition_entry",
+                    {
+                        "id": moving["id"],
+                        "eaten": True,
+                        "changes": {
+                            "meal_date": (today + timedelta(days=1)).isoformat()
+                        },
+                    },
+                    ["local_nutrition"],
+                ),
+                {"output_text": "Synthetischer Ergebnistext."},
+            ],
+        )
+        self.assertEqual(
+            "draft_in_future", refused["command_receipts"][0]["result"].get("reason")
+        )
+        kept = server.APP.nutrition.diary_service().get_meal(moving["id"])
+        self.assertEqual(
+            (today.isoformat(), True), (kept["meal_date"], kept["planned"])
+        )
+
+    @covers("check_meal_plan:success")
+    def test_a_proposed_day_is_checked_without_a_write(self):
+        before = self.athlete_state()
+        today = server.ATHLETE_CLOCK.now().date().isoformat()
+        result = self.run_tool(
+            "check_meal_plan",
+            {
+                "date": today,
+                "items": [
+                    {"name": "Porridge", "time": "07:30", "kcal": 400, "carbs_g": 60},
+                    {"name": "Pasta", "kcal": 700, "carbs_g": 110},
+                ],
+            },
+            message="Prüf meinen Plan.",
+        )
+        self.assertEqual(result["proposed"]["kcal"], 1100)
+        self.assertEqual(result["proposed"]["carbs_g"], 170)
+        # Protein and fat are unknown on the items, so never 0.
+        self.assertIsNone(result["proposed"]["protein_g"])
+        self.assertEqual(self.athlete_state(), before)
+
     @covers("save_body_entry:success")
     def test_the_coach_records_weight_and_body_fat_in_koerper(self):
         # #3640: the profile holds no weight or body fat; MCP saves them as

@@ -61,6 +61,8 @@ class NutritionGetRoutes:
     def _day_summary(self, date_param: str) -> dict[str, Any]:
         diary = self._diary_service()
         summary = diary.sync_status.get_day_summary(date_param)
+        # The day's draft meals, outside every total (#4932).
+        summary["drafts"] = diary.drafts(str(summary["date"]))
         if self._macro_context is None:
             return summary
         try:
@@ -310,7 +312,9 @@ class NutritionGetRoutes:
         `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
         macro total is `null` unless every entry reports it. `macro_ranges` maps
         `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
-        calendar allow it.
+        calendar allow it. `drafts` lists the day's draft meals of a meal plan (#4932),
+        entries with `planned` true that no total, range or sync counts; a past day
+        has none.
 
         Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
         an invalid `date`.
@@ -360,6 +364,7 @@ class NutritionPostRoutes:
                     ("/api/nutrition/yazio/check", self._check_yazio),
                     (NUTRITION_ENTRY_PATH, self._create),
                     (f"{NUTRITION_ENTRY_PATH}/delete", self._delete),
+                    (f"{NUTRITION_ENTRY_PATH}/confirm", self._confirm),
                     (f"{NUTRITION_ENTRY_PATH}/add-product", self._add_product),
                     (f"{NUTRITION_ENTRY_PATH}/components", self._edit_components),
                     (f"{NUTRITION_ENTRY_PATH}/estimate", self._set_estimate),
@@ -959,6 +964,25 @@ class NutritionPostRoutes:
         with change_history.collect_changes() as changes:
             result = self._diary_service().delete_meal(str(entry_id))
         handler.send_json(200, {"ok": True, **result, **_change(changes)})
+
+    def _confirm(self, handler: Any, _request: RouteRequest) -> None:
+        """Take a draft meal of a meal plan over as eaten (#4932).
+
+        Request: JSON body `{"id": string}`, the draft's entry id.
+
+        Response: 200 `{"ok": true, "entry", "change"}`; the entry now counts
+        everywhere at the time of the tap, with `remote_intervals` when its day's
+        totals go to Intervals.icu; `change` is the undo reference.
+
+        Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht
+        gefunden."; 409 `not_a_draft` "Die Mahlzeit ist schon erfasst."; 409
+        `draft_in_future` "Ein Entwurf eines späteren Tages kann noch nicht gegessen
+        sein."
+        """
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            entry = self._diary_service().confirm_draft(str(payload.get("id") or ""))
+        handler.send_json(200, {"ok": True, "entry": entry, **_change(changes)})
 
     def _refresh(self, handler: Any, _request: RouteRequest) -> None:
         """Run a targeted nutrition refresh.

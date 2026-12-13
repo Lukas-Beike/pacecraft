@@ -24,6 +24,7 @@ and repair details remain with the provider capabilities.
 | Tool | Surface / effect | Gate domain | Owner | Requirements | Scenario tests |
 | --- | --- | --- | --- | --- | --- |
 | `calculate_food_nutrition` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-tool-authority / CA2 Exact effect scope of a write call` | `test_food_database_read_tools_calculate_without_writing` |
+| `check_meal_plan` | canonical_and_dialogue / read | read | CoachReadToolService | `nutrition-diary-and-targets / The check of a proposed meal day`; `coach-tool-authority / CA1 Complete owned tool capability catalog` | `test_a_proposed_day_is_checked_without_a_write` |
 | `delete_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `fill_nutrition_product_gaps` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `coach-tool-authority / Tool-specific bulk threshold`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
@@ -37,7 +38,7 @@ and repair details remain with the provider capabilities.
 | `read_nutrition` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-tool-authority / CA2 Exact effect scope of a write call` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `read_profile` | canonical_and_dialogue / read | read | CoachReadToolService | `athlete-profile-and-checkins / AP1 Normalized durable profile and athlete-local dates`; `athlete-profile-and-checkins / AP2 Partial profile edits and optimistic Coach conflicts` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 | `save_body_entry` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
-| `save_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
+| `save_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
@@ -46,7 +47,7 @@ and repair details remain with the provider capabilities.
 | `set_diary_day_mark` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Diary day mark` | `test_the_coach_marks_a_diary_day_for_the_energy_model_and_clears_it` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachUndoToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
-| `update_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope` | `test_nutrition_correction_preserves_fields` |
+| `update_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_correction_preserves_fields` |
 | `update_profile` | canonical_and_dialogue / local_write | profile | CoachProfileUpdateService | `athlete-profile-and-checkins / AP2 Partial profile edits and optimistic Coach conflicts` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 <!-- END GENERATED TOOL TABLE -->
 
@@ -107,6 +108,27 @@ effect `read`; may call the food database.
 - `product_id` (string)
 - `amount` (number; >0; ≤10000)
 - `unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
+
+### `check_meal_plan`
+
+effect `read`.
+
+- `date` (string)
+- `items` (array; ≥1 items; ≤30 items)
+- `items[].time` (string; pattern `^\d{2}:\d{2}$`)
+- `items[].meal_type` (string; one of `"breakfast"`, `"lunch"`, `"dinner"`, `"snack"`, `"pre_session"`, `"during_session"`)
+- `items[].product_id` (string)
+- `items[].amount` (number; >0)
+- `items[].unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
+- `items[].template_id` (string)
+- `items[].portions` (number; >0)
+- `items[].cooked_g` (number; >0)
+- `items[].name` (string; ≤120 chars)
+- `items[].kcal` (number; ≥0)
+- `items[].carbs_g` (number; ≥0)
+- `items[].protein_g` (number; ≥0)
+- `items[].fat_g` (number; ≥0)
+- `items[].fiber_g` (number; ≥0)
 
 ### `delete_nutrition_entry`
 
@@ -176,6 +198,7 @@ effect `local_write`; gate domain `nutrition`; receipt „Verzehr gespeichert“
 - `meal_date` (string)
 - `meal_time` (string)
 - `volume_ml` (number; >0; ≤10000)
+- `planned` (boolean)
 - `_request`* (the envelope above)
 
 ### `lookup_food`
@@ -250,6 +273,7 @@ effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag ges
 - `payload.fat_g` (number; ≥0; ≤1000)
 - `payload.source` (string; one of `"voice"`, `"photo"`, `"manual"`, `"coach"`)
 - `payload.packaging_label` (boolean)
+- `payload.planned` (boolean)
 - `payload.components` (array; ≥1 items; ≤20 items)
 - `payload.components[](kind=local_product).kind`* (string; one of `"local_product"`)
 - `payload.components[](kind=local_product).product_id`* (string)
@@ -321,6 +345,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.fat_g` (number; ≥0; ≤1000)
 - `payload.source` (string; one of `"voice"`, `"photo"`, `"manual"`, `"coach"`)
 - `payload.packaging_label` (boolean)
+- `payload.planned` (boolean)
 - `payload.components` (array; ≥1 items; ≤20 items)
 - `payload.components[](kind=local_product).kind`* (string; one of `"local_product"`)
 - `payload.components[](kind=local_product).product_id`* (string)
@@ -423,6 +448,7 @@ effect `local_write`; gate domain `undo`; receipt „Rückgängig-Vorschau vorbe
 effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag korrigiert“; proposal card „Ernährungseintrag korrigieren“; fully tracked by change history.
 
 - `id` (string)
+- `eaten` (boolean)
 - `changes` (object)
 - `changes.meal_date` (string)
 - `changes.logged_at` (string)

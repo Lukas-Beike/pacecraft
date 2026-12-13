@@ -220,6 +220,7 @@ NUTRITION_ENTRY_FIELDS = (
     "volume_ml",
     "session_id",
     "session_chosen",
+    "planned",
 )
 # A saved meal; the update time is not tracked, so a save without a change
 # records nothing and a restore stamps the time again.
@@ -517,6 +518,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("estimate_uncertain",),
         ("volume_ml", "session_id"),
         ("session_chosen",),
+        # #4932: a draft meal of a meal plan, counted nowhere until confirmed.
+        ("planned",),
     ),
     # Schema v33 (#3452): a product's portion and package size.
     # #4930: its caffeine per basis.

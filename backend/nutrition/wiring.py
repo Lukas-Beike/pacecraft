@@ -626,10 +626,12 @@ def build_nutrition(
             )
 
     def meal_plan() -> MealPlanService:
-        def entries(start: date, end: date) -> list[dict[str, Any]]:
+        def entries(
+            start: date, end: date, planned: bool = False
+        ) -> list[dict[str, Any]]:
             with ctx.database().reader() as db:
                 return NutritionRepository(utc_now).list_by_range(
-                    db, start.isoformat(), end.isoformat()
+                    db, start.isoformat(), end.isoformat(), planned=planned
                 )
 
         today = ctx.clock.now().date
@@ -642,7 +644,14 @@ def build_nutrition(
                 training=lambda day: _macro_context(ctx, calendar, day.isoformat())[1],
                 energy_view=plan_energy,
                 entries=entries,
+                drafts=partial(entries, planned=True),
                 templates=lambda: meal_library_service().list_templates(),
+                product=lambda *args: (
+                    meal_library_service().product_catalog.calculate_product(*args)
+                ),
+                template=lambda template_id: meal_library_service().get_template(
+                    template_id
+                ),
             )
         )
 

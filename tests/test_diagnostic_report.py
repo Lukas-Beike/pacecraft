@@ -77,7 +77,8 @@ class _Database:
                     {"key": "diagnostic_capture_entries", "bytes": 12},
                 ]
             )
-        count = self.values[table]
+        # The diary counts eaten entries only (#4932).
+        count = self.values[table.removesuffix(" WHERE planned = 0")]
         return SimpleNamespace(fetchone=lambda: {"count": count})
 
 
@@ -313,7 +314,8 @@ class DiagnosticReportServiceTests(unittest.TestCase):
             [
                 "kv WHERE key = ?",
                 "change_history",
-                "nutrition_logs",
+                # Eaten entries only: draft meals expire (#4932).
+                "nutrition_logs WHERE planned = 0",
                 "kv WHERE key IN (?, ?, ?)",
                 "kv WHERE key = ?",
                 "kv WHERE key = ?",
@@ -358,7 +360,9 @@ class DiagnosticReportServiceTests(unittest.TestCase):
         with closing(sqlite3.connect(":memory:")) as db:
             db.row_factory = sqlite3.Row
             for table in self.db.values:
-                db.execute(f"CREATE TABLE {table} (id INTEGER)")
+                db.execute(
+                    f"CREATE TABLE {table} (id INTEGER, planned INTEGER DEFAULT 0)"
+                )
             db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
             db.execute(
                 "CREATE TABLE observations "

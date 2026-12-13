@@ -189,6 +189,7 @@ class CoachAthleteRecordToolService:
                 meal_time=arguments.get("meal_time"),
                 meal_type=arguments.get("meal_type"),
                 volume_ml=arguments.get("volume_ml"),
+                planned=arguments.get("planned"),
             )
             return {"ok": True, "entry": entry}
         if name in {"save_nutrition_entry", "update_nutrition_entry"}:
@@ -248,13 +249,22 @@ class CoachAthleteRecordToolService:
         self, name: str, arguments: dict[str, Any]
     ) -> dict[str, Any]:
         nutrition = self._nutrition_diary_service()
-        entry = (
-            nutrition.log_meal(structured_action_payload(arguments))
-            if name == "save_nutrition_entry"
-            else nutrition.correct_meal(
-                str(arguments.get("id") or ""), arguments.get("changes")
-            )
-        )
+        entry_id = str(arguments.get("id") or "")
+        if name == "save_nutrition_entry":
+            entry = nutrition.log_meal(structured_action_payload(arguments))
+        elif arguments.get("eaten") is True and not arguments.get("changes"):
+            # A draft meal taken over as eaten, unchanged (#4932).
+            entry = nutrition.confirm_draft(entry_id)
+        else:
+            changes = arguments.get("changes")
+            if arguments.get("eaten") is True:
+                # Refuse before anything is written, for the day the changes give.
+                nutrition.check_confirmable(entry_id, changes)
+            entry = nutrition.correct_meal(entry_id, changes)
+            if arguments.get("eaten") is True:
+                # A time the athlete named stays; else the time of this call.
+                named = {"logged_at", "meal_time"} & set(changes or {})
+                entry = nutrition.confirm_draft(entry_id, keep_time=bool(named))
         result: dict[str, Any] = {"ok": True, "entry": entry}
         # An advisory notice; the meal is saved, so a failure never fails the call.
         try:

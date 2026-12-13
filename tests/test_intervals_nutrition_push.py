@@ -146,6 +146,26 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.assertEqual(UNCHANGED, self.push.push(DAY))
         self.assertEqual(before, len(self.client.puts))
 
+    def test_a_draft_meal_is_never_sent_until_it_is_eaten(self):
+        # #4932: a draft changes no total and marks nothing pending; editing
+        # or deleting it neither. Confirmed, it is sent with the day's sum.
+        self.diary.log_meal(meal())
+        before = list(self.client.puts)
+        draft = self.diary.log_meal(meal(kcal=900, description="Plan", planned=True))
+        self.assertTrue(draft["planned"])
+        self.assertNotIn("remote_intervals", draft)
+        self.diary.correct_meal(draft["id"], {"kcal": 950})
+        self.assertEqual(before, self.client.puts)
+        self.assertEqual(UNCHANGED, self.push.push(DAY))
+        self.assertEqual(600, self.client.puts[-1][1]["kcalConsumed"])
+        eaten = self.diary.confirm_draft(draft["id"])
+        self.assertFalse(eaten["planned"])
+        self.assertEqual("pending", eaten["remote_intervals"])
+        self.assertEqual(1550, self.client.puts[-1][1]["kcalConsumed"])
+        other = self.diary.log_meal(meal(kcal=300, description="Snack", planned=True))
+        self.diary.delete_meal(other["id"])
+        self.assertEqual(1550, self.client.puts[-1][1]["kcalConsumed"])
+
     def test_a_day_never_sent_and_empty_sends_nothing(self):
         self.assertEqual(UNCHANGED, self.push.push("2026-01-01"))
         self.assertEqual([], self.client.puts)

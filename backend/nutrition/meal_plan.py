@@ -1,9 +1,10 @@
-"""Meal plan facts for today to today + 3 (#4932).
+"""Meal plan facts for today to today + 3 and the check of a proposed day (#4932).
 
-The app suggests nothing itself (#4404): an MCP client plans from these facts.
-Per day they are its targets, the planned sessions with their fuelling windows
-and, for today, what is already eaten; across the days the meals the athlete
-really ate in the last 28 days.
+The app suggests nothing itself (#4404): an MCP client plans from these facts
+and checks its proposal here, so no sum is the model's own. Per day the facts
+are its targets, the planned sessions with their fuelling windows and, for
+today, what is already eaten; across the days the meals the athlete really ate
+in the last 28 days.
 
 The windows reuse the existing rules for the session list's long sessions
 (``session_fuelling``, #4912): carbohydrates of 1 to 4 g/kg 1 to 4 hours before
@@ -14,6 +15,7 @@ The windows reuse the existing rules for the session list's long sessions
 
 from __future__ import annotations
 
+import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,8 +23,16 @@ from datetime import date, datetime, time, timedelta
 from statistics import median
 from typing import Any, Final
 
+from backend.errors import AppError
+from backend.nutrition.diary import _logged_amount, _requested_amount
 from backend.nutrition.intake_totals import basis_value
 from backend.nutrition.macro_ranges import macro_ranges
+from backend.nutrition.models import (
+    MAX_KCAL,
+    MAX_MACRO_G,
+    SESSION_MEAL_TYPES,
+    VALID_MEAL_TYPES,
+)
 from backend.nutrition.session_fuelling import (
     LONG_SESSION_S,
     POSITION_STAND,
@@ -32,6 +42,7 @@ from backend.nutrition.session_fuelling import (
 HORIZON_DAYS: Final = 4
 USUAL_DAYS: Final = 28
 USUAL_LIMIT: Final = 40
+MAX_ITEMS: Final = 30
 # Before a long session: 1 to 4 g/kg, 1 to 4 hours ahead.
 PRE_HOURS: Final = (1, 4)
 PRE_G_PER_KG: Final = (1, 4)
@@ -50,6 +61,10 @@ PRE_FIT_MIN_CARBS_PCT: Final = 50
 PRE_FIT_MAX_FAT_PCT: Final = 25
 PRE_FIT_MAX_PROTEIN_PCT: Final = 25
 PRE_FIT_MAX_FIBRE_G: Final = 8
+_ITEM_KEYS: Final = frozenset(
+    {"time", "meal_type", "product_id", "amount", "unit", "template_id"}
+    | {"portions", "cooked_g", "name", "fiber_g", *MACROS}
+)
 
 
 def _clock(entry: Mapping[str, Any]) -> str | None:
@@ -74,6 +89,10 @@ def _median_clock(clocks: Sequence[str]) -> str | None:
 def _median(values: Iterable[Any]) -> float | None:
     known = [float(v) for v in values if isinstance(v, (int, float))]
     return round(median(known), 1) if known else None
+
+
+def _scaled(value: Any, factor: float) -> float | None:
+    return float(value) * factor if isinstance(value, (int, float)) else None
 
 
 def fibre_g(entry: Mapping[str, Any]) -> float | None:
@@ -357,12 +376,253 @@ def _sums(items: Iterable[Mapping[str, Any]]) -> dict[str, float | None]:
     }
 
 
+def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]:
+    """A day's draft meals (#4932) with their sums, outside every total."""
+    found = [d for d in drafts if d.get("meal_date") == day.isoformat()]
+    return {
+        "entries": [
+            {
+                "id": d.get("id"),
+                "time": _clock(d),
+                "meal_type": d.get("meal_type"),
+                "description": d.get("description"),
+                **{name: d.get(name) for name in MACROS},
+            }
+            for d in found
+        ],
+        **_sums(found),
+    }
+
+
+def _against(value: float | None, target: Any) -> dict[str, Any]:
+    """A sum against a range (below, within, above with the distance) or a
+    single kcal target (its difference)."""
+    if value is None or target is None:
+        return {"value": value, "target": target, "status": "unknown"}
+    if isinstance(target, list):
+        low, high = target
+        status, gap = "within", 0.0
+        if value < low:
+            status, gap = "below", low - value
+        elif value > high:
+            status, gap = "above", value - high
+        return {"value": value, "target": target, "status": status, "by": round(gap, 1)}
+    return {"value": value, "target": target, "difference": round(value - target, 1)}
+
+
 def _moment(item: Mapping[str, Any]) -> datetime | None:
     text = str(item.get("at") or "")
     try:
         return datetime.fromisoformat(text).replace(tzinfo=None) if text else None
     except ValueError:
         return None
+
+
+def _window_check(
+    session: Mapping[str, Any],
+    items: Sequence[Mapping[str, Any]],
+    weight_kg: float | None,
+) -> dict[str, Any]:
+    """What the timed items put before, during and after one session."""
+    start = _moment({"at": session.get("start")})
+    if start is None:
+        return {"name": session.get("name"), "start": None, "checked": False}
+    return {
+        "name": session.get("name"),
+        "start": session.get("start"),
+        "checked": True,
+        "before": _before_check(session, start, items, weight_kg),
+        "during": _during_check(session, start, items),
+        "after": _after_check(session.get("after"), items, weight_kg),
+    }
+
+
+def _before_check(
+    session: Mapping[str, Any],
+    start: datetime,
+    items: Sequence[Mapping[str, Any]],
+    weight_kg: float | None,
+) -> dict[str, Any]:
+    before = _between(
+        items,
+        start - timedelta(hours=PRE_HOURS[1]),
+        start - timedelta(hours=PRE_HOURS[0]),
+    )
+    pre = _sums(before)["carbs_g"] if before else 0.0
+    per_kg = None if pre is None or not weight_kg else round(pre / weight_kg, 2)
+    return {
+        "items": len(before),
+        # Carbohydrate-focused, low in fat, protein and fibre (athlete).
+        "foods": [_pre_food(i) for i in before],
+        "carbs_g": pre,
+        "carbs_g_per_kg": per_kg,
+        "check": _against(per_kg, (session.get("before") or {}).get("g_per_kg")),
+    }
+
+
+def _pre_food(item: Mapping[str, Any]) -> dict[str, Any]:
+    shares = energy_shares(item)
+    fibre = item.get("fiber_g") if "fiber_g" in item else fibre_g(item)
+    return {
+        "name": item.get("name") or item.get("description"),
+        "energy_shares_pct": shares,
+        "fiber_g": fibre,
+        "pre_session": pre_session_fit(shares, fibre),
+    }
+
+
+def _during_check(
+    session: Mapping[str, Any], start: datetime, items: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    end = _moment({"at": session.get("end")})
+    during = [] if end is None else _between(items, start, end)
+    hours = None if end is None else (end - start).total_seconds() / 3600
+    # Without an end nothing is known to lie during the session.
+    carbs = None
+    if end is not None:
+        carbs = _sums(during)["carbs_g"] if during else 0.0
+    advised = session.get("during") or {}
+    per_hour = None if carbs is None or not hours else round(carbs / hours, 1)
+    low, high = advised.get("low_g"), advised.get("high_g")
+    return {
+        "items": len(during),
+        "carbs_g": carbs,
+        "carbs_g_per_h": per_hour,
+        "step": advised.get("step"),
+        "check": _against(per_hour, None if low is None else [low, high]),
+    }
+
+
+def _between(
+    items: Sequence[Mapping[str, Any]], first: datetime, last: datetime
+) -> list[Mapping[str, Any]]:
+    return [i for i in items if (m := _moment(i)) and first <= m <= last]
+
+
+def _after_check(
+    after: Any, items: Sequence[Mapping[str, Any]], weight_kg: float | None
+) -> dict[str, Any] | None:
+    """The carbohydrates and protein the timed items put into the window after
+    a session, and with a fast recovery its carbohydrates per kg and hour."""
+    first = _moment({"at": (after or {}).get("from")})
+    last = _moment({"at": (after or {}).get("to")})
+    if first is None or last is None:
+        return None
+    found = _between(items, first, last)
+    sums = _sums(found)
+    result: dict[str, Any] = {
+        "items": len(found),
+        "carbs_g": sums["carbs_g"] if found else 0.0,
+        "protein_g": sums["protein_g"] if found else 0.0,
+        "recovery": None,
+    }
+    recovery = after.get("recovery")
+    until = _moment({"at": (recovery or {}).get("until")})
+    if until is not None and until > first and weight_kg:
+        fast = _between(items, first, until)
+        carbs = _sums(fast)["carbs_g"] if fast else 0.0
+        hours = (until - first).total_seconds() / 3600
+        rate = None if carbs is None else round(carbs / weight_kg / hours, 2)
+        result["recovery"] = {
+            "items": len(fast),
+            "carbs_g": carbs,
+            "carbs_g_per_kg_h": rate,
+            "check": _against(rate, recovery["g_per_kg_h"]),
+        }
+    return result
+
+
+def check_day(
+    day_facts: Mapping[str, Any],
+    proposed: Sequence[Mapping[str, Any]],
+    eaten: Sequence[Mapping[str, Any]],
+    weight_kg: float | None,
+) -> dict[str, Any]:
+    """Exact sums of a proposed day with what is already eaten, against the
+    day's targets and each planned session's windows."""
+    timed = [
+        *(i for i in proposed if i.get("at")),
+        *({"at": e.get("logged_at"), **e} for e in eaten if _clock(e)),
+    ]
+    # Items without a known time may lie in any window: none is short then.
+    untimed = len(proposed) + len(eaten) - len(timed)
+    total = _sums([*proposed, *eaten])
+    targets = day_facts.get("targets") or {}
+    sessions = [
+        _window_check(s, timed, weight_kg) for s in day_facts.get("sessions") or ()
+    ]
+    if untimed:
+        _unknown_when_below(sessions)
+    return {
+        "date": day_facts.get("date"),
+        "proposed": _sums(proposed),
+        "eaten": _sums(eaten),
+        "total": total,
+        "against_targets": {
+            name: _against(total[name], targets.get(name)) for name in MACROS
+        },
+        # The athlete's 2 g/kg by the end of the day.
+        "protein_target": _against(total["protein_g"], targets.get("protein_target_g")),
+        "untimed_items": untimed,
+        "sessions": sessions,
+    }
+
+
+def _unknown_when_below(value: Any) -> None:
+    """Every window check that reads "below" becomes "unknown"."""
+    if isinstance(value, list):
+        for item in value:
+            _unknown_when_below(item)
+    elif isinstance(value, dict):
+        if value.get("status") == "below":
+            value["status"] = "unknown"
+        for item in value.values():
+            _unknown_when_below(item)
+
+
+def _number(value: Any, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise AppError(400, f"{name} muss eine Zahl sein.", reason="invalid_meal_plan")
+    # The diary's bounds of one entry.
+    limit = MAX_KCAL if name == "kcal" else MAX_MACRO_G
+    if not math.isfinite(value) or not 0 <= value <= limit:
+        raise AppError(400, f"{name} ist ungültig.", reason="invalid_meal_plan")
+    return float(value)
+
+
+def proposed_items(value: Any) -> list[dict[str, Any]]:
+    """The checked shape of a proposal's items, unresolved."""
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_ITEMS:
+        raise AppError(
+            400,
+            f"items muss 1 bis {MAX_ITEMS} Einträge enthalten.",
+            reason="invalid_meal_plan",
+        )
+    return [_checked_item(item) for item in value]
+
+
+def _checked_item(item: Any) -> dict[str, Any]:
+    if not isinstance(item, dict) or set(item) - _ITEM_KEYS:
+        raise AppError(400, "Ungültiger Planeintrag.", reason="invalid_meal_plan")
+    refs = [k for k in ("product_id", "template_id") if item.get(k)]
+    if len(refs) > 1 or (not refs and not isinstance(item.get("kcal"), (int, float))):
+        raise AppError(
+            400,
+            "Ein Planeintrag nennt product_id, template_id oder eigene Werte.",
+            reason="invalid_meal_plan",
+        )
+    if item.get("meal_type") not in (None, *VALID_MEAL_TYPES):
+        raise AppError(400, "Ungültiger Mahlzeittyp.", reason="invalid_meal_plan")
+    if item.get("time") is not None and _at(date.min, item["time"]) is None:
+        raise AppError(400, "time muss HH:MM sein.", reason="invalid_meal_plan")
+    # A session slot places an item only by its time.
+    if item.get("meal_type") in SESSION_MEAL_TYPES and item.get("time") is None:
+        raise AppError(
+            400,
+            "Ein Eintrag vor oder während einer Einheit braucht eine Uhrzeit.",
+            reason="invalid_meal_plan",
+        )
+    return item
 
 
 @dataclass(frozen=True)
@@ -380,11 +640,17 @@ class PlanReads:
     energy_view: Callable[[], Mapping[str, Any]]
     # Confirmed diary entries of the days start to end.
     entries: Callable[[date, date], Sequence[Mapping[str, Any]]]
+    # Draft meals (planned entries) of the days start to end (#4932).
+    drafts: Callable[[date, date], Sequence[Mapping[str, Any]]]
     templates: Callable[[], Sequence[Mapping[str, Any]]]
+    # A product's nutrients for an amount (``calculate_product``).
+    product: Callable[[str, Any, str], Mapping[str, Any]]
+    # A saved meal by its id (404 when unknown).
+    template: Callable[[str], Mapping[str, Any]]
 
 
 class MealPlanService:
-    """Facts to plan today to today + 3."""
+    """Facts to plan today to today + 3 and the check of one proposed day."""
 
     def __init__(self, reads: PlanReads) -> None:
         self._reads = reads
@@ -430,6 +696,7 @@ class MealPlanService:
         history = self._reads.entries(
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
         )
+        drafts = self._reads.drafts(today, days[-1])
         return {
             "weight_kg": weight,
             "source": POSITION_STAND,
@@ -441,6 +708,7 @@ class MealPlanService:
                         if day == today
                         else {}
                     ),
+                    "drafts": _drafts_of(drafts, day),
                 }
                 for day in days
             ],
@@ -453,4 +721,70 @@ class MealPlanService:
                 }
                 for t in templates
             ],
+        }
+
+    def check(self, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            day = date.fromisoformat(str(arguments.get("date") or ""))
+        except ValueError:
+            raise AppError(
+                400, "date muss JJJJ-MM-TT sein.", reason="invalid_meal_plan"
+            ) from None
+        days = self._days()
+        if day not in days:
+            raise AppError(
+                400,
+                "Geprüft werden nur heute bis in drei Tagen.",
+                reason="invalid_meal_plan",
+            )
+        items = [
+            self._resolved(day, item) for item in proposed_items(arguments.get("items"))
+        ]
+        weight = self._reads.weight_kg()
+        kcal = kcal_targets(self._reads.energy_view(), days)[day]
+        facts = self._day(day, weight, kcal, self._sessions([day], weight)[day])
+        eaten = self._reads.entries(day, day)
+        return {
+            "ok": True,
+            "items": items,
+            **check_day(facts, items, eaten, weight),
+            "targets": facts["targets"],
+        }
+
+    def _resolved(self, day: date, item: Mapping[str, Any]) -> dict[str, Any]:
+        """One item with its nutrients from the saved product or meal, or its
+        own values."""
+        if item.get("product_id"):
+            found = self._reads.product(
+                str(item["product_id"]), item.get("amount"), str(item.get("unit") or "")
+            )
+            product = found.get("product") or {}
+            values = {name: found.get(name) for name in MACROS}
+            values["fiber_g"] = fibre_g(found)
+            name = str(product.get("name") or "")
+        elif item.get("template_id"):
+            found = self._reads.template(str(item["template_id"]))
+            portions, cooked = item.get("portions"), item.get("cooked_g")
+            # As log_nutrition_template scales it: portions, or a pot's cooked grams.
+            amount, grams = _requested_amount(portions, cooked)
+            factor, _ = _logged_amount(dict(found), amount, portions, grams)
+            values = {name: _scaled(found.get(name), factor) for name in MACROS}
+            # A saved meal's basis is the snapshot its stored values stand for.
+            values["fiber_g"] = _scaled(fibre_g(found), factor)
+            name = str(found.get("name") or "")
+        else:
+            values = {
+                name: None if item.get(name) is None else _number(item[name], name)
+                for name in (*MACROS, "fiber_g")
+            }
+            name = str(item.get("name") or "")[:120]
+        moment = _at(day, item.get("time")) if item.get("time") else None
+        return {
+            "name": name,
+            "meal_type": item.get("meal_type"),
+            "time": item.get("time"),
+            "at": None if moment is None else _iso(moment),
+            **{k: item[k] for k in ("product_id", "template_id") if item.get(k)},
+            **values,
+            "energy_shares_pct": energy_shares(values),
         }

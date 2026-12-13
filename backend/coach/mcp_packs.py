@@ -47,8 +47,8 @@ _MORE = {
         "most); read_context_pack task weeks for the weekly means"
     ),
     "plan": (
-        "read_nutrition with date for a day's entries; calculate_food_nutrition "
-        "(Schreibend) for the exact values of a proposed meal"
+        "check_meal_plan with date and items for the exact sums of a proposed "
+        "day; read_nutrition with date for a day's entries and drafts"
     ),
 }
 # The review of the last n closed days a task reads (#4914, #4924) and the key
@@ -137,9 +137,10 @@ PACK_DESCRIPTION = (
     "protein, fibre and salt over up to 12 months) or plan (today to +3 days: "
     "kcal target and "
     "carbohydrate, protein and fat ranges, the planned sessions with the "
-    "carbohydrates before, during and after them, today's intake so far, the "
-    "meals eaten in the last 28 days and the saved meals). Read-only; start "
-    "every task with it."
+    "carbohydrates before, during and after them, today's intake so far, each "
+    "day's draft meals, the meals eaten in the last 28 days and the saved "
+    "meals; check a proposal with check_meal_plan). Read-only; start every "
+    "task with it."
 )
 
 

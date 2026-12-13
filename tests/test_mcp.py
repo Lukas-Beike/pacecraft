@@ -86,6 +86,7 @@ _LOCAL_READS = {
     "list_change_history",
     "read_nutrition",
     "list_incomplete_nutrition_products",
+    "check_meal_plan",
 }
 
 

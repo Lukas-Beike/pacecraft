@@ -30,6 +30,7 @@ generated from the `covers` declarations; regenerate it with
 | Tool | Successful variants | Scenario tests |
 | --- | --- | --- |
 | `calculate_food_nutrition` | `success` | `test_food_database_read_tools_calculate_without_writing` |
+| `check_meal_plan` | `success` | `test_a_proposed_day_is_checked_without_a_write` |
 | `delete_nutrition_entry` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `fill_nutrition_product_gaps` | `success` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
@@ -43,7 +44,7 @@ generated from the `covers` declarations; regenerate it with
 | `read_nutrition` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `read_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 | `save_body_entry` | `success` | `test_the_coach_records_weight_and_body_fat_in_koerper` |
-| `save_nutrition_entry` | `success` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
+| `save_nutrition_entry` | `success` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | `success` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `save_race_fuelling_plan` | `success` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
@@ -52,7 +53,7 @@ generated from the `covers` declarations; regenerate it with
 | `set_diary_day_mark` | `success` | `test_the_coach_marks_a_diary_day_for_the_energy_model_and_clears_it` |
 | `start_provider_refresh` | `garmin` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | `success` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
-| `update_nutrition_entry` | `success` | `test_nutrition_correction_preserves_fields` |
+| `update_nutrition_entry` | `success` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_correction_preserves_fields` |
 | `update_profile` | `success` | `test_permanent_profile_acceptance_reads_and_preserves_existing_facts` |
 <!-- END GENERATED TOOL TABLE -->
 

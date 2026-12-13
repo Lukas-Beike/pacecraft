@@ -138,6 +138,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(CA1, CA2),
     ),
     _read(
+        "check_meal_plan",
+        mcp=MCP_READ,
+        requirements=(
+            "nutrition-diary-and-targets/The check of a proposed meal day",
+            CA1,
+        ),
+    ),
+    _read(
         "list_incomplete_nutrition_products",
         mcp=MCP_READ,
         requirements=(

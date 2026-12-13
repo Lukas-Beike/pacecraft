@@ -48,6 +48,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V36,
     SHAPE_SCHEMA_V37,
     SHAPE_SCHEMA_V38,
+    SHAPE_SCHEMA_V39,
     released_shape,
     signature_digest,
 )
@@ -1204,8 +1205,29 @@ def populated_v38_database(db) -> None:
     db.commit()
 
 
+def populated_v39_database(db) -> None:
+    """A v39 database as its release left it, with a day mark and a meal."""
+    populated_v38_database(db)
+    migrations._diary_day_marks(db)
+    db.execute("PRAGMA user_version = 39")
+    db.execute(
+        "INSERT INTO diary_day_marks(day, mark, updated_at) "
+        "VALUES ('2026-10-16', 'exclude', ?)",
+        (STAMP,),
+    )
+    db.execute(
+        "INSERT OR REPLACE INTO nutrition_logs(id, meal_date, logged_at, meal_type, "
+        "description, kcal, source, nutrition_basis, sync_state, created_at, "
+        "updated_at) VALUES ('v39-meal', '2026-10-16', '2026-10-16T12:00:00', "
+        "'lunch', 'Reis', 650, 'manual', '{}', 'local', ?, ?)",
+        (STAMP, STAMP),
+    )
+    db.commit()
+
+
 # The tables of v37 (#4913), of v38 with the gut tolerance (#4925) and of the
-# live schema, with the diary day marks of v39 (#4922).
+# live schema, with the diary day marks of v39 (#4922); v40 adds only a column
+# to nutrition_logs (#4932).
 V37_TABLES = tuple(sorted((*V36_TABLES, "race_fuelling_plans")))
 V38_TABLES = tuple(sorted((*V37_TABLES, "session_tolerance")))
 V39_TABLES = tuple(sorted((*V38_TABLES, "diary_day_marks")))
@@ -1299,10 +1321,11 @@ def assert_training_retired(case, db, before: dict) -> None:
     # Every diary entry keeps every value but its session link.
     names = [row[1] for row in rows("PRAGMA table_info(nutrition_logs)")]
     position = names.index("session_id")
+    # Every entry is eaten (planned 0, schema v40, #4932).
     case.assertEqual(
         sorted(rows("SELECT * FROM nutrition_logs")),
         sorted(
-            (*row[:position], None, *row[position + 1 :])
+            (*row[:position], None, *row[position + 1 :], 0)
             for row in before["nutrition_logs"]
         ),
     )
@@ -2354,7 +2377,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         db = self.connect()
         populated_v36_database(db)
         tables = self.user_tables(db)
-        before = self.table_rows(db, tables)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
         db.execute("PRAGMA foreign_keys = ON")
         migrate_schema(db)
         db.commit()
@@ -2363,7 +2387,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertEqual(self.user_tables(db), list(V39_TABLES))
-        self.assertEqual(self.table_rows(db, tables), before)
+        self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM race_fuelling_plans").fetchone()[0], 0
         )
@@ -2393,7 +2417,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         db = self.connect()
         populated_v37_database(db)
         tables = self.user_tables(db)
-        before = self.table_rows(db, tables)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
         db.execute("PRAGMA foreign_keys = ON")
         migrate_schema(db)
         db.commit()
@@ -2402,7 +2427,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertEqual(self.user_tables(db), list(V39_TABLES))
-        self.assertEqual(self.table_rows(db, tables), before)
+        self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM session_tolerance").fetchone()[0], 0
         )
@@ -2461,7 +2486,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         db = self.connect()
         populated_v38_database(db)
         tables = self.user_tables(db)
-        before = self.table_rows(db, tables)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
         db.execute("PRAGMA foreign_keys = ON")
         migrate_schema(db)
         db.commit()
@@ -2470,7 +2496,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
         self.assertEqual(self.user_tables(db), list(V39_TABLES))
-        self.assertEqual(self.table_rows(db, tables), before)
+        self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM diary_day_marks").fetchone()[0], 0
         )
@@ -2484,7 +2510,12 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             self,
             populated_v38_database,
             38,
-            ("CREATE TABLE diary_day_marks",),
+            (
+                "CREATE TABLE diary_day_marks",
+                # The v40 step runs in the same upgrade (#4932).
+                "ALTER TABLE nutrition_logs ADD COLUMN planned",
+                "CREATE INDEX idx_nutrition_logs_planned",
+            ),
         )
 
     def test_day_marks_table_checks_its_values(self):
@@ -2506,6 +2537,67 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         ):
             with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
                 db.execute(insert, row)
+
+    def test_frozen_v39_shape_is_v38_after_its_day_marks_step(self):
+        db = self.connect()
+        populated_v39_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V39
+        )
+
+    def test_populated_v39_diary_keeps_every_row_and_marks_each_as_eaten(self):
+        # #4932: v40 adds the draft mark; every stored meal is eaten (0) and keeps
+        # every value, the day mark included.
+        db = self.connect()
+        populated_v39_database(db)
+        tables = self.user_tables(db)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
+        entries = db.execute("SELECT count(*) FROM nutrition_logs").fetchone()[0]
+        self.assertGreater(entries, 0)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        self.assertEqual(self.user_tables(db), list(V39_TABLES))
+        self.assertEqual(self.table_rows(db, tables, columns), before)
+        self.assertEqual(
+            [
+                tuple(row)
+                for row in db.execute("SELECT DISTINCT planned FROM nutrition_logs")
+            ],
+            [(0,)],
+        )
+        self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        # A same-build restart changes nothing.
+        after = list(db.iterdump())
+        migrate_schema(db)
+        self.assertEqual(list(db.iterdump()), after)
+
+    def test_planned_step_failing_leaves_v39_unchanged(self):
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v39_database,
+            39,
+            (
+                "ALTER TABLE nutrition_logs ADD COLUMN planned",
+                "CREATE INDEX idx_nutrition_logs_planned",
+            ),
+        )
+
+    def test_planned_column_takes_only_zero_or_one(self):
+        db = self.connect()
+        populated_v39_database(db)
+        migrate_schema(db)
+        update = "UPDATE nutrition_logs SET planned = ? WHERE id = 'v39-meal'"
+        for value in (1, 0):
+            db.execute(update, (value,))
+        for value in (2, -1, None, "ja"):
+            with self.subTest(value=value), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(update, (value,))
 
     def test_race_plan_table_checks_its_values(self):
         db = self.connect()
@@ -2738,6 +2830,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v36_database,
             populated_v37_database,
             populated_v38_database,
+            populated_v39_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)

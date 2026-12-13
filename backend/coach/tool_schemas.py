@@ -24,6 +24,11 @@ VOLUME_ML: dict[str, Any] = {
     "maximum": 10000,
     "description": "Drink volume in ml when the athlete states it; omit otherwise.",
 }
+# A draft meal of a meal plan (#4932).
+PLANNED: dict[str, Any] = {
+    "type": "boolean",
+    "description": "True saves a draft meal of a meal plan for today to today + 3: it counts nowhere (balance, energy, Intervals.icu) until the athlete takes it over as eaten; drafts of past days expire.",
+}
 # Intake before or during a session, linked to a Garmin activity (#4912).
 MEAL_TYPE: dict[str, Any] = {
     "type": "string",
@@ -371,6 +376,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                             "type": "boolean",
                             "description": "True only when the athlete supplied values copied from the product packaging",
                         },
+                        "planned": PLANNED,
                         "components": nutrition_components,
                     },
                     "oneOf": [
@@ -402,6 +408,10 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                 "id": {
                     "type": "string",
                     "description": "Exact ID of the meal identified by read_nutrition",
+                },
+                "eaten": {
+                    "type": "boolean",
+                    "description": "True takes a draft meal (planned) over as eaten, after the changes, only when the athlete says in this chat that they ate it; it gets the current time unless changes name one; a later day's draft is refused.",
                 },
                 "changes": {
                     "type": "object",
@@ -452,6 +462,45 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                     "type": "string",
                     "description": "Exact ID of the nutrition entry to delete",
                 }
+            },
+        ),
+        _canonical_coach_tool(
+            "check_meal_plan",
+            "Check a proposed day of meals for today to today + 3 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. Reads only, stores nothing.",
+            {
+                "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD, today to today + 3",
+                },
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 30,
+                    "description": "Each item names product_id with amount and unit (g, ml, portion, package), template_id with portions or cooked_g, or its own name and kcal, carbs_g, protein_g, fat_g; time HH:MM places it against the sessions (required for pre_session and during_session; an item without one counts in untimed_items and leaves a window's check unknown, never short).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "time": {"type": "string", "pattern": "^\\d{2}:\\d{2}$"},
+                            "meal_type": MEAL_TYPE,
+                            "product_id": {"type": "string"},
+                            "amount": {"type": "number", "exclusiveMinimum": 0},
+                            "unit": {
+                                "type": "string",
+                                "enum": ["g", "ml", "portion", "package"],
+                            },
+                            "template_id": {"type": "string"},
+                            "portions": {"type": "number", "exclusiveMinimum": 0},
+                            "cooked_g": {"type": "number", "exclusiveMinimum": 0},
+                            "name": {"type": "string", "maxLength": 120},
+                            "kcal": {"type": "number", "minimum": 0},
+                            "carbs_g": {"type": "number", "minimum": 0},
+                            "protein_g": {"type": "number", "minimum": 0},
+                            "fat_g": {"type": "number", "minimum": 0},
+                            "fiber_g": {"type": "number", "minimum": 0},
+                        },
+                        "additionalProperties": False,
+                    },
+                },
             },
         ),
         _canonical_coach_tool(
@@ -631,6 +680,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                     "meal_date": {"type": "string"},
                     "meal_time": {"type": "string"},
                     "volume_ml": VOLUME_ML,
+                    "planned": PLANNED,
                 },
             ),
         ]
