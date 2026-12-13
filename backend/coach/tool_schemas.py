@@ -396,7 +396,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "update_nutrition_entry",
-            "Correct an existing meal by ID after reading the matching entry. Supply only changed fields; use changes.components for all components of a mixed-origin meal. Omitted date, time, description, macros, and source stay unchanged."
+            "Correct an existing meal by ID after reading the matching entry. Supply only changed fields; use changes.components for all components of a mixed-origin meal. Omitted date, time, description, macros, and source stay unchanged; changed components rebuild a description that lists amounts (150 g Skyr, 20 g Honig) unless you pass one."
             + MEAL_WORKFLOW_HINT,
             {
                 "id": {

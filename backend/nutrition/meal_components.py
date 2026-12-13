@@ -17,14 +17,54 @@ from typing import Any
 from backend.errors import AppError
 from backend.nutrition.components import MealComponentCalculator
 from backend.nutrition.food_database import NUTRIENTS
+from backend.nutrition.models import MAX_DESCRIPTION_LEN
 
 EDIT_KEYS = {"index", "remove", "amount", "unit", "food_id", "product_id"}
 ADD_KEYS = {"amount", "unit", "food_id", "product_id"}
 MAX_COMPONENTS = 20
 TOO_MANY = "Eine Mahlzeit kann höchstens 20 Komponenten enthalten."
+GENERATED_LIST = re.compile(r"\d[\d.,]{0,8} ?(?:g|ml|Portionen?|Packung(?:en)?) \S")
 CLOCK = re.compile(r"(\d{2}:\d{2})(?::(\d{2}))?")
 MEAL_KEYS = {"meal_date", "meal_type", "meal_time", "logged_time_known"}
 INVALID_EDIT = "Ungültige Änderung der Mahlzeitenkomponenten."
+
+
+def _amount_text(component: dict[str, Any]) -> str:
+    amount = float(component["amount"])
+    number = f"{amount:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    unit = component.get("unit")
+    if unit in {"g", "ml"}:
+        return f"{number} {unit}"
+    one = number == "1"
+    if unit == "package":
+        return f"{number} {'Packung' if one else 'Packungen'}"
+    return f"{number} {'Portion' if one else 'Portionen'}"
+
+
+def refreshed_description(description: Any, components: list[dict[str, Any]]) -> str:
+    """The description of a meal whose components changed (#4969).
+
+    A description that starts with an amount in g, ml, portions or packages is a
+    component list the Coach wrote; it is rebuilt as "<amount> <name>, ..." from the
+    new components, whole items up to the description limit.
+    Any other text is the athlete's own name and stays, as does the text of a meal
+    that still holds it whole as one component.
+    """
+    text = str(description or "")
+    names = (str(component.get("name")) for component in components)
+    # A wrapped meal's component is named by its text, cut to 200 characters.
+    if not GENERATED_LIST.match(text) or any(
+        text.startswith(name) and len(name) in {len(text), 200} for name in names
+    ):
+        return text
+    kept = ""
+    for component in components:
+        item = f"{_amount_text(component)} {component.get('name')}"
+        joined = f"{kept}, {item}" if kept else item
+        if len(joined) > MAX_DESCRIPTION_LEN - 1 and kept:
+            return f"{kept}…"
+        kept = joined
+    return kept
 
 
 def wrapped_component(entry: dict[str, Any]) -> dict[str, Any]:

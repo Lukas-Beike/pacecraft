@@ -35,7 +35,9 @@ async function mockDiary(page) {
     posts.push(body);
     // An added component (#4270) joins the stored ones, so the card lists it.
     const added = (body.edits || []).filter((edit) => edit.add).map(({ add }) => component("Tofu gebacken", add.amount, add.unit, 192, "BLS 4.0"));
-    entry = { ...MEAL, kcal: 100, nutrition_basis: { kind: "composite", components: [...COMPONENTS, ...added] } };
+    // #4969: the server rebuilds a component-list description; a custom name stays.
+    const description = (body.edits || []).some((edit) => edit.amount === 300) ? "300 g Basmatireis, gekocht, 150 g Tofu gebacken" : MEAL.description;
+    entry = { ...MEAL, description, kcal: 100, nutrition_basis: { kind: "composite", components: [...COMPONENTS, ...added] } };
     return route.fulfill({ json: { ok: true, entry, change: { id: "change-edit", entity_type: "nutrition_entry", action: "update", after_hash: "hash" } } });
   });
   await page.route("**/api/change-history/undo", (route) => { entry = MEAL; return route.fulfill({ json: { ok: true } }); });
@@ -101,8 +103,10 @@ test("@responsive the pencil edits a meal's components: remove, restore, resize 
   expect(posts).toEqual([{ id: MEAL.id, revision: "rev-1", edits: [{ index: 0, amount: 300 }, { index: 1, food_id: "bls:tofu-gebacken" }, { index: 2, remove: true }] }]);
   await expect(page.locator("#nutritionStatus")).toContainText("Mahlzeit geändert.");
   await expect(card).toContainText("100 kcal");
+  await expect(card).toContainText("300 g Basmatireis, gekocht, 150 g Tofu gebacken");
   await page.locator("#nutritionStatus").getByRole("button", { name: "Rückgängig" }).click();
   await expect(card).toContainText("669 kcal");
+  await expect(card).toContainText("Reis mit Tofu");
 });
 
 // #4270: "+ Zutat" under the rows reuses the swap search; the new row is stored with "Speichern" only.

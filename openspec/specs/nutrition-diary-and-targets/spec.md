@@ -108,11 +108,15 @@ The system SHALL let the athlete in Ernährung › Produkte list the saved meals
 Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `e2e/saved-meals.spec.js`, `backend/nutrition/frequent_meals.py::FrequentMealsService`, `backend/http_api/nutrition_relog.py`, `public/nutrition-templates.js::renderNutritionRelog`, `tests/test_frequent_meals.py`, `tests/test_idempotency.py`, `e2e/nutrition-relog.spec.js`.
 
 ### Requirement: A logged meal's components are edited directly
-The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its name and source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
+The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
 
 #### Scenario: Change an amount
 - **WHEN** the athlete sets a component to a new amount
 - **THEN** its nutrients scale with the amount from its stored origin, the other components stay as stored, and the meal totals follow.
+
+#### Scenario: The description follows the components
+- **WHEN** components change and the description starts with an amount in g, ml, portions or packages (a component list the Coach wrote), also by a Coach correction of the components that names no description
+- **THEN** it is rebuilt as "<amount> <name>, ..." from the stored component names (#4969); any other name, or a description the correction names, stays, and undo restores it with the components.
 
 #### Scenario: Swap a component
 - **WHEN** the athlete swaps a component for another food or product
