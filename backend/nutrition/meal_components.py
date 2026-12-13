@@ -51,8 +51,10 @@ def refreshed_description(description: Any, components: list[dict[str, Any]]) ->
     that still holds it whole as one component.
     """
     text = str(description or "")
+    names = (str(component.get("name")) for component in components)
+    # A wrapped meal's component is named by its text, cut to 200 characters.
     if not GENERATED_LIST.match(text) or any(
-        str(component.get("name")) == text[:200] for component in components
+        text.startswith(name) and len(name) in {len(text), 200} for name in names
     ):
         return text
     kept = ""
