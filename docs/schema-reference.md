@@ -31,11 +31,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `39` (`PRAGMA user_version`).
+Schema version: `40` (`PRAGMA user_version`).
 
-Shape digest: `b5d9447e46f208861d7d41a86f896a6fadd7f995f1a3475a2b0cd19765ea6555`.
+Shape digest: `0c13efa05dec41d6f61d34e3d6b6ca963d666254cd2af63b8d2a15ad55120df1`.
 
-20 tables and 19 named indexes, in signature order.
+20 tables and 20 named indexes, in signature order.
 
 ### index `idx_change_history_created_at`
 
@@ -59,6 +59,12 @@ CREATE INDEX idx_garmin_activities_local_date ON garmin_activities(local_date);
 
 ```sql
 CREATE INDEX idx_nutrition_logs_date ON nutrition_logs(meal_date, logged_at DESC);
+```
+
+### index `idx_nutrition_logs_planned`
+
+```sql
+CREATE INDEX idx_nutrition_logs_planned ON nutrition_logs(meal_date) WHERE planned = 1;
 ```
 
 ### index `idx_nutrition_logs_session`
@@ -257,7 +263,7 @@ CREATE TABLE nutrition_logs (
     logged_time_known INTEGER NOT NULL DEFAULT 1,
     volume_ml REAL CHECK(volume_ml IS NULL OR (typeof(volume_ml) IN ('integer', 'real') AND volume_ml >= 0)),
     session_id TEXT CHECK(session_id IS NULL OR (session_id <> '' AND meal_type IN ('pre_session', 'during_session')))
-);
+, planned INTEGER NOT NULL DEFAULT 0 CHECK (planned IN (0, 1)));
 ```
 
 ### table `nutrition_products`

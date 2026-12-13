@@ -50,6 +50,8 @@ from backend.runtime.ports import ObservationReader
 INVALID_ENTRY_ID = "Ungültige Eintrags-ID."
 ENTRY_NOT_FOUND = "Ernährungseintrag nicht gefunden."
 ENTITY_TYPE = "nutrition_entry"
+# Draft meals of a meal plan reach from today this many days ahead (#4932).
+DRAFT_DAYS_AHEAD = 3
 # Alternative names the Coach and API clients use for stored entry fields.
 MEAL_FIELD_ALIASES = {
     "date": "meal_date",
@@ -261,6 +263,7 @@ class NutritionDiaryService:
         meal_type: str | None = None,
         volume_ml: Any = None,
         cooked_g: Any = None,
+        planned: Any = None,
     ) -> dict[str, Any]:
         """Log a saved meal; a batch meal can be logged by `cooked_g` of its pot."""
         amount, cooked = _requested_amount(portions, cooked_g)
@@ -312,8 +315,9 @@ class NutritionDiaryService:
                     **basis,
                     "amount": basis["amount"] * amount,
                 }
-            entry = normalize_nutrition_entry(
-                payload, local_now_factory=self._local_now
+            entry = self._as_draft(
+                normalize_nutrition_entry(payload, local_now_factory=self._local_now),
+                planned,
             )
             entry["id"] = uuid.uuid4().hex
             return self._create(db, entry)
@@ -365,8 +369,11 @@ class NutritionDiaryService:
                     **{key: calculation[key] for key in NUTRIENTS},
                     "nutrition_basis": calculation["nutrition_basis"],
                 }
-                entry = normalize_nutrition_entry(
-                    values, local_now_factory=self._local_now
+                entry = self._as_draft(
+                    normalize_nutrition_entry(
+                        values, local_now_factory=self._local_now
+                    ),
+                    payload.get("planned"),
                 )
                 entry["id"] = str(entry.get("id") or uuid.uuid4().hex)
                 return self._create(db, entry, "session_id" in payload)
@@ -383,11 +390,38 @@ class NutritionDiaryService:
                 description=payload.get("description")
                 or f"{calculation['product']['name']} · {calculation['amount']:g} {calculation['unit']}",
             )
-        entry = normalize_nutrition_entry(values, local_now_factory=self._local_now)
+        entry = self._as_draft(
+            normalize_nutrition_entry(values, local_now_factory=self._local_now),
+            payload.get("planned"),
+        )
         if not entry.get("id"):
             entry["id"] = uuid.uuid4().hex
         with self._database_manager.unit_of_work() as db:
             return self._create(db, entry, "session_id" in payload)
+
+    def _as_draft(self, entry: dict[str, Any], planned: Any) -> dict[str, Any]:
+        """The entry as a draft meal of a meal plan when ``planned`` is true
+        (#4932): only for today to today + 3, and it counts nowhere until
+        confirmed."""
+        if planned is None or planned is False:
+            return entry
+        if planned is not True:
+            raise AppError(400, "planned muss true oder false sein.")
+        self._draft_day(entry["meal_date"])
+        return {**entry, "planned": True}
+
+    def _draft_day(self, meal_date: str) -> None:
+        today = self._local_now().date()
+        if (
+            not today
+            <= date.fromisoformat(meal_date)
+            <= today + timedelta(days=DRAFT_DAYS_AHEAD)
+        ):
+            raise AppError(
+                400,
+                "Entwürfe gibt es nur für heute bis in drei Tagen.",
+                reason="draft_out_of_range",
+            )
 
     def get_meal(self, entry_id: str) -> dict[str, Any]:
         clean_id = str(entry_id or "").strip()
@@ -681,6 +715,70 @@ class NutritionDiaryService:
         entry.update(id=existing["id"], source=existing["source"])
         return entry
 
+    def confirm_draft(
+        self, entry_id: str, *, keep_time: bool = False
+    ) -> dict[str, Any]:
+        """Take a draft meal over as eaten (#4932): from now on it counts
+        everywhere, at the time of the tap (athlete) unless ``keep_time`` keeps
+        a time just named; a later day's draft cannot be eaten yet."""
+        now = self._local_now()
+        with self._database_manager.unit_of_work() as db:
+            existing = self._confirmable(db, entry_id)
+            eaten = {**existing, "planned": False}
+            if not keep_time:
+                eaten.update(
+                    logged_at=f"{existing['meal_date']}T{now:%H:%M}",
+                    logged_time_known=True,
+                )
+            updated = self._update(db, existing, eaten)
+        if not updated:
+            raise AppError(404, ENTRY_NOT_FOUND)
+        return updated
+
+    def check_confirmable(self, entry_id: str) -> None:
+        """Refuse what ``confirm_draft`` would refuse, before a change to it."""
+        with self._database_manager.reader() as db:
+            self._confirmable(db, entry_id)
+
+    def _confirmable(self, db: Any, entry_id: str) -> dict[str, Any]:
+        clean_id = str(entry_id or "").strip()
+        if not clean_id:
+            raise AppError(400, INVALID_ENTRY_ID)
+        existing = self._nutrition_repository.get(db, clean_id)
+        if not existing:
+            raise AppError(404, ENTRY_NOT_FOUND)
+        if not existing["planned"]:
+            raise AppError(409, "Die Mahlzeit ist schon erfasst.", reason="not_a_draft")
+        if str(existing["meal_date"]) > self._local_now().date().isoformat():
+            raise AppError(
+                409,
+                "Ein Entwurf eines späteren Tages kann noch nicht gegessen sein.",
+                reason="draft_in_future",
+            )
+        return existing
+
+    def drafts(self, day: str) -> list[dict[str, Any]]:
+        """The draft meals of ``day``; a past day shows none, they expire."""
+        if day < self._local_now().date().isoformat():
+            return []
+        with self._database_manager.reader() as db:
+            return self._nutrition_repository.list_by_date(db, day, planned=True)
+
+    def expire_drafts(self) -> int:
+        """Delete the draft meals of past days (athlete, #4932). They never
+        counted; each delete is in the change history, without a receipt."""
+        yesterday = (self._local_now().date() - timedelta(days=1)).isoformat()
+        with self._database_manager.unit_of_work() as db:
+            drafts = self._nutrition_repository.list_by_range(
+                db, "0001-01-01", yesterday, planned=True
+            )
+            for draft in drafts:
+                self._nutrition_repository.delete(db, str(draft["id"]))
+                change_history.record_change(
+                    db, ENTITY_TYPE, str(draft["id"]), "delete", draft, None
+                )
+        return len(drafts)
+
     def delete_meal(self, entry_id: str) -> dict[str, Any]:
         clean_id = str(entry_id or "").strip()
         if not clean_id:
@@ -693,7 +791,8 @@ class NutritionDiaryService:
                 change_history.record_change(
                     db, ENTITY_TYPE, clean_id, "delete", existing, None
                 )
-                remote = self._changed(db, existing["meal_date"])
+                if not existing["planned"]:
+                    remote = self._changed(db, existing["meal_date"])
         if not deleted:
             raise AppError(404, ENTRY_NOT_FOUND)
         return _with_remote({"status": "ok", "deleted_id": clean_id}, remote)
@@ -736,6 +835,9 @@ class NutritionDiaryService:
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
+        if created["planned"]:
+            # A draft changes no total, so nothing is sent (#4932).
+            return created
         return _with_remote(created, self._changed(db, created["meal_date"]))
 
     def _update(
@@ -746,11 +848,16 @@ class NutritionDiaryService:
         session_chosen: bool = False,
     ) -> dict[str, Any] | None:
         entry = self._linked(db, entry, existing, session_chosen)
+        if entry.get("planned", existing["planned"]):
+            # A draft keeps to today..today + 3 when its day is edited (#4932).
+            self._draft_day(str(entry["meal_date"]))
         updated = self._nutrition_repository.update(db, str(existing["id"]), entry)
         if updated:
             change_history.record_change(
                 db, ENTITY_TYPE, str(existing["id"]), "update", existing, updated
             )
+            if existing["planned"] and updated["planned"]:
+                return updated
             return _with_remote(
                 updated,
                 self._changed(db, existing["meal_date"], updated["meal_date"]),

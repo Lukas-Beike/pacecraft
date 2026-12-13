@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 39
+CURRENT_SCHEMA_VERSION = 40
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -182,6 +182,14 @@ PRODUCT_SIZES_DDL = """
     ALTER TABLE nutrition_products ADD COLUMN portion_unit TEXT CHECK ((portion_unit IS NULL) = (portion_amount IS NULL) AND (portion_unit IS NULL OR portion_unit IN ('g', 'ml')));
     ALTER TABLE nutrition_products ADD COLUMN package_amount REAL CHECK (package_amount IS NULL OR (typeof(package_amount) IN ('integer', 'real') AND package_amount > 0));
     ALTER TABLE nutrition_products ADD COLUMN package_unit TEXT CHECK ((package_unit IS NULL) = (package_amount IS NULL) AND (package_unit IS NULL OR package_unit IN ('g', 'ml')))"""
+
+# Schema version 40: a draft meal of a meal plan (#4932). A planned entry is a
+# diary entry that counts nowhere (balance, energy model, completeness, the
+# Intervals.icu totals) until the athlete confirms it; every read but the
+# diary's own draft list leaves it out.
+PLANNED_ENTRIES_DDL = """
+    ALTER TABLE nutrition_logs ADD COLUMN planned INTEGER NOT NULL DEFAULT 0 CHECK (planned IN (0, 1));
+    CREATE INDEX idx_nutrition_logs_planned ON nutrition_logs(meal_date) WHERE planned = 1"""
 
 # Schema version 36: the Coach's tool and action receipts without the retired
 # plan drafts (#4866); ``artifact_id`` keeps the id a receipt once referenced.
@@ -414,6 +422,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, RACE_FUELLING_PLANS_DDL)
     execute_ddl(db, SESSION_TOLERANCE_DDL)
     execute_ddl(db, DIARY_DAY_MARKS_DDL)
+    execute_ddl(db, PLANNED_ENTRIES_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

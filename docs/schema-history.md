@@ -16,7 +16,7 @@ required when the athlete explicitly chooses to start over. Future schema
 changes add explicit, versioned and transactional migrations from the baseline
 with upgrade regression tests; the baseline moves only after the athlete
 confirms a newer production schema from the diagnostics report.
-The current schema is version 39. This table is the only place that lists
+The current schema is version 40. This table is the only place that lists
 which releases wrote each schema; other documents name a schema by the release
 that introduced it ("v29, since 2.1.17"), so a release with an unchanged schema
 needs no documentation edit (#3130).
@@ -43,8 +43,9 @@ needs no documentation edit (#3130).
 | 37 | 3.0.9 to 3.0.11 |
 | 38 | 3.0.12 |
 | 39 | since 3.0.13 |
+| 40 | not released yet |
 
-Versions 27 to 38 keep only their shape digests; each enters the chain at its own
+Versions 27 to 39 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
 (streams, laps and zone times), version 11 the food-database mirror, version 12
 stores the Garmin collection as one keyed row per element instead of one large
@@ -176,6 +177,12 @@ that day, set in the app or by an MCP client (#4922); the upgrade creates the
 empty table and changes no stored row. The privacy export adds
 `diary_day_marks.jsonl` (export format 29), and the local data purge deletes the
 marks with the diary.
+Version 40 adds the column `planned` to `nutrition_logs` (0 or 1, default 0), the
+draft meal of a meal plan that counts nowhere until the athlete takes it over
+(#4932); the upgrade adds the column and a partial index and every stored meal
+keeps every value as eaten. The privacy export carries the column in
+`nutrition_logs.jsonl` (export format 30), and draft meals of past days expire
+(athlete decision), each delete kept in the change history.
 Release
 2.0.5 upgrades a version 21 to 25 database or backup to it in place within one
 transaction, and a failed upgrade leaves it unchanged. Change-history entries

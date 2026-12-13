@@ -752,17 +752,53 @@ function renderNutritionDay(day) {
   document.querySelector("#nutritionStatus").textContent = "";
   const empty = document.querySelector("#nutritionEmptyDay");
   empty.textContent = day.date > todayIso() ? "Dieser Tag liegt in der Zukunft." : "Noch keine Mahlzeiten erfasst.";
-  empty.hidden = Boolean(day.entry_count);
+  const drafts = Array.isArray(day.drafts) ? day.drafts : [];
+  empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
   document.querySelector("#nutritionAddMeal").hidden = day.date > todayIso();
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();
-  totals.hidden = !day.entry_count;
+  totals.hidden = !day.entry_count && !drafts.length;
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
-  document.querySelector("#nutritionEntries").replaceChildren(...day.entries.map((item) => nutritionCard(item, false, day.sessions)));
   void renderNutritionRelog(day.date);
+  // Draft meals of a meal plan count in no total (#4932): one line under the totals.
+  if (drafts.length) {
+    const planned = drafts.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
+    totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
+  }
+  // Drafts stand between the eaten meals by their time (athlete, layout A).
+  const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
+  cards.sort(([a], [b]) => String(a.logged_at).localeCompare(String(b.logged_at)));
+  document.querySelector("#nutritionEntries").replaceChildren(...cards.map(([, card]) => card));
+}
+
+// A draft meal of a meal plan (#4932): dashed, marked "Entwurf"; "Gegessen" takes it over at the tap's time.
+function nutritionDraftCard(item) {
+  const card = nutritionCard(item, false);
+  card.classList.add("nutrition-draft");
+  card.querySelector("h3").append(" ", createStatusChip("Entwurf"));
+  if (item.meal_date <= todayIso()) {
+    const eaten = h("button", { type: "button", className: "push-button" }, "Gegessen");
+    eaten.addEventListener("click", () => void confirmNutritionDraft(item, eaten));
+    card.append(h("div", "nutrition-draft-actions", eaten));
+  }
+  return card;
+}
+
+async function confirmNutritionDraft(item, button) {
+  const status = document.querySelector("#nutritionStatus");
+  const reload = () => { resetEnergy(); return loadNutrition({ preserve: true }); };
+  setSaving(button, true);
+  try {
+    const result = await api("/api/nutrition/entry/confirm", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    await reload();
+    showNutritionReceipt(status, "Als gegessen erfasst.", result.change, reload);
+  } catch (error) {
+    setSaving(button, false);
+    status.textContent = `Entwurf konnte nicht übernommen werden: ${error.message}`;
+  }
 }
 
 function showNutritionDayLoadError(status, cached, error, dateInput, requestedDate) {

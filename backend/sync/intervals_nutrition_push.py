@@ -71,9 +71,10 @@ _LOGGER = logging.getLogger("intervals_coach")
 # push of a day always sends its latest values.
 _PUSH_LOCK = threading.Lock()
 _ERROR_CLASS: Final = re.compile(r"[a-z][a-z0-9_]{0,39}")
+# A draft meal is never pushed until it is confirmed (#4932).
 _DAY_SQL: Final = (
     "SELECT meal_date, kcal, carbs_g, protein_g, fat_g FROM nutrition_logs "
-    "WHERE meal_date = ?"
+    "WHERE meal_date = ? AND planned = 0"
 )
 
 

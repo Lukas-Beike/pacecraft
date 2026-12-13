@@ -1,4 +1,4 @@
-"""Meal plan facts for today to today + 3 (#4932)."""
+"""Meal plan facts and the check of a proposed day (#4932)."""
 
 from __future__ import annotations
 
@@ -85,6 +85,23 @@ def _reads(**overrides: Any) -> mp.PlanReads:
             _product_entry((TODAY - timedelta(days=n)).isoformat(), 150) for n in (1, 2)
         ]
 
+    def product(product_id: str, amount: Any, unit: str) -> dict[str, Any]:
+        if product_id != "p1":
+            raise AppError(404, "Produkt nicht gefunden.")
+        factor = amount / 100
+        return {
+            "product": {"name": "Skyr"},
+            "kcal": round(63 * factor, 1),
+            "carbs_g": round(4 * factor, 1),
+            "protein_g": round(11 * factor, 1),
+            "fat_g": round(0.2 * factor, 1),
+        }
+
+    def template_by_id(template_id: str) -> dict[str, Any]:
+        if template_id != "t1":
+            raise AppError(404, "Mahlzeit nicht gefunden.")
+        return template
+
     values: dict[str, Any] = {
         "today": lambda: TODAY,
         "weight_kg": lambda: 70.0,
@@ -97,7 +114,12 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         ),
         "energy_view": lambda: VIEW,
         "entries": entries,
+        "drafts": lambda start, end: [
+            _entry("2026-12-13", "19:00", id="d1", description="Chili", kcal=400)
+        ],
         "templates": lambda: [template],
+        "product": product,
+        "template": template_by_id,
     }
     return mp.PlanReads(**(values | overrides))
 
@@ -161,6 +183,40 @@ class MealPlanRuleTests(unittest.TestCase):
             3100, mp.kcal_targets({**VIEW, "goal": None}, days)[days[1]]["kcal"]
         )
 
+    def test_the_check_keeps_an_unknown_sum_unknown(self) -> None:
+        facts = {
+            "date": "2026-12-13",
+            "targets": {"kcal": 2700, "carbs_g": [420, 700]},
+            "sessions": [mp.session_windows(date(2026, 12, 13), RIDE, 70.0)],
+        }
+        items = [
+            {
+                "at": "2026-12-13T13:00",
+                "kcal": 700,
+                "carbs_g": 140.0,
+                "protein_g": 20.0,
+                "fat_g": 10.0,
+            },
+            {
+                "at": "2026-12-13T17:00",
+                "kcal": 400,
+                "carbs_g": 100.0,
+                "protein_g": None,
+                "fat_g": 0.0,
+            },
+        ]
+        result = mp.check_day(facts, items, [], 70.0)
+        self.assertEqual(1100, result["total"]["kcal"])
+        self.assertIsNone(result["total"]["protein_g"])
+        self.assertEqual(-1600, result["against_targets"]["kcal"]["difference"])
+        self.assertEqual("below", result["against_targets"]["carbs_g"]["status"])
+        self.assertEqual(180, result["against_targets"]["carbs_g"]["by"])
+        ride = result["sessions"][0]
+        self.assertEqual(2.0, ride["before"]["carbs_g_per_kg"])
+        self.assertEqual("within", ride["before"]["check"]["status"])
+        self.assertEqual(50.0, ride["during"]["carbs_g_per_h"])
+        self.assertEqual("within", ride["during"]["check"]["status"])
+
     def test_the_after_window_adds_recovery_only_before_a_second_session(self) -> None:
         day = date(2026, 12, 13)
         morning = mp.session_windows(day, {**RIDE, "start": "08:00"}, 70.0)
@@ -177,6 +233,36 @@ class MealPlanRuleTests(unittest.TestCase):
         untimed = mp.session_windows(day, {"sport": "run", "duration_s": 3000}, 70.0)
         mp.add_after_windows([untimed], 70.0)
         self.assertIsNone(untimed["after"])
+
+    def test_the_check_sums_the_after_window_and_its_recovery(self) -> None:
+        day = date(2026, 12, 13)
+        sessions = [
+            mp.session_windows(day, {**RIDE, "start": "08:00"}, 70.0),
+            mp.session_windows(day, {**RIDE, "start": "17:00"}, 70.0),
+        ]
+        mp.add_after_windows(sessions, 70.0)
+        facts = {"date": day.isoformat(), "targets": {}, "sessions": sessions}
+        items = [
+            {
+                "at": "2026-12-13T10:30",
+                "kcal": 600,
+                "carbs_g": 100.0,
+                "protein_g": 30.0,
+                "fat_g": 5.0,
+            },
+            {
+                "at": "2026-12-13T13:30",
+                "kcal": 400,
+                "carbs_g": 80.0,
+                "protein_g": 10.0,
+                "fat_g": 2.0,
+            },
+        ]
+        after = mp.check_day(facts, items, [], 70.0)["sessions"][0]["after"]
+        self.assertEqual((100.0, 30.0), (after["carbs_g"], after["protein_g"]))
+        # 180 g over the first 4 hours of a 70 kg athlete: 0.64 g/kg per hour.
+        self.assertEqual(0.64, after["recovery"]["carbs_g_per_kg_h"])
+        self.assertEqual("below", after["recovery"]["check"]["status"])
 
     def test_shares_and_fibre_describe_a_meal_before_a_session(self) -> None:
         self.assertEqual(
@@ -224,7 +310,28 @@ class MealPlanRuleTests(unittest.TestCase):
             mp.fibre_g({"nutrition_basis": {"kind": "composite", "components": [{}]}})
         )
 
-    def test_targets_follow_the_long_sessions_and_a_known_duration(self) -> None:
+    def test_untimed_items_leave_no_window_short(self) -> None:
+        day = date(2026, 12, 13)
+        facts = {
+            "date": day.isoformat(),
+            "targets": {"protein_target_g": 140},
+            "sessions": [mp.session_windows(day, RIDE, 70.0)],
+        }
+        items = [
+            {"at": None, "kcal": 700, "carbs_g": 140.0, "protein_g": 30.0, "fat_g": 5.0}
+        ]
+        result = mp.check_day(facts, items, [], 70.0)
+        self.assertEqual(1, result["untimed_items"])
+        ride = result["sessions"][0]
+        self.assertEqual(0.0, ride["before"]["carbs_g"])
+        self.assertEqual("unknown", ride["before"]["check"]["status"])
+        self.assertEqual("unknown", ride["during"]["check"]["status"])
+        self.assertEqual(-110, result["protein_target"]["difference"])
+        timed = mp.check_day(facts, [{**items[0], "at": "2026-12-13T07:00"}], [], 70.0)
+        self.assertEqual(0, timed["untimed_items"])
+        self.assertEqual("below", timed["sessions"][0]["before"]["check"]["status"])
+
+    def test_targets_follow_the_long_runs_and_rides_and_a_known_duration(self) -> None:
         day = date(2026, 12, 13)
         # The session list's rule (#4912): its duration, whatever the sport.
         long = {**RIDE, "sport": "strength", "duration_s": float(mp.LONG_SESSION_S)}
@@ -241,6 +348,10 @@ class MealPlanRuleTests(unittest.TestCase):
         # A duration of 0 is unknown.
         zero = mp.session_windows(day, {**RIDE, "duration_s": 0}, 70.0)
         self.assertIsNone(zero["end"])
+        result = mp.check_day(
+            {"date": day.isoformat(), "targets": {}, "sessions": [zero]}, [], [], 70.0
+        )
+        self.assertIsNone(result["sessions"][0]["during"]["carbs_g"])
         # A brick session that starts as the ride ends gives no recovery.
         brick = mp.session_windows(
             day, {**RIDE, "start": "18:00", "sport": "run"}, 70.0
@@ -273,6 +384,19 @@ class MealPlanRuleTests(unittest.TestCase):
         unknown = mp.pre_session_fit(mp.energy_shares({"kcal": None}), None)
         self.assertIsNone(unknown["fits"])
 
+    def test_invalid_items_are_refused(self) -> None:
+        for items in (
+            [],
+            [{"product_id": "p1", "template_id": "t1"}],
+            [{"name": "x"}],
+            [{"kcal": 1, "time": "25:99"}],
+            [{"kcal": 1, "meal_type": "brunch"}],
+            [{"kcal": 1, "unknown": 1}],
+            [{"kcal": 1, "meal_type": "during_session"}],
+        ):
+            with self.subTest(items=items), self.assertRaises(AppError):
+                mp.proposed_items(items)
+
 
 class MealPlanServiceTests(unittest.TestCase):
     def test_facts_cover_today_to_plus_three(self) -> None:
@@ -293,6 +417,41 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual("p1", facts["usual_meals"][0]["product_id"])
         self.assertEqual("t1", facts["saved_meals"][0]["id"])
 
+    def test_check_resolves_products_and_a_pot_by_cooked_grams(self) -> None:
+        result = mp.MealPlanService(_reads()).check(
+            {
+                "date": "2026-12-13",
+                "items": [
+                    {"product_id": "p1", "amount": 200, "unit": "g", "time": "07:00"},
+                    {"template_id": "t1", "cooked_g": 400, "time": "19:00"},
+                ],
+            }
+        )
+        self.assertEqual(126, result["items"][0]["kcal"])
+        self.assertEqual(400, result["items"][1]["kcal"])
+        self.assertIsNone(result["items"][1]["fat_g"])
+        self.assertEqual(526, result["total"]["kcal"])
+        self.assertIsNone(result["total"]["fat_g"])
+        self.assertEqual(2700, result["targets"]["kcal"])
+
+    def test_check_refuses_a_day_outside_the_horizon_and_unknown_records(self) -> None:
+        service = mp.MealPlanService(_reads())
+        for arguments in (
+            {"date": "2026-12-16", "items": [{"kcal": 1}]},
+            {"date": "2026-12-11", "items": [{"kcal": 1}]},
+            {"date": "morgen", "items": [{"kcal": 1}]},
+            {
+                "date": "2026-12-12",
+                "items": [{"product_id": "nope", "amount": 1, "unit": "g"}],
+            },
+            {"date": "2026-12-12", "items": [{"template_id": "t1"}]},
+            # The diary's bounds of one entry.
+            {"date": "2026-12-12", "items": [{"kcal": 1e300}]},
+            {"date": "2026-12-12", "items": [{"kcal": 1, "carbs_g": 1001}]},
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(AppError):
+                service.check(arguments)
+
     def test_the_plan_pack_stays_within_its_budget(self) -> None:
         many = [
             _entry(
@@ -312,7 +471,10 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertLessEqual(coach_context_json_size(pack), PACK_CHARS)
         self.assertEqual(mp.USUAL_LIMIT, len(pack["facts"]["usual_meals"]))
         self.assertEqual(4, len(pack["facts"]["days"]))
-        self.assertIn("calculate_food_nutrition", pack["more"])
+        self.assertIn("check_meal_plan", pack["more"])
+        ride_day = pack["facts"]["days"][1]
+        self.assertEqual(["d1"], [d["id"] for d in ride_day["drafts"]["entries"]])
+        self.assertEqual(400, ride_day["drafts"]["kcal"])
 
     def test_the_plan_task_needs_its_read(self) -> None:
         reads: Any = SimpleNamespace()

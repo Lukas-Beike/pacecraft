@@ -69,6 +69,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/add-product` | Session + CSRF | after access | Add a saved product to a logged meal as one more component. |
 | GET | `/api/nutrition/entry/components` | Session | no | The components of a logged meal, as the edit addresses them (#3948). |
 | POST | `/api/nutrition/entry/components` | Session + CSRF | after access | Remove, resize, swap or add components of a logged meal, and change its day, type or time (#3948, #3985, #4270). |
+| POST | `/api/nutrition/entry/confirm` | Session + CSRF | after access | Take a draft meal of a meal plan over as eaten (#4932). |
 | POST | `/api/nutrition/entry/delete` | Session + CSRF | after access | Delete a logged meal. |
 | POST | `/api/nutrition/entry/estimate` | Session + CSRF | after access | Mark a meal's amounts as estimated (restaurant, friends), or clear the mark. |
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
@@ -681,7 +682,9 @@ those fields plus `automatic`, or null) and, when Garmin reports any, `hydration
 `goal_ml`, `sweat_loss_ml`, `activity_intake_ml`, `source`); a
 macro total is `null` unless every entry reports it. `macro_ranges` maps
 `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
-calendar allow it.
+calendar allow it. `drafts` lists the day's draft meals of a meal plan (#4932),
+entries with `planned` true that no total, range or sync counts; a past day
+has none.
 
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
 an invalid `date`.
@@ -818,6 +821,19 @@ Komponenten enthalten."; 400 "Ungültige Komponentenmenge." or
 "Komponentenmenge muss größer als 0 sein."; 404 `food_not_found`, 404
 `nutrition_product_not_found`, 409 `nutrition_product_archived`, 400
 `food_unit_mismatch` and 400 `food_energy_missing` for a swap or add target.
+
+### `POST /api/nutrition/entry/confirm`
+
+Request: JSON body `{"id": string}`, the draft's entry id.
+
+Response: 200 `{"ok": true, "entry", "change"}`; the entry now counts
+everywhere at the time of the tap, with `remote_intervals` when its day's
+totals go to Intervals.icu; `change` is the undo reference.
+
+Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht
+gefunden."; 409 `not_a_draft` "Die Mahlzeit ist schon erfasst."; 409
+`draft_in_future` "Ein Entwurf eines späteren Tages kann noch nicht gegessen
+sein."
 
 ### `POST /api/nutrition/entry/delete`
 

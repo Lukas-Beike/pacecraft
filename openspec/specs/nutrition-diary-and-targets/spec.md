@@ -564,6 +564,24 @@ The system SHALL let the athlete mark a diary day `complete` or `exclude` for th
 
 Evidence: `backend/nutrition/diary_day_marks.py`, `backend/nutrition/energy_balance.py::day_reason`; `tests/test_nutrition_day_marks.py`, `tests/test_energy_balance.py`.
 
+### Requirement: The check of a proposed meal day
+The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 3 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.
+
+#### Scenario: A proposed day is checked
+- **WHEN** a client checks a day of 150 g of a saved product at 07:00 and a saved meal at 12:30 before a 2 h ride at 16:00
+- **THEN** the result holds each item's nutrients, the proposed, eaten and total sums, each against its range or the kcal target, and the carbohydrates before and during the ride; an unknown nutrient keeps its sum unknown, never 0, and an item without a time leaves a window's check unknown.
+
+Evidence: `backend/nutrition/meal_plan.py::MealPlanService.check`; `tests/test_nutrition_meal_plan.py`.
+
+### Requirement: Draft meals of a meal plan
+A diary entry MAY be a draft meal (`planned`) for today to today + 3, saved by an MCP client within the Schreibend scope or in the app (#4932). A draft SHALL count nowhere (day totals, ranges, the energy model, completeness, product usage, the Intervals.icu totals) until the athlete takes it over as eaten, by one tap or by the client on the athlete's word; a later day's draft cannot be eaten yet. Drafts of past days SHALL expire, each delete recorded in the change history without a receipt.
+
+#### Scenario: A draft is taken over
+- **WHEN** a dinner draft of 700 kcal is saved for today and then taken over with 650 kcal
+- **THEN** the day's totals and the Intervals.icu totals do not change until it is eaten, and then hold 650 kcal at the time of the tap (athlete decision), or at a time the client names.
+
+Evidence: `backend/nutrition/diary.py::NutritionDiaryService.confirm_draft`, `backend/db/repositories.py::NutritionRepository.list_by_range`; `tests/test_nutrition.py`, `tests/test_intervals_nutrition_push.py`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

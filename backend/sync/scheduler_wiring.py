@@ -120,6 +120,8 @@ def build_sync_schedulers(
         try:
             with ctx.maintenance.operation():
                 ctx.nutrition.intervals_push().retry_pending()
+                # Draft meals of past days expire (athlete, #4932).
+                ctx.nutrition.diary_service().expire_drafts()
         except AppError as exc:
             if exc.reason != "maintenance":
                 raise

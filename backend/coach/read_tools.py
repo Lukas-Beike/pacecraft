@@ -20,6 +20,7 @@ from backend.nutrition.catalog import INCOMPLETE_PRODUCTS_NOTICE
 from backend.nutrition.diary import NutritionDiaryService
 from backend.nutrition.food_database import ambiguity
 from backend.nutrition.meal_library import NutritionMealLibraryService
+from backend.nutrition.meal_plan import MealPlanService
 from backend.nutrition.models import validate_iso_date
 
 # All ingredients of one meal fit one lookup, matching nutrition_components.
@@ -85,8 +86,11 @@ class CoachReadToolService:
         energy_view: Callable[[str | None], dict[str, Any]] | None = None,
         session_fuelling: Callable[[], dict[str, Any]] | None = None,
         race_week: Callable[[], dict[str, Any]] | None = None,
+        meal_plan: Callable[[], MealPlanService] | None = None,
     ) -> None:
         self._race_week = race_week
+        # The check of a proposed day (#4932).
+        self._meal_plan = meal_plan
         self._energy_view = energy_view
         self._session_fuelling = session_fuelling
         self._profile_service = profile_service
@@ -154,6 +158,8 @@ class CoachReadToolService:
             return self._food_database_read(name, arguments)
         if name == "list_incomplete_nutrition_products":
             return self._list_incomplete_products(arguments.get("audit") is True)
+        if name == "check_meal_plan" and self._meal_plan is not None:
+            return self._meal_plan().check(arguments)
         return None
 
     def _list_incomplete_products(self, audit: bool) -> dict[str, Any]:
@@ -345,7 +351,15 @@ class CoachReadToolService:
         )
         if arguments.get("date"):
             day = service.sync_status.get_day_summary(str(arguments["date"]))
-            return {"ok": True, "templates": templates, **product_projection, **day}
+            # The day's draft meals, outside every total (#4932).
+            drafts = service.drafts(str(day["date"]))
+            return {
+                "ok": True,
+                "templates": templates,
+                **product_projection,
+                **day,
+                "drafts": drafts,
+            }
         if arguments.get("start") and arguments.get("end"):
             start = validate_iso_date(arguments["start"])
             end = validate_iso_date(arguments["end"])

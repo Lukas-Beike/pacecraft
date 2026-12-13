@@ -132,8 +132,9 @@ class DiagnosticReportService:
 
         counts: dict[str, Any] = {
             "change_history": count("change_history"),
-            # Diary entries, so a release shows the diary kept its rows (#3234).
-            "nutrition_logs": count("nutrition_logs"),
+            # Eaten diary entries, so a release shows the diary kept its rows (#3234);
+            # draft meals expire and are no kept data (#4932).
+            "nutrition_logs": count("nutrition_logs WHERE planned = 0"),
             # Weights the athlete entered by hand that reads serve (#3252).
             "entered_weights": count(
                 "observations WHERE metric = 'weight' AND provider IS NULL "

@@ -1082,7 +1082,7 @@ NUTRITION_MACRO_FIELDS = ("carbs_g", "protein_g", "fat_g")
 _NUTRITION_ENTRY_COLUMNS = (
     "id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, "
     "fat_g, source, nutrition_basis, sync_state, created_at, updated_at, "
-    "logged_time_known, volume_ml, session_id"
+    "logged_time_known, volume_ml, session_id, planned"
 )
 
 
@@ -1130,6 +1130,7 @@ class NutritionRepository:
         entry["session_chosen"] = basis.pop(_GARMIN_LINK_CHOSEN, False) is True
         entry["nutrition_basis"] = basis
         entry["logged_time_known"] = bool(entry["logged_time_known"])
+        entry["planned"] = bool(entry["planned"])
         return entry
 
     @staticmethod
@@ -1141,7 +1142,10 @@ class NutritionRepository:
         """
         counts: Counter[str] = Counter()
         last: dict[str, str] = {}
-        for row in db.execute("SELECT meal_date, nutrition_basis FROM nutrition_logs"):
+        # A draft meal is no use of its products until it is eaten (#4932).
+        for row in db.execute(
+            "SELECT meal_date, nutrition_basis FROM nutrition_logs WHERE planned = 0"
+        ):
             day, text = row_values(row)
             try:
                 found = basis_product_ids(json.loads(text))
@@ -1172,8 +1176,8 @@ class NutritionRepository:
         now = self._now()
         entry_id = str(entry["id"])
         db.execute(
-            "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, fat_g, source, nutrition_basis, sync_state, created_at, updated_at, logged_time_known, volume_ml, session_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, fat_g, source, nutrition_basis, sync_state, created_at, updated_at, logged_time_known, volume_ml, session_id, planned) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 entry_id,
                 entry["meal_date"],
@@ -1192,6 +1196,7 @@ class NutritionRepository:
                 1 if entry.get("logged_time_known", True) else 0,
                 entry.get("volume_ml"),
                 entry.get("session_id"),
+                1 if entry.get("planned") is True else 0,
             ),
         )
         return self.get(db, entry_id) or entry
@@ -1211,7 +1216,7 @@ class NutritionRepository:
         if not existing:
             return None
         cursor = db.execute(
-            "UPDATE nutrition_logs SET meal_date=?, logged_at=?, meal_type=?, description=?, kcal=?, carbs_g=?, protein_g=?, fat_g=?, source=?, nutrition_basis=?, sync_state=?, logged_time_known=?, volume_ml=?, session_id=?, updated_at=? "
+            "UPDATE nutrition_logs SET meal_date=?, logged_at=?, meal_type=?, description=?, kcal=?, carbs_g=?, protein_g=?, fat_g=?, source=?, nutrition_basis=?, sync_state=?, logged_time_known=?, volume_ml=?, session_id=?, planned=?, updated_at=? "
             "WHERE id=?",
             (
                 entry["meal_date"],
@@ -1228,6 +1233,8 @@ class NutritionRepository:
                 1 if entry.get("logged_time_known", True) else 0,
                 entry.get("volume_ml"),
                 entry.get("session_id"),
+                # An update keeps a draft a draft unless it names the state.
+                1 if entry.get("planned", existing["planned"]) is True else 0,
                 now,
                 entry_id,
             ),
@@ -1243,21 +1250,28 @@ class NutritionRepository:
         cursor = db.execute("DELETE FROM nutrition_logs WHERE id = ?", (entry_id,))
         return cursor.rowcount > 0
 
-    def list_by_date(self, db: Any, meal_date: str) -> list[dict[str, Any]]:
+    def list_by_date(
+        self, db: Any, meal_date: str, *, planned: bool = False
+    ) -> list[dict[str, Any]]:
+        """The day's eaten entries, or with ``planned`` its draft meals only:
+        a draft counts nowhere until it is confirmed (#4932)."""
         rows = db.execute(
             f"SELECT {_NUTRITION_ENTRY_COLUMNS} "
-            "FROM nutrition_logs WHERE meal_date = ? ORDER BY logged_at ASC, created_at ASC",
-            (meal_date,),
+            "FROM nutrition_logs WHERE meal_date = ? AND planned = ? "
+            "ORDER BY logged_at ASC, created_at ASC",
+            (meal_date, int(planned)),
         ).fetchall()
         return [self._entry(row) for row in rows]
 
     def list_by_range(
-        self, db: Any, start_date: str, end_date: str
+        self, db: Any, start_date: str, end_date: str, *, planned: bool = False
     ) -> list[dict[str, Any]]:
+        """The eaten entries of the days, or with ``planned`` the drafts only."""
         rows = db.execute(
             f"SELECT {_NUTRITION_ENTRY_COLUMNS} "
-            "FROM nutrition_logs WHERE meal_date >= ? AND meal_date <= ? ORDER BY meal_date ASC, logged_at ASC",
-            (start_date, end_date),
+            "FROM nutrition_logs WHERE meal_date >= ? AND meal_date <= ? AND planned = ? "
+            "ORDER BY meal_date ASC, logged_at ASC",
+            (start_date, end_date, int(planned)),
         ).fetchall()
         return [self._entry(row) for row in rows]
 
