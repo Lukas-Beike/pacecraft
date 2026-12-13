@@ -216,6 +216,15 @@ class ShoppingListTests(unittest.TestCase):
         service.check(service.read()["items"][0]["key"], True)
         self.assertNotIn(key, json.loads(state["value"]))
 
+    def test_a_text_row_reopens_when_another_draft_names_the_same_text(self) -> None:
+        drafts = [_draft("d4", "Brot mit Honig", {"kind": "manual"})]
+        service = _service(drafts, {})
+        key = sl._text_key("Brot mit Honig")
+        self.assertTrue(service.check(key, True)["without_product"][0]["checked"])
+        drafts.append(_draft("d6", "Brot mit Honig", {"kind": "manual"}))
+        again = service.read()["without_product"][0]
+        self.assertEqual((2, False), (again["meals"], again["checked"]))
+
     def test_a_mark_needs_a_boolean_and_a_row_of_the_list(self) -> None:
         service = _service(list(DRAFTS), {})
         for key, checked, reason in (

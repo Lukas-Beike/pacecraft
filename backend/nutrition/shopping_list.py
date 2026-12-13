@@ -226,8 +226,11 @@ class ShoppingListService:
 
     @staticmethod
     def _worth(row: Mapping[str, Any]) -> float:
-        """What a mark stands for: the row's amount (0 for a text row)."""
-        return float(row.get("amount") or 0)
+        """What a mark stands for: the row's amount, for a text row the number
+        of drafts it stands in (a new draft with the same text reopens it)."""
+        if row.get("amount") is None:
+            return float(row.get("meals") or 0)
+        return float(row["amount"])
 
     def read(self) -> dict[str, Any]:
         first, last, items, text = self._rows()
