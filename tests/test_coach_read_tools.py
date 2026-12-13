@@ -58,6 +58,7 @@ class CoachReadToolServiceTests(unittest.TestCase):
         )
 
     def test_read_nutrition_day_and_range(self):
+        self.nutrition_diary.drafts.return_value = [{"id": "draft-1"}]
         day_res = self.service.execute("read_nutrition", {"date": "2026-03-30"})
         self.assertEqual(
             day_res,
@@ -66,8 +67,11 @@ class CoachReadToolServiceTests(unittest.TestCase):
                 "templates": [{"id": "template-1"}],
                 "date": "2026-03-30",
                 "total_kcal": 2100,
+                # The day's draft meals, outside every total (#4932).
+                "drafts": [{"id": "draft-1"}],
             },
         )
+        self.nutrition_diary.drafts.assert_called_once_with("2026-03-30")
         self.nutrition_diary.sync_status.get_day_summary.assert_called_once_with(
             "2026-03-30"
         )

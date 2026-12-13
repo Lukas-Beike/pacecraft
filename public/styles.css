@@ -850,6 +850,11 @@ textarea,
 @media (max-width: 360px) { .nutrition-toolbar { flex-wrap: wrap; } .nutrition-toolbar label { flex: 1 1 100%; order: -1; } }
 .nutrition-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: 12px; margin: 18px 0; }
 .nutrition-total, .nutrition-card { padding: 16px; }
+/* A draft meal of a meal plan counts nowhere until "Gegessen" (#4932). */
+.nutrition-card.nutrition-draft { border-style: dashed; background: var(--transparent); box-shadow: none; }
+.nutrition-draft > p { color: var(--muted); }
+.nutrition-draft-actions { margin-top: 10px; }
+.nutrition-draft-total { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .85rem; }
 .nutrition-total { min-width: 0; overflow-wrap: break-word; hyphens: auto; }
 .nutrition-total.nutrition-below-range { box-shadow: inset 0 -3px 0 var(--orange), var(--shadow-soft); }
 .nutrition-total.nutrition-above-range { box-shadow: inset 0 -3px 0 var(--blue), var(--shadow-soft); }

@@ -9,6 +9,7 @@ from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.athlete.clock import AthleteLocalClock
+from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
 from backend.nutrition import (
     meal_type_from_hour,
@@ -875,6 +876,121 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
         self.assertEqual(summary["total_protein_g"], 40.0)
         self.assertEqual(summary["total_fat_g"], 25.0)
         self.assertEqual(summary["entry_count"], 2)
+
+    def test_draft_meals_count_nowhere_until_eaten_and_expire(self) -> None:
+        # #4932: today is 2026-09-24. A draft is in no total, range, usage or
+        # read of the energy model; taken over it counts at its planned time.
+        product = self.library.product_catalog.save_product(
+            {"name": "Skyr", "basis_amount": 100, "basis_unit": "g", "kcal": 60}
+        )
+        eaten = self.service.log_meal(
+            {"meal_date": "2026-09-24", "description": "Müsli", "kcal": 400}
+        )
+        draft = self.service.log_meal(
+            {
+                "meal_date": "2026-09-24",
+                "meal_type": "dinner",
+                "product_id": product["id"],
+                "amount": 200,
+                "unit": "g",
+                "planned": True,
+            }
+        )
+        later = self.service.log_meal(
+            {
+                "meal_date": "2026-09-27",
+                "description": "Pasta",
+                "kcal": 700,
+                "planned": True,
+            }
+        )
+        summary = self.service.sync_status.get_day_summary("2026-09-24")
+        self.assertEqual((400, 1), (summary["total_kcal"], summary["entry_count"]))
+        days = self.service.get_range_summary("2026-09-24", "2026-09-27")
+        self.assertEqual(
+            {"2026-09-24": 400},
+            {d["date"]: d["total_kcal"] for d in days if d["entry_count"]},
+        )
+        repository = NutritionRepository(lambda: self.fixed_now)
+        with self.manager.reader() as db:
+            # The reads of the energy model, Verlauf and the week review.
+            listed = repository.list_by_range(db, "2026-09-01", "2026-09-30")
+            self.assertEqual([eaten["id"]], [e["id"] for e in listed])
+            self.assertEqual({}, repository.product_usage(db))
+        self.assertEqual(
+            [draft["id"]], [d["id"] for d in self.service.drafts("2026-09-24")]
+        )
+        self.assertEqual(120, self.service.drafts("2026-09-24")[0]["kcal"])
+        # Only today to today + 3; a later day's draft cannot be eaten yet.
+        for day in ("2026-09-23", "2026-09-28"):
+            with self.subTest(day=day), self.assertRaises(AppError) as raised:
+                self.service.log_meal(
+                    {"meal_date": day, "description": "X", "kcal": 1, "planned": True}
+                )
+            self.assertEqual("draft_out_of_range", raised.exception.reason)
+        # Editing a draft's day keeps it inside the same range.
+        for day in ("2026-09-23", "2026-09-28"):
+            with self.subTest(edit=day), self.assertRaises(AppError) as raised:
+                self.service.correct_meal(later["id"], {"meal_date": day})
+            self.assertEqual("draft_out_of_range", raised.exception.reason)
+        self.assertEqual(
+            "2026-09-26",
+            self.service.correct_meal(later["id"], {"meal_date": "2026-09-26"})[
+                "meal_date"
+            ],
+        )
+        later = self.service.get_meal(later["id"])
+        with self.assertRaises(AppError) as raised:
+            self.service.confirm_draft(later["id"])
+        self.assertEqual("draft_in_future", raised.exception.reason)
+        with self.assertRaises(AppError) as raised:
+            self.service.confirm_draft(eaten["id"])
+        self.assertEqual("not_a_draft", raised.exception.reason)
+        confirmed = self.service.confirm_draft(draft["id"])
+        # Eaten now (athlete): the planned dinner at 18:00 takes the tap's 12:00.
+        self.assertEqual("2026-09-24T12:00", confirmed["logged_at"])
+        self.assertTrue(confirmed["logged_time_known"])
+        summary = self.service.sync_status.get_day_summary("2026-09-24")
+        self.assertEqual((520, 2), (summary["total_kcal"], summary["entry_count"]))
+        self.assertEqual([], self.service.drafts("2026-09-24"))
+        with self.manager.reader() as db:
+            self.assertEqual(
+                {product["id"]: (1, "2026-09-24")}, repository.product_usage(db)
+            )
+
+    def test_draft_meals_of_past_days_expire_into_the_change_history(self) -> None:
+        draft = self.service.log_meal(
+            {
+                "meal_date": "2026-09-24",
+                "description": "Plan",
+                "kcal": 500,
+                "planned": True,
+            }
+        )
+        kept = self.service.log_meal(
+            {
+                "meal_date": "2026-09-25",
+                "description": "Plan",
+                "kcal": 500,
+                "planned": True,
+            }
+        )
+        self.assertEqual(0, self.service.expire_drafts())
+        # The next morning yesterday's draft is gone, and no past day shows one.
+        self.service._local_now = lambda: datetime(2026, 9, 25, 7, 0, tzinfo=UTC)
+        self.assertEqual([], self.service.drafts("2026-09-24"))
+        self.assertEqual(1, self.service.expire_drafts())
+        with self.assertRaises(AppError):
+            self.service.get_meal(draft["id"])
+        self.assertTrue(self.service.get_meal(kept["id"])["planned"])
+        with self.manager.reader() as db:
+            actions = [
+                (row["entity_id"], row["action"])
+                for row in db.execute(
+                    "SELECT entity_id, action FROM change_history ORDER BY created_at"
+                )
+            ]
+        self.assertIn((draft["id"], "delete"), actions)
 
     def test_range_summary_and_unsynced_dates(self) -> None:
         self.service.log_meal(

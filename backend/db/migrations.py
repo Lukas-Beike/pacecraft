@@ -40,6 +40,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V36,
     SHAPE_SCHEMA_V37,
     SHAPE_SCHEMA_V38,
+    SHAPE_SCHEMA_V39,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1071,6 +1072,19 @@ def _diary_day_marks(db: Any) -> None:
     execute_ddl(db, _V39_DIARY_DAY_MARKS_DDL)
 
 
+# Frozen copy of the v40 draft meal column and its index (#4932); the live DDL
+# may change later.
+_V40_PLANNED_ENTRIES_DDL: Final = """
+    ALTER TABLE nutrition_logs ADD COLUMN planned INTEGER NOT NULL DEFAULT 0 CHECK (planned IN (0, 1));
+    CREATE INDEX idx_nutrition_logs_planned ON nutrition_logs(meal_date) WHERE planned = 1"""
+
+
+def _planned_entries(db: Any) -> None:
+    """Schema v40: the draft mark of a diary entry (#4932); every stored entry
+    is eaten (0) and keeps every value."""
+    execute_ddl(db, _V40_PLANNED_ENTRIES_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1085,5 +1099,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V35: (SHAPE_SCHEMA_V36, _retire_training),
     SHAPE_SCHEMA_V36: (SHAPE_SCHEMA_V37, _race_fuelling_plans),
     SHAPE_SCHEMA_V37: (SHAPE_SCHEMA_V38, _session_tolerance),
-    SHAPE_SCHEMA_V38: (SHAPE_CURRENT, _diary_day_marks),
+    SHAPE_SCHEMA_V38: (SHAPE_SCHEMA_V39, _diary_day_marks),
+    SHAPE_SCHEMA_V39: (SHAPE_CURRENT, _planned_entries),
 }

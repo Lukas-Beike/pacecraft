@@ -82,14 +82,22 @@ class NutritionHttpApiTests(unittest.TestCase):
             "total_kcal": 2000,
             "entry_count": 3,
         }
+        self.diary_service.drafts.return_value = []
         handled = dispatch_route(self.get_routes, self.handler, "/api/nutrition/day")
         self.assertTrue(handled)
         self.diary_service.sync_status.get_day_summary.assert_called_once_with(
             "2026-09-24"
         )
+        self.diary_service.drafts.assert_called_once_with("2026-09-24")
         self.handler.send_json.assert_called_once_with(
             200,
-            {"ok": True, "date": "2026-09-24", "total_kcal": 2000, "entry_count": 3},
+            {
+                "ok": True,
+                "date": "2026-09-24",
+                "total_kcal": 2000,
+                "entry_count": 3,
+                "drafts": [],
+            },
         )
 
     def test_day_reference_uses_weight_and_logged_energy(self) -> None:

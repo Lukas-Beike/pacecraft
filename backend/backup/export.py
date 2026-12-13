@@ -102,7 +102,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # (schema v38, #4925).
 # Version 29 adds diary_day_marks.jsonl, the athlete's marks of diary days
 # (schema v39, #4922).
-PRIVACY_EXPORT_FORMAT_VERSION = 29
+# Version 30 adds planned to nutrition_logs.jsonl: 1 marks a draft meal of a
+# meal plan that counts nowhere until confirmed (schema v40, #4932).
+PRIVACY_EXPORT_FORMAT_VERSION = 30
 
 
 class PrivacyArchiveExportService:

@@ -122,6 +122,8 @@ EXPORT_FORMAT_FOR_SCHEMA = {
     38: 28,
     # #4922: the athlete's marks of diary days.
     39: 29,
+    # #4932: the draft mark of diary entries.
+    40: 30,
 }
 
 # Key/value families (exact key or prefix ending in ":") and what the privacy

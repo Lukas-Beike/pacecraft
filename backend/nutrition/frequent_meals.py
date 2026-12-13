@@ -71,6 +71,7 @@ class FrequentMealsService:
             rows = db.execute(
                 "SELECT id, description, kcal, carbs_g, protein_g, fat_g FROM nutrition_logs "
                 "WHERE meal_type = ? AND meal_date >= ? AND meal_date <= ? "
+                "AND planned = 0 "
                 "ORDER BY meal_date DESC, logged_at DESC, id",
                 (
                     kind,
@@ -79,7 +80,7 @@ class FrequentMealsService:
                 ),
             ).fetchall()
             copied = db.execute(
-                "SELECT COUNT(*) AS n FROM nutrition_logs WHERE meal_type = ? AND meal_date = ?",
+                "SELECT COUNT(*) AS n FROM nutrition_logs WHERE meal_type = ? AND meal_date = ? AND planned = 0",
                 (kind, previous),
             ).fetchone()["n"]
         groups: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -140,7 +141,7 @@ class FrequentMealsService:
         # The meals of one day keep their type unless another is named: both need it here.
         rows = db.execute(
             "SELECT id FROM nutrition_logs WHERE meal_type = ? AND meal_date = ? "
-            "ORDER BY logged_at, id LIMIT ?",
+            "AND planned = 0 ORDER BY logged_at, id LIMIT ?",
             (
                 _meal_type(payload.get("meal_type")),
                 validate_iso_date(payload.get("from_date")),

@@ -90,6 +90,31 @@ class FrequentMealsTests(unittest.TestCase):
             {"date": "2026-09-21", "count": 0},
         )
 
+    def test_a_draft_meal_is_neither_ranked_counted_nor_copied(self) -> None:
+        # #4932: a draft counts nowhere until it is eaten.
+        self.log("2026-09-23", "Haferflocken", 400)
+        self.log("2026-09-24", "Plan", 500, planned=True)
+        self.log("2026-09-25", "Plan", 500, planned=True)
+        found = self.frequent.read("breakfast")
+        self.assertEqual(
+            [i["description"] for i in found["frequent"]], ["Haferflocken"]
+        )
+        self.assertEqual(found["previous"], {"date": "2026-09-23", "count": 1})
+        # Tomorrow's "previous" is today, which holds only a draft.
+        self.assertEqual(
+            self.frequent.read("breakfast", "2026-09-25")["previous"],
+            {"date": "2026-09-24", "count": 0},
+        )
+        with self.assertRaises(AppError):
+            self.frequent.relog({"meal_type": "breakfast", "from_date": "2026-09-24"})
+        copied = self.frequent.relog(
+            {"meal_type": "breakfast", "from_date": "2026-09-23"}
+        )
+        self.assertEqual(
+            [e["description"] for e in copied["entries"]], ["Haferflocken"]
+        )
+        self.assertFalse(copied["entries"][0]["planned"])
+
     def test_a_bad_type_or_date_is_refused(self) -> None:
         with self.assertRaises(AppError):
             self.frequent.read("brunch")
