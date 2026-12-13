@@ -108,11 +108,15 @@ The system SHALL let the athlete in Ernährung › Produkte list the saved meals
 Evidence: `backend/http_api/nutrition.py::NutritionPostRoutes._save_template`, `backend/nutrition/meal_library.py::NutritionMealLibraryService.save_template_from_meal`, `public/nutrition-templates.js`; `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_composition.py::NutritionCompositionTests::test_saved_meal_routes_keep_log_and_delete_with_the_server_values`, `tests/test_nutrition_uncertain_flag.py::UncertainMealFlagTests::test_the_compose_dialog_logs_an_estimate_component_like_the_mcp_tool`, `e2e/saved-meals.spec.js`, `backend/nutrition/frequent_meals.py::FrequentMealsService`, `backend/http_api/nutrition_relog.py`, `public/nutrition-templates.js::renderNutritionRelog`, `tests/test_frequent_meals.py`, `tests/test_idempotency.py`, `e2e/nutrition-relog.spec.js`.
 
 ### Requirement: A logged meal's components are edited directly
-The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its name and source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
+The system SHALL let the athlete remove a component of a logged meal, change its amount, or swap it for another database food or saved product, addressed by position, or add one as a new component (#4270). The server SHALL scale the stored snapshot or calculate from the food or product ID and the amount; a client SHALL send no nutrient values. The meal keeps its source, becomes a composite, gets a change-history record and has its date marked pending; templates stay unchanged.
 
 #### Scenario: Change an amount
 - **WHEN** the athlete sets a component to a new amount
 - **THEN** its nutrients scale with the amount from its stored origin, the other components stay as stored, and the meal totals follow.
+
+#### Scenario: The description follows the components
+- **WHEN** components change and the description starts with an amount in g, ml, portions or packages (a component list the Coach wrote), also by a Coach correction of the components that names no description
+- **THEN** it is rebuilt as "<amount> <name>, ..." from the stored component names (#4969); any other name, or a description the correction names, stays, and undo restores it with the components.
 
 #### Scenario: Swap a component
 - **WHEN** the athlete swaps a component for another food or product
@@ -537,6 +541,28 @@ The system SHALL store per Garmin activity the athlete's gut tolerance (schema v
 - **THEN** it is refused with 400 `session_not_found` or `invalid_tolerance` and nothing is stored.
 
 Evidence: `backend/nutrition/session_tolerance.py`, `backend/db/session_tolerance_store.py`; `tests/test_nutrition_session_fuelling.py`.
+
+### Requirement: Caffeine in the race plan
+The system SHALL read a plan step's caffeine from its linked own product's optional `caffeine_mg` (0-1000 per basis, in `details`), scaled by the step's carbohydrates over the product's; unknown stays unknown, never 0. The read gives each step, the known total with `unknown_steps`, mg/kg and the reference of 3 mg/kg 60 min before the start, 1-2 mg/kg late from 2 h, 6 mg/kg most and EFSA 200 mg at once and 400 mg a day. Nothing is proposed or stored (athlete, #4930).
+
+#### Scenario: A gel and an unlinked step
+- **WHEN** a gel holds 100 mg and 50 g carbohydrate per basis, a step has 25 g of it and another step has no product link
+- **THEN** the first step is 50 mg, the second unknown, and the total reads 50 mg with 1 unknown step.
+
+Evidence: `backend/nutrition/race_plan.py::caffeine`, `backend/nutrition/catalog.py::_caffeine`; `tests/test_nutrition_race_plan.py`, `tests/test_nutrition_products.py`, `tests/nutrition-race.test.cjs`.
+
+### Requirement: Diary day mark
+The system SHALL let the athlete mark a diary day `complete` or `exclude` for the energy model (schema v39, #4922); the mark replaces the completeness rule for that day. The app (`PUT /api/nutrition/day-mark`) and the Schreibend MCP credential (`set_diary_day_mark`) set or clear it with receipt and undo.
+
+#### Scenario: Marked day
+- **WHEN** a day is marked `complete` with at least one entry, or `exclude`
+- **THEN** every figure built on complete days counts the first whatever its entries and intake and leaves out the second, whose weigh-in stays; the anomaly list ignores the mark.
+
+#### Scenario: Refused mark
+- **WHEN** a mark names a day after today, an unknown mark, or `complete` on a day without entries
+- **THEN** it is refused with 400 `invalid_day_mark` or `day_mark_without_entries` and nothing is stored.
+
+Evidence: `backend/nutrition/diary_day_marks.py`, `backend/nutrition/energy_balance.py::day_reason`; `tests/test_nutrition_day_marks.py`, `tests/test_energy_balance.py`.
 
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.

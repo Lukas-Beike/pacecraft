@@ -46,6 +46,8 @@ def build_history(ctx: AppContext) -> HistoryServices:
             "race_fuelling_plan": nutrition.race_plan(),
             # The gut tolerance marks of fuelled sessions (#4925).
             "session_tolerance": nutrition.session_tolerance(),
+            # The athlete's marks of diary days (#4922).
+            "diary_day_mark": nutrition.day_marks(),
         }
 
     def change_history_service() -> ChangeHistoryService:

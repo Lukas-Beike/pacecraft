@@ -47,6 +47,8 @@ _NUTRITION_TOOLS = frozenset(
         "delete_nutrition_entry",
         # A session's gut tolerance is nutrition data (#4925).
         "save_session_tolerance",
+        # A day's mark for the energy model is nutrition data (#4922).
+        "set_diary_day_mark",
     }
 )
 

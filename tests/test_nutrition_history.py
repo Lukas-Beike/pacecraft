@@ -88,6 +88,35 @@ class NutritionHistoryTests(NutritionHistoryCase):
         with self.manager.unit_of_work() as db:
             undo.apply_many(db, changes)
 
+    def test_undo_of_a_component_edit_restores_the_description_too(self) -> None:
+        skyr = self.library.product_catalog.save_product(
+            {"name": "Skyr", "basis_amount": 100, "basis_unit": "g", "kcal": 60,
+             "carbs_g": 4, "protein_g": 11, "fat_g": 0.2, "source": "manual"}
+        )  # fmt: skip
+        entry = self.diary.log_meal(
+            {
+                "meal_date": MEAL_DATE,
+                "description": "200 g Skyr Natur",
+                "components": [
+                    {
+                        "kind": "local_product",
+                        "product_id": skyr["id"],
+                        "amount": 200,
+                        "unit": "g",
+                    }
+                ],
+            }
+        )
+        revision = self.diary.meal_components(entry["id"])["revision"]
+        edited, changes = self.collected(
+            lambda: self.diary.edit_components(
+                entry["id"], [{"index": 0, "amount": 50}], revision
+            )
+        )
+        self.assertEqual(edited["description"], "50 g Skyr")
+        self.undo(changes)
+        self.assertEqual(self.diary.get_meal(entry["id"]), entry)
+
     def test_undo_of_a_logged_meal_removes_it(self) -> None:
         entry, changes = self.collected(lambda: self.diary.log_meal(MEAL))
         self.assertEqual([change["action"] for change in changes], ["create"])

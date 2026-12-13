@@ -137,6 +137,10 @@ class EnergySources:
     water_days: Callable[[Any, date, date], Collection[date]] = field(
         default=lambda _db, _start, _end: ()
     )
+    # The athlete's own mark per day, "complete" or "exclude" (#4922).
+    day_marks: Callable[[Any, date, date], Mapping[date, str]] = field(
+        default=lambda _db, _start, _end: {}
+    )
 
 
 # A session this long makes a low carbohydrate day show on the scale (#4047).
@@ -652,12 +656,13 @@ def read_energy_inputs(
         entries.setdefault(date.fromisoformat(str(entry["meal_date"])), []).append(
             entry
         )
+    marks = sources.day_marks(db, start, end)
     days: dict[date, DayInputs] = {}
     day = start
     while day <= end:
         days[day] = _day_inputs(
             day, entries.get(day, []), health.get(day.isoformat(), {}), weights,
-            trend, costs, step_m,
+            trend, costs, step_m, marks.get(day),
         )  # fmt: skip
         day += timedelta(days=1)
     if older_day is not None and older_day < start:
@@ -1312,8 +1317,10 @@ def _day_inputs(
     trend: Mapping[date, float],
     costs: Sequence[SessionCost],
     step_m: float | None,
+    mark: str | None,
 ) -> DayInputs:
-    """One day's intake, flags, weigh-in and own activity (sessions + NEAT)."""
+    """One day's intake, flags, weigh-in and own activity (sessions + NEAT),
+    with the athlete's mark of it."""
     today = [c for c in costs if c.day == day]
     steps, floors = _number(health.get("steps")), _number(health.get("floors"))
     mass = weight_on(trend, day)
@@ -1369,4 +1376,5 @@ def _day_inputs(
         if floors is None
         else energy.floors_outside_sessions(floors, climb),
         unfinished=unfinished,
+        mark=mark,
     )

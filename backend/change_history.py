@@ -59,6 +59,9 @@ ENTITY_TYPES = {
     # The gut tolerance of one fuelled session; its entity id is the Garmin
     # activity id (#4925).
     "session_tolerance",
+    # The athlete's mark of one diary day for the energy model; its entity id is
+    # the day (#4922).
+    "diary_day_mark",
 }
 RACE_FUELLING_PLAN_FIELDS = (
     "race_date",
@@ -261,6 +264,7 @@ NUTRITION_PRODUCT_FIELDS = (
     "portion_unit",
     "package_amount",
     "package_unit",
+    "caffeine_mg",
 )
 # A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
@@ -417,6 +421,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         "race_fuelling_plan": set(RACE_FUELLING_PLAN_FIELDS),
         # The session's local day names the line; it is read, never restored.
         "session_tolerance": {"mark", "symptoms", "date"},
+        "diary_day_mark": {"mark", "date"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:
@@ -514,8 +519,10 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("session_chosen",),
     ),
     # Schema v33 (#3452): a product's portion and package size.
+    # #4930: its caffeine per basis.
     "nutrition_product": (
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
+        ("caffeine_mg",),
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.
@@ -539,6 +546,14 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 }
 
 
+# Added fields whose value belongs to an older state of the record (a caffeine
+# counts per basis): once set, a row recorded without them no longer matches,
+# so its undo goes stale instead of leaving the value on another basis (#4930).
+_AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
+    "nutrition_product": frozenset({"caffeine_mg"}),
+}
+
+
 def accepted_audit_hashes(entity_type: str, value: dict[str, Any] | None) -> set[str]:
     """Return the hashes a current projection may match for a recorded row."""
     accepted = {audit_hash(value)}
@@ -546,8 +561,11 @@ def accepted_audit_hashes(entity_type: str, value: dict[str, Any] | None) -> set
         return accepted
     generations = [dict(value)]
     legacy = dict(value)
+    ending = _AUDIT_FIELDS_ENDING_LEGACY_MATCH.get(entity_type, frozenset())
     for added in reversed(_FIELDS_ADDED_TO_AUDIT.get(entity_type, ())):
         if any(field in legacy for field in added):
+            if any(legacy.get(field) is not None for field in ending & set(added)):
+                break
             legacy = {key: item for key, item in legacy.items() if key not in added}
             generations.append(legacy)
     if retired := _FIELDS_RETIRED_FROM_AUDIT.get(entity_type):

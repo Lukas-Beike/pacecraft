@@ -43,6 +43,7 @@ and repair details remain with the provider capabilities.
 | `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
 | `save_session_tolerance` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Gut tolerance per session` | `test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope` |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
+| `set_diary_day_mark` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Diary day mark` | `test_the_coach_marks_a_diary_day_for_the_energy_model_and_clears_it` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachUndoToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
 | `update_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope` | `test_nutrition_correction_preserves_fields` |
@@ -300,6 +301,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.portion_unit` (string/null; one of `"g"`, `"ml"`, `null`)
 - `payload.package_amount` (number/null; >0; ≤10000)
 - `payload.package_unit` (string/null; one of `"g"`, `"ml"`, `null`)
+- `payload.caffeine_mg` (number/null; ≥0; ≤1000)
 - `_request`* (the envelope above)
 
 ### `save_nutrition_template`
@@ -387,6 +389,14 @@ effect `local_write`; gate domain `body`; receipt „Hautfalten gespeichert“; 
 - `folds_mm.triceps` (number ≥2 ≤80 or array ≥1 items ≤3 items)
 - `folds_mm.suprailiac` (number ≥2 ≤80 or array ≥1 items ≤3 items)
 - `replace`* (boolean)
+- `_request`* (the envelope above)
+
+### `set_diary_day_mark`
+
+effect `local_write`; gate domain `nutrition`; receipt „Tageswertung gespeichert“; proposal card „Tageswertung speichern“; fully tracked by change history.
+
+- `date` (string; date)
+- `mark` (string/null; one of `"complete"`, `"exclude"`, `null`)
 - `_request`* (the envelope above)
 
 ### `start_provider_refresh`

@@ -566,6 +566,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "race_fuelling_plan",
                 # The gut tolerance of one fuelled session (#4925).
                 "session_tolerance",
+                # The athlete's mark of one diary day (#4922).
+                "diary_day_mark",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

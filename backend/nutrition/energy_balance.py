@@ -28,7 +28,7 @@ from backend.performance.activity_energy import (
 
 METHOD_ID = "adaptive-expenditure"
 # Bump when a formula or constant below changes the estimate.
-METHOD_VERSION = 27
+METHOD_VERSION = 28
 # Days per window and windows per week of the rolling view (#3099, #3100).
 WINDOW_DAYS = 28
 # A window needs this many complete logging days, weigh-ins and days between
@@ -182,6 +182,9 @@ class DayInputs:
     salt_g: float | None = None
     salt_known_share: float = 0.0
     long_session: bool = False
+    # The athlete's own mark of the day, "complete" or "exclude" (#4922); None
+    # leaves the day to the completeness rule.
+    mark: str | None = None
 
 
 @dataclass(frozen=True)
@@ -316,11 +319,20 @@ def day_minimum_kcal(day: DayInputs, rmr_kcal: float | None) -> float | None:
     return MIN_DAY_REST_SHARE * (rmr_kcal + day_tef(day))
 
 
+COUNTED_REASONS = ("complete", "marked_complete")
+
+
 def day_reason(day: DayInputs | None, rmr_kcal: float | None) -> str:
-    """Why the model counts a day or not (#4922): "complete", "no_entries",
-    "few_entries" (below ``MIN_DAY_ENTRIES``) or "below_rest_share"."""
+    """Why the model counts a day or not (#4922): the athlete's mark replaces
+    the rule ("marked_exclude", or "marked_complete" with at least one entry),
+    else "complete", "no_entries", "few_entries" (below ``MIN_DAY_ENTRIES``) or
+    "below_rest_share"."""
+    if day is not None and day.mark == "exclude":
+        return "marked_exclude"
     if day is None or day.intake_kcal is None or not day.entries:
         return "no_entries"
+    if day.mark == "complete":
+        return "marked_complete"
     if day.entries < MIN_DAY_ENTRIES:
         return "few_entries"
     least = day_minimum_kcal(day, rmr_kcal)
@@ -329,8 +341,9 @@ def day_reason(day: DayInputs | None, rmr_kcal: float | None) -> str:
 
 def is_complete(day: DayInputs, rmr_kcal: float | None) -> bool:
     """Enough entries, and an intake of at least ``MIN_DAY_REST_SHARE`` of the
-    resting rate plus the day's TEF, whatever the day's training (#3553)."""
-    return day_reason(day, rmr_kcal) == "complete"
+    resting rate plus the day's TEF, whatever the day's training (#3553); or
+    the athlete's mark of the day (#4922)."""
+    return day_reason(day, rmr_kcal) in COUNTED_REASONS
 
 
 def day_status(day: DayInputs | None, rmr_kcal: float | None) -> dict[str, Any]:
@@ -338,8 +351,9 @@ def day_status(day: DayInputs | None, rmr_kcal: float | None) -> dict[str, Any]:
     reason = day_reason(day, rmr_kcal)
     least = None if day is None else day_minimum_kcal(day, rmr_kcal)
     return {
-        "counted": reason == "complete",
+        "counted": reason in COUNTED_REASONS,
         "reason": reason,
+        "mark": None if day is None else day.mark,
         "entries": 0 if day is None else day.entries,
         "min_entries": MIN_DAY_ENTRIES,
         "min_kcal": None if least is None else round(least),

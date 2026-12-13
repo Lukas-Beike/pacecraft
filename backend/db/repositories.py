@@ -66,6 +66,8 @@ PRODUCT_SIZE_FIELDS = (
     "package_amount",
     "package_unit",
 )
+# An own product's caffeine in mg per basis, in ``details``; absent is unknown (#4930).
+CAFFEINE_KEY = "caffeine_mg"
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
@@ -376,6 +378,9 @@ class NutritionProductRepository:
             product.update(
                 (key, details.get(key)) for key in PRODUCT_SIZE_FIELDS if key not in own
             )
+        else:
+            # Caffeine from the label (#4930) lives in details: no column for it.
+            product["caffeine_mg"] = details.get(CAFFEINE_KEY)
         return product
 
     @staticmethod
@@ -533,6 +538,17 @@ class NutritionProductRepository:
         ]
         return product
 
+    @staticmethod
+    def active_ids_by_name(db: Any) -> dict[str, builtins.list[str]]:
+        """The ids of the active own products by case-folded, trimmed name."""
+        found: dict[str, builtins.list[str]] = {}
+        for row in db.execute(
+            "SELECT id, name FROM nutrition_products "
+            "WHERE origin = 'own' AND status = 'active'"
+        ):
+            found.setdefault(str(row["name"]).strip().casefold(), []).append(row["id"])
+        return found
+
     def get(self, db: Any, product_id: str) -> dict[str, Any] | None:
         row = db.execute(
             self._SELECT + " WHERE id = ? AND origin = 'own'", (product_id,)
@@ -586,6 +602,13 @@ class NutritionProductRepository:
                 else product.get(column)
                 for column in columns
             ),
+        )
+        db.execute(
+            "UPDATE nutrition_products SET details = CASE WHEN ?1 IS NULL "
+            f"THEN json_remove(details, '$.{CAFFEINE_KEY}') "
+            f"ELSE json_set(details, '$.{CAFFEINE_KEY}', ?1) END "
+            "WHERE id = ?2 AND origin = 'own'",
+            (product.get(CAFFEINE_KEY), product["id"]),
         )
         return self.get(db, str(product["id"])) or product
 
@@ -1237,6 +1260,14 @@ class NutritionRepository:
             (start_date, end_date),
         ).fetchall()
         return [self._entry(row) for row in rows]
+
+    @staticmethod
+    def count_on(db: Any, day: str) -> int:
+        """The number of meals of one local day."""
+        row = db.execute(
+            "SELECT COUNT(*) AS count FROM nutrition_logs WHERE meal_date = ?", (day,)
+        ).fetchone()
+        return int(row["count"])
 
     def list_by_product(self, db: Any, product_id: str) -> list[dict[str, Any]]:
         """The meals that used a saved product or database food, newest first."""

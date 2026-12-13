@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -390,6 +391,8 @@ class NutritionProductContractTests(unittest.TestCase):
             ("size in another unit", {"portion_amount": 250, "portion_unit": "ml"}),
             ("size without unit", {"package_amount": 500}),
             ("size of 0", {"portion_amount": 0, "portion_unit": "g"}),
+            # Caffeine belongs to an own product (#4930).
+            ("caffeine", {"caffeine_mg": 80}),
         ):
             with self.subTest(label), self.assertRaises(AppError) as raised:
                 catalog.update_product(food_id, payload)
@@ -963,6 +966,61 @@ class NutritionProductContractTests(unittest.TestCase):
         # A new basis unit drops the sizes, which counted in the old one.
         moved = catalog.update_product(saved["id"], {"basis_unit": "ml"})
         self.assertEqual([moved[key] for key in sizes], [None] * 4)
+
+    def test_caffeine_is_optional_stored_in_details_and_checked(self):
+        # #4930: mg per basis from the label; unknown (None) is never 0.
+        catalog = self.library.product_catalog
+        plain = catalog.save_product(self.product_payload())
+        self.assertIsNone(plain["caffeine_mg"])
+        saved = catalog.save_product(
+            self.product_payload(barcode="4006381333948", caffeine_mg="32,5")
+        )
+        self.assertEqual(saved["caffeine_mg"], 32.5)
+        self.assertEqual(catalog.get_product(saved["id"])["caffeine_mg"], 32.5)
+        with self.manager.reader() as db:
+            raw = db.execute(
+                "SELECT details FROM nutrition_products WHERE id=?", (saved["id"],)
+            ).fetchone()["details"]
+        self.assertEqual(json.loads(raw), {"caffeine_mg": 32.5})
+        # An edit without the value keeps it; 0 is a known value; null empties it.
+        self.assertEqual(
+            catalog.update_product(saved["id"], {"protein_g": 80.0})["caffeine_mg"],
+            32.5,
+        )
+        self.assertEqual(
+            catalog.update_product(saved["id"], {"caffeine_mg": 0})["caffeine_mg"], 0
+        )
+        emptied = catalog.update_product(saved["id"], {"caffeine_mg": None})
+        self.assertIsNone(emptied["caffeine_mg"])
+        for bad in (-1, 1000.5, "viel", True):
+            with self.subTest(bad=bad), self.assertRaises(AppError) as caught:
+                catalog.update_product(saved["id"], {"caffeine_mg": bad})
+            self.assertEqual(caught.exception.reason, "invalid_food_extraction")
+        self.assertEqual(
+            catalog.update_product(saved["id"], {"caffeine_mg": 1000})["caffeine_mg"],
+            1000,
+        )
+
+    def test_a_caffeine_change_is_recorded_and_undone(self):
+        catalog = self.library.product_catalog
+        saved = catalog.save_product(self.product_payload(caffeine_mg=40))
+        with change_history.collect_changes() as changes:
+            catalog.update_product(saved["id"], {"caffeine_mg": 75})
+        self.assertEqual(len(changes), 1)
+        with self.manager.reader() as db:
+            diff = db.execute(
+                "SELECT diff FROM change_history WHERE entity_id=? AND action='update'",
+                (saved["id"],),
+            ).fetchone()["diff"]
+        self.assertEqual(
+            json.loads(diff)["fields"], {"caffeine_mg": {"before": 40, "after": 75}}
+        )
+        with self.manager.unit_of_work() as db:
+            restored = catalog.restore_in_transaction(
+                db, saved["id"], catalog.get_product(saved["id"]), {"caffeine_mg": 40}
+            )
+        self.assertEqual(restored["caffeine_mg"], 40)
+        self.assertEqual(catalog.get_product(saved["id"])["caffeine_mg"], 40)
 
     def test_a_portion_or_package_counts_its_stored_amount(self):
         catalog = self.library.product_catalog

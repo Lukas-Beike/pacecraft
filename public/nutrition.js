@@ -84,6 +84,23 @@ async function markNutritionEstimate(item) {
   } catch (error) { status.textContent = `Markierung konnte nicht gespeichert werden: ${error.message}`; }
 }
 
+// Marks the shown day for the energy model, or clears the mark (#4922); the energy read and the diary read again.
+const DIARY_DAY_MARK_RECEIPTS = { complete: "Als vollständig markiert.", exclude: "Als nicht gewertet markiert." };
+
+async function saveDiaryDayMark(day, mark, button) {
+  const status = document.querySelector("#nutritionStatus");
+  const reload = () => { resetEnergy(); return loadNutrition({ preserve: true }); };
+  setSaving(button, true);
+  try {
+    const result = await api("/api/nutrition/day-mark", { method: "PUT", body: JSON.stringify({ date: day, mark }) });
+    await reload();
+    showNutritionReceipt(status, DIARY_DAY_MARK_RECEIPTS[mark] || "Wertung automatisch.", result.change, reload);
+  } catch (error) {
+    setSaving(button, false);
+    status.textContent = `Wertung konnte nicht gespeichert werden: ${error.message}`;
+  }
+}
+
 // "Open Food Facts" or "Yazio" for a product from a database; "" for an own product.
 function nutritionDatabaseLabel(product) {
   if (!product?.origin || product.origin === "own") return "";
@@ -449,10 +466,14 @@ function nutritionChartHead(weekly) {
   return h("div", "nutrition-week-chart-head", h("strong", null, weekly ? "Woche" : "Tag"), h("span", null, "Aufnahme · Verbrauch"), h("span", null, "Bilanz"));
 }
 
-// A logged day the energy model does not count carries a chip (#4922); a day without entries is plain.
+// A logged day the energy model does not count carries a chip, a day the athlete marked says so (#4922);
+// a day without entries is plain.
 function nutritionDayChip(day) {
   const status = day.day_status;
-  if (day.end_date || !status || status.counted || status.reason === "no_entries") return null;
+  if (day.end_date || !status) return null;
+  if (status.reason === "marked_complete") return [h("br"), h("span", "status-chip success", "markiert")];
+  if (status.reason === "marked_exclude") return [h("br"), h("span", "status-chip warning", "nicht gewertet")];
+  if (status.counted || status.reason === "no_entries") return null;
   return [h("br"), h("span", "status-chip warning", "zählt nicht")];
 }
 
@@ -957,6 +978,7 @@ function nutritionProductValues(form) {
 function lockNutritionDatabaseFields(form) {
   form.dataset.database = "true";
   for (const name of ["name", "brand", "barcode", "basis_amount", "basis_unit"]) form.elements[name].disabled = true;
+  form.querySelector("[data-product-caffeine]").hidden = true;
   // Portion and package sizes stay the athlete's to edit (#4440).
   syncNutritionProductSizes(form);
   // The values come from the database, not from a label photo.
@@ -970,8 +992,11 @@ function populateNutritionProductFields(form, product) {
     if (field) field.value = nutritionProductValue(value);
   }
   const grid = form.querySelector(".nutrition-product-grid");
-  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"]]) {
-    grid.append(h("label", null, label, h("input", { name: key, type: "number", min: "0", step: "any", value: nutritionProductValue(product[key]) })));
+  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"], ["caffeine_mg", "Koffein (mg)"]]) {
+    const field = h("label", null, label, h("input", { name: key, type: "number", min: "0", max: key === "caffeine_mg" ? "1000" : undefined, step: "any", value: nutritionProductValue(product[key]) }));
+    // A database food holds no caffeine of its own: the athlete's value belongs to an own product (#4930).
+    if (key === "caffeine_mg") field.dataset.productCaffeine = "";
+    grid.append(field);
   }
 }
 
@@ -1029,7 +1054,7 @@ function nutritionProductPayload(form) {
   try { provenance = JSON.parse(data.provenance || "{}"); } catch { provenance = {}; }
   const payload = { ...data, source, provenance: { ...(provenance && typeof provenance === "object" ? provenance : {}), kind: source, confirmed: true } };
   try { payload.warnings = JSON.parse(data.warnings || "[]"); } catch { payload.warnings = []; }
-  for (const key of [...numbers, "basis_amount", "confidence"]) payload[key] = data[key] === "" ? null : Number(data[key]);
+  for (const key of [...numbers, "basis_amount", "confidence", "caffeine_mg"]) payload[key] = data[key] === "" ? null : Number(data[key]);
   return { ...payload, ...nutritionProductSizesPayload(data, data.basis_unit) };
 }
 

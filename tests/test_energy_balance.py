@@ -362,6 +362,7 @@ class CompleteDayTests(unittest.TestCase):
             {
                 "counted": False,
                 "reason": "below_rest_share",
+                "mark": None,
                 "entries": 4,
                 "min_entries": 2,
                 "min_kcal": 1422,
@@ -376,6 +377,87 @@ class CompleteDayTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertEqual(balance.day_status(day, 1800.0)["reason"], reason)
         self.assertIsNone(balance.day_status(self.day(900.0, 0.0), None)["min_kcal"])
+
+    def test_the_athletes_mark_replaces_the_rule_for_its_day(self) -> None:
+        # #4922: "exclude" never counts, "complete" counts with at least one entry
+        # and a known intake, whatever the entries and the rest share.
+        full, thin, low = (
+            self.day(2600.0, 300.0),
+            self.day(2600.0, 300.0, entries=1),
+            self.day(1400.0, 0.0),
+        )
+        for day, mark, counted, reason in (
+            (full, "exclude", False, "marked_exclude"),
+            (thin, "exclude", False, "marked_exclude"),
+            (thin, "complete", True, "marked_complete"),
+            (low, "complete", True, "marked_complete"),
+            (full, "complete", True, "marked_complete"),
+            (full, None, True, "complete"),
+            (thin, None, False, "few_entries"),
+            (low, None, False, "below_rest_share"),
+        ):
+            with self.subTest(mark=mark, reason=reason):
+                marked = replace(day, mark=mark)
+                self.assertEqual(counted, balance.is_complete(marked, 1800.0))
+                status = balance.day_status(marked, 1800.0)
+                self.assertEqual(
+                    (counted, reason, mark),
+                    (status["counted"], status["reason"], status["mark"]),
+                )
+
+    def test_a_complete_mark_needs_an_entry_and_an_exclude_mark_needs_none(
+        self,
+    ) -> None:
+        for day in (None, balance.DayInputs(), balance.DayInputs(entries=3)):
+            self.assertFalse(
+                balance.is_complete(
+                    replace(day or balance.DayInputs(), mark="complete"), 1800.0
+                )
+            )
+        empty = balance.DayInputs(mark="complete")
+        self.assertEqual("no_entries", balance.day_status(empty, 1800.0)["reason"])
+        excluded = balance.DayInputs(mark="exclude")
+        self.assertEqual(
+            "marked_exclude", balance.day_status(excluded, 1800.0)["reason"]
+        )
+
+    def test_a_window_follows_the_marks(self) -> None:
+        # 28 logged days, one of them a thin day (one entry): the rule drops it,
+        # a "complete" mark counts it, an "exclude" mark drops a full day.
+        inputs = series(constant(2300.0))
+        first, second = sorted(inputs.days)[-2:]
+        days = {**inputs.days, first: replace(inputs.days[first], entries=1)}
+
+        def counts(mark_first: str | None, mark_second: str | None) -> tuple[int, int]:
+            marked = {
+                **days,
+                first: replace(days[first], mark=mark_first),
+                second: replace(days[second], mark=mark_second),
+            }
+            windows = balance.energy_windows(replace(inputs, days=marked), END, weeks=1)
+            return windows[-1].complete_days, windows[-1].weighins
+
+        # The weigh-ins stay whatever the marks (28 days, one weigh-in each).
+        self.assertEqual((27, 28), counts(None, None))
+        self.assertEqual((28, 28), counts("complete", None))
+        self.assertEqual((26, 28), counts(None, "exclude"))
+        self.assertEqual((27, 28), counts("complete", "exclude"))
+
+    def test_an_excluded_day_keeps_its_weigh_in_in_the_weight_line(self) -> None:
+        # #4922: excluding an interior day leaves the logged span, its weigh-ins
+        # and the stored energy as they were; only the complete days drop.
+        inputs = series(constant(2300.0))
+        middle = END - timedelta(days=14)
+        marked = {**inputs.days, middle: replace(inputs.days[middle], mark="exclude")}
+        plain = balance.energy_windows(inputs, END, weeks=1)[-1]
+        excluded = balance.energy_windows(replace(inputs, days=marked), END, weeks=1)[
+            -1
+        ]
+        self.assertEqual((28, 27), (plain.complete_days, excluded.complete_days))
+        self.assertEqual(28, plain.logged_weighins)
+        self.assertEqual(plain.logged_weighins, excluded.logged_weighins)
+        self.assertIsNotNone(plain.store)
+        self.assertEqual(plain.store, excluded.store)
 
     def test_a_window_counts_its_long_days(self) -> None:
         # One long day a week (activity 2,500, intake 2,600), the rest 2,300.

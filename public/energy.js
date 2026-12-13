@@ -624,7 +624,21 @@ function energyPending(day = null, period = null) {
 }
 
 // The card sits in the diary in place of the former Garmin expenditure card (#3252).
-// "Zählt für dein Modell" (#4922): whether the energy model counts the shown day, and why.
+// "Zählt für dein Modell" (#4922): whether the energy model counts the shown day, and why. The
+// choice under it marks the day by hand: "Vollständig" counts it with at least one entry, "Nicht werten"
+// never; "Automatisch" leaves it to the rule.
+const ENERGY_DAY_MARKS = [[null, "Automatisch"], ["complete", "Vollständig"], ["exclude", "Nicht werten"]];
+
+function energyDayMarkChoice(status) {
+  const choice = h("div", { className: "segmented-control energy-day-mark", role: "group", "aria-label": "Wertung des Tages" });
+  for (const [mark, label] of ENERGY_DAY_MARKS) {
+    const button = h("button", { type: "button", "aria-pressed": String((status.mark ?? null) === mark), disabled: mark === "complete" && !status.entries }, label);
+    button.addEventListener("click", () => void saveDiaryDayMark(energyDay() || todayIso(), mark, button));
+    choice.append(button);
+  }
+  return choice;
+}
+
 function energyDayStatusCard(read) {
   const status = read?.day_status;
   if (!status) return null;
@@ -634,10 +648,12 @@ function energyDayStatusCard(read) {
     no_entries: "Keine Einträge",
     few_entries: `Nur ${status.entries} Eintrag (mind. ${status.min_entries})`,
     below_rest_share: `Unter ${formatWhole(status.min_kcal)} kcal (70 % von Ruhe + Verdauung)`,
+    marked_complete: "Von dir als vollständig markiert",
+    marked_exclude: "Von dir als nicht gewertet markiert",
   };
   const chip = h("span", `status-chip ${status.counted ? "success" : "warning"}`, status.counted ? "ja" : "nein");
   return h("section", { className: "analysis-chart-card", dataset: { dayStatus: status.reason } },
-    h("div", "verlauf-head", h("h3", null, "Zählt für dein Modell"), chip), h("p", null, reasons[status.reason]));
+    h("div", "verlauf-head", h("h3", null, "Zählt für dein Modell"), chip), h("p", null, reasons[status.reason]), energyDayMarkChoice(status));
 }
 
 function energyDiaryCards() {

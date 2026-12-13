@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
-const { extractFunctions, FakeElement, textOf } = require("./frontend-harness.cjs");
+const { extractFunctions, FakeElement, fakeDocument, textOf } = require("./frontend-harness.cjs");
 
 function harness(apiImpl) {
   const elements = {
@@ -591,4 +591,20 @@ test("only an edit that changed a value offers the correction (#4926)", () => {
   for (const key of ["kcal", "salt_g", "basis_amount", "basis_unit"]) assert.notEqual(nutritionProductValues(form({ ...base, [key]: "7" })), nutritionProductValues(form(base)), key);
   // A name or a size is no value the meals are priced from.
   assert.equal(nutritionProductValues(form({ ...base, name: "Anders", portion_amount: "30" })), nutritionProductValues(form(base)));
+});
+
+test("the product editor takes the label's caffeine in mg beside sugar, fibre and salt (#4930)", () => {
+  const document = fakeDocument();
+  const { populateNutritionProductFields } = extractFunctions("nutrition.js", ["nutritionProductValue", "populateNutritionProductFields"], { document });
+  const grid = new FakeElement("div");
+  const form = { elements: { namedItem: () => null }, querySelector: () => grid };
+  populateNutritionProductFields(form, { sugar_g: 4, caffeine_mg: 32.5 });
+  const fields = grid.children.map((label) => [textOf(label), label.children.find((node) => node.tag === "input")]);
+  assert.deepEqual(fields.map(([text]) => text), ["Zucker (g)", "Ballaststoffe (g)", "Salz (g)", "Koffein (mg)"]);
+  const [, caffeine] = fields[3];
+  assert.deepEqual([caffeine.name, caffeine.type, caffeine.min, caffeine.max, caffeine.value], ["caffeine_mg", "number", "0", "1000", "32.5"]);
+  assert.equal(grid.children[3].dataset.productCaffeine, "");
+  // Unknown stays empty, never 0.
+  populateNutritionProductFields(form, {});
+  assert.equal(grid.children[7].children.find((node) => node.tag === "input").value, "");
 });

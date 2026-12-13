@@ -134,6 +134,23 @@ test("@responsive a product without a unit shows the sizes, keeps them for the f
   expect(requests[0].body).toMatchObject({ basis_unit: "g", package_amount: 500, portion_amount: null });
 });
 
+// #4930: the label's caffeine per basis belongs to an own product; a database product has no such field.
+test("@responsive an own product takes the caffeine in mg, empty is unknown, and a database product shows no field", async ({ page }) => {
+  const stored = { ...OWN, id: HIT.id, name: "Haferdrink", origin: "open_food_facts", source: "open_food_facts", barcode: HIT.barcode, basis_unit: "ml", fetched_at: "2026-11-20" };
+  const requests = await withProducts(page, [{ ...OWN, caffeine_mg: 32.5 }, stored]);
+  await page.locator("#nutritionProducts details[data-section=\"all\"] summary").click();
+  await page.getByRole("button", { name: /Produkt bearbeiten: Eigenes Müsli/ }).click();
+  const editor = page.locator("#nutritionExtraction");
+  await expect(editor.getByLabel("Koffein (mg)")).toHaveValue("32.5");
+  await editor.getByLabel("Koffein (mg)").fill("");
+  await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toMatchObject({ method: "PUT", body: { id: "own-sizes", caffeine_mg: null } });
+  await page.getByRole("button", { name: /Produkt bearbeiten: Haferdrink/ }).click();
+  await expect(editor.locator('[name="name"]')).toBeDisabled();
+  await expect(editor.getByLabel("Koffein (mg)")).toBeHidden();
+});
+
 test("@responsive a size typed before a unit per portion is chosen is dropped, so it cannot block the save unseen", async ({ page }) => {
   const requests = await withProducts(page);
   await page.evaluate(() => saveNutritionProduct({ source: "packaging_label", name: "Fotoprodukt", kcal: 100, basis_amount: 100 }));

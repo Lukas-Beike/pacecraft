@@ -341,7 +341,7 @@ def _domain_routes(
             nutrition.session_fuelling,
             nutrition.race_week,
         ),
-        NutritionPutRoutes(nutrition.meal_library_service),
+        NutritionPutRoutes(nutrition.meal_library_service, nutrition.day_marks),
         NutritionRelogRoutes(nutrition.frequent_meals),
         PrivacyRestorePostRoutes(
             session_auth_service, ctx.backup.restore_service, MAX_BACKUP_BYTES

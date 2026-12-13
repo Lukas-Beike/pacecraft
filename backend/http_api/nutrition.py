@@ -11,6 +11,7 @@ from backend import change_history
 from backend.errors import AppError
 from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.diary_day_marks import DiaryDayMarkService
 from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
@@ -21,6 +22,7 @@ from backend.nutrition.session_tolerance import SessionToleranceService
 NUTRITION_ENTRY_PATH = "/api/nutrition/entry"
 NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
+DAY_MARK_PATH = "/api/nutrition/day-mark"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
 REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
@@ -177,8 +179,12 @@ class NutritionGetRoutes:
         (the carbohydrate step of the plan's duration) and `rehearsal`
         (`status` `rehearsed`, `not_rehearsed` or `no_target`: a run reached 90 %
         of the plan's g/h and was marked `good`; `best_g_per_h`, `best_date`,
-        `best_tolerance` the mark of that best run or `null`, `needed_g_per_h`).
-        Unknown values are `null`, never 0.
+        `best_tolerance` the mark of that best run or `null`, `needed_g_per_h`)
+        and `caffeine` (`null` without a plan; else `steps` with `minute`, `product`,
+        `mg` and `above_efsa_single`, `total_mg` of the known steps,
+        `unknown_steps`, `mg_per_kg`, `above_max` and `reference` with
+        `pre_mg_per_kg`, `pre_minutes_before`, `late_mg_per_kg`, `max_mg_per_kg`,
+        `efsa_single_mg` and `efsa_day_mg`). Unknown values are `null`, never 0.
 
         Errors: none beyond the common ones.
         """
@@ -240,8 +246,10 @@ class NutritionGetRoutes:
         has `date`, `intake_kcal`, `expenditure_kcal` (the day's "Aus deinen Daten"
         total, `expenditure_source` "own", #3600), `balance_kcal`,
         `energy_expenditure` (the wearable's day), the macro totals, the intake
-        fields and `day_status` (`counted`, `reason`, `entries`, `min_entries`,
-        `min_kcal`; `null` for a day the energy model does not read, #4922);
+        fields and `day_status` (`counted`, `reason`, `mark`, `entries`,
+        `min_entries`, `min_kcal`; `mark` is the athlete's `complete` or
+        `exclude` or `null`, `reason` then `marked_complete` or `marked_exclude`;
+        `null` for a day the energy model does not read, #4922);
         unknown values are `null`. `averages` gives `{"value", "days"}` per
         field; `counted_days` counts the counted days and `anomalies` lists the
         period's likely logging mistakes, newest first.
@@ -861,8 +869,9 @@ class NutritionPostRoutes:
         appends one component, at most 20 in all. Every index at
         most once, other components stay as stored. The server scales the nutrients from
         the stored snapshot or calculates them from the food or product and the amount;
-        the client sends none. The meal becomes a composite and keeps its description;
-        templates and saved meals are not changed.
+        the client sends none. The meal becomes a composite; a description that starts
+        with an amount in g, ml, portions or packages is rebuilt from the components ("166 g Brötchen, 14 g Salami"),
+        any other name stays; templates and saved meals are not changed.
 
         Response: 200 `{"ok": true, "entry", "change"}` with the updated entry and the
         undo reference.
@@ -1053,7 +1062,8 @@ class NutritionPostRoutes:
         characters), `brand` (cut to 120), `barcode` (8, 12, 13 or 14 digits, else
         dropped), `basis_amount` (above 0 up to 10000) and `basis_unit` (`g`, `ml`,
         `portion`), both required, `kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`,
-        `fiber_g`, `salt_g` (0 to 10000, empty is unknown), `confidence` (clamped to 0
+        `fiber_g`, `salt_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
+        per basis, empty is unknown), `confidence` (clamped to 0
         to 1), `source` (`packaging_label` default, `manual`, `open_food_facts`,
         `yazio`, `bls`, `fddb_export`), `source_url` (cut to 500), `external_id` (cut to
         200), `id` (saves over that product) and `status` (`active` or `archived`).
@@ -1224,12 +1234,15 @@ class NutritionPutRoutes:
     """
 
     def __init__(
-        self, meal_library_service: Callable[[], NutritionMealLibraryService]
+        self,
+        meal_library_service: Callable[[], NutritionMealLibraryService],
+        day_marks: Callable[[], DiaryDayMarkService] | None = None,
     ) -> None:
         self._meal_library_service = meal_library_service
+        self._day_marks = day_marks
 
     def routes(self) -> list[Route]:
-        return [
+        routes = [
             Route(
                 "PUT",
                 NUTRITION_PRODUCTS_PATH,
@@ -1237,6 +1250,43 @@ class NutritionPutRoutes:
                 self._update_product,
             )
         ]
+        if self._day_marks is not None:
+            routes.append(
+                Route("PUT", DAY_MARK_PATH, Access.SESSION_CSRF, self._set_day_mark)
+            )
+        return routes
+
+    def _set_day_mark(self, handler: Any, _request: RouteRequest) -> None:
+        """Set or clear the athlete's mark of a diary day for the energy model (#4922).
+
+        Request: JSON body `{"date": "JJJJ-MM-TT", "mark": "complete" | "exclude" |
+        null}`. `complete` makes the day count with at least one entry, whatever
+        its entries and intake; `exclude` keeps it out of every figure built on
+        complete days, its weigh-in stays; `null` clears the mark, so the
+        completeness rule decides again. Only today and past days. The same mark the
+        MCP tool `set_diary_day_mark` stores.
+
+        Response: 200 `{"ok": true, "date", "mark", "change"}` with the mark after
+        the call and the undo reference; `change` is `null` when nothing changed.
+
+        Errors: 400 `invalid_day_mark` for an unknown field or mark, a bad date or a
+        day after today; 400 `day_mark_without_entries` for `complete` on a day
+        without entries.
+        """
+        if self._day_marks is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._day_marks().save(payload)
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "date": saved["date"],
+                "mark": saved["mark"],
+                "change": _change(changes, "diary_day_mark").get("change"),
+            },
+        )
 
     def _update_product(self, handler: Any, _request: RouteRequest) -> None:
         """Update a confirmed saved product.

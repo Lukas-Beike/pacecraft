@@ -396,7 +396,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "update_nutrition_entry",
-            "Correct an existing meal by ID after reading the matching entry. Supply only changed fields; use changes.components for all components of a mixed-origin meal. Omitted date, time, description, macros, and source stay unchanged."
+            "Correct an existing meal by ID after reading the matching entry. Supply only changed fields; use changes.components for all components of a mixed-origin meal. Omitted date, time, description, macros, and source stay unchanged; changed components rebuild a description that lists amounts (150 g Skyr, 20 g Honig) unless you pass one."
             + MEAL_WORKFLOW_HINT,
             {
                 "id": {
@@ -468,7 +468,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                 },
                 "race": {
                     "type": "boolean",
-                    "description": "True reads only race_week: the next A race (Intervals.icu calendar, else the first stored plan), loading of 10-12 g/kg on each of the 2 days before it with the carbohydrates, fibre and fat logged so far (sums of known values; entries_without_carbs, _fiber, _fat count the rest, so say so), loading_foods (own products and saved meals of 12 weeks, 20 g carbohydrate or more per portion, most carbohydrate per fibre first), the pre-race meal band (1-4 g/kg, 1-4 h before the start), the stored plan with plan_g_per_h against advised (the duration step; above 90 g/h not established) and rehearsal (rehearsed when a run of at least 90 min in the last 8 weeks reached 90 % of the plan's g/h and the athlete marked it good, else not_rehearsed with best_g_per_h and best_tolerance). race null: no race. Describe; null is unknown.",
+                    "description": "True reads only race_week: the next A race (Intervals.icu calendar, else the first stored plan), loading of 10-12 g/kg on each of the 2 days before it with the carbohydrates, fibre and fat logged so far (sums of known values; entries_without_carbs, _fiber, _fat count the rest, so say so), loading_foods (own products and saved meals of 12 weeks, 20 g carbohydrate or more per portion, most carbohydrate per fibre first), the pre-race meal band (1-4 g/kg, 1-4 h before the start), the stored plan with plan_g_per_h against advised (the duration step; above 90 g/h not established) and rehearsal (rehearsed when a run of at least 90 min in the last 8 weeks reached 90 % of the plan's g/h and the athlete marked it good, else not_rehearsed with best_g_per_h and best_tolerance), caffeine (null without a plan: each step's mg from its linked product's caffeine_mg scaled by the step's carbohydrates, null mg = unknown, never 0; total_mg of the known steps with unknown_steps, mg_per_kg, above_max, above_efsa_single per step, and reference: 3 mg/kg 60 min before the start, 1-2 mg/kg late from 2 h, 6 mg/kg most, EFSA 200 mg at once and 400 mg a day; quote, never propose or store a dose). race null: no race. Describe; null is unknown.",
                 },
                 "date": {
                     "type": "string",
@@ -667,11 +667,12 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         "portion_unit": SIZE_UNIT,
         "package_amount": SIZE_AMOUNT,
         "package_unit": SIZE_UNIT,
+        "caffeine_mg": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
     }
     COACH_STRUCTURED_TOOLS.append(
         _canonical_coach_tool(
             "save_nutrition_product",
-            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first. portion_amount/portion_unit and package_amount/package_unit are the usual portion and the package size, each in the basis unit (g or ml; none for a product per portion; null empties). A stored database product (id off:, yazio: or bls:, scope nutrition_product:<id>) keeps its name, EAN and basis: send them unchanged; only its nutrients and sizes change and stay the athlete's own over a re-check.",
+            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first. portion_amount/portion_unit and package_amount/package_unit are the usual portion and the package size, each in the basis unit (g or ml; none for a product per portion; null empties). caffeine_mg is the label's caffeine per the basis of an own product (null: unknown, never 0). A stored database product (id off:, yazio: or bls:, scope nutrition_product:<id>) keeps its name, EAN and basis: send them unchanged; only its nutrients and sizes change and stay the athlete's own over a re-check.",
             {
                 "payload": {
                     "type": "object",
@@ -784,7 +785,10 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                                 "minLength": 1,
                                 "maxLength": 200,
                             },
-                            "product_id": {"type": ["string", "null"]},
+                            "product_id": {
+                                "type": ["string", "null"],
+                                "description": "id of the own product from read_nutrition; links the step for caffeine",
+                            },
                             "carbs_g": {**amount, "maximum": 500},
                             "volume_ml": {**amount, "maximum": 3000},
                             "sodium_mg": {**amount, "maximum": 5000},
@@ -813,6 +817,19 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                         "type": "string",
                         "enum": ["nausea", "stitch", "bloating", "diarrhoea", "reflux"],
                     },
+                },
+            },
+        )
+    )
+    COACH_STRUCTURED_TOOLS.append(
+        _canonical_coach_tool(
+            "set_diary_day_mark",
+            "Set or clear the athlete's own mark of one diary day for the energy model (scope local_nutrition); only what the athlete states in this message. date is today or a past day. mark complete counts the day as completely logged, even with one entry or a low intake, but only a day with at least one entry; exclude keeps the day out of every figure built on complete days (its weigh-in stays); null clears the mark, so the completeness rule decides again. read_nutrition's energy and range reads show each day's day_status with reason and mark. Describe, never diagnose.",
+            {
+                "date": {"type": "string", "format": "date"},
+                "mark": {
+                    "type": ["string", "null"],
+                    "enum": ["complete", "exclude", None],
                 },
             },
         )

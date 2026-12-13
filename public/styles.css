@@ -971,6 +971,8 @@ textarea,
 .nutrition-fuelling-track .nutrition-week-chart-bar { position: absolute; top: 0; left: 0; }
 .nutrition-fuelling-band { position: absolute; top: -3px; bottom: -3px; border-right: 2px dashed var(--ink); border-left: 2px dashed var(--ink); opacity: .55; }
 .nutrition-fuelling-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
+.energy-day-mark { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr)); margin-top: 8px; }
+.energy-day-mark > button { padding-inline: 4px; font-size: .85rem; }
 .nutrition-fuelling-stomach { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .nutrition-race-card { margin-bottom: 14px; }
 .nutrition-race-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 14px; }

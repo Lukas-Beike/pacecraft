@@ -2633,6 +2633,60 @@ def scenario_sources(
     )
 
 
+class DayMarkViewTests(unittest.TestCase):
+    """#4922: the athlete's mark of a day reaches the view's window and day status."""
+
+    def view(self, marks: dict[date, str], day: date = SCENARIO_END) -> dict[str, Any]:
+        sources = replace(
+            scenario_sources(None, [], 0),
+            day_marks=lambda _db, s, e: {d: m for d, m in marks.items() if s <= d <= e},
+        )
+        return read_energy_view(None, sources, SCENARIO_END, day)
+
+    def test_excluded_days_leave_the_window_and_a_marked_day_says_so(self) -> None:
+        latest = [SCENARIO_END - timedelta(days=n) for n in range(3)]
+        plain = self.view({})
+        excluded = self.view({d: "exclude" for d in latest})
+        self.assertEqual(28, plain["basis"]["complete_days"])
+        self.assertEqual(25, excluded["basis"]["complete_days"])
+        # The weigh-ins stay: the same count with and without the marks.
+        self.assertEqual(plain["basis"]["weighins"], excluded["basis"]["weighins"])
+        status = excluded["day_status"]
+        self.assertEqual(
+            (False, "marked_exclude", "exclude"),
+            (status["counted"], status["reason"], status["mark"]),
+        )
+        self.assertEqual("complete", plain["day_status"]["reason"])
+
+    def test_a_complete_mark_counts_a_day_with_one_entry(self) -> None:
+        sources = scenario_sources(None, [], 0)
+        thin = SCENARIO_END - timedelta(days=1)
+
+        def one_entry_on_thin_day(db: Any, start: date, end: date) -> list[Any]:
+            # The scenario logs two entries per day: keep only the first of that day.
+            kept, seen = [], 0
+            for meal in sources.diary(db, start, end):
+                seen += meal["meal_date"] == thin.isoformat()
+                if meal["meal_date"] != thin.isoformat() or seen == 1:
+                    kept.append(meal)
+            return kept
+
+        thinned = replace(sources, diary=one_entry_on_thin_day)
+        self.assertEqual(
+            27,
+            read_energy_view(None, thinned, SCENARIO_END, SCENARIO_END)["basis"][
+                "complete_days"
+            ],
+        )
+        marked = replace(thinned, day_marks=lambda _db, _s, _e: {thin: "complete"})
+        self.assertEqual(
+            28,
+            read_energy_view(None, marked, SCENARIO_END, thin)["basis"][
+                "complete_days"
+            ],
+        )
+
+
 class OwnHistoryTests(unittest.TestCase):
     def test_the_kept_history_gives_the_period_balance_s_own_totals(self) -> None:
         # #3630: the wiring keeps own_history ending yesterday; its totals are
