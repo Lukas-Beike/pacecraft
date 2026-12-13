@@ -919,6 +919,9 @@ textarea,
 .swap-sections h3 { margin: 0; }
 
 .nutrition-template-form { max-height: 80dvh; overflow-y: auto; }
+.nutrition-eat-out { display: grid; gap: 8px; }
+.nutrition-eat-out h3 { margin: 0; }
+.nutrition-eat-out-macros { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 6px; }
 .nutrition-template-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .nutrition-template-actions button { flex: 0 0 auto; }
 .edit-row { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
