@@ -10,7 +10,7 @@ function raceContext() {
   extractFunctions("nutrition-tolerance.js", ["NUTRITION_TOLERANCE_MARKS"], context);
   extractFunctions("nutrition-race.js", [
     "NUTRITION_RACE_FOODS_SHOWN", "NUTRITION_RACE_BASE_KEYS", "nutritionRaceBases", "nutritionRaceRead", "nutritionRaceDay", "nutritionRaceGrams", "nutritionRaceLoadingRow", "nutritionRaceMealWindow",
-    "nutritionRaceMealRow", "nutritionRaceFoods", "nutritionRaceNote", "nutritionRacePlanSection", "nutritionRaceCard", "drawNutritionRace", "nutritionRaceHourMinute", "nutritionRaceDuration", "nutritionRaceItem", "nutritionRacePayload",
+    "nutritionRaceMealRow", "nutritionRaceFoods", "nutritionRaceNote", "nutritionRaceCaffeine", "nutritionRacePlanSection", "nutritionRaceCard", "drawNutritionRace", "nutritionRaceHourMinute", "nutritionRaceDuration", "nutritionRaceItem", "nutritionRacePayload",
   ], context);
   return { context, document };
 }
@@ -91,6 +91,32 @@ test("a race without a stored plan offers to create one; an unknown weight or st
   assert.equal(textOf(planHead.children[0]), "Verpflegungsplan");
   assert.equal(textOf(planHead.children[1]), "Plan anlegen");
   assert.equal(rest.length, 0, "no table and no line without a plan");
+});
+
+// #4930: the caffeine of the plan's products under the plan, with the reference; unknown steps are named, never 0.
+const CAFFEINE = {
+  steps: [{ minute: -60, product: "Gel", mg: 100 }, { minute: 90, product: "Riegel", mg: null }, { minute: 165, product: "Gel", mg: 110 }, { minute: 170, product: "Iso", mg: 0 }],
+  total_mg: 210, unknown_steps: 1, mg_per_kg: 3, above_max: false,
+  reference: { pre_mg_per_kg: 3, pre_minutes_before: 60, late_mg_per_kg: [1, 2], max_mg_per_kg: 6, efsa_single_mg: 200, efsa_day_mg: 400 },
+};
+
+test("the plan shows its caffeine with each intake and the reference line", () => {
+  const { context } = raceContext();
+  const lines = (caffeine) => Array.from(context.nutritionRaceCaffeine(caffeine), textOf);
+  assert.deepEqual(lines({ ...CAFFEINE, unknown_steps: 0 }), [
+    "Koffein: 210 mg (3,0 mg/kg) · −60 min 100 mg · 165 min 110 mg",
+    "Richtwert: 3 mg/kg etwa 60 min vor dem Start, ab 2 h spät 1–2 mg/kg; EFSA: höchstens 200 mg auf einmal, 400 mg am Tag",
+  ]);
+  // Unknown steps make the total a minimum; above 6 mg/kg is said; a short race has no late dose.
+  const [line, reference] = lines({ ...CAFFEINE, unknown_steps: 2, mg_per_kg: 6.5, above_max: true, reference: { ...CAFFEINE.reference, late_mg_per_kg: null } });
+  assert.equal(line, "Koffein: mindestens 210 mg (6,5 mg/kg, 2 Schritte unbekannt) · −60 min 100 mg · 165 min 110 mg · über 6 mg/kg");
+  assert.equal(reference, "Richtwert: 3 mg/kg etwa 60 min vor dem Start; EFSA: höchstens 200 mg auf einmal, 400 mg am Tag");
+  assert.equal(lines({ ...CAFFEINE, mg_per_kg: null, unknown_steps: 1 })[0], "Koffein: mindestens 210 mg (1 Schritt unbekannt) · −60 min 100 mg · 165 min 110 mg");
+  // Without a plan or a single known step there is no line.
+  assert.deepEqual(lines(null), []);
+  assert.deepEqual(lines({ ...CAFFEINE, steps: [{ minute: 0, product: "Gel", mg: null }], total_mg: null, mg_per_kg: null }), []);
+  assert.equal(card(READ).children[5].children.length, 3, "a read without caffeine adds no line");
+  assert.deepEqual(card({ ...READ, caffeine: CAFFEINE }).children[5].children.slice(3).map(textOf).map((text) => text.slice(0, 8)), ["Koffein:", "Richtwer"]);
 });
 
 test("an unknown fibre or fat of a day with entries shows a dash, never 0", () => {

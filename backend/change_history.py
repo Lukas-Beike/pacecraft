@@ -261,6 +261,7 @@ NUTRITION_PRODUCT_FIELDS = (
     "portion_unit",
     "package_amount",
     "package_unit",
+    "caffeine_mg",
 )
 # A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
@@ -514,8 +515,10 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("session_chosen",),
     ),
     # Schema v33 (#3452): a product's portion and package size.
+    # #4930: its caffeine per basis.
     "nutrition_product": (
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
+        ("caffeine_mg",),
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.

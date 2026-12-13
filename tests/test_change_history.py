@@ -776,6 +776,24 @@ class ChangeHistoryTests(unittest.TestCase):
             change_history.accepted_audit_hashes("nutrition_product", value),
         )
 
+    def test_a_product_change_recorded_before_caffeine_stays_undoable(self):
+        # #4930: rows of the size generation carry no caffeine; the current
+        # projection adds it, empty.
+        before = {"id": "prod", "name": "Gel", "basis_amount": 100, "basis_unit": "g"}
+        sizes = dict.fromkeys(
+            ("portion_amount", "portion_unit", "package_amount", "package_unit")
+        )
+        value = change_history.audit_projection(
+            "nutrition_product", {**before, **sizes, "caffeine_mg": None}
+        )
+        self.assertIn(
+            "caffeine_mg", change_history.audit_projection_fields("nutrition_product")
+        )
+        self.assertIn(
+            change_history.audit_hash({**before, **sizes}),
+            change_history.accepted_audit_hashes("nutrition_product", value),
+        )
+
     def test_undoing_an_old_basis_change_after_new_sizes_is_stale(self):
         # A pre-v33 row changed the basis to ml; a portion in ml was set since.
         # Its legacy hash still matches, but undo would strand the portion.

@@ -66,6 +66,8 @@ PRODUCT_SIZE_FIELDS = (
     "package_amount",
     "package_unit",
 )
+# An own product's caffeine in mg per basis, in ``details``; absent is unknown (#4930).
+CAFFEINE_KEY = "caffeine_mg"
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
@@ -376,6 +378,9 @@ class NutritionProductRepository:
             product.update(
                 (key, details.get(key)) for key in PRODUCT_SIZE_FIELDS if key not in own
             )
+        else:
+            # Caffeine from the label (#4930) lives in details: no column for it.
+            product["caffeine_mg"] = details.get(CAFFEINE_KEY)
         return product
 
     @staticmethod
@@ -586,6 +591,13 @@ class NutritionProductRepository:
                 else product.get(column)
                 for column in columns
             ),
+        )
+        db.execute(
+            "UPDATE nutrition_products SET details = CASE WHEN ?1 IS NULL "
+            f"THEN json_remove(details, '$.{CAFFEINE_KEY}') "
+            f"ELSE json_set(details, '$.{CAFFEINE_KEY}', ?1) END "
+            "WHERE id = ?2 AND origin = 'own'",
+            (product.get(CAFFEINE_KEY), product["id"]),
         )
         return self.get(db, str(product["id"])) or product
 

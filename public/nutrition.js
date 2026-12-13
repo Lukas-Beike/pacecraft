@@ -957,6 +957,7 @@ function nutritionProductValues(form) {
 function lockNutritionDatabaseFields(form) {
   form.dataset.database = "true";
   for (const name of ["name", "brand", "barcode", "basis_amount", "basis_unit"]) form.elements[name].disabled = true;
+  form.querySelector("[data-product-caffeine]").hidden = true;
   // Portion and package sizes stay the athlete's to edit (#4440).
   syncNutritionProductSizes(form);
   // The values come from the database, not from a label photo.
@@ -970,8 +971,11 @@ function populateNutritionProductFields(form, product) {
     if (field) field.value = nutritionProductValue(value);
   }
   const grid = form.querySelector(".nutrition-product-grid");
-  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"]]) {
-    grid.append(h("label", null, label, h("input", { name: key, type: "number", min: "0", step: "any", value: nutritionProductValue(product[key]) })));
+  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"], ["caffeine_mg", "Koffein (mg)"]]) {
+    const field = h("label", null, label, h("input", { name: key, type: "number", min: "0", max: key === "caffeine_mg" ? "1000" : undefined, step: "any", value: nutritionProductValue(product[key]) }));
+    // A database food holds no caffeine of its own: the athlete's value belongs to an own product (#4930).
+    if (key === "caffeine_mg") field.dataset.productCaffeine = "";
+    grid.append(field);
   }
 }
 
@@ -1029,7 +1033,7 @@ function nutritionProductPayload(form) {
   try { provenance = JSON.parse(data.provenance || "{}"); } catch { provenance = {}; }
   const payload = { ...data, source, provenance: { ...(provenance && typeof provenance === "object" ? provenance : {}), kind: source, confirmed: true } };
   try { payload.warnings = JSON.parse(data.warnings || "[]"); } catch { payload.warnings = []; }
-  for (const key of [...numbers, "basis_amount", "confidence"]) payload[key] = data[key] === "" ? null : Number(data[key]);
+  for (const key of [...numbers, "basis_amount", "confidence", "caffeine_mg"]) payload[key] = data[key] === "" ? null : Number(data[key]);
   return { ...payload, ...nutritionProductSizesPayload(data, data.basis_unit) };
 }
 

@@ -15,6 +15,7 @@ from backend import change_history
 from backend.coach.athlete_record_tools import CoachAthleteRecordToolService
 from backend.coach.read_tools import CoachReadToolService
 from backend.db import race_plan_store
+from backend.db.repositories import NutritionProductRepository
 from backend.errors import AppError
 from backend.history.service import ChangeHistoryService
 from backend.history.undo_service import HistoryUndoService
@@ -241,6 +242,144 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(week["plan_g_per_h"], 40.0)
         self.assertEqual(week["advised"]["step"], "high")
         self.assertEqual(week["rehearsal"]["status"], "rehearsed")
+
+    def test_caffeine_scales_a_product_by_the_steps_carbohydrates(self) -> None:
+        # #4930: a gel with 30 mg caffeine and 25 g carbohydrate per basis.
+        gel = {"caffeine_mg": 30.0, "carbs_g": 25.0}
+        products: dict[str, dict[str, Any]] = {
+            "gel": gel,
+            "plain": {"caffeine_mg": None, "carbs_g": 20.0},
+            "nocarbs": {"caffeine_mg": 80.0, "carbs_g": None},
+            "zero": {"caffeine_mg": 0.0, "carbs_g": 10.0},
+        }
+        steps = [
+            {"minute": -60, "product": "Gel", "product_id": "gel", "carbs_g": 50},
+            {"minute": 30, "product": "Gel", "product_id": "gel", "carbs_g": 12.5},
+            {"minute": 60, "product": "Gel", "product_id": "gel"},  # no amount
+            {"minute": 90, "product": "Riegel", "product_id": "plain", "carbs_g": 30},
+            {"minute": 120, "product": "Pille", "product_id": "nocarbs", "carbs_g": 5},
+            {"minute": 150, "product": "Cola", "carbs_g": 30},  # no link
+            {"minute": 160, "product": "Gel", "product_id": "gone", "carbs_g": 30},
+            {"minute": 170, "product": "Iso", "product_id": "zero", "carbs_g": 40},
+        ]
+        plan = {**PLAN, "items": steps}
+        result = rp.caffeine(plan, 60.0, products)
+        assert result is not None
+        # 50 g = 2 x 30 mg; 12.5 g = 0.5 x 30 mg; a 0 mg product is known.
+        self.assertEqual(
+            [s["mg"] for s in result["steps"]],
+            [60.0, 15.0, None, None, None, None, None, 0.0],
+        )
+        self.assertEqual((result["total_mg"], result["unknown_steps"]), (75.0, 5))
+        self.assertEqual((result["mg_per_kg"], result["above_max"]), (1.2, False))
+        self.assertEqual(
+            result["reference"],
+            {
+                "pre_mg_per_kg": 3,
+                "pre_minutes_before": 60,
+                "late_mg_per_kg": [1, 2],
+                "max_mg_per_kg": 6,
+                "efsa_single_mg": 200,
+                "efsa_day_mg": 400,
+            },
+        )
+
+    def test_caffeine_flags_and_the_cases_without_a_value(self) -> None:
+        products = {"gel": {"caffeine_mg": 110.0, "carbs_g": 25.0}}
+        step = {"product": "Gel", "product_id": "gel"}
+        plan = {
+            **PLAN,
+            "duration_s": 5400,
+            "items": [
+                {**step, "minute": -60, "carbs_g": 50},
+                {**step, "minute": 30, "carbs_g": 25},
+            ],
+        }
+        # 220 + 110 mg at 55 kg: 6.0 mg/kg is no excess, 330 > 6 x 50 is.
+        result = rp.caffeine(plan, 55.0, products)
+        assert result is not None
+        self.assertEqual(
+            [s["above_efsa_single"] for s in result["steps"]], [True, False]
+        )
+        self.assertEqual((result["total_mg"], result["mg_per_kg"]), (330.0, 6.0))
+        self.assertFalse(result["above_max"])
+        self.assertIsNone(result["reference"]["late_mg_per_kg"])  # under 2 h
+        heavy = rp.caffeine(plan, 50.0, products)
+        assert heavy is not None
+        self.assertTrue(heavy["above_max"])
+        # Without a weight there is no mg/kg and no excess.
+        nowhere = rp.caffeine(plan, None, products)
+        assert nowhere is not None
+        self.assertEqual((nowhere["mg_per_kg"], nowhere["above_max"]), (None, False))
+        self.assertEqual(nowhere["total_mg"], 330.0)
+        # Exactly 2 h counts as long; no known step leaves the total unknown.
+        two_hours = rp.caffeine({**plan, "duration_s": 7200, "items": []}, 70.0, {})
+        assert two_hours is not None
+        self.assertEqual(two_hours["reference"]["late_mg_per_kg"], [1, 2])
+        self.assertEqual((two_hours["total_mg"], two_hours["steps"]), (None, []))
+        self.assertIsNone(rp.caffeine(None, 70.0, {}))
+
+    def test_the_race_week_reads_caffeine_from_the_linked_own_products(self) -> None:
+        manager = temp_database(self, "race_caffeine.db", schema=True)
+        with manager.unit_of_work() as db:
+            NutritionProductRepository().save(
+                db,
+                {
+                    "id": "gel",
+                    "name": "Koffein-Gel",
+                    "brand": "",
+                    "source_url": "",
+                    "external_id": "",
+                    "basis_amount": 100,
+                    "basis_unit": "g",
+                    "carbs_g": 50.0,
+                    "caffeine_mg": 100.0,
+                    "source": "manual",
+                    "provenance": {},
+                    "status": "active",
+                    "created_at": STAMP,
+                    "updated_at": STAMP,
+                },
+            )
+            items = [
+                {"minute": -60, "product": "Gel", "product_id": "gel", "carbs_g": 25},
+                {"minute": 60, "product": "Cola", "carbs_g": 30},
+            ]
+            race_plan_store.put(
+                db,
+                {
+                    **rp.validated_plan({**PLAN, "items": items}, TODAY),
+                    "updated_at": STAMP,
+                },
+            )
+        with manager.reader() as db:
+            week = rp.read_race_week(
+                db,
+                sources({}, {date(2027, 4, 18): 70.0}),
+                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+                lambda: {"sessions": []},
+                list,
+                TODAY,
+            )
+        caffeine = week["caffeine"]
+        # 25 g of a gel with 50 g carbohydrate and 100 mg per basis: 50 mg.
+        self.assertEqual([s["mg"] for s in caffeine["steps"]], [50.0, None])
+        self.assertEqual(
+            (caffeine["total_mg"], caffeine["unknown_steps"], caffeine["mg_per_kg"]),
+            (50.0, 1, 0.7),
+        )
+        with manager.unit_of_work() as db:
+            race_plan_store.delete(db, "2027-04-25")
+        with manager.reader() as db:
+            planless = rp.read_race_week(
+                db,
+                sources({}, {}),
+                lambda _db, _day: (date(2027, 4, 25), "Marathon"),
+                lambda: {"sessions": []},
+                list,
+                TODAY,
+            )
+        self.assertIsNone(planless["caffeine"])
 
     def test_loading_water_runs_from_the_first_loading_day_to_three_days_after(
         self,

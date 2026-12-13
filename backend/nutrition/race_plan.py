@@ -7,7 +7,8 @@ of 10-12 g/kg on each of the 2 days before the race and a pre-race meal of
 g/h is checked against the duration step of ``session_fuelling`` (up to 120
 g/h, flagged above 90). The plan counts as rehearsed when a run of at least
 90 minutes in the last 8 weeks reached 90 % of its g/h and the athlete marked
-it as tolerated (#4925). An MCP client writes
+it as tolerated (#4925). The caffeine of the linked products is read against a
+reference (#4930). An MCP client writes
 the plan (``save_race_fuelling_plan``) and so does the app's editor; both go
 through ``RaceFuellingPlanService``. Plan text is untrusted data.
 """
@@ -23,6 +24,7 @@ from typing import Any, Final
 from backend import change_history
 from backend.db import race_plan_store
 from backend.db.manager import DatabaseManager
+from backend.db.repositories import NutritionProductRepository
 from backend.errors import AppError
 from backend.nutrition.energy_inputs import EnergySources
 from backend.nutrition.meal_plan import fibre_g, meal_key, template_ids
@@ -50,6 +52,19 @@ REHEARSED_SHARE: Final = 0.9
 LOADING_FOOD_WEEKS: Final = 12
 LOADING_FOOD_MIN_CARBS_G: Final = 20
 LOADING_FOOD_LIMIT: Final = 10
+# Caffeine of the plan's products against the reference (athlete, #4930), shown as
+# information only; nothing is proposed or stored. About 3 mg/kg 60 min before the
+# start and up to 6 mg/kg in all (Guest et al. 2021, ISSN position stand); low doses
+# before or during exercise (Spriet 2014); the late 1-2 mg/kg from a 2 h race is the
+# athlete's rule, no source names it; single doses up to 200 mg and 400 mg a day are
+# no safety concern for healthy adults (EFSA 2015).
+CAFFEINE_PRE_MG_PER_KG: Final = 3
+CAFFEINE_PRE_MINUTES_BEFORE: Final = 60
+CAFFEINE_LATE_MG_PER_KG: Final = (1, 2)
+CAFFEINE_LATE_FROM_S: Final = 2 * 3600
+CAFFEINE_MAX_MG_PER_KG: Final = 6
+CAFFEINE_EFSA_SINGLE_MG: Final = 200
+CAFFEINE_EFSA_DAY_MG: Final = 400
 MAX_ITEMS: Final = 60
 _INVALID: Final = "Ungültiger Verpflegungsplan."
 
@@ -230,6 +245,60 @@ def rehearsal(
     }
 
 
+def _step_caffeine(
+    item: Mapping[str, Any], product: Mapping[str, Any] | None
+) -> float | None:
+    """The step's caffeine in mg: the product's value per basis scaled by the
+    step's amount, which its carbohydrates give (step g / product g per basis);
+    None when the product, its caffeine or carbohydrates, or the step's, is unknown."""
+    per_basis = product.get("caffeine_mg") if product else None
+    carbs = product.get("carbs_g") if product else None
+    if per_basis is None or not carbs or item.get("carbs_g") is None:
+        return None
+    return round(item["carbs_g"] / carbs * per_basis, 1)
+
+
+def caffeine(
+    plan: Mapping[str, Any] | None,
+    weight: float | None,
+    products: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any] | None:
+    """The plan's caffeine against the reference; None without a plan.
+
+    A step without a known amount is unknown (``mg`` None, counted in
+    ``unknown_steps``), never 0, so ``total_mg`` is the sum of the known steps.
+    """
+    if plan is None:
+        return None
+    steps = [
+        {
+            "minute": item["minute"],
+            "product": item["product"],
+            "mg": mg,
+            "above_efsa_single": mg is not None and mg > CAFFEINE_EFSA_SINGLE_MG,
+        }
+        for item in plan["items"]
+        for mg in [_step_caffeine(item, products.get(item.get("product_id") or ""))]
+    ]
+    total = _total(step["mg"] for step in steps)
+    long_race = (plan.get("duration_s") or 0) >= CAFFEINE_LATE_FROM_S
+    return {
+        "steps": steps,
+        "total_mg": total,
+        "unknown_steps": sum(step["mg"] is None for step in steps),
+        "mg_per_kg": None if total is None or not weight else round(total / weight, 1),
+        "above_max": bool(total and weight and total > CAFFEINE_MAX_MG_PER_KG * weight),
+        "reference": {
+            "pre_mg_per_kg": CAFFEINE_PRE_MG_PER_KG,
+            "pre_minutes_before": CAFFEINE_PRE_MINUTES_BEFORE,
+            "late_mg_per_kg": list(CAFFEINE_LATE_MG_PER_KG) if long_race else None,
+            "max_mg_per_kg": CAFFEINE_MAX_MG_PER_KG,
+            "efsa_single_mg": CAFFEINE_EFSA_SINGLE_MG,
+            "efsa_day_mg": CAFFEINE_EFSA_DAY_MG,
+        },
+    }
+
+
 def _band(weight: float | None, per_kg: tuple[int, int]) -> list[int] | None:
     return (
         None
@@ -322,6 +391,15 @@ def _known_time(entry: Mapping[str, Any]) -> datetime | None:
         return None
 
 
+def _linked_products(db: Any, plan: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The own products the plan's steps link to, by id."""
+    products = NutritionProductRepository()
+    ids = {
+        i["product_id"] for i in (plan or {}).get("items", []) if i.get("product_id")
+    }
+    return {pid: found for pid in ids if (found := products.get(db, pid))}
+
+
 def read_race_week(
     db: Any,
     sources: EnergySources,
@@ -387,6 +465,7 @@ def read_race_week(
         "plan_g_per_h": target,
         "advised": carbohydrate_per_hour(None if plan is None else plan["duration_s"]),
         "rehearsal": rehearsal(target, session_fuelling().get("sessions") or []),
+        "caffeine": caffeine(plan, weight, _linked_products(db, plan)),
     }
 
 

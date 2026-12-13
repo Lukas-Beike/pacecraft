@@ -11,6 +11,7 @@ from typing import Any
 from backend import change_history
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import (
+    CAFFEINE_KEY,
     MANUAL_ORIGIN,
     NUTRIENT_COLUMNS,
     PRODUCT_SIZE_FIELDS,
@@ -51,6 +52,8 @@ GAP_ORIGINS = frozenset({"open_food_facts", "yazio", "bls", "web", MANUAL_ORIGIN
 MAX_GAP_PRODUCTS = 25
 MAX_GAP_KCAL = 9000
 MAX_GAP_GRAMS = 1000
+# Caffeine of an own product, in mg per its basis, typed from the label (#4930).
+MAX_CAFFEINE_MG = 1000
 # The source page of a web value: an http(s) address without whitespace.
 SOURCE_URL = re.compile(r"https?://\S{1,490}")
 
@@ -653,6 +656,7 @@ class ProductCatalogService:
         return {
             **candidate,
             **product_sizes(payload, candidate["basis_unit"], strict=True),
+            CAFFEINE_KEY: _caffeine(payload.get(CAFFEINE_KEY)),
             "id": str(payload.get("id") or uuid.uuid4().hex),
             "source": source,
             "provenance": {
@@ -730,6 +734,18 @@ class ProductCatalogService:
         return self._products.save(db, restored)
 
 
+def _caffeine(value: Any) -> float | None:
+    """Caffeine in mg per basis: 0 to 1000, or None for unknown (never 0)."""
+    number = _validated_number(value, field=CAFFEINE_KEY)
+    if number is not None and number > MAX_CAFFEINE_MG:
+        raise AppError(
+            400,
+            f"Ungültiger Wert für {CAFFEINE_KEY}.",
+            reason="invalid_food_extraction",
+        )
+    return number
+
+
 def _gap_values(item: Any) -> tuple[dict[str, float], str, dict[str, str]]:
     """The values, origin and each value's source page of one gap-fill item.
 
@@ -760,6 +776,8 @@ _DATABASE_OWNED_FIELDS = (
     ("barcode", "barcode"),
     ("basis_amount", "basis_amount"),
     ("basis_unit", "basis_unit"),
+    # An own product's value: a stored database food holds none (#4930).
+    (CAFFEINE_KEY, CAFFEINE_KEY),
 )
 
 

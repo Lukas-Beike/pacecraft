@@ -76,6 +76,24 @@ function nutritionRaceNote(read) {
   return [target, unsure ? "noch nicht gesichert" : null, tried].filter(Boolean).join(" · ");
 }
 
+// "Koffein: mindestens 210 mg (3,0 mg/kg, 1 Schritt unbekannt) · −60 min 100 mg" and the reference line under it; nothing
+// without a step of known caffeine. An unknown step is never counted as 0 (#4930).
+function nutritionRaceCaffeine(caffeine) {
+  if (!caffeine || caffeine.total_mg == null) return [];
+  const mg = (value) => `${AppFormat.number(value, { digits: 0 })} mg`;
+  const ref = caffeine.reference;
+  const unknown = caffeine.unknown_steps;
+  const notes = [];
+  if (caffeine.mg_per_kg != null) notes.push(`${AppFormat.number(caffeine.mg_per_kg, { digits: 1, minDigits: 1 })} mg/kg`);
+  if (unknown) notes.push(`${unknown} ${unknown === 1 ? "Schritt" : "Schritte"} unbekannt`);
+  const total = `Koffein: ${unknown ? "mindestens " : ""}${mg(caffeine.total_mg)}`;
+  const steps = caffeine.steps.filter((step) => step.mg).map((step) => `${String(step.minute).replace("-", "−")} min ${mg(step.mg)}`);
+  const line = [notes.length ? `${total} (${notes.join(", ")})` : total, ...steps, caffeine.above_max ? `über ${ref.max_mg_per_kg} mg/kg` : null].filter(Boolean).join(" · ");
+  const late = ref.late_mg_per_kg ? `, ab 2 h spät ${ref.late_mg_per_kg.join("–")} mg/kg` : "";
+  const advice = `Richtwert: ${ref.pre_mg_per_kg} mg/kg etwa ${ref.pre_minutes_before} min vor dem Start${late}; EFSA: höchstens ${ref.efsa_single_mg} mg auf einmal, ${ref.efsa_day_mg} mg am Tag`;
+  return [h("p", { className: "nutrition-fuelling-detail", dataset: { raceCaffeine: "" } }, line), h("p", { className: "nutrition-fuelling-detail", dataset: { raceCaffeineReference: "" } }, advice)];
+}
+
 function nutritionRacePlanSection(read) {
   const { plan, plan_g_per_h: rate } = read;
   const title = rate == null ? "Verpflegungsplan" : `Verpflegungsplan · ${AppFormat.number(rate, { digits: 0 })} g/h`;
@@ -90,7 +108,8 @@ function nutritionRacePlanSection(read) {
     steps.length ? h("table", "nutrition-race-table",
       h("thead", null, h("tr", null, ["Minute", "Produkt", "KH g", "ml"].map((name) => h("th", { scope: "col" }, name)))),
       h("tbody", null, steps.map((step) => h("tr", null, h("td", null, String(step.minute).replace("-", "−")), h("td", null, step.product), h("td", null, nutritionNumber(step.carbs_g)), h("td", null, nutritionNumber(step.volume_ml)))))) : null,
-    note ? h("p", "nutrition-fuelling-detail", note) : null);
+    note ? h("p", "nutrition-fuelling-detail", note) : null,
+    nutritionRaceCaffeine(read.caffeine));
 }
 
 function nutritionRaceCard(read) {

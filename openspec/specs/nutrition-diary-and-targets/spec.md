@@ -542,6 +542,15 @@ The system SHALL store per Garmin activity the athlete's gut tolerance (schema v
 
 Evidence: `backend/nutrition/session_tolerance.py`, `backend/db/session_tolerance_store.py`; `tests/test_nutrition_session_fuelling.py`.
 
+### Requirement: Caffeine in the race plan
+The system SHALL read a plan step's caffeine from its linked own product's optional `caffeine_mg` (0-1000 per basis, in `details`), scaled by the step's carbohydrates over the product's; unknown stays unknown, never 0. The read gives each step, the known total with `unknown_steps`, mg/kg and the reference of 3 mg/kg 60 min before the start, 1-2 mg/kg late from 2 h, 6 mg/kg most and EFSA 200 mg at once and 400 mg a day. Nothing is proposed or stored (athlete, #4930).
+
+#### Scenario: A gel and an unlinked step
+- **WHEN** a gel holds 100 mg and 50 g carbohydrate per basis, a step has 25 g of it and another step has no product link
+- **THEN** the first step is 50 mg, the second unknown, and the total reads 50 mg with 1 unknown step.
+
+Evidence: `backend/nutrition/race_plan.py::caffeine`, `backend/nutrition/catalog.py::_caffeine`; `tests/test_nutrition_race_plan.py`, `tests/test_nutrition_products.py`, `tests/nutrition-race.test.cjs`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

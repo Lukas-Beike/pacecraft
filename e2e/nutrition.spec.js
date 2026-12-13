@@ -626,6 +626,11 @@ test.describe("race week card", () => {
       loading: [{ ...loading, date: "2027-04-23" }, { ...loading, date: "2027-04-24" }], loading_foods: [{ name: "Reis", carbs_g: 70, fiber_g: 1, carbs_per_fiber_g: 70 }],
       pre_race_meal: { g_per_kg: [1, 4], hours_before: [4, 1], target_g: [70, 280], carbs_g: null, entries: 0, entries_without_carbs: 0 },
       plan, plan_g_per_h: 40, advised: { step: "high", low_g: 60, high_g: 120, established_max_g: 90 }, rehearsal: { status: "no_target", best_g_per_h: null, best_date: null, needed_g_per_h: null },
+      // #4930: one step of a product with caffeine, one without a value.
+      caffeine: {
+        steps: [{ minute: -60, product: "Koffein-Gel", mg: 100 }, { minute: 30, product: "Gel Orange", mg: null }], total_mg: 100, unknown_steps: 1, mg_per_kg: 1.4, above_max: false,
+        reference: { pre_mg_per_kg: 3, pre_minutes_before: 60, late_mg_per_kg: [1, 2], max_mg_per_kg: 6, efsa_single_mg: 200, efsa_day_mg: 400 },
+      },
     };
     let saved = null;
     let undone = false;
@@ -637,6 +642,8 @@ test.describe("race week card", () => {
     await expect(card).toContainText("Rennwoche: Hannover-Marathon");
     await expect(card).toContainText("Gut zum Laden");
     await expect(card).toContainText("Ziel 700–840 g (10–12 g/kg bei 70 kg) · noch nichts eingetragen");
+    await expect(card.locator("[data-race-caffeine]")).toHaveText("Koffein: mindestens 100 mg (1,4 mg/kg, 1 Schritt unbekannt) · −60 min 100 mg");
+    await expect(card.locator("[data-race-caffeine-reference]")).toHaveText("Richtwert: 3 mg/kg etwa 60 min vor dem Start, ab 2 h spät 1–2 mg/kg; EFSA: höchstens 200 mg auf einmal, 400 mg am Tag");
     // The card stands above the date row.
     expect(await page.evaluate(() => document.querySelector("#nutritionRace").getBoundingClientRect().bottom <= document.querySelector(".nutrition-toolbar").getBoundingClientRect().top)).toBe(true);
     await card.getByRole("button", { name: "Verpflegungsplan bearbeiten" }).click();
