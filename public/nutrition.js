@@ -825,12 +825,13 @@ function nutritionPlanTiles(plan) {
 }
 
 // The day's target moved since its drafts were planned (#4994): the old and the new kcal and carbohydrates.
-function nutritionPlanChangedText({ planned_with: before = {}, now = {} }) {
+// The server names what moved (`fields`), so a few grams of a weigh-in's drift never show.
+function nutritionPlanChangedText({ planned_with: before = {}, now = {}, fields = [] }) {
   const kcal = (value) => AppFormat.number(value, { digits: 0 });
   const range = (value) => (Array.isArray(value) ? `${value[0]}–${value[1]}` : "–");
   const parts = [];
-  if (before.kcal != null && now.kcal != null && before.kcal !== now.kcal) parts.push(`${kcal(before.kcal)} → ${kcal(now.kcal)} kcal`);
-  if (range(before.carbs_g) !== range(now.carbs_g)) parts.push(`Kohlenhydrate ${range(before.carbs_g)} → ${range(now.carbs_g)} g`);
+  if (fields.includes("kcal")) parts.push(`${kcal(before.kcal)} → ${kcal(now.kcal)} kcal`);
+  if (fields.includes("carbs_g")) parts.push(`Kohlenhydrate ${range(before.carbs_g)} → ${range(now.carbs_g)} g`);
   return `Ziel geändert seit Planung: ${parts.join(" · ")}`;
 }
 

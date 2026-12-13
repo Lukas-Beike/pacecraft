@@ -690,7 +690,9 @@ has none. `plan` (a day with drafts from today to today + 7, else null)
 holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
 `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
 `target`, `status` below, within, above or unknown), `protein_target` and
-`targets`, as the MCP tool `check_meal_plan` returns them for the same day.
+`targets`, as the MCP tool `check_meal_plan` returns them for the same day,
+and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
+since the day's drafts were saved (#4994).
 
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
 an invalid `date`.

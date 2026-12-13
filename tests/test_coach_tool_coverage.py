@@ -1088,6 +1088,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         )
         with server.database_manager().reader() as db:
             kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
+        self.assertEqual({"date", "kcal", "carbs_g"}, set(kept[draft["id"]]))
         self.assertEqual(last, kept[draft["id"]]["date"])
         pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
         facts = pack["facts"]
@@ -1096,13 +1097,6 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             [day["date"] for day in facts["days"]],
         )
         self.assertNotIn("target_changed", facts["days"][7])
-        # Another carbohydrate range than the one planned against shows.
-        kept[draft["id"]]["carbs_g"] = [1, 2]
-        with server.database_manager().unit_of_work() as db:
-            server.APP.key_values.set(db, "plan_targets", json.dumps(kept))
-        pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
-        changed = pack["facts"]["days"][7]["target_changed"]
-        self.assertEqual([1, 2], changed["planned_with"]["carbs_g"])
         self.assertEqual("Reis mit Huhn", facts["usual_meals"][0]["name"])
         self.assertEqual(
             ["durable_profile", "nutrition_products"], sorted(facts["context"])

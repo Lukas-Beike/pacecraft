@@ -104,7 +104,15 @@ class NutritionGetRoutes:
         if found is None:
             return None
         keys = ("proposed", "eaten", "total", "against_targets", "protein_target")
-        return {key: found[key] for key in keys} | {"targets": found["targets"]}
+        # The target the drafts were planned against, when it moved (#4994).
+        changed = (
+            {"target_changed": found["target_changed"]}
+            if "target_changed" in found
+            else {}
+        )
+        return (
+            {key: found[key] for key in keys} | {"targets": found["targets"]} | changed
+        )
 
     def _products(self, query: dict[str, list[str]]) -> dict[str, Any]:
         meal_library = self._meal_library_service()
@@ -368,7 +376,9 @@ class NutritionGetRoutes:
         holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
         `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
         `target`, `status` below, within, above or unknown), `protein_target` and
-        `targets`, as the MCP tool `check_meal_plan` returns them for the same day.
+        `targets`, as the MCP tool `check_meal_plan` returns them for the same day,
+        and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
+        since the day's drafts were saved (#4994).
 
         Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
         an invalid `date`.

@@ -427,9 +427,13 @@ class MealPlanServiceTests(unittest.TestCase):
         self,
     ) -> None:
         # #4994: the ride day's target is 3100 - 400 = 2700 kcal, 420-700 g.
-        def service(kcal: float, carbs: list[int]) -> mp.MealPlanService:
+        def service(kcal: float, carbs: list[int], day: str = "2026-12-13") -> Any:
             kept = mp.snapshots_with(
-                None, "d1", date(2026, 12, 13), {"kcal": kcal, "carbs_g": carbs}, TODAY
+                None,
+                "d1",
+                date.fromisoformat(day),
+                {"kcal": kcal, "carbs_g": carbs},
+                TODAY,
             )
             return mp.MealPlanService(_reads(planned_targets=lambda: kept))
 
@@ -437,16 +441,29 @@ class MealPlanServiceTests(unittest.TestCase):
         expected = {
             "planned_with": {"kcal": 2500, "carbs_g": [420, 700]},
             "now": {"kcal": 2700, "carbs_g": [420, 700]},
+            "fields": ["kcal"],
         }
         self.assertEqual(expected, moved.facts()["days"][1]["target_changed"])
         found = moved.draft_day(date(2026, 12, 13))
         assert found is not None
         self.assertEqual(expected, found["target_changed"])
-        # Within 5 % and the same range: nothing; another range: changed.
-        self.assertNotIn("target_changed", service(2650, [420, 700]).facts()["days"][1])
+        # Within 5 %, also a weigh-in's few grams of range: nothing.
+        for kcal, carbs in ((2650, [420, 700]), (2700, [418, 702])):
+            with self.subTest(kcal=kcal, carbs=carbs):
+                self.assertNotIn(
+                    "target_changed", service(kcal, carbs).facts()["days"][1]
+                )
+        # Another range: changed, named as such.
         ranged = service(2700, [300, 500]).facts()["days"][1]["target_changed"]
-        self.assertEqual([300, 500], ranged["planned_with"]["carbs_g"])
-        # A draft of another day or with no kept target says nothing.
+        self.assertEqual(
+            ([300, 500], ["carbs_g"]),
+            (ranged["planned_with"]["carbs_g"], ranged["fields"]),
+        )
+        # A target kept for another day (a moved draft whose move was undone)
+        # and the other days say nothing.
+        self.assertNotIn(
+            "target_changed", service(2500, [420, 700], "2026-12-14").facts()["days"][1]
+        )
         self.assertTrue(
             all(
                 "target_changed" not in d
@@ -455,22 +472,49 @@ class MealPlanServiceTests(unittest.TestCase):
             )
         )
 
-    def test_kept_targets_drop_past_days_and_ignore_a_broken_value(self) -> None:
+    def test_the_kept_target_is_none_outside_the_week_or_unreadable(self) -> None:
+        service = mp.MealPlanService(_reads())
+        self.assertEqual(
+            {"kcal": 2700, "carbs_g": [420, 700]},
+            service.day_target(date(2026, 12, 13)),
+        )
+        self.assertIsNone(service.day_target(date(2026, 12, 20)))
+
+        def broken() -> Any:
+            raise AppError(503, "Energie nicht lesbar.")
+
+        self.assertIsNone(
+            mp.MealPlanService(_reads(energy_view=broken)).day_target(TODAY)
+        )
+
+    def test_saving_a_draft_replans_its_day_and_past_days_drop(self) -> None:
         old = mp.snapshots_with(
             "not json", "d0", date(2026, 12, 11), {"kcal": 1, "carbs_g": None}, TODAY
         )
         kept = mp.snapshots_with(
             old, "d1", date(2026, 12, 13), {"kcal": 2, "carbs_g": [1, 2]}, TODAY
         )
+        kept = mp.snapshots_with(
+            kept, "d2", date(2026, 12, 14), {"kcal": 5, "carbs_g": None}, TODAY
+        )
+        # A new draft of 12-13 plans the day again: d1 takes its target too.
+        kept = mp.snapshots_with(
+            kept, "d3", date(2026, 12, 13), {"kcal": 3, "carbs_g": [1, 3]}, TODAY
+        )
+        again = {"date": "2026-12-13", "kcal": 3, "carbs_g": [1, 3]}
         self.assertEqual(
-            {"d1": {"date": "2026-12-13", "kcal": 2, "carbs_g": [1, 2]}},
+            {
+                "d1": again,
+                "d3": again,
+                "d2": {"date": "2026-12-14", "kcal": 5, "carbs_g": None},
+            },
             mp.json.loads(kept),
         )
-        # No target outside the horizon keeps the rest as is.
+        # An unreadable target keeps none for the saved draft, the rest as is.
         self.assertEqual(
-            mp.json.loads(kept),
+            {"d1": again, "d2": {"date": "2026-12-14", "kcal": 5, "carbs_g": None}},
             mp.json.loads(
-                mp.snapshots_with(kept, "d9", date(2026, 12, 30), None, TODAY)
+                mp.snapshots_with(kept, "d3", date(2026, 12, 13), None, TODAY)
             ),
         )
 

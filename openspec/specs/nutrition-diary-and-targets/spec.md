@@ -499,7 +499,11 @@ The system SHALL read, for today to today + 7, each day's kcal target (priced as
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Meal plan week and changed targets
-The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Each saved or edited draft SHALL keep its day's kcal target and carbohydrate range inside its own transaction; a day whose target moved more than 5 % in kcal or to another carbohydrate range since then SHALL carry `target_changed` with the old and the new target, in the facts and in the diary's `plan`.
+The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
+
+#### Scenario: An unreadable target
+- **WHEN** the day's target cannot be read while a draft is saved
+- **THEN** the draft is saved and keeps no target.
 
 #### Scenario: The target moved after planning
 - **WHEN** a draft for tomorrow was saved against 2500 kcal and tomorrow's target is now 2700 kcal with the same carbohydrate range

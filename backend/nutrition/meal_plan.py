@@ -428,28 +428,45 @@ def snapshots_with(
     target: Mapping[str, Any] | None,
     today: date,
 ) -> str:
-    """The kept targets of the drafts (``PLAN_TARGETS_KEY``) with ``draft_id``'s
-    for ``day``, past days dropped (#4994)."""
+    """The kept targets of the drafts (``PLAN_TARGETS_KEY``) after a draft of
+    ``day`` was saved (#4994): the day is planned again, so every draft of it
+    takes ``target``; without one (unreadable) the saved draft keeps none.
+    Past days are dropped."""
     kept = {
         k: v
         for k, v in _snapshots(raw).items()
         if str(v.get("date")) >= today.isoformat()
     }
-    if target is not None:
-        kept[draft_id] = {"date": day.isoformat(), **target}
+    if target is None:
+        kept.pop(draft_id, None)
+        return json.dumps(kept, sort_keys=True)
+    snapshot = {"date": day.isoformat(), **target}
+    for key, value in list(kept.items()):
+        if value.get("date") == day.isoformat():
+            kept[key] = snapshot
+    kept[draft_id] = snapshot
     return json.dumps(kept, sort_keys=True)
 
 
-def _differs(then: Mapping[str, Any], now: Mapping[str, Any]) -> bool:
-    """More than 5 % kcal apart, or another carbohydrate range."""
-    old, new = then.get("kcal"), now.get("kcal")
-    kcal = (
-        isinstance(old, (int, float))
-        and isinstance(new, (int, float))
-        and old > 0
-        and abs(new - old) > TARGET_CHANGE_SHARE * old
-    )
-    return kcal or list(then.get("carbs_g") or ()) != list(now.get("carbs_g") or ())
+def _moved(old: Any, new: Any) -> bool:
+    """Two known values more than 5 % apart; an unknown one says nothing."""
+    if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
+        return False
+    return abs(new - old) > TARGET_CHANGE_SHARE * abs(old)
+
+
+def changed_fields(then: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
+    """What moved since planning: kcal more than 5 %, a carbohydrate bound more
+    than 5 % (a weigh-in's drift of a few grams is no change)."""
+    old, new = then.get("carbs_g") or [None, None], now.get("carbs_g") or [None, None]
+    return [
+        name
+        for name, moved in (
+            ("kcal", _moved(then.get("kcal"), now.get("kcal"))),
+            ("carbs_g", any(_moved(a, b) for a, b in zip(old, new, strict=False))),
+        )
+        if moved
+    ]
 
 
 def target_changed(
@@ -458,13 +475,19 @@ def target_changed(
     now: Mapping[str, Any],
 ) -> dict[str, Any] | None:
     """The target a day's earliest draft was planned against when it has
-    changed since (#4994), else None; a draft without a kept target (saved
-    before #4994) says nothing."""
+    changed since (#4994), else None; a draft without a kept target of its own
+    day (saved before #4994, or moved back by an undo) says nothing."""
     kept = _snapshots(raw)
     for draft in sorted(drafts, key=lambda d: str(d.get("created_at") or "")):
         then = kept.get(str(draft.get("id")))
-        if then and _differs(then, now):
-            return {"planned_with": day_target(then), "now": day_target(now)}
+        if not then or then.get("date") != draft.get("meal_date"):
+            continue
+        if fields := changed_fields(then, now):
+            return {
+                "planned_with": day_target(then),
+                "now": day_target(now),
+                "fields": fields,
+            }
     return None
 
 
@@ -858,12 +881,17 @@ class MealPlanService:
 
     def day_target(self, day: date) -> dict[str, Any] | None:
         """``day``'s kcal target and carbohydrate range now, kept with a saved
-        draft (#4994); None outside today to today + 7."""
+        draft (#4994); None outside today to today + 7 or when it cannot be
+        read: as for the diary's plan, an unreadable target never refuses a
+        draft."""
         if day not in self._days():
             return None
-        weight = self._reads.weight_kg()
-        kcal = kcal_targets(self._reads.energy_view(), [day])[day]
-        facts = self._day(day, weight, kcal, [])
+        try:
+            weight = self._reads.weight_kg()
+            kcal = kcal_targets(self._reads.energy_view(), [day])[day]
+            facts = self._day(day, weight, kcal, [])
+        except AppError, OSError, RuntimeError, ValueError:
+            return None
         return day_target(facts["targets"])
 
     def _resolved(self, day: date, item: Mapping[str, Any]) -> dict[str, Any]:
