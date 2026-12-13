@@ -112,3 +112,60 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
     await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) });
   }, product);
 });
+
+// #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 3 with their
+// totals and packages; a check holds while the total is unchanged and goes when more is planned.
+test("@responsive the shopping list totals the drafts and a check goes when the total changes", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const ids = await page.evaluate(async () => {
+    const product = (await api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ confirmed: true, name: "Liste Skyr", basis_amount: 100, basis_unit: "g", kcal: 60, carbs_g: 4, protein_g: 11, fat_g: 0.2, package_amount: 450, package_unit: "g" }) })).product.id;
+    const plan = (offset, amount) => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: addDateKey(todayIso(), offset), meal_type: "snack", product_id: product, amount, unit: "g", planned: true }) });
+    const drafts = [(await plan(0, 300)).entry.id, (await plan(1, 250)).entry.id];
+    return { product, drafts };
+  });
+  await page.reload();
+  const open = page.getByRole("button", { name: /^Einkaufsliste \(\d+\)$/ });
+  await expect(open).toBeVisible();
+  const mine = page.locator("#nutritionTemplateDialog .shop-row", { hasText: "Liste Skyr" });
+  await open.click();
+  await expect(mine).toContainText("550 g · 2 Packungen (à 450 g)");
+  await expect(mine).toContainText("aus 2 Mahlzeiten");
+  const dialog = page.locator("#nutritionTemplateDialog");
+  const before = Number((await open.textContent()).match(/\d+/)[0]);
+  await mine.getByRole("checkbox").check();
+  await expect(open).toHaveText(`Einkaufsliste (${before - 1})`);
+  await expect(mine).toHaveClass(/is-done/);
+  await dialog.getByRole("button", { name: "Schließen" }).click();
+  // The mark is stored: a new read shows the row checked.
+  await page.reload();
+  await open.click();
+  await expect(mine.getByRole("checkbox")).toBeChecked();
+  await dialog.getByRole("button", { name: "Schließen" }).click();
+  // More planned: the total grows and the row is open again.
+  await page.evaluate((id) => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: todayIso(), meal_type: "snack", product_id: id, amount: 100, unit: "g", planned: true }) }), ids.product);
+  await page.reload();
+  await open.click();
+  await expect(mine).toContainText("650 g · 2 Packungen (à 450 g)");
+  await expect(mine.getByRole("checkbox")).not.toBeChecked();
+  // The sheet keeps its text inside the screen at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const sheet = document.querySelector("#nutritionTemplateDialog");
+    const width = document.documentElement.clientWidth;
+    const found = [...sheet.querySelectorAll(".shop-list, .shop-list *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  await dialog.getByRole("button", { name: "Schließen" }).click();
+  // The drafts and the product of this test go again.
+  await page.evaluate(async ({ product, drafts }) => {
+    const today = await api(`/api/nutrition/day?date=${todayIso()}`);
+    for (const id of [...drafts, ...today.drafts.map((item) => item.id)]) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id }) }).catch(() => {});
+    await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id: product, confirmed: true }) });
+  }, ids);
+});

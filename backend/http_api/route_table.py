@@ -46,6 +46,7 @@ REPLAYABLE_ROUTES = frozenset(
         ("POST", "/api/nutrition/entry"),
         ("POST", "/api/nutrition/entry/relog"),
         ("POST", "/api/nutrition/templates/log"),
+        ("PUT", "/api/nutrition/shopping/check"),
         ("PUT", "/api/body/weight"),
         ("PUT", "/api/body/body-fat"),
         ("PUT", "/api/body/skinfolds"),

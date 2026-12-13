@@ -95,6 +95,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | POST | `/api/nutrition/session-tolerance` | Session + CSRF | after access | Store the gut tolerance of one fuelled session, replacing its mark (#4925). |
+| GET | `/api/nutrition/shopping` | Session | no | The shopping list of the draft meals of today to today + 3 (#4933). |
+| PUT | `/api/nutrition/shopping/check` | Session + CSRF | before access | Mark a row of the shopping list bought or open (#4933). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
@@ -1235,6 +1237,35 @@ reference; `change` is `null` when it was already stored as sent.
 
 Errors: 400 `invalid_tolerance` for an unknown field, mark or symptom,
 400 `session_not_found` for an activity not in the Garmin activity list.
+
+### `GET /api/nutrition/shopping`
+
+Request: no query.
+
+Response: 200 `{"ok": true, "start", "end", "items", "without_product",
+"open"}`. `items` has one row per saved product or database food and unit:
+`key`, `kind` (`product` or `food`), `name`, `amount` (the total of every
+draft's components) with `unit`, `packages` (whole packages, `null` unless
+the saved product's package size is known in that unit) with `package_size`
+(`amount`, `unit`), `meals` (the drafts it stands in) and `checked` (the
+athlete's mark, which holds only while `amount` is unchanged).
+`without_product` lists drafts and components without a product as `key`,
+`name`, `meals` and `checked`. `open` counts the rows not checked. Reads
+only.
+
+Errors: none beyond the common ones.
+
+### `PUT /api/nutrition/shopping/check`
+
+Request: JSON body `{"key": string, "checked": boolean}`; `key` is a row's
+`key` of `GET /api/nutrition/shopping`. The mark stays while the row's
+total is unchanged and goes with the row. The same call again changes
+nothing.
+
+Response: 200 the list as `GET /api/nutrition/shopping`.
+
+Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 404
+`unknown_shopping_item` "Der Posten steht nicht mehr auf der Liste.".
 
 ### `GET /api/nutrition/templates`
 

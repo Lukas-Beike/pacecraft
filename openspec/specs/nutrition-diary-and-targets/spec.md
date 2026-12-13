@@ -591,6 +591,15 @@ The diary SHALL offer "+ Entwurf" for today to today + 3 (the athlete's "+ Mahlz
 
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.draft_day`, `backend/http_api/nutrition.py::NutritionGetRoutes._plan_of`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_api_and_sync.py`, `e2e/nutrition-drafts.spec.js`.
 
+### Requirement: Shopping list of the draft meals
+The system SHALL list the products of the draft meals of today to today + 3 (#4933): one row per product and unit with its total over every draft's components, the whole packages where its package size is known, and the drafts it stands in; the rest is listed as text. A check mark SHALL hold only while its row's total is unchanged. The MCP pack `shopping` serves the list read-only.
+
+#### Scenario: Two drafts of one product
+- **WHEN** drafts of 300 g and 250 g of a product with a 450 g package are planned for today and tomorrow
+- **THEN** one row shows 550 g and 2 packages from 2 drafts; checking it keeps it checked until another draft changes the total, then it is open again.
+
+Evidence: `backend/nutrition/shopping_list.py`; `tests/test_nutrition_shopping_list.py`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

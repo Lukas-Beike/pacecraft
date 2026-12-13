@@ -203,6 +203,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
         ),
         # The meal plan facts of today to today + 3 (#4932).
         plan=lambda: nutrition.meal_plan().facts(),
+        shopping=lambda: {"shopping": nutrition.shopping_list().read()},
     )
 
 
@@ -341,8 +342,13 @@ def _domain_routes(
             nutrition.session_fuelling,
             nutrition.race_week,
             nutrition.meal_plan,
+            nutrition.shopping_list,
         ),
-        NutritionPutRoutes(nutrition.meal_library_service, nutrition.day_marks),
+        NutritionPutRoutes(
+            nutrition.meal_library_service,
+            nutrition.day_marks,
+            nutrition.shopping_list,
+        ),
         NutritionRelogRoutes(nutrition.frequent_meals),
         PrivacyRestorePostRoutes(
             session_auth_service, ctx.backup.restore_service, MAX_BACKUP_BYTES
