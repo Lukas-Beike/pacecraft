@@ -155,7 +155,10 @@ class ShoppingListTests(unittest.TestCase):
         }
         self.assertEqual(([], []), sl.list_items([away, skyr], {"p-skyr": SKYR}))
         items, text = sl.list_items(
-            [{**away, "estimate_uncertain": False}, {**skyr, "estimate_uncertain": False}],
+            [
+                {**away, "estimate_uncertain": False},
+                {**skyr, "estimate_uncertain": False},
+            ],
             {"p-skyr": SKYR},
         )
         self.assertEqual(

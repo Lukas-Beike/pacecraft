@@ -127,9 +127,21 @@ test("@responsive an eating-out placeholder plans estimated kcal and stays off t
   // Without kcal nothing is saved.
   await add.click();
   await expect(dialog).toBeVisible();
-  expect(await dialog.getByLabel("kcal (geschätzt)").evaluate((input) => input.validity.valueMissing)).toBe(true);
+  await expect(dialog.getByLabel("kcal (geschätzt)")).toBeFocused();
   await dialog.getByLabel("kcal (geschätzt)").fill("1100");
   await dialog.getByLabel("Eiweiß g").fill("45");
+  // The fields keep their labels inside the sheet at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const sheet = document.querySelector("#nutritionTemplateDialog form").getBoundingClientRect();
+    const found = [...document.querySelectorAll(".nutrition-eat-out *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > sheet.right + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
   await add.click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#nutritionStatus")).toContainText("„Restaurant: Italiener“ als Abendessen (Entwurf) geplant.");
