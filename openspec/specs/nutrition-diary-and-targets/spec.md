@@ -582,6 +582,15 @@ A diary entry MAY be a draft meal (`planned`) for today to today + 3, saved by a
 
 Evidence: `backend/nutrition/diary.py::NutritionDiaryService.confirm_draft`, `backend/db/repositories.py::NutritionRepository.list_by_range`; `tests/test_nutrition.py`, `tests/test_intervals_nutrition_push.py`.
 
+### Requirement: Planning drafts in the diary
+The diary SHALL offer "+ Entwurf" for today to today + 3 (the athlete's "+ Mahlzeit" stays for today and the past) and save the draft through the entry and saved-meal routes with `planned`; a draft is never queued offline. A day with drafts SHALL carry `plan` (#4978): what it holds and plans (eaten + drafts) against its targets, answered by the same service as `check_meal_plan` for that day.
+
+#### Scenario: Planned totals against targets
+- **WHEN** a day holds a 520 kcal breakfast and drafts of 1,470 kcal
+- **THEN** the diary shows the four tiles with 1,990 kcal against the day's kcal target and the macros against their ranges, and `plan` equals the `check_meal_plan` answer for the same drafts.
+
+Evidence: `backend/nutrition/meal_plan.py::MealPlanService.draft_day`, `backend/http_api/nutrition.py::NutritionGetRoutes._plan_of`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_api_and_sync.py`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Correction and meal-extension semantics
 A correction SHALL accept only meal date, time, time knowledge, meal type, description, kcal, macros (and their aliases), `food_ingredients`, `components` and `packaging_label`, SHALL keep the stored source, and SHALL mark hand-edited nutrients with the basis `manual_correction`. Adding a product to a meal SHALL keep the earlier values as the first component.
 

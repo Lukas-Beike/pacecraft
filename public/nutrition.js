@@ -738,6 +738,13 @@ function syncNutritionDateName() {
   document.querySelector("#nutritionToday").disabled = shown === today;
 }
 
+// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 3 (#4978); a day of null shows neither.
+function setNutritionAddButtons(day) {
+  const today = todayIso();
+  document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
+  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, 3);
+}
+
 function renderNutritionDay(day) {
   document.querySelector("#nutritionDate").value = day.date;
   syncNutritionDateName();
@@ -755,7 +762,7 @@ function renderNutritionDay(day) {
   const drafts = Array.isArray(day.drafts) ? day.drafts : [];
   empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
-  document.querySelector("#nutritionAddMeal").hidden = day.date > todayIso();
+  setNutritionAddButtons(day.date);
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();
@@ -767,11 +774,40 @@ function renderNutritionDay(day) {
   if (drafts.length) {
     const planned = drafts.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
     totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
+    if (day.plan) totals.append(nutritionPlanTiles(day.plan));
   }
   // Drafts stand between the eaten meals by their time (athlete, layout A).
   const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
   cards.sort(([a], [b]) => String(a.logged_at).localeCompare(String(b.logged_at)));
   document.querySelector("#nutritionEntries").replaceChildren(...cards.map(([, card]) => card));
+}
+
+// "Tag mit Plan" (#4978): what the day holds and plans (eaten + drafts) against its targets, as the MCP tool
+// check_meal_plan answers for the same day; each tile says in words where the value stands.
+function nutritionPlanTiles(plan) {
+  const grams = (value) => (value === null || value === undefined ? null : `${AppFormat.number(value, { digits: 0 })} g`);
+  const against = (key) => plan.against_targets?.[key] || {};
+  // A single target (kcal, the athlete's protein): within 5 % counts as reached.
+  const single = (check, format) => {
+    if (check.value === null || check.value === undefined || !check.target) return [format(check.value), check.target ? `Ziel ${format(check.target)}` : "kein Ziel", "nicht bekannt"];
+    const gap = (check.value - check.target) / check.target;
+    const where = Math.abs(gap) <= 0.05 ? "erreicht" : { true: "unter dem Ziel", false: "über dem Ziel" }[gap < 0];
+    return [format(check.value), `Ziel ${format(check.target)}`, where];
+  };
+  const range = (check) => {
+    const target = Array.isArray(check.target) ? `Ziel ${check.target[0]}–${check.target[1]} g` : "kein Ziel";
+    return [grams(check.value), target, { below: "darunter", within: "im Bereich", above: "darüber" }[check.status] || "nicht bekannt"];
+  };
+  const kcal = (value) => (value === null || value === undefined ? "–" : `${AppFormat.number(value, { digits: 0 })} kcal`);
+  const rows = [
+    ["Energie", ...single(against("kcal"), kcal)],
+    ["Kohlenhydrate", ...range(against("carbs_g"))],
+    ["Protein", ...single(plan.protein_target || {}, (value) => grams(value) || "–")],
+    ["Fett", ...range(against("fat_g"))],
+  ];
+  return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
+    h("h3", null, "Tag mit Plan"),
+    ...rows.map(([label, value, target, where]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, `${target} · ${where}`))));
 }
 
 // A draft meal of a meal plan (#4932): dashed, marked "Entwurf"; "Gegessen" takes it over at the tap's time.
@@ -808,7 +844,7 @@ function showNutritionDayLoadError(status, cached, error, dateInput, requestedDa
   }
   // The requested day stays in the date field so ← and → still have a day to move from.
   document.querySelector("#nutritionEmptyDay").hidden = true;
-  document.querySelector("#nutritionAddMeal").hidden = true;
+  setNutritionAddButtons(null);
   dateInput.value = requestedDate;
   syncNutritionDateName();
   const retry = h("button", { type: "button", className: "secondary-button" }, "Erneut laden");
@@ -835,7 +871,7 @@ async function loadNutrition({ preserve = false, expectedRoute = null, expectedD
   if (!cached && !preserve) {
     status.textContent = "Ernährung wird geladen…";
     document.querySelector("#nutritionEmptyDay").hidden = true;
-    document.querySelector("#nutritionAddMeal").hidden = true;
+    setNutritionAddButtons(null);
     document.querySelector("#nutritionEntries").replaceChildren();
     document.querySelector("#nutritionTotals").replaceChildren();
   }
@@ -921,7 +957,7 @@ function resetNutritionView() {
   nutritionWeekShown = null;
   for (const id of ["nutritionWeekFuelling", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
-  document.querySelector("#nutritionAddMeal").hidden = true;
+  setNutritionAddButtons(null);
   document.querySelector("#nutritionLookupResult").hidden = true;
   document.querySelector("#nutritionWeekChartSection").hidden = true;
   const editor = document.querySelector("#nutritionExtraction"); if (editor) { editor.replaceChildren(); editor.hidden = true; }

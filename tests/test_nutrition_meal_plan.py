@@ -434,6 +434,28 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertIsNone(result["total"]["fat_g"])
         self.assertEqual(2700, result["targets"]["kcal"])
 
+    def test_a_draft_day_is_checked_exactly_like_the_same_proposal(self) -> None:
+        # #4978: the diary's line and check_meal_plan give one answer.
+        service = mp.MealPlanService(_reads())
+        asked = service.check(
+            {
+                "date": "2026-12-13",
+                "items": [
+                    {"name": "Chili", "kcal": 400, "carbs_g": 50, "protein_g": 10,
+                     "fat_g": 5, "time": "19:00"},
+                ],
+            }
+        )  # fmt: skip
+        found = service.draft_day(date(2026, 12, 13))
+        assert found is not None
+        for key in ("proposed", "eaten", "total", "against_targets", "targets"):
+            self.assertEqual(asked[key], found[key], key)
+        self.assertEqual(400, found["total"]["kcal"])
+        # No drafts or a day outside today to today + 3: nothing to show.
+        outside = mp.MealPlanService(_reads(drafts=lambda start, end: []))
+        self.assertIsNone(outside.draft_day(date(2026, 12, 13)))
+        self.assertIsNone(service.draft_day(date(2026, 12, 20)))
+
     def test_check_refuses_a_day_outside_the_horizon_and_unknown_records(self) -> None:
         service = mp.MealPlanService(_reads())
         for arguments in (
