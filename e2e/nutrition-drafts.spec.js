@@ -113,6 +113,56 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   }, product);
 });
 
+// #5003: "Auswärts essen" in the "+ Entwurf" sheet plans an estimated draft by its kcal; carbohydrate, protein
+// and fat stay unknown when empty, the card says "Menge geschätzt" and the shopping list never names it.
+test("@responsive an eating-out placeholder plans estimated kcal and stays off the shopping list", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.locator("#nutritionNext").click();
+  await page.getByRole("button", { name: "+ Entwurf", exact: true }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByLabel("Abendessen").check();
+  await dialog.getByLabel("Was").fill("Restaurant: Italiener");
+  const add = dialog.getByRole("button", { name: "Auswärts eintragen" });
+  // Without kcal nothing is saved.
+  await add.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("kcal (geschätzt)")).toBeFocused();
+  await dialog.getByLabel("kcal (geschätzt)").fill("1100");
+  await dialog.getByLabel("Eiweiß g").fill("45");
+  // The fields keep their labels inside the sheet at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const sheet = document.querySelector("#nutritionTemplateDialog form").getBoundingClientRect();
+    const found = [...document.querySelectorAll(".nutrition-eat-out *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > sheet.right + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  await add.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toContainText("„Restaurant: Italiener“ als Abendessen (Entwurf) geplant.");
+  const card = page.locator(".nutrition-card.nutrition-draft", { hasText: "Restaurant: Italiener" });
+  await expect(card).toContainText("Menge geschätzt");
+  await expect(card).toContainText("1.100 kcal");
+  const read = await page.evaluate(async () => {
+    const day = addDateKey(todayIso(), 1);
+    const { drafts } = await api(`/api/nutrition/day?date=${day}`);
+    const shopping = await api("/api/nutrition/shopping");
+    for (const item of drafts) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    const away = drafts.find((item) => item.description === "Restaurant: Italiener");
+    return {
+      values: [away.kcal, away.carbs_g, away.protein_g, away.fat_g, away.estimate_uncertain],
+      listed: [...shopping.items, ...shopping.without_product].map((row) => row.name),
+    };
+  });
+  expect(read.values).toEqual([1100, null, 45, null, true]);
+  expect(read.listed).not.toContain("Restaurant: Italiener");
+});
+
 // #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 3 with their
 // totals and packages; a check holds while the total is unchanged and goes when more is planned.
 test("@responsive the shopping list totals the drafts and a check goes when the total changes", async ({ page }) => {

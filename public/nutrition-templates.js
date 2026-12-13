@@ -403,6 +403,38 @@ async function logNutritionAddedMeal(ui, row, log, draft = false) {
   }
 }
 
+// The eating-out placeholder (#5003): a draft of estimated kcal, its macros optional (unknown when empty), marked
+// "Menge geschätzt" so the shopping list skips it.
+const NUTRITION_EAT_OUT_MACROS = [["carbs_g", "Kohlenhydrate g"], ["protein_g", "Eiweiß g"], ["fat_g", "Fett g"]];
+
+function nutritionEatOutFields() {
+  const number = (name, label, min, max, step = "any") => h("label", null, label, h("input", { name, type: "number", inputMode: "decimal", min, max, step }));
+  const add = h("button", { type: "button", className: "secondary-button" }, "Auswärts eintragen");
+  const box = h("div", "nutrition-eat-out",
+    h("h3", null, "Auswärts essen"),
+    h("label", null, "Was", h("input", { name: "away_name", type: "text", maxLength: 120, placeholder: "Restaurant" })),
+    number("away_kcal", "kcal (geschätzt)", "1", "10000", "1"),
+    h("div", "nutrition-eat-out-macros", NUTRITION_EAT_OUT_MACROS.map(([key, label]) => number(`away_${key}`, label, "0", "1000"))),
+    add);
+  return { box, add };
+}
+
+function saveNutritionEatOut(ui, add) {
+  const fields = ui.form.elements;
+  const kcal = fields.away_kcal;
+  kcal.required = true;
+  const valid = [fields.away_name, kcal, ...NUTRITION_EAT_OUT_MACROS.map(([key]) => fields[`away_${key}`])].every((field) => field.reportValidity());
+  kcal.required = false;
+  if (!valid) return;
+  const name = fields.away_name.value.trim() || "Auswärts essen";
+  const mealType = fields.meal_type.value;
+  const macros = NUTRITION_EAT_OUT_MACROS.filter(([key]) => fields[`away_${key}`].value !== "").map(([key]) => [key, Number(fields[`away_${key}`].value)]);
+  void nutritionTemplateSend(ui, "/api/nutrition/entry", {
+    description: name, kcal: Number(kcal.value), ...Object.fromEntries(macros), meal_type: mealType,
+    meal_date: nutritionSelectedDay(), source: "manual", planned: true, estimate_uncertain: true,
+  }, `„${name}“ als ${NUTRITION_MEAL_LABELS[mealType]} (Entwurf) geplant.`, add);
+}
+
 // "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 3: it saves with `planned`
 // and counts nowhere until "Gegessen".
 async function openNutritionAddMeal(draft = false) {
@@ -415,12 +447,15 @@ async function openNutritionAddMeal(draft = false) {
   const chosen = nutritionAddMealType();
   const types = h("fieldset", "chip-field", h("legend", null, "Mahlzeit"), h("div", "chip-group", NUTRITION_ADD_TYPES.map((type) =>
     h("label", "chip", h("input", { type: "radio", name: "meal_type", value: type, checked: type === chosen }), h("span", null, NUTRITION_MEAL_LABELS[type])))));
+  const away = draft ? nutritionEatOutFields() : null;
   const fields = [
     types,
+    ...(away ? [away.box, h("h3", null, "Produkt oder Gericht")] : []),
     h("label", null, "Produkt oder Lebensmittel", h("input", { name: "query", type: "search", autocomplete: "off" })),
     search, results, list, saved,
   ];
   const ui = nutritionTemplateDialog(draft ? "Entwurf hinzufügen" : "Mahlzeit hinzufügen", fields, log);
+  away?.add.addEventListener("click", () => saveNutritionEatOut(ui, away.add));
   // One food per meal here: a new pick replaces the earlier one.
   const redraw = () => {
     rows.splice(0, rows.length - 1);

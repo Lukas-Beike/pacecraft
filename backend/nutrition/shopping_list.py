@@ -117,9 +117,12 @@ def list_items(
     products: Mapping[str, Mapping[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The rows of ``drafts`` with a product, and those without, each with the
-    number of drafts it stands in; rows sorted by name."""
+    number of drafts it stands in; rows sorted by name. A draft with estimated
+    amounts (an eating-out placeholder, #5003) buys nothing."""
     rows: dict[str, dict[str, Any]] = {}
     for draft in drafts:
+        if draft.get("estimate_uncertain"):
+            continue
         for part in _parts(draft):
             row = _row(rows, part, products)
             if row is not None:

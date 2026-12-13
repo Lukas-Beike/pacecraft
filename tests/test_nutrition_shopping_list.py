@@ -143,6 +143,29 @@ class ShoppingListTests(unittest.TestCase):
             ["Haferflocken", "Reis roh", "Skyr natur"], [r["name"] for r in items]
         )
 
+    def test_an_estimated_draft_buys_nothing_until_its_mark_goes(self) -> None:
+        # The eating-out placeholder (#5003) and any other estimated draft.
+        away = {
+            **_draft("e1", "Restaurant: Italiener", {"kind": "manual"}),
+            "estimate_uncertain": True,
+        }
+        skyr = {
+            **_draft("e2", "Skyr", _product(SKYR, 350)["nutrition_basis"]),
+            "estimate_uncertain": True,
+        }
+        self.assertEqual(([], []), sl.list_items([away, skyr], {"p-skyr": SKYR}))
+        items, text = sl.list_items(
+            [
+                {**away, "estimate_uncertain": False},
+                {**skyr, "estimate_uncertain": False},
+            ],
+            {"p-skyr": SKYR},
+        )
+        self.assertEqual(
+            (["Skyr natur"], ["Restaurant: Italiener"]),
+            ([r["name"] for r in items], [r["name"] for r in text]),
+        )
+
     def test_the_same_product_in_another_unit_is_another_row_and_packages_need_the_same_unit(
         self,
     ) -> None:
