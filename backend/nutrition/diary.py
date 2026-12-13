@@ -20,6 +20,7 @@ from backend.nutrition.meal_components import (
     components_revision,
     edited_components,
     entry_components,
+    refreshed_description,
     swap_foods,
     validated_meal_changes,
     wrapped_component,
@@ -433,6 +434,11 @@ class NutritionDiaryService:
                     ),
                 }
                 prepared.pop("components", None)
+                if "description" not in payload:
+                    prepared["description"] = refreshed_description(
+                        existing["description"],
+                        prepared["nutrition_basis"]["components"],
+                    )
             else:
                 prepared = self._meal_library.prepare_values(
                     merged_payload, calculation
@@ -559,6 +565,9 @@ class NutritionDiaryService:
                     ),
                 }
                 self._set_composite_totals(entry)
+                entry["description"] = refreshed_description(
+                    existing["description"], entry["nutrition_basis"]["components"]
+                )
             updated = self._update(
                 db,
                 existing,
@@ -653,6 +662,10 @@ class NutritionDiaryService:
                 )
             )
             merged.pop("components", None)
+            if "description" not in changes:
+                merged["description"] = refreshed_description(
+                    existing["description"], merged["nutrition_basis"]["components"]
+                )
         elif set(changes) & {*NUTRIENTS, "food_ingredients", "packaging_label"}:
             merged.update(
                 calculation

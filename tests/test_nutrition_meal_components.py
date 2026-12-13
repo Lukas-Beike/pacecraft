@@ -486,6 +486,82 @@ class MealComponentEditTests(unittest.TestCase):
             self.diary.edit_components(self.meal["id"], None, revision, None)
         self.assertEqual(self.diary.get_meal(self.meal["id"]), self.meal)
 
+    def listed_meal(self, description: str) -> dict[str, Any]:
+        """A Coach-logged meal whose description lists its components."""
+        return self.diary.log_meal(
+            {
+                "description": description,
+                "meal_date": "2026-11-04",
+                "components": [
+                    {"kind": "database", "food_id": TOFU, "amount": 150, "unit": "g"},
+                    {
+                        "kind": "local_product",
+                        "product_id": self.skyr["id"],
+                        "amount": 200,
+                        "unit": "g",
+                    },
+                ],
+            }
+        )
+
+    def test_a_component_list_description_follows_every_component_change(self) -> None:
+        meal = self.listed_meal("150 g Bio Tofu, 200 g Skyr Natur")
+
+        swapped = self.edit(meal["id"], [{"index": 0, "food_id": BAKED_TOFU}])
+        self.assertEqual(swapped["description"], "150 g Tofu gebacken, 200 g Skyr")
+        resized = self.edit(meal["id"], [{"index": 1, "amount": 12.5}])
+        self.assertEqual(resized["description"], "150 g Tofu gebacken, 12,5 g Skyr")
+        added = self.edit(
+            meal["id"],
+            [{"add": {"product_id": self.drink["id"], "amount": 250, "unit": "ml"}}],
+        )
+        self.assertEqual(
+            added["description"], "150 g Tofu gebacken, 12,5 g Skyr, 250 ml Saft"
+        )
+        removed = self.edit(meal["id"], [{"index": 0, "remove": True}])
+        self.assertEqual(removed["description"], "12,5 g Skyr, 250 ml Saft")
+
+    def test_a_custom_name_stays_when_the_components_change(self) -> None:
+        for name in ("Pizza beim Italiener", "3 Eier mit Speck", "Tofu mit Skyr"):
+            meal = self.listed_meal(name)
+            updated = self.edit(meal["id"], [{"index": 0, "amount": 300}])
+            self.assertEqual(updated["description"], name)
+
+    def test_the_meal_s_whole_text_as_one_component_is_not_rebuilt(self) -> None:
+        meal = self.diary.log_meal(
+            {
+                "description": "100 g Skyr mit Beeren",
+                "meal_date": "2026-11-04",
+                "kcal": 200,
+                "carbs_g": 20,
+                "protein_g": 10,
+                "fat_g": 2,
+            }
+        )
+        updated = self.edit(meal["id"], [{"index": 0, "amount": 2}])
+        self.assertEqual(updated["description"], "100 g Skyr mit Beeren")
+
+    def test_the_coach_s_components_change_rebuilds_unless_it_names_a_description(
+        self,
+    ) -> None:
+        meal = self.listed_meal("150 g Bio Tofu, 200 g Skyr Natur")
+        components = [
+            {
+                "kind": "local_product",
+                "product_id": self.skyr["id"],
+                "amount": 80,
+                "unit": "g",
+            }
+        ]
+        rebuilt = self.diary.correct_meal(meal["id"], {"components": components})
+        self.assertEqual(rebuilt["description"], "80 g Skyr")
+        named = self.diary.correct_meal(
+            meal["id"], {"components": components, "description": "Skyr pur"}
+        )
+        self.assertEqual(named["description"], "Skyr pur")
+        again = self.diary.update_meal(meal["id"], {"components": components})
+        self.assertEqual(again["description"], "Skyr pur")
+
     def test_the_edit_is_undone_with_its_change_reference(self) -> None:
         with change_history.collect_changes() as changes:
             self.edit(self.meal["id"], [{"index": 0, "remove": True}])

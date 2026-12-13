@@ -22,9 +22,38 @@ EDIT_KEYS = {"index", "remove", "amount", "unit", "food_id", "product_id"}
 ADD_KEYS = {"amount", "unit", "food_id", "product_id"}
 MAX_COMPONENTS = 20
 TOO_MANY = "Eine Mahlzeit kann höchstens 20 Komponenten enthalten."
+GENERATED_LIST = re.compile(r"\d[\d.,]{0,8} ?(?:g|ml) \S")
 CLOCK = re.compile(r"(\d{2}:\d{2})(?::(\d{2}))?")
 MEAL_KEYS = {"meal_date", "meal_type", "meal_time", "logged_time_known"}
 INVALID_EDIT = "Ungültige Änderung der Mahlzeitenkomponenten."
+
+
+def _amount_text(component: dict[str, Any]) -> str:
+    amount = float(component["amount"])
+    number = f"{amount:.0f}" if amount == round(amount) else f"{amount:.1f}"
+    number = number.replace(".", ",")
+    unit = component.get("unit")
+    if unit in {"g", "ml"}:
+        return f"{number} {unit}"
+    return f"{number} {'Portion' if number == '1' else 'Portionen'}"
+
+
+def refreshed_description(description: Any, components: list[dict[str, Any]]) -> str:
+    """The description of a meal whose components changed (#4969).
+
+    A description that starts with an amount in g or ml is a component list the
+    Coach wrote; it is rebuilt as "<amount> <name>, ..." from the new components.
+    Any other text is the athlete's own name and stays, as does the text of a meal
+    that still holds it whole as one component.
+    """
+    text = str(description or "")
+    if not GENERATED_LIST.match(text) or any(
+        str(component.get("name")) == text[:200] for component in components
+    ):
+        return text
+    return ", ".join(
+        f"{_amount_text(component)} {component.get('name')}" for component in components
+    )
 
 
 def wrapped_component(entry: dict[str, Any]) -> dict[str, Any]:
