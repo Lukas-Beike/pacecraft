@@ -72,6 +72,7 @@ from backend.nutrition.race_plan import (
 )
 from backend.nutrition.session_tolerance import (
     SessionToleranceService,
+    read_proven_meals,
     read_session_fuelling,
 )
 from backend.nutrition.shopping_list import KV_KEY as SHOPPING_KEY
@@ -223,6 +224,8 @@ class NutritionServices:
     frequent_meals: Callable[[], FrequentMealsService]
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
+    # The meals before long sessions marked good, for the meal plan (#5001).
+    proven_meals: Callable[[], dict[str, Any]]
     # The days of loading water around a race, no tissue (#4913).
     water_days: Callable[[Any, date, date], Collection[date]]
     # Meal plan facts for today to today + 3 (#4932).
@@ -616,6 +619,13 @@ def build_nutrition(
                 db, energy_sources(), ctx.clock.now().date(), templates
             )
 
+    def proven_meals() -> dict[str, Any]:
+        templates = meal_library_service().list_templates()
+        with ctx.database().reader() as db:
+            return read_proven_meals(
+                db, energy_sources(), ctx.clock.now().date(), templates
+            )
+
     def plan_energy() -> dict[str, Any]:
         # Today's view with today to today + 3's expected totals (#4932).
         today = ctx.clock.now().date()
@@ -727,6 +737,7 @@ def build_nutrition(
         product_refresh=product_refresh,
         frequent_meals=frequent_meals,
         session_fuelling=session_fuelling,
+        proven_meals=proven_meals,
         water_days=_water_days(calendar),
         meal_plan=meal_plan,
         shopping_list=shopping_list,

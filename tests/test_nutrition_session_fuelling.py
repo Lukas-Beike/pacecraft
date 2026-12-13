@@ -661,6 +661,133 @@ class SessionToleranceTests(unittest.TestCase):
         )
 
 
+def meal(day: str, clock: str, meal_type: str, name: str, **extra: Any):
+    return entry(
+        f"{day}T{clock}:00", meal_type, meal_date=day, description=name, **extra
+    )
+
+
+OATS = {"kind": "local_product", "product": {"id": "p-oats", "name": "Haferflocken"}}
+
+
+class ProvenMealTests(unittest.TestCase):
+    """The dinners and breakfasts before long sessions marked good (#5001)."""
+
+    def setUp(self) -> None:
+        self.manager = temp_database(self, "proven_meals.db", schema=True)
+        self.sessions = [
+            session("a", "2026-12-06T09:00:00", 9000),
+            session("b", "2026-11-29T09:00:00", 7200),
+            session("c", "2026-11-22T09:00:00", 7200),
+            session("d", "2026-11-15T09:00:00", 7200),
+            # Shorter than 90 minutes: never counted, even when marked.
+            session("short", "2026-12-10T09:00:00", 3600),
+            # Older than 16 weeks before 2026-12-12.
+            session("old", "2026-08-01T09:00:00", 9000),
+        ]
+        self.diary = []
+        for day, eve in (
+            ("2026-12-06", "2026-12-05"),
+            ("2026-11-29", "2026-11-28"),
+            ("2026-11-22", "2026-11-21"),
+            ("2026-11-15", "2026-11-14"),
+            ("2026-12-10", "2026-12-09"),
+            ("2026-08-01", "2026-07-31"),
+        ):
+            self.diary += [
+                meal(eve, "19:00", "dinner", "Pasta · 1 Portion"),
+                meal(day, "07:00", "breakfast", "Hafer", nutrition_basis=OATS),
+            ]
+        # Logged twice the same evening: one session still counts once.
+        self.diary.append(meal("2026-12-05", "20:00", "dinner", "Pasta · 1 Portion"))
+        # A breakfast after the start is not before it; one without a time is.
+        self.diary += [
+            meal("2026-12-06", "12:00", "breakfast", "Rührei"),
+            meal("2026-11-29", "12:00", "breakfast", "Rührei"),
+            meal("2026-12-06", "12:00", "breakfast", "Toast", logged_time_known=False),
+            meal("2026-11-29", "12:00", "breakfast", "Toast", logged_time_known=False),
+            # Not a dinner and not the evening before.
+            meal("2026-12-05", "12:00", "lunch", "Reis"),
+            meal("2026-12-04", "19:00", "dinner", "Curry"),
+            meal("2026-11-28", "19:00", "dinner", "Curry"),
+        ]
+        self.marks(a="good", b="good", c="mild", d="stopped", short="good", old="good")
+
+    def marks(self, **marks: str) -> None:
+        with self.manager.unit_of_work() as db:
+            for sid, mark in marks.items():
+                session_tolerance_store.put(
+                    db,
+                    {
+                        "garmin_activity_id": sid,
+                        "mark": mark,
+                        "symptoms": [],
+                        "updated_at": "2026-12-12T00:00:00+00:00",
+                    },
+                )
+
+    def read(self) -> dict[str, Any]:
+        def sessions(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
+            return [
+                s
+                for s in self.sessions
+                if start.isoformat() <= s["started_at_local"][:10] <= end.isoformat()
+            ]
+
+        def diary(_db: Any, start: date, end: date) -> list[dict[str, Any]]:
+            return [
+                e
+                for e in self.diary
+                if start.isoformat() <= e["meal_date"] <= end.isoformat()
+            ]
+
+        sources = EnergySources(
+            diary=diary,
+            daily_health=lambda _db, _s, _e: {},
+            weights=lambda _db, _s, _e: {},
+            sessions=sessions,
+            resting=lambda _db, _day: None,
+            body_fat=lambda _db, _s, _e: {},
+        )
+        with self.manager.reader() as db:
+            return st.read_proven_meals(
+                db, sources, date(2026, 12, 12), [{"id": "t-pasta", "name": "Pasta"}]
+            )
+
+    def test_meals_before_two_good_sessions_carry_every_marks_count(self) -> None:
+        read = self.read()
+        self.assertEqual(
+            (read["weeks"], read["min_good"], read["marked_sessions"]), (16, 2, 4)
+        )
+        self.assertEqual(
+            read["dinner_before"],
+            [
+                {
+                    "template_id": "t-pasta",
+                    "name": "Pasta",
+                    "good": 2,
+                    "mild": 1,
+                    "stopped": 1,
+                    "last_date": "2026-12-06",
+                }
+            ],
+        )
+        self.assertEqual(
+            [
+                (m["name"], m["good"], m["mild"], m["stopped"])
+                for m in read["breakfast"]
+            ],
+            # Fewer mild and stopped sessions first.
+            [("Toast", 2, 0, 0), ("Haferflocken", 2, 1, 1)],
+        )
+        self.assertEqual(read["breakfast"][1]["product_id"], "p-oats")
+
+    def test_a_changed_mark_drops_the_meal(self) -> None:
+        self.marks(b="mild")
+        read = self.read()
+        self.assertEqual((read["dinner_before"], read["breakfast"]), ([], []))
+
+
 class ReadSurfaceTests(unittest.TestCase):
     def test_route_answers_the_read(self) -> None:
         routes = NutritionGetRoutes(
