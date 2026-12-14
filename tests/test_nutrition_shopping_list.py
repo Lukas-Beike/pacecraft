@@ -522,6 +522,22 @@ class ShoppingListTests(unittest.TestCase):
             ("2026-12-15", 4),
             tuple(handler.send_json.call_args.args[1][k] for k in ("end", "open")),
         )
+        # A check queued offline that arrives after its last day counts up to
+        # today instead of being refused; a malformed day is still a 400.
+        handler.read_json.return_value = {
+            "key": "product:p-skyr:g",
+            "checked": True,
+            "until": "2026-12-10",
+        }
+        dispatch_route(put, handler, "/api/nutrition/shopping/check", method="PUT")
+        self.assertEqual("2026-12-13", handler.send_json.call_args.args[1]["end"])
+        handler.read_json.return_value = {
+            "key": "product:p-skyr:g",
+            "checked": True,
+            "until": "2026-1-1",
+        }
+        with self.assertRaises(AppError):
+            dispatch_route(put, handler, "/api/nutrition/shopping/check", method="PUT")
         # Without the service neither route exists.
         self.assertFalse(
             [r for r in NutritionPutRoutes(Mock()).routes() if "shopping" in r.path]

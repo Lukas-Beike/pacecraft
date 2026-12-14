@@ -325,6 +325,15 @@ class ShoppingListService:
                 400, "key und checked sind erforderlich.", reason="invalid_shopping"
             )
         marks = self._marks()
+        # A check queued offline may reach the server after its last day has
+        # passed: it then counts up to today, never refused for that alone.
+        today = self._today()
+        try:
+            stale = isinstance(until, str) and date.fromisoformat(until) < today
+        except ValueError:
+            stale = False
+        if stale and date.fromisoformat(until).isoformat() == until:
+            until = today.isoformat()
         _, _, items, text, _ = self._rows(until, marks)
         row = next((row for row in (*items, *text) if row["key"] == key), None)
         if row is None:
