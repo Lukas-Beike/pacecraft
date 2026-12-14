@@ -574,11 +574,11 @@ The plan pack's `groups.week` and `groups.last_7_days` SHALL carry `carriers` (#
 Evidence: `backend/nutrition/food_groups.py::carrier`, `backend/nutrition/meal_plan.py::group_window`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Plan versus actual counters for the Coach
-The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change history of the last 56 days without a schema: per product, database food or saved meal how often its drafts were planned, eaten, changed, expired or removed, with `window_days` and `since`. A draft expired or removed three times in the last 28 days and never eaten SHALL rank behind the habits in `usual_meals` and `usual_foods`. The app SHALL show nothing of it.
+The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change history of the last 56 days without a schema: per product, database food or saved meal how often its drafts were planned, eaten, changed, expired or removed, with `window_days` and `since`. An item whose drafts expired or were removed three times in the last 28 days and that was not eaten since the oldest of them SHALL rank behind the habits in `usual_meals` and `usual_foods`. The app SHALL show nothing of it.
 
 #### Scenario: Planned and never eaten
 - **WHEN** a product's drafts expired three times in four weeks and none was eaten
-- **THEN** it carries `planned_not_eaten` 3 and ranks behind the habits; once a draft of it is eaten the mark is gone.
+- **THEN** it carries `planned_not_eaten` 3 and ranks behind the habits; once a draft of it is eaten, or the product is logged directly on or after the oldest lost draft's day, the mark is gone.
 
 Evidence: `backend/nutrition/meal_plan.py::plan_counters`, `backend/nutrition/meal_plan.py::plan_vs_actual`, `backend/change_history.py::entity_changes`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition.py`.
 

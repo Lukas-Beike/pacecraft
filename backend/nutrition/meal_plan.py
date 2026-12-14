@@ -337,7 +337,7 @@ def usual_meals(
     entries: Sequence[Mapping[str, Any]],
     templates: Sequence[Mapping[str, Any]],
     excluded: Collection[str] = (),
-    not_eaten: Mapping[tuple[str, str], int] | None = None,
+    not_eaten: Mapping[tuple[str, str], tuple[int, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The meals of ``entries`` grouped, the habits first: the most ISO weeks
     they were eaten in, then days, then count (a meal eaten in one week only
@@ -389,7 +389,8 @@ def usual_meals(
                 "fiber_g": _median(map(fibre_g, items)),
             }
         )
-        found[-1].update(_not_eaten(found[-1], not_eaten))
+        last = max(str(e.get("meal_date")) for e in items)
+        found[-1].update(_not_eaten(found[-1], not_eaten, last))
         shares = energy_shares(found[-1])
         found[-1]["energy_shares_pct"] = shares
         found[-1]["pre_session"] = pre_session_fit(shares, found[-1]["fiber_g"])
@@ -398,13 +399,18 @@ def usual_meals(
 
 
 def _not_eaten(
-    row: Mapping[str, Any], counts: Mapping[tuple[str, str], int] | None
+    row: Mapping[str, Any],
+    counts: Mapping[tuple[str, str], tuple[int, str]] | None,
+    last_eaten: str,
 ) -> dict[str, int]:
     """``planned_not_eaten`` of a usual row whose product, database food or saved
-    meal was planned often and never eaten (#5006); empty otherwise."""
+    meal was planned often and never eaten (#5006): its entries eaten on
+    ``last_eaten`` and before are all older than its oldest lost draft's day
+    (an item logged directly meanwhile was eaten); empty otherwise."""
     for kind in ("product_id", "food_id", "template_id"):
-        if kind in row and (count := (counts or {}).get((kind, str(row[kind])))):
-            return {"planned_not_eaten": count}
+        found = (counts or {}).get((kind, str(row.get(kind))))
+        if found and last_eaten < found[1]:
+            return {"planned_not_eaten": found[0]}
     return {}
 
 
@@ -435,7 +441,7 @@ def usual_foods(
     entries: Sequence[Mapping[str, Any]],
     hints: Mapping[str, Mapping[str, Any]],
     excluded: Collection[str] = (),
-    not_eaten: Mapping[tuple[str, str], int] | None = None,
+    not_eaten: Mapping[tuple[str, str], tuple[int, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The foods (saved products and database foods) the meals of ``entries``
     were made of, from their components (#4993), in the order of
@@ -473,7 +479,7 @@ def usual_foods(
                 "per_100": per_100,
             }
         )
-        rows[-1].update(_not_eaten(rows[-1], not_eaten))
+        rows[-1].update(_not_eaten(rows[-1], not_eaten, max(map(str, row["days"]))))
     rows.sort(key=_rank)
     return rows[:USUAL_FOODS_LIMIT]
 
@@ -505,29 +511,44 @@ def _drafts(
     ``planned`` true; the update that sets ``planned`` false is the confirmation,
     "changed" when a field of the dish moved before or with it, else "eaten"; a
     delete is "expired" when it came on a day after the draft's own day (the
-    nightly expiry), else "removed". A draft whose creation left the capped
-    history, and an undo, count nowhere."""
+    nightly expiry), else "removed", with the day it was planned for as ``day``.
+    An undo that sets ``planned`` true again (an undone confirmation or delete)
+    reopens the draft; one that removes it (an undone creation) drops it. A draft
+    whose creation left the capped history counts nowhere."""
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
         draft = found.get(row["entity_id"])
         fields = row["fields"]
-        if row["action"] == "create" and _after(fields, "planned") is True:
-            snapshot = {name: _after(fields, name) for name in fields}
+        if row["action"] == "create" and _side(fields, "planned", "after") is True:
+            snapshot = {name: _side(fields, name, "after") for name in fields}
             found[row["entity_id"]] = {
                 "items": _draft_items(snapshot, names),
                 "at": row["created_at"],
                 "changed": False,
                 "outcome": None,
             }
+        elif draft and row["action"] == "undo":
+            _undo(draft, fields)
         elif draft and draft["outcome"] is None:
             _end(draft, row, zone)
-    return list(found.values())
+    return [d for d in found.values() if d["outcome"] != "undone"]
 
 
-def _after(fields: Mapping[str, Any], name: str) -> Any:
-    """The value a change row's ``fields`` set ``name`` to; None when unchanged."""
+def _side(fields: Mapping[str, Any], name: str, side: str) -> Any:
+    """The ``before`` or ``after`` value a change row's ``fields`` give ``name``;
+    None when it did not change."""
     value = fields.get(name)
-    return value.get("after") if isinstance(value, dict) else None
+    return value.get(side) if isinstance(value, dict) else None
+
+
+def _undo(draft: dict[str, Any], fields: Mapping[str, Any]) -> None:
+    """An undo row (``undo_service`` records the state before and after it)
+    reopens ``draft`` when it sets ``planned`` true, and drops it when it takes
+    a planned entry away."""
+    if _side(fields, "planned", "after") is True:
+        draft["outcome"] = None
+    elif _side(fields, "planned", "before") is True:
+        draft["outcome"] = "undone"
 
 
 def _end(draft: dict[str, Any], row: Mapping[str, Any], zone: Any) -> None:
@@ -535,16 +556,17 @@ def _end(draft: dict[str, Any], row: Mapping[str, Any], zone: Any) -> None:
     fields = row["fields"]
     if row["action"] == "update":
         draft["changed"] |= not DISH_FIELDS.isdisjoint(fields)
-        if _after(fields, "planned") is False:
+        if _side(fields, "planned", "after") is False:
             draft["outcome"] = "changed" if draft["changed"] else "eaten"
     elif row["action"] == "delete":
-        day = (fields.get("meal_date") or {}).get("before")
+        day = _side(fields, "meal_date", "before")
         try:
             local = datetime.fromisoformat(row["created_at"]).astimezone(zone).date()
         except ValueError:
             local = None
         late = bool(day) and local is not None and str(day) < str(local)
         draft["outcome"] = "expired" if late else "removed"
+        draft["day"] = str(day or row["created_at"][:10])
 
 
 def plan_counters(
@@ -560,27 +582,39 @@ def plan_counters(
     since = (now.astimezone(UTC) - timedelta(days=USUAL_DAYS)).isoformat()
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for draft in _drafts(rows, template_ids(templates), now.tzinfo):
-        scopes = ("all", "recent") if draft["at"] >= since else ("all",)
-        counted = ["planned", *([draft["outcome"]] if draft["outcome"] else [])]
         for key, name in draft["items"].items():
             if key[1] not in excluded:
                 row = found.setdefault(
-                    key, {"name": name, "all": Counter(), "recent": Counter()}
+                    key,
+                    {"name": name, "all": Counter(), "recent": Counter(), "lost": None},
                 )
                 row["name"] = name or row["name"]
-                for scope in scopes:
-                    row[scope].update(counted)
+                _count(row, draft, draft["at"] >= since)
     return found
+
+
+def _count(row: dict[str, Any], draft: Mapping[str, Any], recent: bool) -> None:
+    """Add ``draft`` and its end to an item's counters, those of the last
+    ``USUAL_DAYS`` too when ``recent``; ``lost`` keeps the day of its oldest
+    recent draft that expired or was removed."""
+    outcome = draft["outcome"]
+    counted = ["planned", *([outcome] if outcome else [])]
+    for scope in ("all", "recent") if recent else ("all",):
+        row[scope].update(counted)
+    if recent and outcome in ("expired", "removed"):
+        row["lost"] = min(row["lost"] or draft["day"], draft["day"])
 
 
 def planned_not_eaten(
     counters: Mapping[tuple[str, str], Mapping[str, Any]],
-) -> dict[tuple[str, str], int]:
+) -> dict[tuple[str, str], tuple[int, str]]:
     """The items with ``NOT_EATEN_MIN`` or more drafts expired or removed in the
-    last ``USUAL_DAYS`` and none eaten (as planned or changed), with that count;
-    a draft still ahead counts nowhere."""
+    last ``USUAL_DAYS`` and none eaten as planned or changed, with that count and
+    the day the oldest of them was planned for: the usual rows mark them only
+    when nothing was eaten from that day on, as an item logged directly was
+    eaten. A draft still ahead counts nowhere."""
     return {
-        key: lost
+        key: (lost, str(row["lost"]))
         for key, row in counters.items()
         if (lost := row["recent"]["expired"] + row["recent"]["removed"])
         >= NOT_EATEN_MIN
@@ -592,16 +626,17 @@ def plan_vs_actual(
     counters: Mapping[tuple[str, str], Mapping[str, Any]],
     rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
-    """The counters of the ``PLAN_ITEMS_LIMIT`` most planned items for Claude
-    only (#5006): the history window, ``since`` the day of its oldest row read
-    (the history is capped, #2134), and per item the planned count with
-    the non-zero ``eaten`` (as planned), ``changed`` (eaten after a change of
-    the dish), ``expired`` and ``removed`` counts over that window."""
+    """The counters of the ``PLAN_ITEMS_LIMIT`` items with the most drafts lost
+    (expired or removed), then planned, for Claude only (#5006): the history
+    window, ``since`` the day of its oldest row read (the history is capped,
+    #2134), and per item the planned count with the non-zero ``eaten`` (as
+    planned), ``changed`` (eaten after a change of the dish), ``expired`` and
+    ``removed`` counts over that window."""
     ranked = sorted(
         counters.items(),
         key=lambda kv: (
-            -kv[1]["all"]["planned"],
             -kv[1]["all"]["expired"] - kv[1]["all"]["removed"],
+            -kv[1]["all"]["planned"],
             kv[1]["name"],
         ),
     )

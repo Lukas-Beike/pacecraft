@@ -298,9 +298,8 @@ class MealPlanRuleTests(unittest.TestCase):
         ignored = [
             # The creation of this draft left the capped history.
             _change("x", "update", "2026-12-02T12:00:00+00:00", planned=(True, False)),
-            # A meal entered as eaten is no draft; an undo is no end.
+            # A meal entered as eaten is no draft.
             _change("y", "create", "2026-12-02T12:00:00+00:00", planned=(None, False)),
-            _change("a", "undo", "2026-12-02T13:00:00+00:00", planned=(False, True)),
         ]
         rows = _oldest_first(
             _draft_rows("a", "2026-12-02", "eaten"),
@@ -318,6 +317,34 @@ class MealPlanRuleTests(unittest.TestCase):
         self.assertEqual(
             {"planned": 7, "eaten": 2, "changed": 1, "expired": 2, "removed": 1},
             dict(found[("product_id", "p1")]["all"]),
+        )
+
+    def test_an_undo_reopens_or_drops_a_draft(self) -> None:
+        # undo_service records the entry before and after the undo: an undone
+        # confirmation or delete sets planned true again, an undone creation
+        # takes the planned entry away. Hand-counted: a (confirmed, undone,
+        # then expired) and c (deleted, undone, still open) are 2 plans with one
+        # expiry; b (created, undone) is no plan.
+        now = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+        rows = _oldest_first(
+            _draft_rows("a", "2026-12-02", "eaten"),
+            [_change("a", "undo", "2026-12-02T13:00:00+00:00", planned=(False, True))],
+            [
+                _change(
+                    "a",
+                    "delete",
+                    "2026-12-03T00:30:00+00:00",
+                    meal_date=("2026-12-02", None),
+                )
+            ],
+            _draft_rows("b", "2026-12-03", None),
+            [_change("b", "undo", "2026-12-03T09:00:00+00:00", planned=(True, None))],
+            _draft_rows("c", "2026-12-04", "removed"),
+            [_change("c", "undo", "2026-12-04T10:00:00+00:00", planned=(None, True))],
+        )
+        found = mp.plan_counters(rows, [], now)
+        self.assertEqual(
+            {"planned": 2, "expired": 1}, dict(found[("product_id", "p1")]["all"])
         )
 
     def test_a_composite_draft_counts_for_its_foods_and_its_saved_meal(self) -> None:
@@ -371,8 +398,9 @@ class MealPlanRuleTests(unittest.TestCase):
     def test_an_item_planned_three_times_and_never_eaten_ranks_behind_habits(
         self,
     ) -> None:
-        # #5006: Skyr is eaten in 3 weeks, oats in 2; Skyr was planned 3 times in
-        # the last 4 weeks and never eaten, so oats rank first, until Skyr is eaten.
+        # #5006: Skyr is eaten in 3 weeks, oats in 2; three Skyr drafts of
+        # 2026-12-01 to 03 were lost and Skyr was not eaten since, so oats rank
+        # first, until Skyr is eaten as planned or logged directly.
         def meal(day: str, product: str, name: str) -> dict[str, Any]:
             return _entry(
                 day,
@@ -389,15 +417,19 @@ class MealPlanRuleTests(unittest.TestCase):
         diary = [
             *(
                 meal(day, "p1", "Skyr")
-                for day in ("2026-11-17", "2026-11-24", "2026-12-01")
+                for day in ("2026-11-17", "2026-11-24", "2026-11-30")
             ),
             *(meal(day, "o1", "Oats") for day in ("2026-11-24", "2026-12-01")),
         ]
 
-        def order(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        def order(
+            rows: list[dict[str, Any]], logged: tuple[dict[str, Any], ...] = ()
+        ) -> dict[str, Any]:
             facts = mp.MealPlanService(
                 _reads(
-                    entries=lambda start, end: [] if start == end else diary,
+                    entries=lambda start, end: (
+                        [] if start == end else [*diary, *logged]
+                    ),
                     history=lambda since: rows,
                 )
             ).facts()
@@ -437,6 +469,15 @@ class MealPlanRuleTests(unittest.TestCase):
             ),
         ):
             self.assertEqual(["Skyr", "Oats"], order(rows)["names"])
+        # Logged directly on or after the oldest lost draft's day (a scan, a
+        # relog): eaten, so no mark and no demotion; a day before it changes
+        # nothing.
+        direct = order(_oldest_first(*lost), (meal("2026-12-04", "p1", "Skyr"),))
+        self.assertEqual(["Skyr", "Oats"], direct["names"])
+        self.assertEqual([None, None], direct["meals"])
+        self.assertEqual([None, None], direct["foods"])
+        before = order(_oldest_first(*lost), (meal("2026-11-30", "p1", "Skyr"),))
+        self.assertEqual(["Oats", "Skyr"], before["names"])
         # Eaten once as planned: the mark goes.
         eaten = _oldest_first(*lost, _draft_rows("a", "2026-12-08", "eaten"))
         self.assertEqual(["Skyr", "Oats"], order(eaten)["names"])
@@ -805,9 +846,10 @@ class MealPlanServiceTests(unittest.TestCase):
             _draft_rows("a", "2026-12-02", "eaten", at="2026-11-20T08:00:00+00:00"),
             _draft_rows("b", "2026-12-03", "expired"),
             _draft_rows("c", "2026-12-04", "removed"),
-            # Fewer plans: the second of the two items.
+            # Lost drafts rank before plans still open, then more plans.
             _draft_rows("d", "2026-12-05", None, product="p2", name="Reis"),
-            # The most planned item first; an excluded item is left out.
+            _draft_rows("g", "2026-12-05", "removed", product="p5", name="Brot"),
+            # An excluded item is left out.
             *(
                 _draft_rows(f"e{n}", "2026-12-06", None, product="p3", name="Oats")
                 for n in range(2)
@@ -820,7 +862,7 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(["2026-10-17T23:59:00+00:00"], asked)
         self.assertEqual(56, found["window_days"])
         self.assertEqual("2026-11-20", found["since"])
-        # Hand-counted: 3 plans (1 eaten, 1 expired, 1 removed), then 2 open.
+        # Hand-counted: 3 plans with 2 lost, 1 plan with 1 lost, then 2 open and 1.
         self.assertEqual(
             [
                 {
@@ -831,6 +873,7 @@ class MealPlanServiceTests(unittest.TestCase):
                     "expired": 1,
                     "removed": 1,
                 },
+                {"name": "Brot", "product_id": "p5", "planned": 1, "removed": 1},
                 {"name": "Oats", "product_id": "p3", "planned": 2},
                 {"name": "Reis", "product_id": "p2", "planned": 1},
             ],
