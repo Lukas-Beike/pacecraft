@@ -104,9 +104,6 @@ NEW_DISHES_BUDGET: Final = 2
 # The starred products and saved meals, and the excluded ones, the pack names.
 FAVORITES_LIMIT: Final = 15
 NOT_SUGGESTED_LIMIT: Final = 30
-# A usual meal with some excluded components stays and names them; False drops
-# it (the athlete's rule is pending, #4993).
-KEEP_MIXED_MEALS: Final = True
 # Their names are cut to this: the id names the item.
 NAME_CHARS: Final = 60
 # The ids an item may reference; a database food comes from ``lookup_food``.
@@ -255,9 +252,8 @@ def excluded_parts(
     entry: Mapping[str, Any], excluded: Collection[str]
 ) -> tuple[bool, list[str]]:
     """Whether every component of ``entry`` is a food in ``excluded`` ("nicht
-    vorschlagen", #4993), and the names of the excluded ones. With
-    ``KEEP_MIXED_MEALS`` false a meal with any excluded component counts as
-    wholly excluded."""
+    vorschlagen", #4993), and the names of the excluded ones: a meal of some
+    excluded parts stays marked, one of only excluded parts drops out."""
     if not excluded:
         return False, []
     components = entry_components(dict(entry))
@@ -267,8 +263,7 @@ def excluded_parts(
         if (ids := basis_product_ids(c.get("nutrition_basis")))
         and ids.issubset(excluded)
     ]
-    whole = len(names) == len(components) or (bool(names) and not KEEP_MIXED_MEALS)
-    return bool(components) and whole, [n for n in names if n]
+    return bool(components) and len(names) == len(components), [n for n in names if n]
 
 
 def usual_meals(
@@ -283,7 +278,7 @@ def usual_meals(
     nutrients of one serving. A product or saved meal whose id is in
     ``excluded`` ("nicht vorschlagen", #4993) has no row, nor has a meal whose
     components are all excluded; a meal with some excluded components stays and
-    names them as ``not_suggested_parts`` (``KEEP_MIXED_MEALS``)."""
+    names them as ``not_suggested_parts``."""
     names = template_ids(templates)
     groups: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     refs: dict[tuple[str, str], dict[str, Any]] = {}
@@ -1199,6 +1194,9 @@ class PlanReads:
     # The ids of the products and database foods a confirmed meal used
     # (``NutritionRepository.product_usage``; a draft is no use), for ``new_foods``.
     used_foods: Callable[[], Collection[str]]
+    # Those of the given ids a confirmed meal used, bounded by their number
+    # (``NutritionProductRepository.used_among``), for the diary's lazy read.
+    used_among: Callable[[Iterable[str]], Collection[str]]
     # The active products and stored database foods with a star or "nicht
     # vorschlagen" (``NutritionProductRepository.marked``, #4993).
     marked: Callable[[], Sequence[Mapping[str, Any]]]
@@ -1401,6 +1399,34 @@ class MealPlanService:
             **checked,
             "missed": [str(d.get("id")) for d in every if past_draft(d, now)],
             **({"target_changed": changed} if changed else {}),
+        }
+
+    def draft_groups(self, day: date) -> dict[str, Any]:
+        """The food groups of the plan week and the never-eaten foods of ``day``'s
+        drafts, for the diary's lazy read (#4993): the day's own read stays without
+        the week's group read (#4732). The week and its numbers are those of the
+        pack's ``groups.week`` (today's eaten meals and the drafts of today to
+        today + 6, past ones of today left out), from one batched hint read."""
+        days = self._days()
+        now = self._reads.now()
+        drafts = [
+            d for d in self._reads.drafts(days[0], days[-1]) if not past_draft(d, now)
+        ]
+        eaten = list(self._reads.entries(days[0], days[0]))
+        week = [d for d in drafts if str(d.get("meal_date")) <= days[6].isoformat()]
+        hints = self._reads.food_hints(food_groups.food_ids([*eaten, *week]))
+        window = group_window([*eaten, *week], [], hints)
+        own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
+        # Only the day's own foods are looked up, not the whole diary's usage.
+        used = self._reads.used_among(food_groups.food_ids(own)) if own else ()
+        fresh = {str(d["id"]): new_foods(d, used) for d in own}
+        return {
+            "from": days[0].isoformat(),
+            "to": days[6].isoformat(),
+            **{key: window[key] for key in ("floors", "fat_sources", "unknown")},
+            "new_foods": {
+                draft_id: names for draft_id, names in fresh.items() if names
+            },
         }
 
     def day_target(self, day: date) -> dict[str, Any] | None:

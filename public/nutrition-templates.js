@@ -49,9 +49,21 @@ function nutritionTemplateCard(template) {
     ? nutritionPotLines(template)
     : [`${nutritionNumber(template.kcal)} kcal · KH ${nutritionNumber(template.carbs_g, "g")} g · Protein ${nutritionNumber(template.protein_g, "g")} g · Fett ${nutritionNumber(template.fat_g, "g")} g`];
   return h("article", { className: "nutrition-card", dataset: { templateId: template.id } },
-    h("h3", null, template.name),
+    h("div", "nutrition-product-head", h("h3", null, template.name), nutritionTemplateFlagButton(template, "favorite"), nutritionTemplateFlagButton(template, "not_suggest")),
+    template.not_suggest ? h("div", "nutrition-product-marks", nutritionNotSuggestChip(template)) : null,
     ...lines.map((line) => h("p", null, line)),
     h("div", "nutrition-template-actions", log, edit, remove));
+}
+
+// The star and the ⊘ of a saved meal (#4993): one write, then the list and the diary read again and the receipt
+// names it with "Rückgängig".
+function nutritionTemplateFlagButton(template, flag) {
+  const star = flag === "favorite";
+  return nutritionFlagButton(flag, template, async (value) => {
+    const { change } = await api(`/api/nutrition/templates/${star ? "favorite" : "not-suggest"}`, { method: "POST", body: JSON.stringify({ id: template.id, value }) });
+    const done = { favorite: ["ist kein Favorit mehr", "ist Favorit"], not_suggest: ["wird wieder vorgeschlagen", "wird nicht vorgeschlagen"] }[flag][Number(value)];
+    await nutritionTemplateChanged(`„${template.name}“ ${done}.`, change);
+  }, (error) => { if (!isSessionEndedError(error)) toast(error.message, true); });
 }
 
 // A batch meal (#4916) stores the whole pot's values with its cooked weight: the card names both and
@@ -271,7 +283,7 @@ function openNutritionTemplateFromEntry(item) {
 // portion's own, an empty macro stays unknown.
 function nutritionEstimateComponent(name, kcal, carbs, protein, fat) {
   const macro = (text) => (String(text).trim() === "" ? null : Number(text));
-  return { kind: "estimate", name: String(name).trim(), amount: 1, unit: "portion", kcal: Number(kcal), carbs_g: macro(carbs), protein_g: macro(protein), fat_g: macro(fat) };
+  return { kind: "estimate", name: String(name).trim(), amount: 1, unit: "portion", kcal: macro(kcal), carbs_g: macro(carbs), protein_g: macro(protein), fat_g: macro(fat) };
 }
 
 // The components of a composed meal, as the server takes them; a food never carries a nutrient value.
@@ -328,9 +340,38 @@ async function searchNutritionCompose(ui, rows, redraw, results) {
   }
 }
 
+// The composer's rows of a meal's components (#4993): a saved product or database food by its id and amount, any
+// other component (an estimate, a typed meal) as an estimate with its own values, as uncertain as the meal was
+// marked; an unknown energy stays unknown, and the composer refuses it.
+function nutritionComposeRowsOf(components, uncertain = false) {
+  return components.map((component) => {
+    const basis = component.nutrition_basis || {};
+    const productId = basis.product?.id;
+    const id = productId ?? basis.food?.id;
+    if (id) return { key: productId ? "product_id" : "food_id", id, name: component.name, unit: component.unit, amount: String(component.amount) };
+    const estimate = nutritionEstimateComponent(component.name, component.kcal ?? "", component.carbs_g ?? "", component.protein_g ?? "", component.fat_g ?? "");
+    return { key: "estimate", component: estimate, name: estimate.name, uncertain };
+  });
+}
+
+// "Als Mahlzeit speichern" on a draft card: the composer opens with the draft's name, foods and amounts; it saves
+// as any composed meal does.
+async function openNutritionComposeFromDraft(item, button) {
+  setSaving(button, true);
+  try {
+    const { components } = await api(`/api/nutrition/entry/components?id=${encodeURIComponent(item.id)}`);
+    // A saved meal's or product's draft reads "Name · 1 Portion: …": the name is the part before the dot.
+    const name = String(item.description || "").split(" · ")[0].slice(0, 120);
+    openNutritionCompose({ name, rows: nutritionComposeRowsOf(components, item.estimate_uncertain === true) });
+  } catch (error) {
+    if (!isSessionEndedError(error)) nutritionTemplateStatus().textContent = `Mahlzeit konnte nicht geladen werden: ${error.message}`;
+  }
+  setSaving(button, false);
+}
+
 // "Mahlzeit zusammenstellen": foods with amounts, then logged in the diary or kept as a saved meal.
-function openNutritionCompose() {
-  const rows = [];
+function openNutritionCompose(prefill = {}) {
+  const rows = prefill.rows ?? [];
   const list = h("ul", "edit-list");
   const results = h("div", "swap-sections");
   const log = h("button", { type: "button" }, "Eintragen");
@@ -339,7 +380,7 @@ function openNutritionCompose() {
   const estimate = h("button", { type: "button", className: "secondary-button" }, "Schätzung hinzufügen");
   const pot = nutritionPotWeightField();
   const fields = [
-    h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off" })),
+    h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off", value: prefill.name ?? "" })),
     list,
     h("label", null, "Zutat suchen", h("input", { name: "query", type: "search", autocomplete: "off", placeholder: "Name, Marke oder EAN" })),
     search, estimate, results,
@@ -348,6 +389,7 @@ function openNutritionCompose() {
   ];
   const ui = nutritionTemplateDialog("Mahlzeit zusammenstellen", fields, keep, log);
   const redraw = () => list.replaceChildren(...rows.map((row) => nutritionComposeRow(rows, row, redraw)));
+  redraw();
   estimate.addEventListener("click", () => {
     const number = (name, label, extra) => h("label", null, label, h("input", { name, type: "number", min: 0, step: "any", inputMode: "decimal", ...extra }));
     const add = h("button", { type: "button", className: "push-button" }, "Übernehmen");
@@ -380,6 +422,9 @@ function openNutritionCompose() {
   const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows), estimate_uncertain: rows.some((row) => row.key === "estimate" && row.uncertain) });
   const ready = () => {
     if (!rows.length) { ui.status.textContent = "Mindestens eine Zutat."; return false; }
+    // A prefilled estimate may lack its energy; it stays unknown, never 0.
+    const unknown = rows.find((row) => row.key === "estimate" && row.component.kcal === null);
+    if (unknown) { ui.status.textContent = `„${unknown.name}“ hat keine kcal.`; return false; }
     return ui.form.reportValidity();
   };
   search.addEventListener("click", () => void searchNutritionCompose(ui, rows, redraw, results));

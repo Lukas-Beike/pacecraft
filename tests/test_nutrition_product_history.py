@@ -126,6 +126,46 @@ class NutritionProductHistoryTests(unittest.TestCase):
         )
         self.assertEqual(len(again_unset), 1)
 
+    def test_a_manual_food_group_is_checked_listed_and_one_change_undo_takes_back(
+        self,
+    ) -> None:
+        saved = self.catalog.save_product(PRODUCT)
+        self.assertNotIn("food_group", saved)
+        tagged, changes = self.collected(
+            lambda: self.catalog.update_product(saved["id"], {"food_group": "dairy"})
+        )
+        self.assertEqual("dairy", tagged["food_group"])
+        self.assertEqual(self.history_actions(), ["create", "update"])
+        # The list names the group of the tag; an untagged own product has none.
+        other = self.catalog.save_product({**PRODUCT, "name": "Salz", "barcode": None})
+        listed = self.catalog.list_all_products()
+        self.assertFalse(any("group" in p for p in listed))
+        groups = {p["name"]: p.get("group") for p in self.catalog.with_groups(listed)}
+        self.assertEqual({"Skyr": "dairy", "Salz": None}, groups)
+        self.assertNotIn("food_group", self.catalog.get_product(other["id"]))
+        # An edit that leaves it out keeps it; an unknown group is refused.
+        self.catalog.update_product(saved["id"], {"name": "Skyr natur"})
+        self.assertEqual("dairy", self.catalog.get_product(saved["id"])["food_group"])
+        with self.assertRaises(AppError) as refused:
+            self.catalog.update_product(saved["id"], {"food_group": "candy"})
+        self.assertEqual(refused.exception.status, 400)
+        # The product changed since: the older change goes stale, not wrong.
+        with self.assertRaises(AppError) as stale:
+            self.undo(changes)
+        self.assertEqual(stale.exception.status, 409)
+        # "automatisch" clears the tag, and undoing that puts it back.
+        cleared, unset = self.collected(
+            lambda: self.catalog.update_product(saved["id"], {"food_group": None})
+        )
+        self.assertNotIn("food_group", cleared)
+        self.undo(unset)
+        self.assertEqual("dairy", self.catalog.get_product(saved["id"])["food_group"])
+        _, again = self.collected(
+            lambda: self.catalog.update_product(saved["id"], {"food_group": ""})
+        )
+        self.undo(again)
+        self.assertEqual("dairy", self.catalog.get_product(saved["id"])["food_group"])
+
     def test_an_older_change_no_longer_undoes_once_the_item_is_flagged(self) -> None:
         # #4993: a row recorded before the flag was set must not delete a
         # since-flagged product, and matches again once the flag is cleared.
