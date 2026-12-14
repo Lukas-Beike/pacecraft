@@ -182,8 +182,8 @@ _RULES_FILE = "coach-rules.md"
 # templates (#5004); version 23 favourites, exclusions, referenced foods and
 # new dishes (#4993); version 24 the day's fibre (#4998); version 25 the
 # evening before a long or hard session (#4999); version 26 the calcium, iron
-# and oily-fish carriers (#5005).
-SKILL_VERSION = 26
+# and oily-fish carriers (#5005); version 27 plan versus actual (#5006).
+SKILL_VERSION = 27
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "

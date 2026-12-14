@@ -61,6 +61,9 @@ class NutritionPlaybookTests(unittest.TestCase):
             # #5005: the carriers, counts without blood values or mg.
             "reach dairy 14, oily_fish 1 portion a week",
             "no blood values or mg",
+            # #5006: planned but not eaten, never a score.
+            "propose less of what was planned but not eaten",
+            "never a score to the athlete",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, planning)
