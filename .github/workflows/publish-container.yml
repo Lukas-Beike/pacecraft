@@ -481,7 +481,7 @@ jobs:
         run: |
           set -euo pipefail
           browser_image="$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
-          docker pull "$browser_image"
+          bash .github/scripts/docker_pull_retry.sh "$browser_image"
       - name: Download shared CI image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -586,7 +586,7 @@ jobs:
         run: |
           set -euo pipefail
           browser_image="$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
-          docker pull "$browser_image"
+          bash .github/scripts/docker_pull_retry.sh "$browser_image"
       - name: Download shared CI image
         if: steps.day.outputs.skip != 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
