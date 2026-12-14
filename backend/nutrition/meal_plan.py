@@ -48,6 +48,7 @@ from backend.nutrition.models import (
     MAX_MACRO_G,
     SESSION_MEAL_TYPES,
     VALID_MEAL_TYPES,
+    meal_type_from_hour,
 )
 from backend.nutrition.session_fuelling import (
     LONG_SESSION_S,
@@ -747,10 +748,13 @@ def evening_before(
         reason = "hard"
     else:
         return None
-    return {
-        "reason": reason,
-        "carbs_g_min": round(weight_kg * EVENING_G_PER_KG) if weight_kg else None,
-    }
+    return {"reason": reason, "carbs_g_min": evening_min_g(weight_kg)}
+
+
+def evening_min_g(weight_kg: float | None) -> int | None:
+    """The dinner's carbohydrate minimum in whole g, the one threshold the
+    pack states and the check compares against (#4999)."""
+    return round(weight_kg * EVENING_G_PER_KG) if weight_kg else None
 
 
 _GOAL_SIGN: Final = {"lose": -1, "hold": 0, "build": 1}
@@ -832,21 +836,32 @@ def past_draft(entry: Mapping[str, Any], now: datetime) -> bool:
     )
 
 
+def _meal_type_of(item: Mapping[str, Any]) -> str | None:
+    if item.get("meal_type"):
+        return str(item["meal_type"])
+    moment = _moment(item)
+    return None if moment is None else meal_type_from_hour(moment.hour)
+
+
 def evening_carbs(
     items: Iterable[Mapping[str, Any]], weight_kg: float | None
 ) -> dict[str, Any]:
     """The carbohydrate of the ``dinner`` items (the only evening meal that
-    counts) in g and g/kg against the 1.5 g/kg note of ``evening_before``, no
-    verdict; unknown carbohydrate or weight leaves the rest None (#4999)."""
-    carbs = _sums(i for i in items if i.get("meal_type") == EVENING_MEAL_TYPE)[
-        "carbs_g"
-    ]
-    per_kg = None if carbs is None or not weight_kg else carbs / weight_kg
+    counts; an untyped item is typed by its time, as saving it would) in g and
+    g/kg against the gram minimum of ``evening_before``, no verdict; unknown
+    carbohydrate or weight, or an item of unknown meal and time while the
+    dinner is below, leaves the rest None (#4999)."""
+    kinds = [(i, _meal_type_of(i)) for i in items]
+    carbs = _sums(i for i, kind in kinds if kind == EVENING_MEAL_TYPE)["carbs_g"]
+    minimum = evening_min_g(weight_kg)
+    below = None if carbs is None or minimum is None else carbs < minimum
     return {
         "carbs_g": carbs,
-        "g_per_kg": None if per_kg is None else round(per_kg, 2),
+        "g_per_kg": None
+        if carbs is None or not weight_kg
+        else round(carbs / weight_kg, 2),
         "min_g_per_kg": EVENING_G_PER_KG,
-        "below": None if per_kg is None else per_kg < EVENING_G_PER_KG,
+        "below": None if below and any(not kind for _, kind in kinds) else below,
     }
 
 

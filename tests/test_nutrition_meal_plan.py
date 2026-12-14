@@ -839,9 +839,36 @@ class MealPlanServiceTests(unittest.TestCase):
             (50.0, None, None),
             (unweighed["carbs_g"], unweighed["g_per_kg"], unweighed["below"]),
         )
+        # One gram threshold: 70.2 kg gives the pack's 105 g, and 105 g is enough.
+        heavier = mp.MealPlanService(_reads(weight_kg=lambda: 70.2))
+
+        def dinner_at(weight: mp.MealPlanService, grams: float) -> bool | None:
+            items = [{"kcal": 1, "carbs_g": grams, "meal_type": "dinner"}]
+            found = weight.check({"date": "2026-12-12", "items": items})
+            return found["evening_carbs"]["below"]
+
+        self.assertEqual((False, True), (
+            dinner_at(heavier, 105), dinner_at(heavier, 104.9)
+        ))  # fmt: skip
+        # An untyped item is typed by its time, as saving it would type it.
+        timed = service.check(
+            {
+                "date": "2026-12-12",
+                "items": [{"kcal": 1, "carbs_g": 120, "time": "19:00"}],
+            }
+        )["evening_carbs"]
+        self.assertEqual((120.0, False), (timed["carbs_g"], timed["below"]))
+        # One of unknown meal and time may be the dinner: no shortfall claimed.
+        loose = [
+            {"kcal": 1, "carbs_g": 50, "meal_type": "dinner"},
+            {"kcal": 1, "carbs_g": 80},
+        ]
+        found = service.check({"date": "2026-12-12", "items": loose})["evening_carbs"]
+        self.assertEqual((50.0, None), (found["carbs_g"], found["below"]))
         # A day without a long or hard session next has no such check.
         self.assertNotIn("evening_carbs", check(50, day="2026-12-13"))
-        # The diary's draft day reads it as the check does; eaten dinner counts.
+        # The draft day computes it as the check does (the diary shows no tile:
+        # a visual change waits for its mockup); eaten dinner counts.
         dinner = _entry(
             "2026-12-12", "19:00", id="d9", meal_type="dinner", carbs_g=80.0
         )
