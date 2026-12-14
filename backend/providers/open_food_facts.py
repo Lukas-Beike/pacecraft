@@ -23,7 +23,7 @@ from backend.providers.http import (
 from backend.providers.yazio import bounded_number as _number
 
 BASE_URL = "https://world.openfoodfacts.org"
-FIELDS = "code,product_name,product_name_de,brands,nutrition,nutriments,nutrition_data_per,last_modified_t,serving_size,serving_quantity,serving_quantity_unit,quantity,product_quantity,product_quantity_unit"
+FIELDS = "code,product_name,product_name_de,brands,nutrition,nutriments,nutrition_data_per,last_modified_t,serving_size,serving_quantity,serving_quantity_unit,quantity,product_quantity,product_quantity_unit,categories_tags"
 UNAVAILABLE = "Open Food Facts ist momentan nicht verfügbar. Verpackungswerte verwenden oder Schätzung kennzeichnen."
 
 
@@ -121,6 +121,15 @@ def product_size(
     return value, target
 
 
+def _categories(raw: Any) -> list[str]:
+    """Up to 30 English category tags (``en:fruits``), the meal plan's food
+    groups read them (#4993); other languages' tags are skipped."""
+    tags = raw if isinstance(raw, list) else []
+    return [tag[:80] for tag in tags if isinstance(tag, str) and tag.startswith("en:")][
+        :30
+    ]
+
+
 def project_product(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict) or not re.fullmatch(
         r"\d{8,14}", str(raw.get("code", ""))
@@ -172,6 +181,7 @@ def project_product(raw: Any) -> dict[str, Any] | None:
         "quality": "community_label_data",
         "origins": origins,
         "preparation": preparation,
+        "categories": _categories(raw.get("categories_tags")),
         "last_modified": _number(raw.get("last_modified_t"), 10_000_000_000),
     }
 

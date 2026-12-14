@@ -520,6 +520,23 @@ The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to
 
 Evidence: `backend/nutrition/meal_plan.py::target_changed`; `tests/test_nutrition_meal_plan.py`; `tests/test_nutrition.py`.
 
+### Requirement: Balanced meal plans by food groups and habits
+The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were eaten in and mark one eaten in a single week `recent`. They SHALL report the food groups of the week ahead and the last 7 days against the DGE 2024 weekly floors, the fat sources, and lunches and dinners on more than 3 planned days (#4993). A floor SHALL read `reached` from known grams only; meals of unknown group or grams are counted, never fulfilled.
+
+#### Scenario: A spike is no habit
+- **WHEN** wheat rolls were eaten six times on 2 days of one week and oats once a week for 3 weeks
+- **THEN** the oats rank first and the rolls are `recent`.
+
+#### Scenario: Unknown is never reached
+- **WHEN** the week holds 3800 g of vegetables and a 900 kcal draft without a food
+- **THEN** the floor of 3850 g is `open` and `unknown` counts the draft; with 3900 g it is `reached` and the draft stays unknown.
+
+#### Scenario: A repeated dinner
+- **WHEN** a saved meal is planned as dinner on 4 days
+- **THEN** `variety` lists it, unless the saved meal is a pot (has a cooked weight).
+
+Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
+
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
 

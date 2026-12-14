@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from backend import change_history
@@ -201,6 +201,12 @@ class ProductCatalogService:
     def list_incomplete_products(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._database_manager.reader() as db:
             return self._products.list_incomplete(db, limit)
+
+    def group_hints(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The manual food group and database categories of the stored
+        products of ``ids``, for the meal plan's food groups (#4993)."""
+        with self._database_manager.reader() as db:
+            return self._products.group_hints(db, ids)
 
     def get_product(self, product_id: str) -> dict[str, Any]:
         """An own product, else a stored database food."""

@@ -134,12 +134,41 @@ class FoodMirrorTests(MirrorFixture):
             "source_url": "https://example.test/product",
             "license": "ODbL",
             "origins": {"kcal": "label"},
+            # #4993: the categories live in details with the other OFF fields.
+            "categories": ["en:nuts", "en:snacks"],
         }
         self.mirror.store([stored])
 
         entry = self.mirror.get(f"off:{BARCODE}")
         self.assertEqual(entry.pop("fetched_at"), START.isoformat())
         self.assertEqual(entry, stored)
+
+    def test_group_hints_read_the_tag_and_categories_of_stored_products(self):
+        self.mirror.store(
+            [{**food(), "categories": ["en:nuts"]}, food("4000000000009")]
+        )
+        self.own_product(id="prod-own", barcode=None)
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_products SET details = json_set(details, "
+                "'$.food_group', 'legumes') WHERE id = 'prod-own'"
+            )
+        ids = [f"off:{BARCODE}", "off:4000000000009", "prod-own", "unknown", "off:1"]
+        with self.manager.reader() as db:
+            found = NutritionProductRepository.group_hints(db, ids)
+        # A product with neither tag nor categories, and an unknown id, have none.
+        self.assertEqual(
+            {
+                f"off:{BARCODE}": {"categories": ["en:nuts"]},
+                "prod-own": {"food_group": "legumes"},
+            },
+            found,
+        )
+        # A re-check with the fresh record's categories replaces the stored ones.
+        self.mirror.store([{**food(), "categories": ["en:seeds"]}])
+        with self.manager.reader() as db:
+            again = NutritionProductRepository.group_hints(db, [f"off:{BARCODE}"])
+        self.assertEqual({f"off:{BARCODE}": {"categories": ["en:seeds"]}}, again)
 
     def own_product(self, **values: Any) -> dict[str, Any]:
         product = {

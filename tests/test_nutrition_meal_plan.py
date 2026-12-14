@@ -54,6 +54,30 @@ def _product_entry(day: str, amount: float) -> dict[str, Any]:
     )
 
 
+SPINACH = "bls:G211100"
+OIL = "bls:Q120000"
+
+
+def _part(food_id: str, name: str, amount: float, **values: Any) -> dict[str, Any]:
+    """One database food component of a composite meal."""
+    return {
+        "kind": "database",
+        "name": name,
+        "amount": amount,
+        "unit": "g",
+        "fat_g": None,
+        "nutrition_basis": {"kind": "database", "food": {"id": food_id, "name": name}},
+        **values,
+    }
+
+
+def _meal(
+    day: str, clock: str, *parts: dict[str, Any], **values: Any
+) -> dict[str, Any]:
+    basis = {"kind": "composite", "components": list(parts)}
+    return _entry(day, clock, nutrition_basis=basis, **values)
+
+
 VIEW = {
     "goal": {"goal": "lose", "goal_kcal": 300},
     "plan_days": [
@@ -122,6 +146,7 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "template": template_by_id,
         "planned_targets": lambda: None,
         "profile": dict,
+        "food_hints": lambda ids: {},
     }
     return mp.PlanReads(**(values | overrides))
 
@@ -144,6 +169,111 @@ class MealPlanRuleTests(unittest.TestCase):
         self.assertEqual("07:00", found[0]["usual_time"])
         self.assertEqual("t1", found[1]["template_id"])
         self.assertEqual("lunch", found[1]["meal_type"])
+
+    def test_a_habit_ranks_by_weeks_and_a_one_week_spike_is_recent(self) -> None:
+        # The athlete's case (#4993): wheat rolls, a gift, eaten six times on 2
+        # days of one week, rank after oats eaten once a week for 3 weeks.
+        rolls = [
+            _entry(
+                f"2026-12-{day:02d}",
+                f"{7 + n:02d}:00",
+                description="Weizenbrötchen",
+                nutrition_basis={"kind": "manual"},
+            )
+            for day in (8, 9)
+            for n in range(3)
+        ]
+        oats = [
+            _entry(day, "07:00", description="Haferflocken")
+            for day in ("2026-11-24", "2026-12-01", "2026-12-08")
+        ]
+        found = mp.usual_meals([*rolls, *oats], [])
+        self.assertEqual(
+            [("Haferflocken", 3, 3, 3), ("Weizenbrötchen", 1, 2, 6)],
+            [(m["name"], m["weeks"], m["days"], m["count"]) for m in found],
+        )
+        self.assertNotIn("recent", found[0])
+        self.assertIs(True, found[1]["recent"])
+        # Equal weeks: more days, then more meals, then the name.
+        tied = [
+            _entry("2026-12-08", "07:00", description="B"),
+            _entry("2026-12-08", "08:00", description="B"),
+            _entry("2026-12-08", "09:00", description="A"),
+            _entry("2026-12-09", "09:00", description="C"),
+            _entry("2026-12-10", "09:00", description="C"),
+        ]
+        self.assertEqual(["C", "B", "A"], [m["name"] for m in mp.usual_meals(tied, [])])
+
+    def test_usual_foods_come_from_composite_and_saved_meal_components(self) -> None:
+        # A food is a saved product or database food id, whatever meal held it.
+        meals = [
+            _meal(
+                "2026-11-24",
+                "12:00",
+                _part(SPINACH, "Spinat roh", 150, kcal=34.5, fat_g=0.5),
+                _part(OIL, "Olivenöl", 10, kcal=88, fat_g=10),
+            ),
+            _meal("2026-12-01", "12:00", _part(SPINACH, "Spinat roh", 250, kcal=57.5)),
+            # A saved product used on its own: product_id, not food_id.
+            _product_entry("2026-12-08", 200),
+            _product_entry("2026-12-08", 100),
+            _entry("2026-12-09", "09:00"),
+        ]
+        hints = {"p1": {"categories": ["en:dairies"]}}
+        found = mp.usual_foods(meals, hints)
+        # Weeks, days, then meals: the 2 skyr meals of one day beat the oil.
+        self.assertEqual(["Spinat roh", "Skyr", "Olivenöl"], [f["name"] for f in found])
+        spinach = found[0]
+        self.assertEqual(SPINACH, spinach["food_id"])
+        self.assertEqual("vegetables", spinach["group"])
+        self.assertEqual((2, 2, 200.0, "g"), (
+            spinach["days"], spinach["weeks"], spinach["amount"], spinach["unit"]
+        ))  # fmt: skip
+        self.assertNotIn("recent", spinach)
+        # 34.5 g of 150 g and 57.5 of 250 g: 23 kcal per 100 g.
+        self.assertEqual(23.0, spinach["per_100"]["kcal"])
+        self.assertIsNone(spinach["per_100"]["protein_g"])
+        skyr = found[1]
+        self.assertEqual(
+            ("p1", "dairy", True), (skyr["product_id"], skyr["group"], skyr["recent"])
+        )
+        self.assertNotIn("food_id", skyr)
+        # Without a hint the group of that product is unknown.
+        self.assertIsNone(mp.usual_foods(meals, {})[1]["group"])
+
+    def test_variety_names_main_meals_on_more_than_three_planned_days(self) -> None:
+        def draft(day: int, kind: str, text: str) -> dict[str, Any]:
+            return _entry(
+                f"2026-12-{day:02d}", "19:00", meal_type=kind, description=text
+            )
+
+        saved: list[dict[str, Any]] = [
+            {"id": "t1", "name": "Chili", "cooked_weight_g": 1600},
+            {"id": "t2", "name": "Salat"},
+        ]
+        drafts = [
+            # Salad: dinner on 4 days. The pot Chili: 5 days, exempt.
+            *(draft(day, "dinner", "Salat · 1 Portion") for day in (12, 13, 14, 15)),
+            *(draft(day, "dinner", "Chili · 1 Portion") for day in range(12, 17)),
+            # Breakfast and snacks may repeat; 3 lunches are within the rule.
+            *(draft(day, "breakfast", "Oats") for day in range(12, 17)),
+            *(draft(day, "snack", "Riegel") for day in range(12, 17)),
+            *(draft(day, "lunch", "Suppe") for day in (12, 13, 14)),
+        ]
+        found = mp.variety(drafts, saved)
+        self.assertEqual(3, found["max_days"])
+        self.assertEqual(
+            [("Salat", ["2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"])],
+            [(r["name"], r["planned_days"]) for r in found["repeated"]],
+        )
+        self.assertEqual("t2", found["repeated"][0]["template_id"])
+        # A third day fewer, or a pot saved without its cooked weight: changes it.
+        self.assertEqual([], mp.variety(drafts[:3] + drafts[4:], saved)["repeated"])
+        no_pot = [{"id": "t1", "name": "Chili"}, saved[1]]
+        self.assertEqual(
+            ["Chili", "Salat"],
+            [r["name"] for r in mp.variety(drafts, no_pot)["repeated"]],
+        )
 
     def test_an_unknown_time_gives_no_usual_time(self) -> None:
         found = mp.usual_meals(
@@ -625,11 +755,215 @@ class MealPlanServiceTests(unittest.TestCase):
             with self.subTest(arguments=arguments), self.assertRaises(AppError):
                 service.check(arguments)
 
+    def test_week_floors_read_reached_from_known_grams_only(self) -> None:
+        def week(grams: float) -> dict[str, Any]:
+            drafts = [
+                _meal("2026-12-14", "12:00", _part(SPINACH, "Spinat roh", grams)),
+                # Own values and no food: unknown, never counted as vegetables.
+                _entry("2026-12-15", "12:00", id="d2", kcal=900),
+                # Past the week (today + 7) the meal belongs to no weekly sum.
+                _meal("2026-12-19", "12:00", _part(SPINACH, "Spinat roh", 9999)),
+            ]
+            service = mp.MealPlanService(_reads(drafts=lambda start, end: drafts))
+            return service.facts()["groups"]["week"]
+
+        found = week(3800)
+        floor = found["floors"]["vegetables_fruit"]
+        self.assertEqual(
+            (3850, 3800.0, "open"),
+            (floor["floor_g"], floor["known_g"], floor["status"]),
+        )
+        # The oats eaten today and the 900 kcal draft are unknown.
+        self.assertEqual({"entries": 2, "kcal": 1200}, found["unknown"])
+        # More known grams: the floor reads reached; the unknown meals stay unknown.
+        more = week(3900)
+        self.assertEqual("reached", more["floors"]["vegetables_fruit"]["status"])
+        self.assertEqual(found["unknown"], more["unknown"])
+        self.assertEqual("2026-12-12", more["from"])
+        self.assertEqual("2026-12-18", more["to"])
+        for name in ("nuts_seeds", "plant_oil", "legumes", "fish"):
+            self.assertEqual("open", more["floors"][name]["status"], name)
+
+    def test_a_spread_never_fulfils_the_oil_floor_and_dry_pulses_count_cooked(
+        self,
+    ) -> None:
+        def week(*parts: dict[str, Any]) -> dict[str, Any]:
+            drafts = [_meal("2026-12-14", "12:00", *parts)]
+            service = mp.MealPlanService(_reads(drafts=lambda start, end: drafts))
+            return service.facts()["groups"]["week"]
+
+        # 80 g margarine: a fat source, but plant oil (floor 70 g) stays open.
+        margarine = week(_part("bls:Q4A4000", "Sonnenblumenmargarine", 80, fat_g=64))
+        self.assertEqual(
+            (0.0, "open"),
+            (
+                margarine["floors"]["plant_oil"]["known_g"],
+                margarine["floors"]["plant_oil"]["status"],
+            ),
+        )
+        self.assertEqual(80.0, margarine["fat_sources"]["g"])
+        oil = week(_part(OIL, "Olivenöl", 70, fat_g=70))
+        self.assertEqual("reached", oil["floors"]["plant_oil"]["status"])
+        # 60 g dry lentils are 108 g cooked (open); 70 g are 126 g (reached).
+        for grams, known, status in ((60, 108.0, "open"), (70, 126.0, "reached")):
+            floor = week(_part("bls:H725100", "Linse reif", grams))["floors"]["legumes"]
+            self.assertEqual((known, status), (floor["known_g"], floor["status"]))
+
+    def test_the_last_seven_days_and_the_rest_day_whole_grain_share(self) -> None:
+        oats = _part("bls:C133000", "Hafer Flocken", 60)
+        rice = _part("bls:C352000", "Reis poliert, roh", 60)
+        bread = _part("bls:B511000", "Weizenbrötchen", 60)
+        past = [
+            _meal("2026-12-05", "12:00", _part(SPINACH, "Spinat roh", 500), oats),
+            _meal("2026-12-06", "12:00", _part(SPINACH, "Spinat roh", 700)),
+            # 9 days before today: outside the 7.
+            _meal("2026-12-03", "12:00", _part(SPINACH, "Spinat roh", 9999)),
+        ]
+        drafts = [
+            # 12-13 has the ride (a training day); 12-14 is a rest day.
+            _meal("2026-12-13", "12:00", rice),
+            _meal("2026-12-14", "12:00", oats, bread),
+        ]
+        service = mp.MealPlanService(
+            _reads(
+                entries=lambda start, end: [] if start == end else past,
+                drafts=lambda start, end: drafts,
+            )
+        )
+        groups = service.facts()["groups"]
+        last = groups["last_7_days"]
+        self.assertEqual(("2026-12-05", "2026-12-11"), (last["from"], last["to"]))
+        self.assertEqual(1200.0, last["floors"]["vegetables_fruit"]["known_g"])
+        # All days: 60 g oats of 60 g grain.
+        self.assertEqual(
+            (60.0, 100, "all_days"),
+            (
+                last["information"]["grain_g"],
+                last["information"]["whole_grain_share_pct"],
+                last["whole_grain_basis"],
+            ),
+        )
+        week = groups["week"]
+        # The rest day 12-14 holds oats (whole grain) and a roll: half. The
+        # ride day's rice counts in the week's grain, not in the share.
+        self.assertEqual(
+            (180.0, 50, "rest_days"),
+            (
+                week["information"]["grain_g"],
+                week["information"]["whole_grain_share_pct"],
+                week["whole_grain_basis"],
+            ),
+        )
+
+    def test_each_day_keeps_its_groups_and_the_fat_sources_share(self) -> None:
+        eaten = _meal(
+            "2026-12-12",
+            "08:00",
+            _part(OIL, "Olivenöl", 10, fat_g=10),
+            _part(SPINACH, "Spinat roh", 100, fat_g=0.5),
+            _part("bls:W211200", "Wiener Würstchen", 50, fat_g=15),
+        )
+        service = mp.MealPlanService(
+            _reads(entries=lambda s, e: [eaten] if s == e == TODAY else [])
+        )
+        today = service.facts()["days"][0]["groups"]
+        self.assertEqual(
+            {"plant_oil": 10.0, "sausage": 50.0, "vegetables": 100.0}, today["grams"]
+        )
+        self.assertEqual(10.0, today["fat_sources_g"])
+        # 10 g of the known 25.5 g fat comes from the oil.
+        self.assertEqual(39, today["fat_from_sources_pct"])
+        # The next day holds the default draft (own values): unknown only.
+        tomorrow = service.facts()["days"][1]["groups"]
+        self.assertEqual(({}, 1), (tomorrow["grams"], tomorrow["unknown"]["entries"]))
+        # The week adds the 5 g fat of tomorrow's draft: 10 of 30.5 g.
+        week = service.facts()["groups"]["week"]
+        self.assertEqual({"g": 10.0, "share_of_fat_pct": 33}, week["fat_sources"])
+
+    def test_a_hint_gives_a_frozen_snapshot_the_products_current_group(self) -> None:
+        # The snapshot of an old meal knows no category; the product does now.
+        skyr = _product_entry("2026-12-10", 200)
+        found = mp.MealPlanService(
+            _reads(
+                entries=lambda s, e: [skyr] if s != e else [],
+                food_hints=lambda ids: (
+                    {"p1": {"food_group": "dairy"}} if "p1" in ids else {}
+                ),
+            )
+        ).facts()
+        self.assertEqual("dairy", found["usual_foods"][0]["group"])
+        self.assertEqual("p1", found["usual_foods"][0]["product_id"])
+
+    def test_the_check_reports_each_items_group_and_the_days_groups(self) -> None:
+        pot = {
+            "id": "t1",
+            "name": "Spinat Topf",
+            "kcal": 1600,
+            "cooked_weight_g": 1600.0,
+            "nutrition_basis": {
+                "kind": "composite",
+                "components": [_part(SPINACH, "Spinat roh", 800, fat_g=4)],
+            },
+        }
+        skyr = {
+            "product": {"name": "Skyr"},
+            "kcal": 126,
+            "fat_g": 0.4,
+            "nutrition_basis": {
+                "kind": "local_product",
+                "product": {"id": "p1", "name": "Skyr"},
+                "amount": 200,
+                "unit": "g",
+            },
+        }
+        service = mp.MealPlanService(
+            _reads(
+                product=lambda product_id, amount, unit: skyr,
+                template=lambda template_id: pot,
+                food_hints=lambda ids: {"p1": {"food_group": "dairy"}},
+            )
+        )
+        result = service.check(
+            {
+                "date": "2026-12-13",
+                "items": [
+                    {"product_id": "p1", "amount": 200, "unit": "g"},
+                    {"template_id": "t1", "cooked_g": 400},
+                    {"name": "Riegel", "kcal": 200},
+                ],
+            }
+        )
+        # A product has its group; a pot item its components' (scaled by the
+        # share of the pot); own values and no food have none.
+        self.assertEqual(
+            ["dairy", "vegetables", None], [i["group"] for i in result["items"]]
+        )
+        groups = result["groups"]
+        self.assertEqual({"dairy": 200.0, "vegetables": 200.0}, groups["grams"])
+        self.assertEqual({"entries": 1, "kcal": 200}, groups["unknown"])
+        # The existing sums stay as they were.
+        self.assertEqual(126 + 400 + 200, result["total"]["kcal"])
+
+    def test_the_diary_day_read_adds_no_group_read(self) -> None:
+        # The diary's day read calls draft_day on every request (#4978).
+        reads: list[Any] = []
+
+        def food_hints(ids: Any) -> dict[str, Any]:
+            reads.append(ids)
+            return {}
+
+        service = mp.MealPlanService(_reads(food_hints=food_hints))
+        found = service.draft_day(date(2026, 12, 13))
+        assert found is not None
+        self.assertNotIn("groups", found)
+        self.assertEqual([], reads)
+
     def test_the_plan_pack_stays_within_its_budget(self) -> None:
         many = [
-            _entry(
+            _meal(
                 (TODAY - timedelta(days=n % 28 + 1)).isoformat(),
                 "12:00",
+                _part(f"bls:G2{n:05d}", f"Food {n} " + "x" * 80, 100),
                 description=f"Meal {n} " + "x" * 80,
             )
             for n in range(300)
@@ -659,8 +993,13 @@ class MealPlanServiceTests(unittest.TestCase):
         )
         self.assertLessEqual(coach_context_json_size(pack), PACK_CHARS)
         self.assertEqual(mp.USUAL_LIMIT, len(pack["facts"]["usual_meals"]))
+        self.assertEqual(mp.USUAL_FOODS_LIMIT, len(pack["facts"]["usual_foods"]))
         self.assertEqual(8, len(pack["facts"]["days"]))
-        self.assertNotIn("days", pack["projection"]["truncated_sections"])
+        self.assertEqual({"week", "last_7_days"}, set(pack["facts"]["groups"]))
+        self.assertIn("variety", pack["facts"])
+        # Nothing the plan reads is cut but the catalog beside it.
+        cut = pack["projection"]["truncated_sections"]
+        self.assertEqual([], [name for name in cut if name != "nutrition_products"])
         self.assertIn("check_meal_plan", pack["more"])
         last = pack["facts"]["days"][7]
         self.assertEqual(

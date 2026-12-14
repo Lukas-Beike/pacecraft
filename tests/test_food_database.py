@@ -17,7 +17,11 @@ from backend.nutrition.food_database import (
     names_the_food,
     rank_products,
 )
-from backend.providers.open_food_facts import OpenFoodFactsClient, project_product
+from backend.providers.open_food_facts import (
+    FIELDS,
+    OpenFoodFactsClient,
+    project_product,
+)
 
 
 def product(**changes):
@@ -185,6 +189,19 @@ class FoodDatabaseTests(unittest.TestCase):
         self.assertIsNone(projected["per_100"]["carbs_g"])
         self.assertIsNone(projected["per_100"]["fat_g"])
         self.assertEqual(projected["origins"]["energy-kcal"], "manufacturer")
+
+    def test_off_categories_are_projected_as_up_to_30_english_tags(self):
+        # #4993: the meal plan's food groups read them; the request asks for them.
+        self.assertIn("categories_tags", FIELDS.split(","))
+        tags = [f"en:tag-{n}" for n in range(40)]
+        projected = project_product(
+            product(categories_tags=["de:Gemüse", *tags, 7, None])
+        )
+        self.assertEqual(tags[:30], projected["categories"])
+        self.assertEqual([], project_product(product())["categories"])
+        self.assertEqual(
+            [], project_product(product(categories_tags="en:fruits"))["categories"]
+        )
 
     def test_bls_is_complete_offline_and_calculates_edible_grams(self):
         off = Mock()
