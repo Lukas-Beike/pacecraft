@@ -529,7 +529,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "22"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "23"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -1605,6 +1605,27 @@ class ResultSizeTests(unittest.TestCase):
         self.assertEqual(("skinfold", 14.2), (stored["source"], stored["body_fat_pct"]))
         self.assertEqual("2026-09-05", stored["measured_on"])
         self.assertEqual(41.5, pack["facts"]["context"]["body"]["skinfold_sum"]["mm"])
+
+    def test_the_product_section_marks_what_is_not_to_be_suggested(self) -> None:
+        # #4993: a plan never proposes a product marked "nicht vorschlagen".
+        rows: list[dict[str, Any]] = [
+            {"id": "p1", "name": "Leberwurst", "not_suggest": True},
+            {"id": "p2", "name": "Skyr"},
+        ]
+        service = CoachContextService(
+            profile=dict,
+            current_body=lambda: CurrentBody(81.0, None),
+            products=lambda limit: rows,
+            mcp_written=list,
+            today=lambda: _PACK_TODAY,
+        )
+        items = service.build(frozenset({"nutrition_products"}))["nutrition_products"][
+            "items"
+        ]
+        self.assertEqual(
+            [("p1", True), ("p2", None)],
+            [(item["id"], item.get("not_suggest")) for item in items],
+        )
 
     def test_the_meals_pack_of_tomorrow_carries_its_expected_energy(self) -> None:
         # #4591: tomorrow asks the energy read for tomorrow (its expected part);

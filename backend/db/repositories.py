@@ -68,6 +68,9 @@ PRODUCT_SIZE_FIELDS = (
 )
 # An own product's caffeine in mg per basis, in ``details``; absent is unknown (#4930).
 CAFFEINE_KEY = "caffeine_mg"
+# "Nicht vorschlagen" of a product or stored database food, in ``details``;
+# absent unless set (#4993).
+NOT_SUGGEST_KEY = "not_suggest"
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
@@ -372,6 +375,9 @@ class NutritionProductRepository:
         details = json.loads(product.pop("details"))
         # Which empty fields a database filled, with origin and fetch time.
         product["filled_fields"] = details.get("filled_fields", {})
+        # "Nicht vorschlagen" (#4993) is present only while set.
+        if details.get(NOT_SUGGEST_KEY) is True:
+            product[NOT_SUGGEST_KEY] = True
         if product.get("origin", "own") != "own":
             # A database food's sizes are its database's, unless the athlete's own.
             own = own_size_fields(product["filled_fields"])
@@ -493,6 +499,12 @@ class NutritionProductRepository:
             )
         )
         return listed if limit is None else listed[: max(1, min(int(limit), 1000))]
+
+    @staticmethod
+    def used_ids(db: Any, usage: Mapping[str, ProductUse]) -> set[str]:
+        """The ids of the products and database foods a confirmed meal used, an
+        own product counting the meals of the database food of its EAN (#4993)."""
+        return set(NutritionProductRepository._with_hidden_foods(db, usage))
 
     @staticmethod
     def _with_hidden_foods(
@@ -683,6 +695,60 @@ class NutritionProductRepository:
             > 0
         )
 
+    @staticmethod
+    def set_not_suggest(db: Any, product_id: str, value: bool) -> bool:
+        """Set or clear "nicht vorschlagen" of a product or stored database
+        food (#4993); only ``details`` changes, so a save or a re-check keeps it."""
+        return (
+            db.execute(
+                "UPDATE nutrition_products SET details = "
+                + (
+                    f"json_set(details, '$.{NOT_SUGGEST_KEY}', json('true'))"
+                    if value
+                    else f"json_remove(details, '$.{NOT_SUGGEST_KEY}')"
+                )
+                + " WHERE id=?",
+                (product_id,),
+            ).rowcount
+            > 0
+        )
+
+    @staticmethod
+    def marked(db: Any) -> builtins.list[dict[str, Any]]:
+        """The active products and stored database foods with a star or
+        "nicht vorschlagen" (#4993), with their basis, nutrients and group
+        hints; the newest first."""
+        return [
+            {
+                **{
+                    key: row[key]
+                    for key in (
+                        "id",
+                        "origin",
+                        "name",
+                        "basis_amount",
+                        "basis_unit",
+                        "favorite",
+                        *NUTRIENT_COLUMNS,
+                    )
+                },
+                **{
+                    key: details[key]
+                    for key in ("food_group", "categories")
+                    if details.get(key)
+                },
+                NOT_SUGGEST_KEY: details.get(NOT_SUGGEST_KEY) is True,
+            }
+            for row in db.execute(
+                "SELECT id, origin, name, basis_amount, basis_unit, favorite, "
+                + ", ".join(NUTRIENT_COLUMNS)
+                + ", details FROM nutrition_products WHERE status = 'active' "
+                f"AND (favorite = 1 OR json_extract(details, '$.{NOT_SUGGEST_KEY}') = 1)"
+                " ORDER BY updated_at DESC, id"
+            )
+            for details in (json.loads(row["details"]),)
+        ]
+
     def delete(self, db: Any, product_id: str) -> bool:
         return (
             db.execute(
@@ -836,11 +902,13 @@ class FoodDatabaseEntryRepository:
         payload = {key: value for key, value in food.items() if key != "fetched_at"}
         food_id = str(payload["id"])
         origin = database_origin(food_id)
-        barcode = (
-            str(payload.get("barcode") or "")
-            if origin == "yazio"
-            else food_id.removeprefix("off:")
-        ) or None
+        # Only Yazio and Open Food Facts foods have an EAN; a BLS code is none.
+        ean = ""
+        if origin == "yazio":
+            ean = str(payload.get("barcode") or "")
+        elif origin == "open_food_facts":
+            ean = food_id.removeprefix("off:")
+        barcode = ean or None
         per_100 = payload.get("per_100")
         per_100 = per_100 if isinstance(per_100, dict) else {}
         details = {

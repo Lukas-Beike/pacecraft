@@ -483,11 +483,17 @@ class NutritionPostRoutes:
                     (TEMPLATES_PATH, self._save_template),
                     (f"{TEMPLATES_PATH}/from-entry", self._template_from_entry),
                     (f"{TEMPLATES_PATH}/delete", self._delete_template),
+                    (f"{TEMPLATES_PATH}/favorite", self._favorite_template),
+                    (f"{TEMPLATES_PATH}/not-suggest", self._not_suggest_template),
                     (f"{TEMPLATES_PATH}/log", self._log_template),
                     (NUTRITION_PRODUCTS_PATH, self._save_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/lookup", self._lookup_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/archive", self._archive_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/favorite", self._favorite_product),
+                    (
+                        f"{NUTRITION_PRODUCTS_PATH}/not-suggest",
+                        self._not_suggest_product,
+                    ),
                     (
                         f"{NUTRITION_PRODUCTS_PATH}/database/delete",
                         self._forget_database_food,
@@ -843,7 +849,8 @@ class NutritionPostRoutes:
         Response: 200 `{"templates"}`; each template has `id`, `name`,
         `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
         `source`, `nutrition_basis` and `updated_at`; a batch meal also has
-        `cooked_weight_g`, and its values are the whole pot's.
+        `cooked_weight_g`, and its values are the whole pot's; `favorite` and
+        `not_suggest` are true while set and absent otherwise (#4993).
 
         Errors: none beyond the common ones.
         """
@@ -931,6 +938,50 @@ class NutritionPostRoutes:
             str(payload.get("id") or "")
         )
         handler.send_json(200, {"ok": True, **result})
+
+    def _favorite_template(self, handler: Any, _request: RouteRequest) -> None:
+        """Mark or unmark a saved meal as favorite (#4993).
+
+        Request: JSON body `{"id": string, "value": boolean}`.
+
+        Response: 200 `{"ok": true, "template", "change"}`; `template.favorite` is
+        true while set and absent otherwise; `change` is the undo reference
+        and absent when nothing changed.
+
+        Errors: 400 "favorite muss true oder false sein."; 404 "Gespeicherte
+        Mahlzeit nicht gefunden."
+        """
+        self._flag_template(handler, "favorite")
+
+    def _not_suggest_template(self, handler: Any, _request: RouteRequest) -> None:
+        """Set or clear "nicht vorschlagen" of a saved meal: meal plans never
+        propose it (#4993).
+
+        Request: JSON body `{"id": string, "value": boolean}`.
+
+        Response: 200 `{"ok": true, "template", "change"}`; `template.not_suggest`
+        is true while set and absent otherwise; `change` is the undo
+        reference and absent when nothing changed.
+
+        Errors: 400 "not_suggest muss true oder false sein."; 404 "Gespeicherte
+        Mahlzeit nicht gefunden."
+        """
+        self._flag_template(handler, "not_suggest")
+
+    def _flag_template(self, handler: Any, flag: str) -> None:
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            template = self._meal_library_service().set_template_flag(
+                str(payload.get("id") or ""), flag, payload.get("value")
+            )
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "template": template,
+                **_change(changes, "nutrition_template"),
+            },
+        )
 
     def _log_template(self, handler: Any, _request: RouteRequest) -> None:
         """Log a saved meal on a day, for a number of portions or cooked grams.
@@ -1357,18 +1408,53 @@ class NutritionPostRoutes:
     def _favorite_product(self, handler: Any, _request: RouteRequest) -> None:
         """Mark or unmark a product as favorite.
 
-        Request: JSON body `{"id": string, "favorite": boolean}`.
+        Request: JSON body `{"id": string, "favorite": boolean}`; `id` may also be
+        the id of a database food a search returned (`bls:...`, `off:...`,
+        `yazio:...`) that is not stored yet: it is stored first, then marked.
 
         Response: 200 `{"ok": true, "product"}` with the updated product.
 
         Errors: 400 "favorite muss true oder false sein."; 404
-        `nutrition_product_not_found` "Produkt nicht gefunden."
+        `nutrition_product_not_found` "Produkt nicht gefunden."; 404
+        `food_not_found` "Lebensmittel nicht gefunden." for an unknown database id.
         """
         payload = _read_object(handler)
         product = self._meal_library_service().product_catalog.set_favorite(
-            str(payload.get("id") or ""), payload.get("favorite")
+            str(payload.get("id") or ""),
+            payload.get("favorite"),
+            keep_search_hit=True,
         )
         handler.send_json(200, {"ok": True, "product": product})
+
+    def _not_suggest_product(self, handler: Any, _request: RouteRequest) -> None:
+        """Set or clear "nicht vorschlagen" of a product or stored database food:
+        meal plans never propose it (#4993).
+
+        Request: JSON body `{"id": string, "not_suggest": boolean}`.
+
+        Response: 200 `{"ok": true, "product", "change"}`; `product.not_suggest` is
+        true while set and absent otherwise; `change` is the undo reference
+        and absent when nothing changed.
+
+        Errors: 400 "not_suggest muss true oder false sein."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden."
+        """
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            product = self._meal_library_service().product_catalog.set_not_suggest(
+                str(payload.get("id") or ""), payload.get("not_suggest")
+            )
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "product": product,
+                **(
+                    _change(changes, PRODUCT_ENTITY)
+                    or _change(changes, FOOD_ENTITY_TYPE)
+                ),
+            },
+        )
 
     def _archive_product(self, handler: Any, _request: RouteRequest) -> None:
         """Archive a product.

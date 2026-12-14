@@ -87,6 +87,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/database/refresh` | Session + CSRF | after access | Re-check one food database entry or own product online now; gaps fill. |
 | POST | `/api/nutrition/products/favorite` | Session + CSRF | after access | Mark or unmark a product as favorite. |
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode, or search own products or the food databases. |
+| POST | `/api/nutrition/products/not-suggest` | Session + CSRF | after access | Set or clear "nicht vorschlagen" of a product or stored database food: meal plans never propose it (#4993). |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
 | GET | `/api/nutrition/products/reprice` | Session | no | The past meals a correction of one product would change (#4926). |
@@ -102,8 +103,10 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
+| POST | `/api/nutrition/templates/favorite` | Session + CSRF | after access | Mark or unmark a saved meal as favorite (#4993). |
 | POST | `/api/nutrition/templates/from-entry` | Session + CSRF | after access | Keep a logged meal as a saved meal. |
 | POST | `/api/nutrition/templates/log` | Session + CSRF | after access | Log a saved meal on a day, for a number of portions or cooked grams. |
+| POST | `/api/nutrition/templates/not-suggest` | Session + CSRF | after access | Set or clear "nicht vorschlagen" of a saved meal: meal plans never propose it (#4993). |
 | GET | `/api/nutrition/week` | Session | no | Nutrition week summary of the closed days before today. |
 | GET | `/api/nutrition/week-templates` | Session | no | The saved week templates (#5004). |
 | POST | `/api/nutrition/week-templates` | Session + CSRF | after access | Save the eaten meals of the last 7 days as the template of a week type. |
@@ -1086,12 +1089,15 @@ werden."
 
 ### `POST /api/nutrition/products/favorite`
 
-Request: JSON body `{"id": string, "favorite": boolean}`.
+Request: JSON body `{"id": string, "favorite": boolean}`; `id` may also be
+the id of a database food a search returned (`bls:...`, `off:...`,
+`yazio:...`) that is not stored yet: it is stored first, then marked.
 
 Response: 200 `{"ok": true, "product"}` with the updated product.
 
 Errors: 400 "favorite muss true oder false sein."; 404
-`nutrition_product_not_found` "Produkt nicht gefunden."
+`nutrition_product_not_found` "Produkt nicht gefunden."; 404
+`food_not_found` "Lebensmittel nicht gefunden." for an unknown database id.
 
 ### `POST /api/nutrition/products/lookup`
 
@@ -1115,6 +1121,17 @@ Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
 and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
 enthalten." for a longer online query; 400 "online muss true oder false sein."
 for another `online` value.
+
+### `POST /api/nutrition/products/not-suggest`
+
+Request: JSON body `{"id": string, "not_suggest": boolean}`.
+
+Response: 200 `{"ok": true, "product", "change"}`; `product.not_suggest` is
+true while set and absent otherwise; `change` is the undo reference
+and absent when nothing changed.
+
+Errors: 400 "not_suggest muss true oder false sein."; 404
+`nutrition_product_not_found` "Produkt nicht gefunden."
 
 ### `GET /api/nutrition/products/refresh-all`
 
@@ -1326,7 +1343,8 @@ Request: no query, no body.
 Response: 200 `{"templates"}`; each template has `id`, `name`,
 `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
 `source`, `nutrition_basis` and `updated_at`; a batch meal also has
-`cooked_weight_g`, and its values are the whole pot's.
+`cooked_weight_g`, and its values are the whole pot's; `favorite` and
+`not_suggest` are true while set and absent otherwise (#4993).
 
 Errors: none beyond the common ones.
 
@@ -1361,6 +1379,17 @@ Response: 200 `{"ok": true, "deleted_id", "change"}`.
 
 Errors: 409 "Das Löschen muss bestätigt werden." without `confirmed: true`;
 404 "Gespeicherte Mahlzeit nicht gefunden.".
+
+### `POST /api/nutrition/templates/favorite`
+
+Request: JSON body `{"id": string, "value": boolean}`.
+
+Response: 200 `{"ok": true, "template", "change"}`; `template.favorite` is
+true while set and absent otherwise; `change` is the undo reference
+and absent when nothing changed.
+
+Errors: 400 "favorite muss true oder false sein."; 404 "Gespeicherte
+Mahlzeit nicht gefunden."
 
 ### `POST /api/nutrition/templates/from-entry`
 
@@ -1397,6 +1426,17 @@ sein."; 400 for `cooked_g` with `portions`, for `cooked_g` on a meal without
 `cooked_weight_g`, and for `cooked_g` that is not above 0 or above 20 times
 the cooked weight; the date, time and type errors of `POST
 /api/nutrition/entry`.
+
+### `POST /api/nutrition/templates/not-suggest`
+
+Request: JSON body `{"id": string, "value": boolean}`.
+
+Response: 200 `{"ok": true, "template", "change"}`; `template.not_suggest`
+is true while set and absent otherwise; `change` is the undo
+reference and absent when nothing changed.
+
+Errors: 400 "not_suggest muss true oder false sein."; 404 "Gespeicherte
+Mahlzeit nicht gefunden."
 
 ### `GET /api/nutrition/week`
 

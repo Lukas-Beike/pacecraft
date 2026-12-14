@@ -741,6 +741,14 @@ def build_nutrition(
                     db, start.isoformat(), end.isoformat(), planned=planned
                 )
 
+        def used_foods() -> set[str]:
+            with ctx.database().reader() as db:
+                return products.used_ids(db, NutritionRepository.product_usage(db))
+
+        def marked_foods() -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return products.marked(db)
+
         today = ctx.clock.now().date
         return MealPlanService(
             PlanReads(
@@ -766,6 +774,15 @@ def build_nutrition(
                 profile=ctx.athlete_profile.get,
                 food_hints=lambda ids: (
                     meal_library_service().product_catalog.group_hints(ids)
+                ),
+                used_foods=used_foods,
+                marked=marked_foods,
+                food=lambda food_id, amount, unit: (
+                    # A read tool: no fetch, no write (#4993).
+                    meal_library_service().food_database.calculate(
+                        [{"food_id": food_id, "amount": amount, "unit": unit}],
+                        offline=True,
+                    )
                 ),
             )
         )

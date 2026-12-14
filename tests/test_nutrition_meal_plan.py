@@ -6,11 +6,13 @@ import unittest
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock, patch
 
 from backend.coach.context import coach_context_json_size
 from backend.coach.mcp_packs import PACK_CHARS, McpContextPacks
 from backend.errors import AppError
 from backend.nutrition import meal_plan as mp
+from backend.nutrition.food_database import FoodDatabaseService
 
 TODAY = date(2026, 12, 12)
 RIDE = {
@@ -56,6 +58,8 @@ def _product_entry(day: str, amount: float) -> dict[str, Any]:
 
 SPINACH = "bls:G211100"
 OIL = "bls:Q120000"
+# "Hafer Flocken": 50 g are 174 kcal and 26.6 g carbohydrate (test_food_database).
+OATS = "bls:C133000"
 
 
 def _part(food_id: str, name: str, amount: float, **values: Any) -> dict[str, Any]:
@@ -126,6 +130,16 @@ def _reads(**overrides: Any) -> mp.PlanReads:
             raise AppError(404, "Mahlzeit nicht gefunden.")
         return template
 
+    def food_by_id(food_id: str, amount: Any, unit: str) -> dict[str, Any]:
+        # The food database's own calculation, as the check resolves it: no
+        # fetch, no write (a fetch would call the Mock client).
+        off = Mock()
+        found = FoodDatabaseService(off).calculate(
+            [{"food_id": food_id, "amount": amount, "unit": unit}], offline=True
+        )
+        off.product.assert_not_called()
+        return found
+
     values: dict[str, Any] = {
         "today": lambda: TODAY,
         # Late evening: no draft of the test days is past yet (#5032).
@@ -149,6 +163,10 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "planned_targets": lambda: None,
         "profile": dict,
         "food_hints": lambda ids: {},
+        # Every food in the fixtures was eaten before; a test names the new ones.
+        "used_foods": lambda: {"p1", SPINACH, OIL},
+        "marked": list,
+        "food": food_by_id,
     }
     return mp.PlanReads(**(values | overrides))
 
@@ -522,6 +540,7 @@ class MealPlanRuleTests(unittest.TestCase):
         for items in (
             [],
             [{"product_id": "p1", "template_id": "t1"}],
+            [{"product_id": "p1", "food_id": "bls:C133000"}],
             [{"name": "x"}],
             [{"kcal": 1, "time": "25:99"}],
             [{"kcal": 1, "meal_type": "brunch"}],
@@ -987,19 +1006,239 @@ class MealPlanServiceTests(unittest.TestCase):
         # The existing sums stay as they were.
         self.assertEqual(126 + 400 + 200, result["total"]["kcal"])
 
-    def test_the_diary_day_read_adds_no_group_read(self) -> None:
-        # The diary's day read calls draft_day on every request (#4978).
+    def test_the_diary_day_read_adds_no_group_or_usage_read(self) -> None:
+        # The diary's day read calls draft_day on every request (#4978); the
+        # usage of foods (new_foods, #4993) is read by the pack's facts only.
         reads: list[Any] = []
 
         def food_hints(ids: Any) -> dict[str, Any]:
             reads.append(ids)
             return {}
 
-        service = mp.MealPlanService(_reads(food_hints=food_hints))
+        def noted(name: str, value: Any) -> Any:
+            def read() -> Any:
+                reads.append(name)
+                return value
+
+            return read
+
+        service = mp.MealPlanService(
+            _reads(
+                food_hints=food_hints,
+                used_foods=noted("used_foods", set()),
+                marked=noted("marked", []),
+            )
+        )
         found = service.draft_day(date(2026, 12, 13))
         assert found is not None
         self.assertNotIn("groups", found)
         self.assertEqual([], reads)
+        service.facts()
+        self.assertEqual(1, reads.count("used_foods"))
+
+    def test_the_check_names_a_database_food_and_labels_every_value(self) -> None:
+        service = mp.MealPlanService(_reads())
+        result = service.check(
+            {
+                "date": "2026-12-13",
+                "items": [
+                    {"food_id": OATS, "amount": 50, "unit": "g", "time": "07:00"},
+                    {"product_id": "p1", "amount": 200, "unit": "g"},
+                    {"template_id": "t1", "cooked_g": 400},
+                    {"name": "Brot", "kcal": 200, "carbs_g": 40, "protein_g": 6},
+                ],
+            }
+        )
+        oats, skyr, chili, bread = result["items"]
+        # The database's exact values of 50 g (test_food_database).
+        self.assertEqual((174, 26.6), (oats["kcal"], oats["carbs_g"]))
+        self.assertEqual((OATS, "Hafer Flocken"), (oats["food_id"], oats["name"]))
+        self.assertEqual(
+            ["referenced"] * 3 + ["own"], [i["values"] for i in result["items"]]
+        )
+        self.assertNotIn("food_id", skyr | chili | bread)
+        self.assertEqual(174 + 126 + 400 + 200, result["total"]["kcal"])
+        for items in (
+            [{"food_id": "bls:X999999", "amount": 50, "unit": "g"}],
+            [{"food_id": OATS, "unit": "g"}],
+            [{"food_id": OATS, "amount": 50, "unit": "ml"}],
+        ):
+            with self.subTest(items=items), self.assertRaises(AppError) as raised:
+                service.check({"date": "2026-12-13", "items": items})
+            self.assertIn(raised.exception.status, (400, 404))
+
+    def test_favorites_and_exclusions_shape_the_pack(self) -> None:
+        skyr = {
+            "id": "p1",
+            "origin": "own",
+            "name": "Skyr",
+            "basis_amount": 100,
+            "basis_unit": "g",
+            "kcal": 63,
+            "carbs_g": 4,
+            "protein_g": 11,
+            "fat_g": 0.2,
+            "favorite": 1,
+            "food_group": "dairy",
+        }
+        oats = {**skyr, "id": OATS, "origin": "bls", "name": "Hafer Flocken"}
+        spinach = {"id": SPINACH, "origin": "bls", "name": "Spinat", "favorite": 0}
+        chili = {
+            "id": "t1",
+            "name": "Chili",
+            "meal_type": "dinner",
+            "kcal": 400,
+            "carbs_g": 40.0,
+            "protein_g": 30.0,
+            "fat_g": 10.0,
+            "favorite": True,
+        }
+
+        def facts(flagged: bool) -> dict[str, Any]:
+            def entries(start: date, end: date) -> list[dict[str, Any]]:
+                if start == end:
+                    return []
+                day = (TODAY - timedelta(days=1)).isoformat()
+                return [
+                    _product_entry(day, 150),
+                    _entry(day, "19:00", description="Chili · 1 Portion"),
+                    _meal(day, "12:00", _part(SPINACH, "Spinat", 100)),
+                ]
+
+            marks = {"not_suggest": True} if flagged else {}
+            reads = _reads(
+                entries=entries,
+                templates=lambda: [{**chili, **marks}],
+                marked=lambda: [
+                    {**skyr, **marks},
+                    oats,
+                    {**spinach, **marks},
+                ],
+            )
+            return mp.MealPlanService(reads).facts()
+
+        shown = facts(False)
+        # Saved meals first, then products and database foods.
+        self.assertEqual(
+            [("template_id", "t1"), ("product_id", "p1"), ("food_id", OATS)],
+            [
+                next((k, v) for k, v in f.items() if k.endswith("_id"))
+                for f in shown["favorites"]
+            ],
+        )
+        self.assertEqual(400, shown["favorites"][0]["per_portion"]["kcal"])
+        self.assertEqual(
+            {"kcal": 63.0, "carbs_g": 4.0, "protein_g": 11.0, "fat_g": 0.2},
+            shown["favorites"][1]["per_100"],
+        )
+        self.assertEqual(
+            ("g", "dairy"), tuple(shown["favorites"][2][k] for k in ("unit", "group"))
+        )
+        self.assertEqual([], shown["not_suggested"])
+        referenced = {
+            m.get("product_id") or m.get("template_id") for m in shown["usual_meals"]
+        }
+        self.assertEqual({"p1", "t1"}, referenced - {None})
+        self.assertEqual(
+            {"p1", SPINACH},
+            {f.get("food_id") or f.get("product_id") for f in shown["usual_foods"]},
+        )
+        self.assertEqual(["t1"], [t["id"] for t in shown["saved_meals"]])
+        hidden = facts(True)
+        # The star stays, but never beside "nicht vorschlagen".
+        self.assertEqual([OATS], [f["food_id"] for f in hidden["favorites"]])
+        # The meal made only of the excluded spinach goes too (as a composite).
+        self.assertEqual([], hidden["usual_meals"])
+        self.assertEqual([], hidden["usual_foods"])
+        self.assertNotIn("not_suggested_more", hidden)
+        self.assertEqual([], hidden["saved_meals"])
+        self.assertEqual(
+            [
+                {"product_id": "p1", "name": "Skyr"},
+                {"food_id": SPINACH, "name": "Spinat"},
+                {"template_id": "t1", "name": "Chili"},
+            ],
+            hidden["not_suggested"],
+        )
+
+    def test_a_meal_with_an_excluded_ingredient_stays_and_names_it(self) -> None:
+        day = (TODAY - timedelta(days=1)).isoformat()
+        mixed = _meal(
+            day,
+            "12:00",
+            _part(SPINACH, "Spinat", 100),
+            _part(OIL, "Öl", 10),
+            description="Spinatpfanne",
+        )
+        entries = [mixed, _meal(day, "19:00", _part(SPINACH, "Spinat", 80))]
+        spinach = {"id": SPINACH, "origin": "bls", "name": "Spinat"}
+
+        def meals(excluded: list[dict[str, Any]]) -> list[Any]:
+            service = mp.MealPlanService(
+                _reads(
+                    entries=lambda s, e: [] if s == e else entries,
+                    marked=lambda: excluded,
+                )
+            )
+            return service.facts()["usual_meals"]
+
+        self.assertEqual(["Oats", "Spinatpfanne"], sorted(m["name"] for m in meals([])))
+        found = meals([{**spinach, "not_suggest": True}])
+        # The meal of spinach alone is gone; the pan stays, naming the part.
+        self.assertEqual(["Spinatpfanne"], [m["name"] for m in found])
+        self.assertEqual(["Spinat"], found[0]["not_suggested_parts"])
+        # The flag cleared: back to both meals, none naming a part.
+        self.assertTrue(all("not_suggested_parts" not in m for m in meals([spinach])))
+        self.assertEqual(2, len(meals([spinach])))
+        # The switch: a mixed meal goes too.
+        with patch.object(mp, "KEEP_MIXED_MEALS", False):
+            self.assertEqual([], meals([{**spinach, "not_suggest": True}]))
+
+    def test_a_draft_with_a_never_eaten_food_is_new_until_a_meal_uses_it(self) -> None:
+        def dish(draft_id: str, day: str, food: str, name: str) -> dict[str, Any]:
+            return _entry(
+                day,
+                "19:00",
+                id=draft_id,
+                meal_type="dinner",
+                description=name,
+                nutrition_basis={
+                    "kind": "local_product",
+                    "product": {"id": food, "name": name},
+                    "amount": 200,
+                    "unit": "g",
+                },
+            )
+
+        week = [
+            dish("d1", "2026-12-13", "p9", "Quark"),
+            dish("d2", "2026-12-14", "p9", "Quark"),
+            dish("d3", "2026-12-15", "p8", "Linsen"),
+            dish("d4", "2026-12-16", "p1", "Skyr"),
+            _entry("2026-12-17", "19:00", id="d5", description="Reis"),
+        ]
+
+        def facts(used: set[str]) -> dict[str, Any]:
+            return mp.MealPlanService(
+                _reads(drafts=lambda start, end: week, used_foods=lambda: used)
+            ).facts()
+
+        found = facts({"p1"})
+        names = [
+            [e.get("new_foods") for e in day["drafts"]["entries"]]
+            for day in found["days"][1:6]
+        ]
+        self.assertEqual(
+            [[["Quark"]], [["Quark"]], [["Linsen"]], [None], [None]], names
+        )
+        # One dish on two days counts once; the budget is two per plan week.
+        self.assertEqual(
+            (2, 2), (found["new_dishes_planned"], found["new_dishes_budget"])
+        )
+        # A confirmed meal that used the product ends its newness.
+        eaten = facts({"p1", "p9"})
+        self.assertEqual(1, eaten["new_dishes_planned"])
+        self.assertNotIn("new_foods", eaten["days"][1]["drafts"]["entries"][0])
 
     def test_the_plan_pack_stays_within_its_budget(self) -> None:
         many = [
@@ -1021,8 +1260,44 @@ class MealPlanServiceTests(unittest.TestCase):
             )
             for n in range(48)
         ]
+        # #4993: more favourites and exclusions than the pack names.
+        marked = [
+            {
+                "id": f"f{n}",
+                "origin": "own",
+                "name": f"Fav {n} " + "q" * 80,
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 100,
+                "carbs_g": 10,
+                "protein_g": 5,
+                "fat_g": 2,
+                "favorite": 1,
+                "not_suggest": n >= 60,
+            }
+            for n in range(120)
+        ]
+        saved = [
+            {
+                "id": f"s{n}",
+                "name": f"Saved {n} " + "r" * 80,
+                "meal_type": "dinner",
+                "kcal": 500,
+                "carbs_g": 50.0,
+                "protein_g": 30.0,
+                "fat_g": 10.0,
+                "favorite": True,
+                "not_suggest": n >= 20,
+            }
+            for n in range(60)
+        ]
         service = mp.MealPlanService(
-            _reads(entries=lambda start, end: many, drafts=lambda start, end: week)
+            _reads(
+                entries=lambda start, end: many,
+                drafts=lambda start, end: week,
+                marked=lambda: marked,
+                templates=lambda: saved,
+            )
         )
         catalog = {"products": [{"id": f"p{n}", "name": "z" * 200} for n in range(300)]}
         reads: Any = SimpleNamespace(
@@ -1040,6 +1315,12 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(8, len(pack["facts"]["days"]))
         self.assertEqual({"week", "last_7_days"}, set(pack["facts"]["groups"]))
         self.assertIn("variety", pack["facts"])
+        self.assertEqual(mp.FAVORITES_LIMIT, len(pack["facts"]["favorites"]))
+        self.assertEqual(mp.NOT_SUGGESTED_LIMIT, len(pack["facts"]["not_suggested"]))
+        # 60 products and 40 saved meals are excluded: the rest is counted.
+        self.assertEqual(
+            100 - mp.NOT_SUGGESTED_LIMIT, pack["facts"]["not_suggested_more"]
+        )
         # Nothing the plan reads is cut but the catalog beside it.
         cut = pack["projection"]["truncated_sections"]
         self.assertEqual([], [name for name in cut if name != "nutrition_products"])

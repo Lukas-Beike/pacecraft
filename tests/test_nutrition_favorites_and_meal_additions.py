@@ -10,7 +10,12 @@ from unittest.mock import Mock
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
-from backend.db.repositories import FoodDatabaseEntryRepository, basis_product_ids
+from backend.db.repositories import (
+    FoodDatabaseEntryRepository,
+    NutritionProductRepository,
+    NutritionRepository,
+    basis_product_ids,
+)
 from backend.errors import AppError
 from backend.nutrition.product_audit import audit_products, kcal_mismatch
 
@@ -105,6 +110,19 @@ class FavoritesAndMealAdditionTests(unittest.TestCase):
             [p["name"] for p in catalog.list_all_products("skyr")],
             ["Skyr", "Skyrella Riegel", "Brot mit Skyr"],
         )
+
+    def test_a_food_of_the_ean_of_an_own_product_is_not_new_to_the_plan(self) -> None:
+        # #4993: "neu" counts the meals of the food of the same EAN as used.
+        food_id = self.store_food()
+        self.diary.log_product(food_id, 100, "g")
+        own = self.product("Apfelmus", barcode="4000000000017")
+        other = self.product("Banane")
+        with self.manager.reader() as db:
+            used = NutritionProductRepository.used_ids(
+                db, NutritionRepository.product_usage(db)
+            )
+        self.assertEqual({food_id, own["id"]}, used)
+        self.assertNotIn(other["id"], used)
 
     def test_an_own_product_keeps_the_uses_of_the_food_of_its_ean(self) -> None:
         # #3435 review: the list hides the food behind the own product of its EAN.

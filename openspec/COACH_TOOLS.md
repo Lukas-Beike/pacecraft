@@ -134,6 +134,7 @@ effect `read`.
 - `items[].amount` (number; >0)
 - `items[].unit` (string; one of `"g"`, `"ml"`, `"portion"`, `"package"`)
 - `items[].template_id` (string)
+- `items[].food_id` (string)
 - `items[].portions` (number; >0)
 - `items[].cooked_g` (number; >0)
 - `items[].name` (string; ≤120 chars)
