@@ -126,6 +126,52 @@ class NutritionProductHistoryTests(unittest.TestCase):
         )
         self.assertEqual(len(again_unset), 1)
 
+    def test_an_older_change_no_longer_undoes_once_the_item_is_flagged(self) -> None:
+        # #4993: a row recorded before the flag was set must not delete a
+        # since-flagged product, and matches again once the flag is cleared.
+        saved, created = self.collected(lambda: self.catalog.save_product(PRODUCT))
+        self.catalog.set_not_suggest(saved["id"], True)
+        with self.assertRaises(AppError) as stale:
+            self.undo(created)
+        self.assertEqual(stale.exception.status, 409)
+        self.assertIs(self.catalog.get_product(saved["id"])["not_suggest"], True)
+        self.catalog.set_not_suggest(saved["id"], False)
+        self.undo(created)
+        with self.assertRaises(AppError):
+            self.catalog.get_product(saved["id"])
+        # The other order: a change recorded while flagged undoes and keeps it.
+        other = self.catalog.save_product({**PRODUCT, "barcode": None, "name": "Quark"})
+        self.catalog.set_not_suggest(other["id"], True)
+        _, edited = self.collected(
+            lambda: self.catalog.update_product(other["id"], {"kcal": 80})
+        )
+        self.undo(edited)
+        restored = self.catalog.get_product(other["id"])
+        self.assertEqual((restored["kcal"], restored["not_suggest"]), (63, True))
+
+    def test_an_older_food_change_no_longer_undoes_once_the_food_is_flagged(
+        self,
+    ) -> None:
+        food: dict[str, Any] = {
+            "id": "off:4006381333931",
+            "name": "Synthetic bar",
+            "basis_amount": 100,
+            "basis_unit": "g",
+            "per_100": {"kcal": 500, "salt_g": None},
+        }
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(db, food, "2026-09-01")
+        fill = [{"id": food["id"], "values": {"salt_g": 0.7}, "origin": "manual"}]
+        _, filled = self.collected(lambda: self.catalog.fill_product_gaps(fill))
+        self.catalog.set_not_suggest(food["id"], True)
+        with self.assertRaises(AppError) as stale:
+            self.undo(filled)
+        self.assertEqual(stale.exception.status, 409)
+        self.assertEqual(self.stored_food(food["id"])["per_100"]["salt_g"], 0.7)
+        self.catalog.set_not_suggest(food["id"], False)
+        self.undo(filled)
+        self.assertIsNone(self.stored_food(food["id"])["per_100"]["salt_g"])
+
     def test_not_suggest_of_a_new_product_is_undone_with_its_change(self) -> None:
         saved = self.catalog.save_product(PRODUCT)
         _, changes = self.collected(

@@ -743,7 +743,7 @@ def build_nutrition(
 
         def used_foods() -> set[str]:
             with ctx.database().reader() as db:
-                return set(NutritionRepository.product_usage(db))
+                return products.used_ids(db, NutritionRepository.product_usage(db))
 
         def marked_foods() -> list[dict[str, Any]]:
             with ctx.database().reader() as db:
@@ -778,8 +778,10 @@ def build_nutrition(
                 used_foods=used_foods,
                 marked=marked_foods,
                 food=lambda food_id, amount, unit: (
+                    # A read tool: no fetch, no write (#4993).
                     meal_library_service().food_database.calculate(
-                        [{"food_id": food_id, "amount": amount, "unit": unit}]
+                        [{"food_id": food_id, "amount": amount, "unit": unit}],
+                        offline=True,
                     )
                 ),
             )

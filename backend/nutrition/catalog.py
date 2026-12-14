@@ -457,13 +457,16 @@ class ProductCatalogService:
                 )
         return None
 
-    def set_favorite(self, product_id: str, favorite: Any) -> dict[str, Any]:
+    def set_favorite(
+        self, product_id: str, favorite: Any, *, keep_search_hit: bool = False
+    ) -> dict[str, Any]:
+        """Mark or unmark a stored product. ``keep_search_hit`` (the app's route
+        only, never a write tool) first stores a database food a search returned
+        that is not stored yet (#4993); an unknown id keeps its refusal."""
         if not isinstance(favorite, bool):
             raise AppError(400, "favorite muss true oder false sein.")
         product_id = str(product_id or "").strip()
-        if favorite and DATABASE_FOOD_ID.match(product_id):
-            # A search hit that is not stored yet is kept first (#4993); an
-            # unknown id keeps its refusal.
+        if keep_search_hit and favorite and DATABASE_FOOD_ID.match(product_id):
             with self._database_manager.reader() as db:
                 stored = self._products.get_any(db, product_id)
             if stored is None:

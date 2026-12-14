@@ -813,7 +813,10 @@ class FoodDatabaseService:
             raise AppError(
                 404, "Datenbankeintrag nicht gefunden.", reason="food_not_found"
             )
-        if food_id.startswith("off:"):
+        if food_id.startswith("bls:"):
+            # A BLS food is bundled data: re-read it, no network (#4993).
+            food = self.resolve(food_id)
+        elif food_id.startswith("off:"):
             food = self._off.product(food_id[4:])
         else:
             food = self._require_yazio().product(food_id[6:])
@@ -822,7 +825,10 @@ class FoodDatabaseService:
                 entry
                 for entry in self._mirror.refresh([food])
                 if entry["id"] == food_id
-                and entry["fetched_at"] != stored["fetched_at"]
+                and (
+                    food_id.startswith("bls:")
+                    or entry["fetched_at"] != stored["fetched_at"]
+                )
             ),
             None,
         )
@@ -1031,13 +1037,20 @@ class FoodDatabaseService:
             partial=partial,
         )
 
-    def resolve(self, food_id: Any) -> dict[str, Any]:
+    def resolve(self, food_id: Any, *, offline: bool = False) -> dict[str, Any]:
+        """The food of an id. ``offline`` never fetches or stores: BLS comes from
+        the bundled data, any other food from its stored row at any age; a read
+        tool resolves so (#4993)."""
         if not isinstance(food_id, str):
             raise AppError(400, "Ungültige Lebensmittel-ID.")
         if food_id.startswith("bls:"):
             food = _bls_foods().get(food_id)
             if food is not None:
                 return food
+        elif offline:
+            stored = self._mirror.get(food_id) if self._mirror else None
+            if stored is not None:
+                return {k: v for k, v in stored.items() if k != "fetched_at"}
         elif re.fullmatch(r"off:\d{8,14}", food_id):
             food, _origin = self._off_product(food_id[4:])
             return {key: value for key, value in food.items() if key != "fetched_at"}
@@ -1046,7 +1059,9 @@ class FoodDatabaseService:
             return {key: value for key, value in food.items() if key != "fetched_at"}
         raise AppError(404, "Lebensmittel nicht gefunden.", reason="food_not_found")
 
-    def _resolve_ingredient(self, item: Any) -> tuple[float, dict[str, Any]]:
+    def _resolve_ingredient(
+        self, item: Any, offline: bool = False
+    ) -> tuple[float, dict[str, Any]]:
         if not isinstance(item, dict) or set(item) != {"food_id", "amount", "unit"}:
             raise AppError(400, "Zutat muss food_id, amount und unit enthalten.")
         try:
@@ -1061,7 +1076,11 @@ class FoodDatabaseService:
             raise AppError(
                 400, "Zutatenmenge muss größer als 0 und höchstens 5000 sein."
             )
-        food = self.resolve(item["food_id"])
+        food = (
+            self.resolve(item["food_id"], offline=True)
+            if offline
+            else self.resolve(item["food_id"])
+        )
         if food["basis_unit"] is None or item["unit"] != food["basis_unit"]:
             raise AppError(
                 400,
@@ -1088,7 +1107,7 @@ class FoodDatabaseService:
                 else totals[key] + value * amount / 100
             )
 
-    def calculate(self, ingredients: Any) -> dict[str, Any]:
+    def calculate(self, ingredients: Any, *, offline: bool = False) -> dict[str, Any]:
         if not isinstance(ingredients, list) or not 1 <= len(ingredients) <= 20:
             raise AppError(
                 400, "1 bis 20 Zutaten mit ID, Menge und Einheit sind erforderlich."
@@ -1096,7 +1115,7 @@ class FoodDatabaseService:
         totals: dict[str, float | None] = {key: 0.0 for key in NUTRIENTS}
         basis = []
         for item in ingredients:
-            amount, food = self._resolve_ingredient(item)
+            amount, food = self._resolve_ingredient(item, offline)
             self._accumulate_nutrients(totals, food, amount)
             basis.append({**food, "amount": amount, "unit": item["unit"]})
         return {

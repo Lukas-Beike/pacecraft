@@ -25,6 +25,7 @@ from backend.coach.turn_undo import CoachTurnUndoService
 from backend.coach.write_gate import check_write
 from backend.errors import AppError, DatabaseBusyError
 from backend.nutrition.food_database import FoodDatabaseService
+from backend.providers.open_food_facts import OpenFoodFactsClient
 
 CREDENTIAL = "a1b2c3d4"
 PEER = "192.168.1.30"
@@ -477,6 +478,30 @@ class McpWriteTests(unittest.TestCase):
                 (product,),
             ).fetchone()
         self.assertEqual(("active", 1), (row["status"], row["favorite"]))
+
+    def test_the_favorite_of_an_unstored_food_id_never_fetches_inside_a_write(
+        self,
+    ) -> None:
+        # #4993: only the app's route stores a search hit; the tool keeps its 404.
+        with patch.object(OpenFoodFactsClient, "product") as fetched:
+            denied = self.call(
+                "manage_nutrition_products",
+                {
+                    "payload": {
+                        "action": "favorite",
+                        "id": "off:4006381333931",
+                        "favorite": True,
+                    },
+                    "_request": _request(["local_nutrition"]),
+                },
+            )
+        fetched.assert_not_called()
+        self.assertFalse(denied["ok"], denied)
+        with server.database_manager().reader() as db:
+            stored = db.execute(
+                "SELECT COUNT(*) AS n FROM nutrition_products WHERE origin <> 'own'"
+            ).fetchone()["n"]
+        self.assertEqual(0, stored)
 
     def test_a_credential_undoes_its_own_change_with_a_bound_preview(self) -> None:
         # #4597: preview, then apply with the preview's hash; only an own,

@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 import unittest
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from nutrition_service_support import build_nutrition_services
@@ -366,6 +367,27 @@ class NutritionTemplateHistoryTests(NutritionHistoryCase):
         _, changes = flagged("favorite", True)
         self.undo(changes)
         self.assertEqual(self.library.get_template(saved["id"]), saved)
+
+    def test_an_older_change_no_longer_undoes_once_the_meal_is_flagged(self) -> None:
+        # #4993: a row recorded before a flag was set must not delete a
+        # since-flagged saved meal, and matches again once the flag is cleared.
+        for flag in ("favorite", "not_suggest"):
+            with self.subTest(flag=flag):
+                saved, created = self.collected(
+                    partial(
+                        self.library.save_template,
+                        {**TEMPLATE, "name": f"Porridge {flag}"},
+                    )
+                )
+                self.library.set_template_flag(saved["id"], flag, True)
+                with self.assertRaises(AppError) as stale:
+                    self.undo(created)
+                self.assertEqual(stale.exception.status, 409)
+                self.assertIs(self.library.get_template(saved["id"])[flag], True)
+                self.library.set_template_flag(saved["id"], flag, False)
+                self.undo(created)
+                with self.assertRaises(AppError):
+                    self.library.get_template(saved["id"])
 
     def test_a_flag_needs_a_known_meal_and_a_boolean(self) -> None:
         saved = self.library.save_template(TEMPLATE)

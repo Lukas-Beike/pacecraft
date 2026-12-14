@@ -338,8 +338,9 @@ class NutritionProductHttpContractTests(unittest.TestCase):
                 method="POST",
             )
         )
+        # Only the app's route stores a search hit first (#4993).
         self.meal_library.product_catalog.set_favorite.assert_called_once_with(
-            "product-1", True
+            "product-1", True, keep_search_hit=True
         )
         self.handler.send_json.assert_called_once_with(
             200, {"ok": True, "product": {"id": "product-1", "favorite": 1}}

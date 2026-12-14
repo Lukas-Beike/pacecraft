@@ -104,6 +104,9 @@ NEW_DISHES_BUDGET: Final = 2
 # The starred products and saved meals, and the excluded ones, the pack names.
 FAVORITES_LIMIT: Final = 15
 NOT_SUGGESTED_LIMIT: Final = 30
+# A usual meal with some excluded components stays and names them; False drops
+# it (the athlete's rule is pending, #4993).
+KEEP_MIXED_MEALS: Final = True
 # Their names are cut to this: the id names the item.
 NAME_CHARS: Final = 60
 # The ids an item may reference; a database food comes from ``lookup_food``.
@@ -248,6 +251,26 @@ def _habit(days: Sequence[Any]) -> dict[str, Any]:
     }
 
 
+def excluded_parts(
+    entry: Mapping[str, Any], excluded: Collection[str]
+) -> tuple[bool, list[str]]:
+    """Whether every component of ``entry`` is a food in ``excluded`` ("nicht
+    vorschlagen", #4993), and the names of the excluded ones. With
+    ``KEEP_MIXED_MEALS`` false a meal with any excluded component counts as
+    wholly excluded."""
+    if not excluded:
+        return False, []
+    components = entry_components(dict(entry))
+    names = [
+        str(c.get("name") or "")
+        for c in components
+        if (ids := basis_product_ids(c.get("nutrition_basis")))
+        and ids.issubset(excluded)
+    ]
+    whole = len(names) == len(components) or (bool(names) and not KEEP_MIXED_MEALS)
+    return bool(components) and whole, [n for n in names if n]
+
+
 def usual_meals(
     entries: Sequence[Mapping[str, Any]],
     templates: Sequence[Mapping[str, Any]],
@@ -258,16 +281,21 @@ def usual_meals(
     is ``recent`` and ranks after every habit). Each carries how often, the
     usual meal type and time, and the median amount (a product's) and
     nutrients of one serving. A product or saved meal whose id is in
-    ``excluded`` ("nicht vorschlagen", #4993) has no row."""
+    ``excluded`` ("nicht vorschlagen", #4993) has no row, nor has a meal whose
+    components are all excluded; a meal with some excluded components stays and
+    names them as ``not_suggested_parts`` (``KEEP_MIXED_MEALS``)."""
     names = template_ids(templates)
     groups: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     refs: dict[tuple[str, str], dict[str, Any]] = {}
+    skipped: dict[tuple[str, str], set[str]] = defaultdict(set)
     for entry in entries:
         key, ref = meal_key(entry, names)
-        if key[0] != "text" and key[1] in excluded:
+        dropped, parts = excluded_parts(entry, excluded)
+        if dropped or (key[0] != "text" and key[1] in excluded):
             continue
         groups[key].append(entry)
         refs.setdefault(key, ref)
+        skipped[key].update(parts)
     found = []
     for key, items in groups.items():
         slots = Counter(str(e.get("meal_type")) for e in items)
@@ -283,6 +311,11 @@ def usual_meals(
                 **refs[key],
                 **({"amount": _median(amounts)} if key[0] == "product" else {}),
                 **({"entry_id": newest.get("id")} if key[0] == "text" else {}),
+                **(
+                    {"not_suggested_parts": sorted(skipped[key])}
+                    if skipped[key]
+                    else {}
+                ),
                 "count": len(items),
                 **_habit([e.get("meal_date") for e in items]),
                 "meal_type": slots.most_common(1)[0][0],
@@ -369,7 +402,8 @@ def not_suggested(
     products: Sequence[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
     """The products, database foods and saved meals the athlete marked "nicht
-    vorschlagen" (#4993): a plan never proposes them."""
+    vorschlagen" (#4993): a plan never proposes them. The pack lists the first
+    ``NOT_SUGGESTED_LIMIT`` and counts the rest."""
     return [
         *(
             {_food_key(p): p["id"], "name": str(p["name"])[:NAME_CHARS]}
@@ -381,7 +415,7 @@ def not_suggested(
             for t in templates
             if t.get("not_suggest") and t.get("id")
         ),
-    ][:NOT_SUGGESTED_LIMIT]
+    ]
 
 
 def favorites(
@@ -1226,6 +1260,7 @@ class MealPlanService:
             str(t["id"]) for t in templates if t.get("not_suggest") and t.get("id")
         }
         offered = [t for t in templates if not t.get("not_suggest")]
+        blocked = not_suggested(marked, templates)
         eaten = list(self._reads.entries(today, today))
         history = self._reads.entries(
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
@@ -1277,7 +1312,12 @@ class MealPlanService:
             "new_dishes_planned": new_dishes_planned(drafts, templates, used),
             "new_dishes_budget": NEW_DISHES_BUDGET,
             "favorites": favorites(marked, offered, hints),
-            "not_suggested": not_suggested(marked, templates),
+            "not_suggested": blocked[:NOT_SUGGESTED_LIMIT],
+            **(
+                {"not_suggested_more": len(blocked) - NOT_SUGGESTED_LIMIT}
+                if len(blocked) > NOT_SUGGESTED_LIMIT
+                else {}
+            ),
             "usual_meals": usual_meals(history, templates, excluded),
             "usual_foods": usual_foods(history, hints, excluded),
             "saved_meals": [

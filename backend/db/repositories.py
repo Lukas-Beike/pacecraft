@@ -501,6 +501,12 @@ class NutritionProductRepository:
         return listed if limit is None else listed[: max(1, min(int(limit), 1000))]
 
     @staticmethod
+    def used_ids(db: Any, usage: Mapping[str, ProductUse]) -> set[str]:
+        """The ids of the products and database foods a confirmed meal used, an
+        own product counting the meals of the database food of its EAN (#4993)."""
+        return set(NutritionProductRepository._with_hidden_foods(db, usage))
+
+    @staticmethod
     def _with_hidden_foods(
         db: Any, usage: Mapping[str, ProductUse]
     ) -> dict[str, tuple[int, str | None]]:
@@ -896,11 +902,13 @@ class FoodDatabaseEntryRepository:
         payload = {key: value for key, value in food.items() if key != "fetched_at"}
         food_id = str(payload["id"])
         origin = database_origin(food_id)
-        barcode = (
-            str(payload.get("barcode") or "")
-            if origin == "yazio"
-            else food_id.removeprefix("off:")
-        ) or None
+        # Only Yazio and Open Food Facts foods have an EAN; a BLS code is none.
+        ean = ""
+        if origin == "yazio":
+            ean = str(payload.get("barcode") or "")
+        elif origin == "open_food_facts":
+            ean = food_id.removeprefix("off:")
+        barcode = ean or None
         per_100 = payload.get("per_100")
         per_100 = per_100 if isinstance(per_100, dict) else {}
         details = {

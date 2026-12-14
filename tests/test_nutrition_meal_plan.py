@@ -6,7 +6,7 @@ import unittest
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from backend.coach.context import coach_context_json_size
 from backend.coach.mcp_packs import PACK_CHARS, McpContextPacks
@@ -131,10 +131,14 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         return template
 
     def food_by_id(food_id: str, amount: Any, unit: str) -> dict[str, Any]:
-        # The food database's own calculation (offline BLS foods).
-        return FoodDatabaseService(Mock()).calculate(
-            [{"food_id": food_id, "amount": amount, "unit": unit}]
+        # The food database's own calculation, as the check resolves it: no
+        # fetch, no write (a fetch would call the Mock client).
+        off = Mock()
+        found = FoodDatabaseService(off).calculate(
+            [{"food_id": food_id, "amount": amount, "unit": unit}], offline=True
         )
+        off.product.assert_not_called()
+        return found
 
     values: dict[str, Any] = {
         "today": lambda: TODAY,
@@ -1143,14 +1147,10 @@ class MealPlanServiceTests(unittest.TestCase):
         hidden = facts(True)
         # The star stays, but never beside "nicht vorschlagen".
         self.assertEqual([OATS], [f["food_id"] for f in hidden["favorites"]])
-        self.assertEqual(
-            [None],
-            [
-                m.get("product_id") or m.get("template_id")
-                for m in hidden["usual_meals"]
-            ],
-        )
+        # The meal made only of the excluded spinach goes too (as a composite).
+        self.assertEqual([], hidden["usual_meals"])
         self.assertEqual([], hidden["usual_foods"])
+        self.assertNotIn("not_suggested_more", hidden)
         self.assertEqual([], hidden["saved_meals"])
         self.assertEqual(
             [
@@ -1160,6 +1160,39 @@ class MealPlanServiceTests(unittest.TestCase):
             ],
             hidden["not_suggested"],
         )
+
+    def test_a_meal_with_an_excluded_ingredient_stays_and_names_it(self) -> None:
+        day = (TODAY - timedelta(days=1)).isoformat()
+        mixed = _meal(
+            day,
+            "12:00",
+            _part(SPINACH, "Spinat", 100),
+            _part(OIL, "Öl", 10),
+            description="Spinatpfanne",
+        )
+        entries = [mixed, _meal(day, "19:00", _part(SPINACH, "Spinat", 80))]
+        spinach = {"id": SPINACH, "origin": "bls", "name": "Spinat"}
+
+        def meals(excluded: list[dict[str, Any]]) -> list[Any]:
+            service = mp.MealPlanService(
+                _reads(
+                    entries=lambda s, e: [] if s == e else entries,
+                    marked=lambda: excluded,
+                )
+            )
+            return service.facts()["usual_meals"]
+
+        self.assertEqual(["Oats", "Spinatpfanne"], sorted(m["name"] for m in meals([])))
+        found = meals([{**spinach, "not_suggest": True}])
+        # The meal of spinach alone is gone; the pan stays, naming the part.
+        self.assertEqual(["Spinatpfanne"], [m["name"] for m in found])
+        self.assertEqual(["Spinat"], found[0]["not_suggested_parts"])
+        # The flag cleared: back to both meals, none naming a part.
+        self.assertTrue(all("not_suggested_parts" not in m for m in meals([spinach])))
+        self.assertEqual(2, len(meals([spinach])))
+        # The switch: a mixed meal goes too.
+        with patch.object(mp, "KEEP_MIXED_MEALS", False):
+            self.assertEqual([], meals([{**spinach, "not_suggest": True}]))
 
     def test_a_draft_with_a_never_eaten_food_is_new_until_a_meal_uses_it(self) -> None:
         def dish(draft_id: str, day: str, food: str, name: str) -> dict[str, Any]:
@@ -1284,6 +1317,10 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertIn("variety", pack["facts"])
         self.assertEqual(mp.FAVORITES_LIMIT, len(pack["facts"]["favorites"]))
         self.assertEqual(mp.NOT_SUGGESTED_LIMIT, len(pack["facts"]["not_suggested"]))
+        # 60 products and 40 saved meals are excluded: the rest is counted.
+        self.assertEqual(
+            100 - mp.NOT_SUGGESTED_LIMIT, pack["facts"]["not_suggested_more"]
+        )
         # Nothing the plan reads is cut but the catalog beside it.
         cut = pack["projection"]["truncated_sections"]
         self.assertEqual([], [name for name in cut if name != "nutrition_products"])

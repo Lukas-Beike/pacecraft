@@ -142,7 +142,9 @@ has the same actions: a stored food can be a favourite (kept across re-checks),
 be used for a meal like an own product, and be edited.
 `POST /api/nutrition/products/favorite` also takes the id of a database food a
 search returned (`bls:...`, `off:...`, `yazio:...`) that is not stored yet: it
-is stored first, then marked. "Nicht vorschlagen" (#4993) keeps a product, a
+is stored first, then marked (only this route does; the MCP tool `favorite`
+action never fetches and answers 404 for an unstored id). A stored BLS food
+has no EAN and is re-checked from the bundled data without network. "Nicht vorschlagen" (#4993) keeps a product, a
 stored food or a saved meal out of every meal plan: `POST
 /api/nutrition/products/not-suggest` sets it on products and stored foods, and
 `POST /api/nutrition/templates/favorite` and `.../not-suggest` set the star and

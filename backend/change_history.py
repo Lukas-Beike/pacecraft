@@ -576,8 +576,12 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 # Added fields whose value belongs to an older state of the record (a caffeine
 # counts per basis): once set, a row recorded without them no longer matches,
 # so its undo goes stale instead of leaving the value on another basis (#4930).
+# The flags of #4993 are present only while set: a row recorded before one was
+# set no longer matches, so undoing an older create never deletes a flagged item.
 _AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
-    "nutrition_product": frozenset({"caffeine_mg"}),
+    "nutrition_product": frozenset({"caffeine_mg", "not_suggest"}),
+    "nutrition_template": frozenset({"favorite", "not_suggest"}),
+    "food_database_entry": frozenset({"not_suggest"}),
 }
 
 

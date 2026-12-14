@@ -1420,7 +1420,9 @@ class NutritionPostRoutes:
         """
         payload = _read_object(handler)
         product = self._meal_library_service().product_catalog.set_favorite(
-            str(payload.get("id") or ""), payload.get("favorite")
+            str(payload.get("id") or ""),
+            payload.get("favorite"),
+            keep_search_hit=True,
         )
         handler.send_json(200, {"ok": True, "product": product})
 

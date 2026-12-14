@@ -547,11 +547,15 @@ The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were 
 Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Favourites, exclusions and new foods in meal plans
-The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list (#4993). `check_meal_plan` SHALL resolve a `food_id` item with the food database's values and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
+The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list, a usual meal with only excluded components included (#4993). `check_meal_plan` SHALL resolve a `food_id` item from stored data without network or write and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
 
 #### Scenario: Not suggested
 - **WHEN** a starred product is marked "nicht vorschlagen"
 - **THEN** it leaves `favorites`, `usual_meals`, `usual_foods` and `saved_meals` and is named in `not_suggested`; clearing the flag brings it back.
+
+#### Scenario: A stored food is checked offline
+- **WHEN** a day holds a `food_id` of an Open Food Facts food stored 200 days ago
+- **THEN** the check uses the stored values and calls no database; an unstored id answers 404.
 
 #### Scenario: A new food
 - **WHEN** a draft holds a product no confirmed meal used
