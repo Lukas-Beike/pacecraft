@@ -120,6 +120,47 @@ BLS_CASES = (
     ("Mürbeteig für Fleisch-/Wurstpasteten, roh", "other", False),
     ("Honig", "other", False),
     ("Hühnerbrühe", "other", False),
+    # Unpolished and whole-kernel grains are whole grain; flour and semolina
+    # of them, and breads that only name the grain, are not.
+    ("Reis unpoliert, roh", "whole_grain", False),
+    ("Wildreis roh", "whole_grain", False),
+    ("Hafer Grütze", "whole_grain", False),
+    ("Gerste Schrot", "whole_grain", False),
+    ("Weizen Flocken", "whole_grain", False),
+    ("Roggen Flocken", "whole_grain", False),
+    ("Dinkel Flocken", "whole_grain", False),
+    ("Gerste Flocken", "whole_grain", False),
+    ("Hirse Flocken", "whole_grain", False),
+    ("Quinoa weiß, roh", "whole_grain", False),
+    ("Buchweizen roh", "whole_grain", False),
+    ("Hirse roh", "whole_grain", False),
+    ("Buchweizen Mehl", "grain", False),
+    ("Buchweizen Grieß", "grain", False),
+    ("Hirse Mehl", "grain", False),
+    ("Reis Mehl", "grain", False),
+    ("Buchweizenbrot glutenfrei", "grain", False),
+    ("Hirsebrot glutenfrei", "grain", False),
+    # Prepared dishes (X, Y) are unknown: a plain side is what it is called,
+    # sauces, plain broths, compotes and ice cream are known.
+    ("Grüne Bohnen gekocht", "vegetables", False),
+    ("Karotten/Möhren, gekocht", "vegetables", False),
+    ("Selleriegemüse gekocht", "vegetables", False),
+    ("Kidneybohnen gedünstet", "legumes", False),
+    ("Linsengemüse gekocht", "legumes", False),
+    ("Gemischter Salat ohne Salatmarinade", None, False),
+    ("Gemüsesuppe", None, False),
+    ("Linsen-Eintopf mit Suppengemüse", None, False),
+    ("Kichererbsensalat (gegart) mit warmer Essigmarinade", None, False),
+    ("Reis gekocht", None, False),
+    ("Artischocken gedünstet mit Orangensaft", None, False),
+    ("Schweinebraten ohne Sauce", None, False),
+    ("Mayonnaise mit Essig", "other", False),
+    ("Fleischbrühe (Rind)", "other", False),
+    ("Himbeerkompott", "fruit", False),
+    ("Schokoladenflammeri/Schokoladenpudding", "other", False),
+    ("Vanillecremeeis", "other", False),
+    ("Tomaten passiert/Tomatenpüree", "vegetables", False),
+    ("Tomatenmark", "vegetables", False),
 )
 
 
@@ -155,22 +196,42 @@ class BlsGroupTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual((group, fat), fg.food_group(bls(name)))
 
-    def test_every_bls_food_has_a_known_group(self) -> None:
-        # The table covers all 7140 foods: unknown is for foods without a code.
-        unknown = [
-            row["name"]
+    def test_only_the_prepared_dishes_are_unknown(self) -> None:
+        # The table covers all 7140 foods; the dishes X and Y hold vegetables,
+        # legumes and meat in unknown shares, so they are unknown, not zero.
+        unknown = {
+            row["code"][0]
             for row in _BLS
             if fg.food_group({"id": "bls:" + row["code"], "name": row["name"]})[0]
             is None
-        ]
-        self.assertEqual([], unknown)
+        }
+        self.assertEqual({"X", "Y"}, unknown)
         self.assertEqual(
             (None, False), fg.food_group({"id": "bls:A000000", "name": "Unbekannt"})
         )
 
     def test_a_group_is_always_one_of_the_decided_names(self) -> None:
         found = {fg.food_group(bls(name))[0] for name, _, _ in BLS_CASES}
-        self.assertEqual(set(fg.GROUPS) | {fg.OTHER}, found)
+        self.assertEqual(set(fg.GROUPS) | {fg.OTHER, None}, found)
+
+    def test_dry_pulses_count_cooked_by_the_dge_factor(self) -> None:
+        # 70 g dry lentils are 126 g cooked (factor 1.8), over the 125 g floor.
+        for name, expected in (
+            ("Linse reif", 126.0),
+            ("Linsenmehl", 126.0),
+            ("Kichererbse reif", 126.0),
+            ("Sojaschnetzel/Sojagranulat, texturiert, trocken", 126.0),
+            ("Linse reif, gekocht", 70.0),
+            ("Linse reif, Konserve, abgetropft", 70.0),
+            ("Tofu", 70.0),
+            ("Bohne grün, roh", 70.0),
+        ):
+            with self.subTest(name=name):
+                food = bls(name)
+                group = fg.food_group(food)[0] or ""
+                self.assertEqual(
+                    expected, fg.component_grams(component(food, 70), group)
+                )
 
 
 class CategoryGroupTests(unittest.TestCase):
@@ -196,6 +257,56 @@ class CategoryGroupTests(unittest.TestCase):
         ):
             with self.subTest(tags=tags):
                 self.assertEqual(expected, self.group(*tags))
+
+    def test_realistic_category_chains_ignore_the_broad_ancestors(self) -> None:
+        # en:seeds is the ancestor of cereal grains and legume seeds: it is no
+        # group, so rice and lentils are one group, quinoa unknown, chia seeds.
+        base = ("en:plant-based-foods-and-beverages", "en:plant-based-foods")
+        for name, tags, expected in (
+            (
+                "rice",
+                (*base, "en:cereals-and-potatoes", "en:cereals-and-their-products")
+                + ("en:cereal-grains", "en:seeds", "en:rices"),
+                ("grain", False),
+            ),
+            (
+                "lentils",
+                (*base, "en:legumes-and-their-products", "en:legumes")
+                + ("en:legume-seeds", "en:seeds", "en:lentils"),
+                ("legumes", False),
+            ),
+            (
+                "quinoa",
+                (*base, "en:cereals-and-potatoes", "en:cereal-grains")
+                + ("en:seeds", "en:quinoa"),
+                (None, False),
+            ),
+            (
+                "chia seeds",
+                (*base, "en:seeds", "en:chia-seeds"),
+                ("nuts_seeds", True),
+            ),
+            (
+                "olive oil",
+                (*base, "en:fats", "en:vegetable-fats-and-oils")
+                + ("en:vegetable-oils", "en:olive-tree-products", "en:olive-oils"),
+                ("plant_oil", True),
+            ),
+            (
+                "ready meal",
+                (*base, "en:meals", "en:legumes", "en:legume-seeds", "en:seeds"),
+                (None, False),
+            ),
+            (
+                "potato",
+                (*base, "en:vegetables", "en:tubers", "en:potatoes"),
+                ("potatoes", False),
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(expected, self.group(*tags))
+        # A bare seeds ancestor says nothing.
+        self.assertEqual((None, False), self.group("en:seeds"))
 
     def test_several_groups_a_processed_product_or_none_is_unknown(self) -> None:
         for tags in (

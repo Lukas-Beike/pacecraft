@@ -69,13 +69,13 @@ VARIETY_DAYS: Final = 3
 VARIETY_MEAL_TYPES: Final = MAIN_MEAL_TYPES - {"breakfast"}
 # The DGE 2024 weekly floors in g over eaten and planned meals (#4993): 5 x
 # 110 g vegetables and fruit a day, 25 g nuts and seeds a day, 10 g plant oil
-# a day (spreads count), 125 g cooked legumes and one 120 g portion of fish a
-# week. Juice (2 glasses of 200 ml a week) never counts toward the vegetables
+# a day (a spread is a fat source, not oil), 125 g cooked legumes and one
+# 120 g portion of fish a week. Juice (2 glasses of 200 ml a week) never counts toward the vegetables
 # and fruit; grain follows the carbohydrate target, so it has no floor.
 WEEKLY_FLOORS: Final = {
     "vegetables_fruit": (("vegetables", "fruit"), 3850),
     "nuts_seeds": (("nuts_seeds",), 175),
-    "plant_oil": (("plant_oil", "plant_spread"), 70),
+    "plant_oil": (("plant_oil",), 70),
     "legumes": (("legumes",), 125),
     "fish": (("fish",), 120),
 }

@@ -62,7 +62,7 @@ _BLS_SUBGROUPS: Final = {
     "potatoes": "K1 K3 K4",
     "egg": "E1",
     "grain": "E4 E5 E6 E8",
-    OTHER: "C6 E9 T9",
+    OTHER: "C6 E9 T9 Y8",
 }
 _BLS_BY_SUBGROUP: Final = {
     sub: group for group, subs in _BLS_SUBGROUPS.items() for sub in subs.split()
@@ -78,9 +78,23 @@ _BLS_BY_LETTER: Final = {
 # Letters whose other subgroups are known foods outside the counted groups: D
 # baked goods, E pasta dishes, F dried fruit and bars, G herbs and pickles, H
 # plant drinks and meat substitutes, K starch, N drinks, P alcohol, Q other
-# fats, R sauces, S sweets, X and Y dishes.
-_BLS_OTHER_LETTERS: Final = "DEFGHKNPQRSXY"
+# fats, R seasonings, S sweets. The prepared dishes X and Y hold vegetables,
+# legumes and meat in unknown shares, so they are unknown (None) except the
+# named exceptions below: a dish is never a "known zero" for a floor.
+_BLS_OTHER_LETTERS: Final = "DEFGHKNPQRS"
 _DRIED: Final = r"^(?!.*gekocht).*(getrocknet|Trockenfrucht|Pulver)"
+# One or two words and "gekocht"/"gedünstet": a plain cooked vegetable or
+# legume side (X5), such as "Grüne Bohnen gekocht" or "Karotten/Möhren, gekocht".
+_PLAIN_SIDE: Final = r"^[\w/-]+(?: [\w/-]+)?,? (?:gekocht|gedünstet)$"
+# The mature pulses among them; the rest of the plain sides are vegetables.
+_PLAIN_PULSE: Final = r"^(?:Linsen|Kidneybohnen)"
+# Dry pulses (H7/G7 "reif", flours, dry soy chunks) are weighed dry; the floor
+# counts them cooked, by the DGE factor 1.8 (dge.de, Ernährungskreis).
+_DRY_PULSE: Final = re.compile(
+    r"^(?!.*(?:gekocht|Konserve|eingeweicht)).*(?:(?<!un)reif|mehl|trocken)",
+    re.IGNORECASE,
+)
+DRY_PULSE_FACTOR: Final = 1.8
 # (code prefixes, name pattern, group, fat source); the first match wins.
 _BLS_EXCEPTIONS: Final = tuple(
     (prefixes, re.compile(pattern, re.IGNORECASE), group, fat)
@@ -116,9 +130,30 @@ _BLS_EXCEPTIONS: Final = tuple(
         (("V9",), r"pastete", "sausage", False),
         (("W0",), r"^Mürbeteig", OTHER, False),
         (("W9",), r"^(Champignon|Haselnuss)pastete", OTHER, False),
+        # Tomato products are vegetables (R16: passiert, Püree, Mark).
+        (("R16",), r".", "vegetables", False),
+        # The dishes X and Y are unknown, but sauces, plain broths, compotes
+        # and ice cream are known to hold no counted group (or, compote, fruit).
+        (("X3",), r"^(?!.*suppe)", OTHER, False),
+        (("X", "Y"), r"^\w+brühe(?: \(\w+\))?$", OTHER, False),
+        (("Y8",), r"kompott", "fruit", False),
+        (("Y9",), r"(?<![Rr])eis(?: |$)", OTHER, False),
+        # Plain cooked vegetable and pulse sides are what they are called.
+        (("X5",), rf"(?={_PLAIN_SIDE}){_PLAIN_PULSE}", "legumes", False),
+        (("X5",), _PLAIN_SIDE, "vegetables", False),
     )
 )
-_WHOLE_GRAIN: Final = re.compile(r"Vollkorn|ganzes Korn|Hafer ?flocken", re.IGNORECASE)
+# Whole grain: bread and flour named Vollkorn, whole kernels, flakes, grits and
+# meal (Schrot) of the grains, unpolished and wild rice, the whole-kernel
+# pseudo-cereals; not flour, semolina or starch of them.
+_WHOLE_GRAIN: Final = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"Vollkorn|ganzes Korn|^Reis unpoliert|^Wildreis|Grütze|Schrot",
+        r"(?:Hafer|Weizen|Roggen|Dinkel|Gerste|Hirse|Emmer|Einkorn) ?Flocken",
+        r"^(?:Quinoa|Buchweizen|Hirse|Amaranth|Grünkern)\b(?! (?:Mehl|Grieß|Stärke))",
+    )
+)
 
 # Open Food Facts category tags (an allow-list; the tags the athlete's foods
 # carry are many and mostly generic): one group, or unknown.
@@ -132,7 +167,14 @@ _OFF_GROUPS: Final = {
     "en:fruit-juices": "juice",
     "en:legumes": "legumes",
     "en:nuts": "nuts_seeds",
-    "en:seeds": "nuts_seeds",
+    # Not en:seeds: it is the ancestor of the cereal grains and legume seeds.
+    "en:chia-seeds": "nuts_seeds",
+    "en:flax-seeds": "nuts_seeds",
+    "en:linseeds": "nuts_seeds",
+    "en:sunflower-seeds": "nuts_seeds",
+    "en:pumpkin-seeds": "nuts_seeds",
+    "en:sesame-seeds": "nuts_seeds",
+    "en:hemp-seeds": "nuts_seeds",
     "en:olive-oils": "plant_oil",
     "en:rapeseed-oils": "plant_oil",
     "en:vegetable-oils": "plant_oil",
@@ -165,8 +207,15 @@ _OFF_PROCESSED: Final = frozenset(
         "en:biscuits-and-cakes",
     }
 )
-# A specific group beats the general one that comes with it.
-_OFF_SPECIFIC: Final = {"whole_grain": "grain", "juice": "fruit", "sausage": "meat"}
+# A specific group beats the general one that comes with it; every other tag
+# (en:plant-based-foods, en:cereals-and-potatoes, en:seeds ...) is no group.
+_OFF_SPECIFIC: Final = {
+    "whole_grain": "grain",
+    "juice": "fruit",
+    "sausage": "meat",
+    "legumes": "vegetables",
+    "potatoes": "vegetables",
+}
 
 
 def _bls_group(code: str, name: str) -> tuple[str | None, bool]:
@@ -178,7 +227,7 @@ def _bls_group(code: str, name: str) -> tuple[str | None, bool]:
         or _BLS_BY_LETTER.get(code[:1])
         or (OTHER if code[:1] in _BLS_OTHER_LETTERS else None)
     )
-    if group == "grain" and _WHOLE_GRAIN.search(name):
+    if group == "grain" and any(p.search(name) for p in _WHOLE_GRAIN):
         group = "whole_grain"
     return group, group in FAT_SOURCE_GROUPS
 
@@ -232,15 +281,23 @@ def _number(value: Any) -> float | None:
     return float(value) if ok and value > 0 else None
 
 
+def _is_dry_pulse(component: Mapping[str, Any]) -> bool:
+    food = _food(component)
+    code = str(food.get("id") or "")
+    return code[:6] in ("bls:H7", "bls:G7") and bool(
+        _DRY_PULSE.search(str(food.get("name") or ""))
+    )
+
+
 def component_grams(component: Mapping[str, Any], group: str) -> float | None:
     """The grams of a component in its group, None when they are not known: ml
     only for juice, dairy and plant oil, a portion or package only with its
-    size in g."""
+    size in g. Dry pulses (BLS) count as cooked, by ``DRY_PULSE_FACTOR``."""
     amount, unit = _number(component.get("amount")), component.get("unit")
     if amount is None:
         return None
     if unit == "g":
-        return amount
+        return amount * (DRY_PULSE_FACTOR if _is_dry_pulse(component) else 1)
     if unit == "ml" and group in _ML_GROUPS:
         return amount * OIL_G_PER_ML if group == "plant_oil" else amount
     if unit in ("portion", "package"):

@@ -784,6 +784,31 @@ class MealPlanServiceTests(unittest.TestCase):
         for name in ("nuts_seeds", "plant_oil", "legumes", "fish"):
             self.assertEqual("open", more["floors"][name]["status"], name)
 
+    def test_a_spread_never_fulfils_the_oil_floor_and_dry_pulses_count_cooked(
+        self,
+    ) -> None:
+        def week(*parts: dict[str, Any]) -> dict[str, Any]:
+            drafts = [_meal("2026-12-14", "12:00", *parts)]
+            service = mp.MealPlanService(_reads(drafts=lambda start, end: drafts))
+            return service.facts()["groups"]["week"]
+
+        # 80 g margarine: a fat source, but plant oil (floor 70 g) stays open.
+        margarine = week(_part("bls:Q4A4000", "Sonnenblumenmargarine", 80, fat_g=64))
+        self.assertEqual(
+            (0.0, "open"),
+            (
+                margarine["floors"]["plant_oil"]["known_g"],
+                margarine["floors"]["plant_oil"]["status"],
+            ),
+        )
+        self.assertEqual(80.0, margarine["fat_sources"]["g"])
+        oil = week(_part(OIL, "Olivenöl", 70, fat_g=70))
+        self.assertEqual("reached", oil["floors"]["plant_oil"]["status"])
+        # 60 g dry lentils are 108 g cooked (open); 70 g are 126 g (reached).
+        for grams, known, status in ((60, 108.0, "open"), (70, 126.0, "reached")):
+            floor = week(_part("bls:H725100", "Linse reif", grams))["floors"]["legumes"]
+            self.assertEqual((known, status), (floor["known_g"], floor["status"]))
+
     def test_the_last_seven_days_and_the_rest_day_whole_grain_share(self) -> None:
         oats = _part("bls:C133000", "Hafer Flocken", 60)
         rice = _part("bls:C352000", "Reis poliert, roh", 60)
