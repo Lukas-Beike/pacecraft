@@ -756,6 +756,33 @@ def field_values(
     return values
 
 
+def entity_changes(db: Any, entity_type: str, since: str) -> list[dict[str, Any]]:
+    """The kept change rows of ``entity_type`` since ``since`` (an ISO time),
+    oldest first, each with its entity id, action, time and changed ``fields``
+    (field to before/after; a row without a readable diff has none). One query,
+    bounded by the cap of the history (#2134)."""
+    rows = db.execute(
+        "SELECT entity_id, action, created_at, diff FROM change_history "
+        "WHERE entity_type = ? AND created_at >= ? ORDER BY created_at LIMIT ?",
+        (entity_type, since, MAX_ROWS),
+    ).fetchall()
+    found = []
+    for row in rows:
+        try:
+            fields = json.loads(row["diff"]).get("fields")
+        except ValueError, AttributeError, TypeError:
+            fields = None
+        found.append(
+            {
+                "entity_id": str(row["entity_id"]),
+                "action": row["action"],
+                "created_at": str(row["created_at"]),
+                "fields": fields if isinstance(fields, dict) else {},
+            }
+        )
+    return found
+
+
 def public_view(row: dict[str, Any]) -> dict[str, Any]:
     """Remove retained athlete values from the public history representation."""
     try:
