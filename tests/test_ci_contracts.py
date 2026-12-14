@@ -793,7 +793,8 @@ class WorkflowSourceTests(unittest.TestCase):
         for path in sorted((root / ".github/workflows").glob("*.yml")):
             workflow = path.read_text(encoding="utf-8")
             with self.subTest(workflow=path.name):
-                self.assertNotRegex(workflow, r"(?m)^\s*(run: +)?docker pull\b")
+                # Anywhere in a run value: `- run:`, after `&&`, `;` or `$(`.
+                self.assertNotRegex(workflow, r"\bdocker pull\b")
                 pulls += workflow.count("bash .github/scripts/docker_pull_retry.sh")
         # The browser shards, the pinned weekdays and the calendar edge days.
         self.assertEqual(pulls, 3)
