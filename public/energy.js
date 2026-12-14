@@ -79,14 +79,21 @@ function showProfileReceipt(message, change, redraw) {
     setSaving(undo, true);
     try {
       await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: change.id, expected_current_hash: change.after_hash }) });
-      const { profile } = await api("/api/profile");
-      if (state.data) state.data.profile = profile;
-      redraw();
-      toast("Zurückgenommen.");
     } catch (error) {
       setSaving(undo, false);
       toast(error.message, true);
+      return;
     }
+    // The undo is done; a failed reload is no undo failure, and a second tap would only be refused.
+    try {
+      const { profile } = await api("/api/profile");
+      if (state.data) state.data.profile = profile;
+    } catch {
+      toast("Zurückgenommen, die Ansicht konnte nicht neu geladen werden.", true);
+      return;
+    }
+    redraw();
+    toast("Zurückgenommen.");
   });
   document.querySelector("#toast")?.append(undo);
   clearTimeout(toast.timer);

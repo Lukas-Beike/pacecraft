@@ -1641,7 +1641,8 @@ skinfolds); a sent value is ignored and the stored one stays as data.
 
 Response: 200 with the saved profile (every field as a string) and
 `change`, the undo reference of the save (`id`, `entity_type`, `action`,
-`after_hash`, #5024), null when nothing changed.
+`after_hash`, and `detail` when the change has facts to show; #5024),
+null when nothing changed.
 
 Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
 "Unbekannte bevorzugte Quelle; erlaubt: garmin oder leer."; 400
