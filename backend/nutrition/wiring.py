@@ -304,6 +304,14 @@ def _water_days(
     return days
 
 
+def _race_days(
+    ctx: AppContext, calendar: PlannedCalendar, start: date, end: date
+) -> Collection[date]:
+    """The race days of ``start`` to ``end`` for the meal plan (#4998)."""
+    with ctx.database().reader() as db:
+        return calendar.competition_days(db, start, end)
+
+
 def _current_weight_kg(ctx: AppContext, calendar: PlannedCalendar) -> float | None:
     """Körper's current weight (#3640): the weigh-in line's, the profile is no
     fallback; the line leaves out the loading water (#4913)."""
@@ -775,6 +783,7 @@ def build_nutrition(
                 planned_targets=lambda: KeyValueService(
                     ctx.database, ctx.key_values
                 ).get(PLAN_TARGETS_KEY),
+                race_days=partial(_race_days, ctx, calendar),
                 profile=ctx.athlete_profile.get,
                 food_hints=lambda ids: (
                     meal_library_service().product_catalog.group_hints(ids)

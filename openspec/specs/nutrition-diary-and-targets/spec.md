@@ -507,6 +507,15 @@ The profile SHALL hold the meals (1 to 6) and snacks (0 to 4) a meal plan has on
 
 Evidence: `backend/athlete/profile.py::MEAL_COUNT_FIELDS`; `backend/nutrition/meal_plan.py::meal_structure`; `tests/test_nutrition_meal_plan.py`; `e2e/energy.spec.js`.
 
+### Requirement: A day's fibre in the meal plan
+Each meal plan day and `check_meal_plan` SHALL give the day's fibre from known values with the count of entries without fibre (#4998): a floor of 30 g (DGE), reached only from known grams; on a race day and the day before no floor and a note above 15 g; on a day with a session of 90 minutes or more a note above 25 g. The bundled BLS carries total fibre.
+
+#### Scenario: The evening before a race
+- **WHEN** the day before a race holds 18 g of known fibre
+- **THEN** it has no floor and its note reads above 15 g.
+
+Evidence: `backend/nutrition/meal_plan.py::fibre_check`; `tests/test_nutrition_meal_plan.py`; `tools/extract_bls.py`.
+
 ### Requirement: Today's past drafts
 For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; "Offene Kalorien" names "Ziel bis jetzt".
 

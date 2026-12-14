@@ -162,6 +162,7 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "template": template_by_id,
         "planned_targets": lambda: None,
         "profile": dict,
+        "race_days": lambda start, end: [],
         "food_hints": lambda ids: {},
         # Every food in the fixtures was eaten before; a test names the new ones.
         "used_foods": lambda: {"p1", SPINACH, OIL},
@@ -672,6 +673,54 @@ class MealPlanServiceTests(unittest.TestCase):
                 mp.snapshots_with(kept, "d3", date(2026, 12, 13), None, TODAY)
             ),
         )
+
+    def test_fibre_reads_its_floor_and_notes_from_known_grams_only(self) -> None:
+        # #4998: 30 g on a normal day; a race day or the day before has no floor
+        # and a note above 15 g; a day with 90 minutes or more a note above 25 g.
+        def item(fibre: float | None) -> dict[str, Any]:
+            return {"kcal": 100, "fiber_g": fibre}
+
+        normal = mp.fibre_check([item(20), item(12)], False, False)
+        self.assertEqual(
+            {"known_g": 32.0, "unknown_entries": 0, "floor_g": 30, "status": "reached"},
+            normal,
+        )
+        # An unknown entry is counted, never taken as 0; the floor stays open.
+        partly = mp.fibre_check([item(20), item(None)], False, False)
+        self.assertEqual((1, "open"), (partly["unknown_entries"], partly["status"]))
+        race = mp.fibre_check([item(10), item(None)], True, False)
+        self.assertEqual((None, 15), (race.get("floor_g"), race["note_above_g"]))
+        # Below the note with an unknown entry: still unknown; over it: above.
+        self.assertIsNone(race.get("above"))
+        self.assertTrue(mp.fibre_check([item(16)], True, False)["above"])
+        self.assertFalse(mp.fibre_check([item(14)], True, False)["above"])
+        long_day = mp.fibre_check([item(26)], False, True)
+        self.assertEqual(
+            (30, 25, True),
+            (long_day["floor_g"], long_day["note_above_g"], long_day["above"]),
+        )
+
+    def test_the_fibre_check_knows_race_days_and_long_sessions(self) -> None:
+        # The ride day 12-13 has a 2 h session; a race on 12-15 makes 12-14 and
+        # 12-15 race days for the fibre note.
+        service = mp.MealPlanService(
+            _reads(race_days=lambda start, end: [date(2026, 12, 15)])
+        )
+        days = {d["date"]: d["fibre"] for d in service.facts()["days"]}
+        self.assertEqual(25, days["2026-12-13"]["note_above_g"])
+        self.assertEqual(30, days["2026-12-13"]["floor_g"])
+        for day in ("2026-12-14", "2026-12-15"):
+            with self.subTest(day=day):
+                self.assertNotIn("floor_g", days[day])
+                self.assertEqual(15, days[day]["note_above_g"])
+        self.assertNotIn("note_above_g", days["2026-12-16"])
+        checked = service.check(
+            {
+                "date": "2026-12-14",
+                "items": [{"kcal": 300, "fiber_g": 18, "name": "Müsli"}],
+            }
+        )["fibre"]
+        self.assertEqual((18.0, True), (checked["known_g"], checked["above"]))
 
     def test_meals_and_snacks_per_day_type_reach_the_pack_and_the_check(self) -> None:
         # #5010: the ride day is a training day; snacks around it count.
@@ -1382,6 +1431,15 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(mp.USUAL_LIMIT, len(pack["facts"]["usual_meals"]))
         self.assertEqual(mp.USUAL_FOODS_LIMIT, len(pack["facts"]["usual_foods"]))
         self.assertEqual(8, len(pack["facts"]["days"]))
+        # #4998: every day carries its fibre check; draft names are cut.
+        self.assertTrue(all("fibre" in day for day in pack["facts"]["days"]))
+        self.assertTrue(
+            all(
+                len(entry["description"]) <= mp.NAME_CHARS
+                for day in pack["facts"]["days"]
+                for entry in day["drafts"]["entries"]
+            )
+        )
         self.assertEqual({"week", "last_7_days"}, set(pack["facts"]["groups"]))
         self.assertIn("variety", pack["facts"])
         self.assertEqual(mp.FAVORITES_LIMIT, len(pack["facts"]["favorites"]))

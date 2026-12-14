@@ -99,6 +99,14 @@ PRE_FIT_MIN_CARBS_PCT: Final = 50
 PRE_FIT_MAX_FAT_PCT: Final = 25
 PRE_FIT_MAX_PROTEIN_PCT: Final = 25
 PRE_FIT_MAX_FIBRE_G: Final = 8
+# A day's fibre (athlete, 2026-12-14, #4998): at least 30 g (the DGE's
+# Richtwert for adults, confirmed 2022); on a race day and the day before no
+# floor and a note above 15 g (low-residue practice before races, de Oliveira,
+# Burini and Jeukendrup 2014), else a note above 25 g on a day with a session of
+# 90 minutes or more.
+FIBRE_FLOOR_G: Final = 30
+FIBRE_RACE_NOTE_G: Final = 15
+FIBRE_LONG_NOTE_G: Final = 25
 # Per plan week: at most this many new dishes, dinner on easy days only (#4993).
 NEW_DISHES_BUDGET: Final = 2
 # The starred products and saved meals, and the excluded ones, the pack names.
@@ -153,6 +161,35 @@ def fibre_g(entry: Mapping[str, Any]) -> float | None:
         return basis_value(basis, "fiber_g")
     except AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError:
         return None
+
+
+def fibre_check(
+    entries: Sequence[Mapping[str, Any]], race_near: bool, long_day: bool
+) -> dict[str, Any]:
+    """A day's fibre against its floor and note (#4998), information only.
+    The sum holds the known values; an entry without fibre is counted, never
+    taken as 0, so the floor reads reached from known grams only and the note
+    is unknown (None) while unknown entries could still pass it."""
+    values = [e.get("fiber_g") if "fiber_g" in e else fibre_g(e) for e in entries]
+    known = sum(float(v) for v in values if isinstance(v, (int, float)))
+    unknown = sum(1 for v in values if not isinstance(v, (int, float)))
+    found: dict[str, Any] = {"known_g": round(known, 1), "unknown_entries": unknown}
+    # Only what applies, as the plan pack's budget is tight.
+    note: int | None
+    if race_near:
+        note = FIBRE_RACE_NOTE_G
+    else:
+        found["floor_g"] = FIBRE_FLOOR_G
+        found["status"] = "reached" if known >= FIBRE_FLOOR_G else "open"
+        note = FIBRE_LONG_NOTE_G if long_day else None
+    if note is not None:
+        found["note_above_g"] = note
+        # Unknown entries could still pass the note; above only when known ones do.
+        if known > note:
+            found["above"] = True
+        elif not unknown:
+            found["above"] = False
+    return found
 
 
 def energy_shares(values: Mapping[str, Any]) -> dict[str, int | None]:
@@ -776,7 +813,9 @@ def _drafts_of(
                 "id": d.get("id"),
                 "time": _clock(d),
                 "meal_type": d.get("meal_type"),
-                "description": d.get("description"),
+                # Cut like the pack's other names: a week of drafts and each
+                # day's fibre check share the budget (#4998).
+                "description": str(d.get("description") or "")[:NAME_CHARS],
                 **{name: d.get(name) for name in MACROS},
                 **({"new_foods": new} if (new := new_foods(d, used)) else {}),
             }
@@ -1186,6 +1225,9 @@ class PlanReads:
     template: Callable[[str], Mapping[str, Any]]
     # The kept targets of the drafts (``PLAN_TARGETS_KEY``, #4994), None without.
     planned_targets: Callable[[], str | None]
+    # The race days (A, B and C) of the days start to end, for the fibre note
+    # on a race day and the day before (#4998).
+    race_days: Callable[[date, date], Collection[date]]
     # The athlete's profile, for the meals and snacks per day (#5010).
     profile: Callable[[], Mapping[str, Any]]
     # The current manual food group and categories of stored products by id
@@ -1225,6 +1267,19 @@ class MealPlanService:
         }
         add_after_windows([s for rows in found.values() for s in rows], weight)
         return {day: found[day] for day in days}
+
+    def _fibre(
+        self,
+        day: date,
+        sessions: Sequence[Mapping[str, Any]],
+        entries: Sequence[Mapping[str, Any]],
+        races: Collection[date],
+    ) -> dict[str, Any]:
+        """``day``'s fibre check: a race day or the day before, or a day with a
+        session of 90 minutes or more (#4998)."""
+        race_near = day in races or day + timedelta(days=1) in races
+        long_day = any((s.get("duration_s") or 0) >= LONG_SESSION_S for s in sessions)
+        return fibre_check(entries, race_near, long_day)
 
     def _day(
         self,
@@ -1277,6 +1332,7 @@ class MealPlanService:
         )
         found = []
         meals: dict[date, list[Mapping[str, Any]]] = {}
+        races = set(self._reads.race_days(today, days[-1] + timedelta(days=1)))
         for n, day in enumerate(days):
             facts = self._day(day, weight, kcal[day], sessions[day])
             own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
@@ -1298,6 +1354,7 @@ class MealPlanService:
                         else {}
                     ),
                     "groups": food_groups.group_report(meals[day], hints),
+                    "fibre": self._fibre(day, sessions[day], meals[day], races),
                     **({"target_changed": changed} if changed else {}),
                 }
             )
@@ -1367,6 +1424,12 @@ class MealPlanService:
             "targets": facts["targets"],
             "meal_count": meal_structure(
                 [*items, *eaten], facts["day_type"], facts.get("meal_count")
+            ),
+            "fibre": self._fibre(
+                day,
+                facts["sessions"],
+                [*items, *eaten],
+                self._reads.race_days(day, day + timedelta(days=1)),
             ),
         }
         if proposed is not None:
