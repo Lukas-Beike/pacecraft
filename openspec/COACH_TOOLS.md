@@ -41,6 +41,7 @@ and repair details remain with the provider capabilities.
 | `save_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA3 Direct local writes under the credential's scope`; `coach-tool-authority / CA9 Truthful durable receipts and supported undo` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `coach-tool-authority / CA10 Validated repair dependencies` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
+| `save_pot_cook` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Pot remainders` | `test_the_coach_records_that_a_saved_pot_was_cooked_with_its_scope` |
 | `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
 | `save_session_tolerance` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Gut tolerance per session` | `test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope` |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
@@ -373,6 +374,14 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.name`* (string; ≤120 chars)
 - `payload.id` (string)
 - `payload.cooked_weight_g` (number/null; >0; ≤50000)
+- `_request`* (the envelope above)
+
+### `save_pot_cook`
+
+effect `local_write`; gate domain `nutrition`; receipt „Topf als gekocht gespeichert“; proposal card „Topf als gekocht speichern“; fully tracked by change history.
+
+- `id` (string; ≥1 chars; ≤64 chars)
+- `cooked_weight_g` (number; >0; ≤50000)
 - `_request`* (the envelope above)
 
 ### `save_race_fuelling_plan`

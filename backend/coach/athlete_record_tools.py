@@ -48,6 +48,7 @@ _NUTRITION_TOOLS = frozenset(
 _RACE_PLAN_TOOLS = frozenset({"save_race_fuelling_plan"})
 _TOLERANCE_TOOLS = frozenset({"save_session_tolerance"})
 _DAY_MARK_TOOLS = frozenset({"set_diary_day_mark"})
+_POT_COOK_TOOLS = frozenset({"save_pot_cook"})
 
 
 class CoachAthleteRecordToolService:
@@ -77,6 +78,10 @@ class CoachAthleteRecordToolService:
         self._day_marks = (
             None if nutrition_services is None else nutrition_services.day_marks
         )
+        # The cook of a saved pot (#5000).
+        self._pot_cook = (
+            None if nutrition_services is None else nutrition_services.pot_cook
+        )
         # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
         self._nutrition_diary = nutrition_diary
@@ -97,6 +102,7 @@ class CoachAthleteRecordToolService:
                     (_RACE_PLAN_TOOLS, self._execute_race_plan),
                     (_TOLERANCE_TOOLS, self._execute_tolerance),
                     (_DAY_MARK_TOOLS, self._execute_day_mark),
+                    (_POT_COOK_TOOLS, self._execute_pot_cook),
                 )
                 if name in tools
             ),
@@ -157,6 +163,24 @@ class CoachAthleteRecordToolService:
         # An identical mark writes nothing: no change for the turn's undo.
         status = {} if saved["changed"] else {"status": "unchanged"}
         return {"ok": True, "date": saved["date"], "mark": saved["mark"], **status}
+
+    def _execute_pot_cook(
+        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store that a saved pot was cooked today (#5000)."""
+        self._authorize(
+            intent,
+            name,
+            "Die strukturierte Coach-Autorisierung erlaubt diesen Kochtag nicht.",
+        )
+        require_coach_scope(intent, "local_nutrition")
+        if self._pot_cook is None:
+            raise AppError(500, _NUTRITION_UNAVAILABLE)
+        payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
+        saved = self._pot_cook().save(payload)
+        # The same cook again writes nothing: no change for the turn's undo.
+        status = {} if saved["changed"] else {"status": "unchanged"}
+        return {"ok": True, "pot_cook": saved["pot_cook"], **status}
 
     def _execute_nutrition(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

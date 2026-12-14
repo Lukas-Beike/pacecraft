@@ -135,21 +135,71 @@ const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Al
 function nutritionPotLogFields(template) {
   const pot = template.cooked_weight_g;
   const grams = h("input", { name: "cooked_g", type: "number", min: 0.01, max: pot * 20, step: "any", required: true, inputMode: "decimal" });
-  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(share === 1 ? pot : Math.round(pot * share)) }));
-  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", NUTRITION_POT_SHARES.map(([label], index) =>
-    h("label", "chip", radios[index], h("span", null, `${label} · ${nutritionNumber(radios[index].value)} g`)))));
+  const radios = NUTRITION_POT_SHARES.map(() => h("input", { type: "radio", name: "pot_share" }));
+  const labels = NUTRITION_POT_SHARES.map(() => h("span"));
+  // The chips' grams are the shares of this cook's weight, which the server deducts (#5000); the saved weight
+  // until the cook is read.
+  const cook = (weight) => {
+    const of = Number(weight) > 0 ? Number(weight) : pot;
+    NUTRITION_POT_SHARES.forEach(([label, share], index) => {
+      radios[index].value = String(share === 1 ? of : Math.round(of * share));
+      labels[index].textContent = `${label} · ${nutritionNumber(radios[index].value)} g`;
+    });
+  };
+  cook(pot);
+  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", radios.map((radio, index) => h("label", "chip", radio, labels[index]))));
   const live = h("p", { "aria-live": "polite" });
+  // The share of a chosen chip, else null: the server takes that share of the cook's own weight (#5000).
+  const share = () => {
+    const index = radios.findIndex((radio) => radio.checked && Number(radio.value) === Number(grams.value));
+    return index < 0 ? null : NUTRITION_POT_SHARES[index][1];
+  };
   const show = (event) => {
     // A chip fills the grams; a typed amount keeps a chip only while it is that chip's amount.
     if (event.target.name === "pot_share") grams.value = event.target.value;
     else for (const chip of radios) chip.checked = Number(chip.value) === Number(grams.value) && chip.checked;
     const amount = Number(grams.value);
-    const scaled = (value) => nutritionNumber(value == null ? null : (Number(value) * amount) / pot);
+    // A share scales the saved values by that share, typed grams by their part of the saved pot, as the server does.
+    const factor = share() ?? amount / pot;
+    const scaled = (value) => nutritionNumber(value == null ? null : Number(value) * factor);
     live.replaceChildren(...(grams.value !== "" && amount > 0
-      ? [h("strong", null, `${Math.round((template.kcal * amount) / pot)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
+      ? [h("strong", null, `${Math.round(template.kcal * factor)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
       : []));
   };
-  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
+  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show, share, cook };
+}
+
+// "Do. 17.12." for an ISO day (#5000).
+function nutritionPotDay(day) {
+  const weekday = new Intl.DateTimeFormat("de-DE", { weekday: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)).replace(".", "");
+  return `${weekday}. ${day.slice(8, 10)}.${day.slice(5, 7)}.`;
+}
+
+// The line of a pot's cook (#5000): what is left of it, what is planned, the last day it keeps; the server
+// lists no pot without a cook, with nothing left or past that day.
+function nutritionPotLine(pot) {
+  if (!pot) return "Kein Kochtag eingetragen.";
+  const grams = (value) => `${AppFormat.number(value, { digits: 0 })} g`;
+  return [`Rest ${grams(pot.remaining_g)} von ${grams(pot.cooked_weight_g)}`, pot.planned_g > 0 ? `verplant ${grams(pot.planned_g)}` : "", `haltbar bis ${nutritionPotDay(pot.use_by)}`].filter(Boolean).join(" · ");
+}
+
+// Under a pot's title: the remainder line and "Gekocht (g)" with "Heute gekocht", which stores today as the cook
+// day and shows its receipt (#5000). The line fills when the read returns.
+function nutritionPotCookFields(template, dialog, onPot = () => {}) {
+  const line = h("p", "tab-sync-detail");
+  const weight = h("input", { name: "pot_cooked_g", type: "number", min: 0.01, max: 50000, step: "any", inputMode: "decimal", value: template.cooked_weight_g });
+  const cooked = h("button", { type: "button", className: "secondary-button" }, "Heute gekocht");
+  const send = () => {
+    const grams = Number(weight.value);
+    const ui = dialog();
+    if (!(weight.value !== "" && grams > 0 && grams <= 50000)) { ui.status.textContent = "Das gekochte Gewicht liegt über 0 und höchstens bei 50.000 g."; return; }
+    void nutritionTemplateSend(ui, "/api/nutrition/pot-cook", { id: template.id, cooked_weight_g: grams }, "Topf als gekocht eingetragen.", cooked);
+  };
+  cooked.addEventListener("click", send);
+  // Enter in this field cooks; the log form's submit is the amount's.
+  weight.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); send(); } });
+  void api(`/api/nutrition/pot-cook?id=${encodeURIComponent(template.id)}`).then(({ pot }) => { line.replaceChildren(nutritionPotLine(pot)); onPot(pot); }, () => {});
+  return [line, h("div", "edit-controls", h("label", null, "Gekocht (g)", weight), cooked)];
 }
 
 function openNutritionTemplateLog(template, mealType = "", draft = false) {
@@ -158,11 +208,17 @@ function openNutritionTemplateLog(template, mealType = "", draft = false) {
     ? nutritionPotLogFields(template)
     : { fields: [h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }))] };
   const save = h("button", { type: "submit" }, draft ? "Als Entwurf eintragen" : "Eintragen");
-  const ui = nutritionTemplateDialog(template.name, [...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
+  // A pot's cook comes under the title, before the amount; its button sends through the dialog built below.
+  let ui;
+  const cook = pot ? nutritionPotCookFields(template, () => ui, (found) => amount.cook(found?.cooked_weight_g)) : [];
+  ui = nutritionTemplateDialog(template.name, [...cook, ...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
+    // A chosen share of the pot goes as that share; typed grams as grams.
+    const chip = pot ? amount.share() : null;
+    let size = { portions: chip ?? Number(ui.form.elements.portions?.value) };
+    if (pot && chip == null) size = { cooked_g: Number(ui.form.elements.cooked_g.value) };
     const fields = nutritionTemplateMealFields(ui.form);
     void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields, ...(draft ? { planned: true } : {}) }, draft ? "Entwurf geplant." : "Mahlzeit eingetragen.", undefined, draft ? null : nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
   });

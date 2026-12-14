@@ -48,6 +48,8 @@ def build_history(ctx: AppContext) -> HistoryServices:
             "session_tolerance": nutrition.session_tolerance(),
             # The athlete's marks of diary days (#4922).
             "diary_day_mark": nutrition.day_marks(),
+            # The cook of a saved pot (#5000).
+            "pot_cook": nutrition.pot_cook(),
         }
 
     def change_history_service() -> ChangeHistoryService:

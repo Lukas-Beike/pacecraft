@@ -277,6 +277,7 @@ class NutritionDiaryService:
             if not template:
                 raise AppError(404, SAVED_MEAL_NOT_FOUND)
             amount, portion_text = _logged_amount(template, amount, portions, cooked)
+            pot = bool(template.get("cooked_weight_g"))
             payload = {
                 **template,
                 "description": f"{template['name']} · {portion_text}: {template['description']}",
@@ -325,6 +326,9 @@ class NutritionDiaryService:
                 planned,
             )
             entry["id"] = uuid.uuid4().hex
+            if pot:
+                # An entry from a pot names it, for the pot's remainder (#5000).
+                entry["template_id"] = str(template["id"])
             return self._create(db, entry)
 
     @staticmethod

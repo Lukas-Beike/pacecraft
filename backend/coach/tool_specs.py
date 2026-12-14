@@ -311,6 +311,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(CA6, "nutrition-diary-and-targets/Diary day mark"),
     ),
     ToolSpec(
+        "save_pot_cook",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Topf als gekocht gespeichert",
+        action="Topf als gekocht speichern",
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Pot remainders"),
+    ),
+    ToolSpec(
         "save_skinfolds",
         ATHLETE_RECORDS,
         domain=BODY,

@@ -75,6 +75,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
+| GET | `/api/nutrition/pot-cook` | Session | no | What is left of one cooked saved pot, for its log dialog (#5000). |
+| POST | `/api/nutrition/pot-cook` | Session + CSRF | after access | Store that a saved pot was cooked today, replacing its earlier cook (#5000). |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
 | POST | `/api/nutrition/products` | Session + CSRF | after access | Save a confirmed product. |
 | PUT | `/api/nutrition/products` | Session + CSRF | before access | Update a confirmed saved product. |
@@ -911,6 +913,36 @@ meals of this type it has (at most 20).
 
 Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
 snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
+
+### `GET /api/nutrition/pot-cook`
+
+Request: query `id`, the saved meal's id.
+
+Response: 200 `{"ok": true, "pot", "note"}`; `pot` is `null` without a cook
+of the last 3 days or when nothing is left, else `name`, `template_id`,
+`cooked_on`, `cooked_weight_g`, `remaining_g` (the cooked weight minus the
+cooked grams eaten since the cook day), `planned_g` (its draft meals from
+today, never subtracted), `use_by` (the cook day + 3 days),
+`name_derived_g` (grams of entries read from the meal's name, logged before
+the link existed) and `unknown_entries` (entries whose grams could not be
+read). `note` says the rest holds only when every portion is logged.
+
+Errors: 400 `invalid_pot_cook` for a missing `id`.
+
+### `POST /api/nutrition/pot-cook`
+
+Request: JSON body `{"id": string, "cooked_weight_g": number}`; `id` is a
+saved meal with a `cooked_weight_g`; `cooked_weight_g` (above 0 up to 50000)
+is the weight of this cook and defaults to the saved meal's own. The cook
+day is the local today. The same cook the MCP tool `save_pot_cook` stores.
+
+Response: 200 `{"ok": true, "pot_cook", "change"}` with the cook (`name`,
+`cooked_on`, `cooked_weight_g`) and the undo reference; `change` is `null`
+when the same cook was already stored today.
+
+Errors: 400 `invalid_pot_cook` for an unknown field, a bad `id` or a weight
+outside the range; 400 `not_a_pot` for a saved meal without a cooked
+weight; 404 "Gespeicherte Mahlzeit nicht gefunden.".
 
 ### `GET /api/nutrition/products`
 

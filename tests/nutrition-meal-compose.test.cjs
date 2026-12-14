@@ -38,6 +38,8 @@ function templateHarness(names, extra = {}) {
     document: fakeDocument(),
     todayIso: () => "2026-12-12",
     showAccessibleDialog() {},
+    // A pot's dialog reads its remainder (#5000); no cook unless a test says so.
+    api: async () => ({ pot: null }),
     NUTRITION_MEAL_LABELS: { breakfast: "Frühstück" },
     nutritionTemplateSend: (ui, path, body) => { sent.push([path, plain(body)]); },
     nutritionTemplateDialog(title, fields, ...buttons) {
@@ -56,7 +58,7 @@ function templateHarness(names, extra = {}) {
   const context = extractFunctions(["nutrition.js", "nutrition-meal-edit.js", "nutrition-templates.js"], names, globals);
   return { context, sent, dialogs };
 }
-const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionQueuedMeal"];
+const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "nutritionPotDay", "nutritionPotLine", "nutritionPotCookFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionQueuedMeal"];
 
 test("a batch meal's card names the pot and its values per 100 g, a plain meal's stays", () => {
   const { context } = templateHarness(["nutritionNumber", "nutritionPotLines", "nutritionTemplateCard"]);
@@ -76,7 +78,8 @@ test("the batch log dialog asks for grams, fills them from a chip and sends cook
   assert.deepEqual(plain(chips.map(textOf)), ["¼ · 463 g", "⅓ · 617 g", "½ · 925 g", "Alles · 1.850 g"]);
   const radios = nodes.filter((node) => node.name === "pot_share");
   const grams = form.elements.cooked_g;
-  const live = nodes.find((node) => node.tag === "p");
+  // The pot's cook line comes first; the line of the typed grams is the last paragraph.
+  const live = nodes.findLast((node) => node.tag === "p");
   // A radio group checks one chip; the fake has no groups.
   const press = (radio) => { for (const other of radios) other.checked = other === radio; form.fire("input", { target: radio }); };
   const type = (value) => { grams.value = value; form.fire("input", { target: grams }); };
@@ -92,11 +95,58 @@ test("the batch log dialog asks for grams, fills them from a chip and sends cook
   press(radios[0]);
   type("463");
   assert.equal(radios[0].checked, true);
+  // #5000: a chosen chip is sent as its share, so the server takes it of this cook's own weight.
+  form.fire("submit");
   type("");
   assert.equal(textOf(live), "");
   type("350");
   form.fire("submit");
-  assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t1", cooked_g: 350, meal_date: "2026-12-12" }]]);
+  assert.deepEqual(sent, [
+    ["/api/nutrition/templates/log", { id: "t1", portions: 0.25, meal_date: "2026-12-12" }],
+    ["/api/nutrition/templates/log", { id: "t1", cooked_g: 350, meal_date: "2026-12-12" }],
+  ]);
+});
+
+// #5000: under a pot's title, what is left of its cook and "Heute gekocht".
+test("a pot's dialog shows its remainder, or no cook, and cooks it today with the typed weight", async () => {
+  const reads = [];
+  const answers = [{ pot: { name: "Chili con Carne", remaining_g: 900, cooked_weight_g: 2400, planned_g: 450, use_by: "2026-12-17" } }, { pot: { remaining_g: 1850, cooked_weight_g: 1850, planned_g: 0, use_by: "2026-12-14" } }, { pot: null }];
+  const api = async (path) => { reads.push(path); return answers.shift(); };
+  const { context, sent, dialogs } = templateHarness(LOG_NAMES, { api });
+  const open = async (template) => {
+    context.openNutritionTemplateLog(template);
+    await new Promise((resolve) => setImmediate(resolve));
+    const { nodes, form } = dialogs.at(-1);
+    return { form, nodes, line: nodes.find((node) => node.tag === "p"), cook: named(nodes, "Heute gekocht") };
+  };
+  let dialog = await open(POT);
+  assert.equal(textOf(dialog.line), "Rest 900 g von 2.400 g · verplant 450 g · haltbar bis Do. 17.12.");
+  assert.deepEqual(reads, ["/api/nutrition/pot-cook?id=t1"]);
+  // Nothing planned leaves "verplant" out; no pot found reads as no cook.
+  dialog = await open(POT);
+  assert.equal(textOf(dialog.line), "Rest 1.850 g von 1.850 g · haltbar bis Mo. 14.12.");
+  dialog = await open(POT);
+  assert.equal(textOf(dialog.line), "Kein Kochtag eingetragen.");
+  // The weight field starts at the saved cooked weight; the button sends it, Enter does the same.
+  const weight = dialog.form.elements.pot_cooked_g;
+  assert.equal(weight.value, 1850);
+  dialog.cook.fire("click");
+  weight.value = "1790.5";
+  weight.fire("keydown", { key: "Enter" });
+  weight.fire("keydown", { key: "a" });
+  weight.value = "0";
+  dialog.cook.fire("click");
+  weight.value = "";
+  dialog.cook.fire("click");
+  assert.deepEqual(sent, [
+    ["/api/nutrition/pot-cook", { id: "t1", cooked_weight_g: 1850 }],
+    ["/api/nutrition/pot-cook", { id: "t1", cooked_weight_g: 1790.5 }],
+  ]);
+  assert.match(dialogs.at(-1).status.textContent, /über 0/);
+  // A plain meal has neither line nor button, and reads nothing.
+  reads.length = 0;
+  context.openNutritionTemplateLog(PLAIN);
+  assert.deepEqual([reads.length, named(dialogs.at(-1).nodes, "Heute gekocht")], [0, undefined]);
 });
 
 test("a plain meal's log dialog still sends portions", () => {

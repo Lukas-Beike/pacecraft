@@ -568,6 +568,8 @@ class HistoryBuilderTests(unittest.TestCase):
                 "session_tolerance",
                 # The athlete's mark of one diary day (#4922).
                 "diary_day_mark",
+                # The cook of one saved pot (#5000).
+                "pot_cook",
             ],
             list(undo.call_args.kwargs["record_services"]),
         )

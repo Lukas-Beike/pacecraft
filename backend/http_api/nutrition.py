@@ -17,6 +17,7 @@ from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService
 from backend.nutrition.models import validate_iso_date
+from backend.nutrition.pot_cooks import PotCookService
 from backend.nutrition.race_plan import RaceFuellingPlanService
 from backend.nutrition.session_tolerance import SessionToleranceService
 from backend.nutrition.shopping_list import ShoppingListService
@@ -26,6 +27,7 @@ NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
 DAY_MARK_PATH = "/api/nutrition/day-mark"
 SHOPPING_PATH = "/api/nutrition/shopping"
+POT_COOK_PATH = "/api/nutrition/pot-cook"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
 REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
@@ -54,7 +56,9 @@ class NutritionGetRoutes:
         race_week: Callable[[], dict[str, Any]] | None = None,
         meal_plan: Callable[[], MealPlanService] | None = None,
         shopping: Callable[[], ShoppingListService] | None = None,
+        pot_remainders: Callable[[str | None], dict[str, Any]] | None = None,
     ) -> None:
+        self._pot_remainders = pot_remainders
         self._meal_plan = meal_plan
         self._shopping = shopping
         self._session_fuelling = session_fuelling
@@ -196,7 +200,36 @@ class NutritionGetRoutes:
             routes.append(
                 Route("GET", SHOPPING_PATH, Access.SESSION, self._shopping_list)
             )
+        if self._pot_remainders is not None:
+            routes.append(Route("GET", POT_COOK_PATH, Access.SESSION, self._pot))
         return routes
+
+    def _pot(self, handler: Any, request: RouteRequest) -> None:
+        """What is left of one cooked saved pot, for its log dialog (#5000).
+
+        Request: query `id`, the saved meal's id.
+
+        Response: 200 `{"ok": true, "pot", "note"}`; `pot` is `null` without a cook
+        of the last 3 days or when nothing is left, else `name`, `template_id`,
+        `cooked_on`, `cooked_weight_g`, `remaining_g` (the cooked weight minus the
+        cooked grams eaten since the cook day), `planned_g` (its draft meals from
+        today, never subtracted), `use_by` (the cook day + 3 days),
+        `name_derived_g` (grams of entries read from the meal's name, logged before
+        the link existed) and `unknown_entries` (entries whose grams could not be
+        read). `note` says the rest holds only when every portion is logged.
+
+        Errors: 400 `invalid_pot_cook` for a missing `id`.
+        """
+        if self._pot_remainders is None:
+            return
+        pot_id = request.query.get("id", [""])[0].strip()
+        if not pot_id:
+            raise AppError(400, "id ist erforderlich.", reason="invalid_pot_cook")
+        found = self._pot_remainders(pot_id)
+        handler.send_json(
+            200,
+            {"ok": True, "pot": next(iter(found["pots"]), None), "note": found["note"]},
+        )
 
     def _shopping_list(self, handler: Any, _request: RouteRequest) -> None:
         """The shopping list of the draft meals of today to today + 7 (#4933).
@@ -403,7 +436,9 @@ class NutritionPostRoutes:
         race_plan: Callable[[], RaceFuellingPlanService] | None = None,
         product_reprice: Callable[[], Any] | None = None,
         session_tolerance: Callable[[], SessionToleranceService] | None = None,
+        pot_cook: Callable[[], PotCookService] | None = None,
     ) -> None:
+        self._pot_cook = pot_cook
         self._session_tolerance = session_tolerance
         self._race_plan = race_plan
         self._product_cleanup = product_cleanup
@@ -496,6 +531,11 @@ class NutritionPostRoutes:
                 else []
             )
             + (
+                [Route("POST", POT_COOK_PATH, Access.SESSION_CSRF, self._save_pot_cook)]
+                if self._pot_cook is not None
+                else []
+            )
+            + (
                 [
                     Route("GET", CLEANUP_PATH, Access.SESSION, self._cleanup_preview),
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
@@ -578,6 +618,36 @@ class NutritionPostRoutes:
         change = _change(changes, "session_tolerance").get("change")
         handler.send_json(
             200, {"ok": True, "tolerance": saved["tolerance"], "change": change}
+        )
+
+    def _save_pot_cook(self, handler: Any, _request: RouteRequest) -> None:
+        """Store that a saved pot was cooked today, replacing its earlier cook (#5000).
+
+        Request: JSON body `{"id": string, "cooked_weight_g": number}`; `id` is a
+        saved meal with a `cooked_weight_g`; `cooked_weight_g` (above 0 up to 50000)
+        is the weight of this cook and defaults to the saved meal's own. The cook
+        day is the local today. The same cook the MCP tool `save_pot_cook` stores.
+
+        Response: 200 `{"ok": true, "pot_cook", "change"}` with the cook (`name`,
+        `cooked_on`, `cooked_weight_g`) and the undo reference; `change` is `null`
+        when the same cook was already stored today.
+
+        Errors: 400 `invalid_pot_cook` for an unknown field, a bad `id` or a weight
+        outside the range; 400 `not_a_pot` for a saved meal without a cooked
+        weight; 404 "Gespeicherte Mahlzeit nicht gefunden.".
+        """
+        if self._pot_cook is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._pot_cook().save(payload)
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "pot_cook": saved["pot_cook"],
+                "change": _change(changes, "pot_cook").get("change"),
+            },
         )
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:

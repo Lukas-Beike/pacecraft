@@ -66,6 +66,7 @@ from backend.nutrition.meal_plan import (
     PlanReads,
     snapshots_with,
 )
+from backend.nutrition.pot_cooks import PotCookService, read_pot_remainders
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.product_reprice import ProductRepriceService
@@ -244,6 +245,9 @@ class NutritionServices:
     session_tolerance: Callable[[], SessionToleranceService]
     # The athlete's marks of diary days for the energy model (#4922).
     day_marks: Callable[[], DiaryDayMarkService]
+    # The cook of a saved pot, and the pots with something left; one pot by id (#5000).
+    pot_cook: Callable[[], PotCookService]
+    pot_remainders: Callable[[str | None], dict[str, Any]]
 
 
 # A read of energy inputs ending on the date it names.
@@ -644,6 +648,17 @@ def build_nutrition(
                 db, energy_sources(), ctx.clock.now().date(), templates
             )
 
+    def pot_remainders(template_id: str | None = None) -> dict[str, Any]:
+        templates = meal_library_service().list_templates()
+        with ctx.database().reader() as db:
+            return read_pot_remainders(
+                db,
+                ctx.clock.now().date(),
+                templates,
+                NutritionRepository(utc_now),
+                template_id,
+            )
+
     def plan_energy() -> dict[str, Any]:
         # Today's view with today to today + 7's expected totals (#4932).
         today = ctx.clock.now().date()
@@ -768,6 +783,15 @@ def build_nutrition(
         ),
         race_week=race_week,
         session_tolerance=lambda: SessionToleranceService(ctx.database(), utc_now),
+        pot_cook=lambda: PotCookService(
+            ctx.database(),
+            utc_now,
+            lambda: ctx.clock.now().date(),
+            lambda db, template_id: meal_library_service().get_template_in_transaction(
+                db, template_id
+            ),
+        ),
+        pot_remainders=pot_remainders,
         day_marks=lambda: DiaryDayMarkService(
             ctx.database(),
             utc_now,

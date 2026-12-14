@@ -31,11 +31,11 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `40` (`PRAGMA user_version`).
+Schema version: `41` (`PRAGMA user_version`).
 
-Shape digest: `0c13efa05dec41d6f61d34e3d6b6ca963d666254cd2af63b8d2a15ad55120df1`.
+Shape digest: `3a1fa4c861bc13e302b5d73028dbda463f9beb39fc585f3dfe151c400754a29c`.
 
-20 tables and 20 named indexes, in signature order.
+21 tables and 20 named indexes, in signature order.
 
 ### index `idx_change_history_created_at`
 
@@ -263,7 +263,7 @@ CREATE TABLE nutrition_logs (
     logged_time_known INTEGER NOT NULL DEFAULT 1,
     volume_ml REAL CHECK(volume_ml IS NULL OR (typeof(volume_ml) IN ('integer', 'real') AND volume_ml >= 0)),
     session_id TEXT CHECK(session_id IS NULL OR (session_id <> '' AND meal_type IN ('pre_session', 'during_session')))
-, planned INTEGER NOT NULL DEFAULT 0 CHECK (planned IN (0, 1)));
+, planned INTEGER NOT NULL DEFAULT 0 CHECK (planned IN (0, 1)), template_id TEXT CHECK (template_id IS NULL OR length(template_id) BETWEEN 1 AND 64));
 ```
 
 ### table `nutrition_products`
@@ -346,6 +346,17 @@ CREATE TABLE observations (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 , state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'retired')), owner_record_id TEXT CHECK (owner_record_id IS NULL OR length(owner_record_id) BETWEEN 1 AND 256));
+```
+
+### table `pot_cooks`
+
+```sql
+CREATE TABLE pot_cooks (
+    template_id TEXT PRIMARY KEY CHECK (length(template_id) BETWEEN 1 AND 64),
+    cooked_on TEXT NOT NULL CHECK (cooked_on IS date(cooked_on)),
+    cooked_weight_g REAL NOT NULL CHECK (typeof(cooked_weight_g) IN ('integer', 'real') AND cooked_weight_g > 0 AND cooked_weight_g <= 50000),
+    updated_at TEXT NOT NULL
+);
 ```
 
 ### table `provider_records`

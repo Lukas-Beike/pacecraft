@@ -47,6 +47,7 @@ generated from the `covers` declarations; regenerate it with
 | `save_nutrition_entry` | `success` | `test_a_draft_meal_counts_only_once_the_coach_marks_it_eaten`, `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `save_nutrition_product` | `success` | `test_confirmed_product_is_saved_locally_through_authorized_coach_receipt` |
 | `save_nutrition_template` | `success` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
+| `save_pot_cook` | `success` | `test_the_coach_records_that_a_saved_pot_was_cooked_with_its_scope` |
 | `save_race_fuelling_plan` | `success` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
 | `save_session_tolerance` | `success` | `test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope` |
 | `save_skinfolds` | `success` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
