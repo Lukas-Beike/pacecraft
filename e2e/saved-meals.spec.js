@@ -266,6 +266,8 @@ test("@responsive a pot is cooked today, names its rest and the rest drops with 
   // A chip is a share of this cook's weight: a quarter of 2300 g, not of the saved 2400 g.
   await card.getByRole("button", { name: "Eintragen" }).click();
   await expect(line).toHaveText(rest("1\\.950"));
+  // The chips name the grams of this cook, which the rest then loses.
+  await expect(dialog.locator(".chip")).toHaveText(["¼ · 575 g", "⅓ · 767 g", "½ · 1.150 g", "Alles · 2.300 g"]);
   await dialog.locator(".chip", { hasText: "¼" }).click();
   await dialog.getByRole("button", { name: "Eintragen" }).click();
   await expect(dialog).toHaveCount(0);

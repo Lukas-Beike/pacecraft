@@ -135,26 +135,38 @@ const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Al
 function nutritionPotLogFields(template) {
   const pot = template.cooked_weight_g;
   const grams = h("input", { name: "cooked_g", type: "number", min: 0.01, max: pot * 20, step: "any", required: true, inputMode: "decimal" });
-  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(share === 1 ? pot : Math.round(pot * share)) }));
-  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", NUTRITION_POT_SHARES.map(([label], index) =>
-    h("label", "chip", radios[index], h("span", null, `${label} · ${nutritionNumber(radios[index].value)} g`)))));
-  const live = h("p", { "aria-live": "polite" });
-  const show = (event) => {
-    // A chip fills the grams; a typed amount keeps a chip only while it is that chip's amount.
-    if (event.target.name === "pot_share") grams.value = event.target.value;
-    else for (const chip of radios) chip.checked = Number(chip.value) === Number(grams.value) && chip.checked;
-    const amount = Number(grams.value);
-    const scaled = (value) => nutritionNumber(value == null ? null : (Number(value) * amount) / pot);
-    live.replaceChildren(...(grams.value !== "" && amount > 0
-      ? [h("strong", null, `${Math.round((template.kcal * amount) / pot)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
-      : []));
+  const radios = NUTRITION_POT_SHARES.map(() => h("input", { type: "radio", name: "pot_share" }));
+  const labels = NUTRITION_POT_SHARES.map(() => h("span"));
+  // The chips' grams are the shares of this cook's weight, which the server deducts (#5000); the saved weight
+  // until the cook is read.
+  const cook = (weight) => {
+    const of = Number(weight) > 0 ? Number(weight) : pot;
+    NUTRITION_POT_SHARES.forEach(([label, share], index) => {
+      radios[index].value = String(share === 1 ? of : Math.round(of * share));
+      labels[index].textContent = `${label} · ${nutritionNumber(radios[index].value)} g`;
+    });
   };
+  cook(pot);
+  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", radios.map((radio, index) => h("label", "chip", radio, labels[index]))));
+  const live = h("p", { "aria-live": "polite" });
   // The share of a chosen chip, else null: the server takes that share of the cook's own weight (#5000).
   const share = () => {
     const index = radios.findIndex((radio) => radio.checked && Number(radio.value) === Number(grams.value));
     return index < 0 ? null : NUTRITION_POT_SHARES[index][1];
   };
-  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show, share };
+  const show = (event) => {
+    // A chip fills the grams; a typed amount keeps a chip only while it is that chip's amount.
+    if (event.target.name === "pot_share") grams.value = event.target.value;
+    else for (const chip of radios) chip.checked = Number(chip.value) === Number(grams.value) && chip.checked;
+    const amount = Number(grams.value);
+    // A share scales the saved values by that share, typed grams by their part of the saved pot, as the server does.
+    const factor = share() ?? amount / pot;
+    const scaled = (value) => nutritionNumber(value == null ? null : Number(value) * factor);
+    live.replaceChildren(...(grams.value !== "" && amount > 0
+      ? [h("strong", null, `${Math.round(template.kcal * factor)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
+      : []));
+  };
+  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show, share, cook };
 }
 
 // "Do. 17.12." for an ISO day (#5000).
@@ -173,7 +185,7 @@ function nutritionPotLine(pot) {
 
 // Under a pot's title: the remainder line and "Gekocht (g)" with "Heute gekocht", which stores today as the cook
 // day and shows its receipt (#5000). The line fills when the read returns.
-function nutritionPotCookFields(template, dialog) {
+function nutritionPotCookFields(template, dialog, onPot = () => {}) {
   const line = h("p", "tab-sync-detail");
   const weight = h("input", { name: "pot_cooked_g", type: "number", min: 0.01, max: 50000, step: "any", inputMode: "decimal", value: template.cooked_weight_g });
   const cooked = h("button", { type: "button", className: "secondary-button" }, "Heute gekocht");
@@ -186,7 +198,7 @@ function nutritionPotCookFields(template, dialog) {
   cooked.addEventListener("click", send);
   // Enter in this field cooks; the log form's submit is the amount's.
   weight.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); send(); } });
-  void api(`/api/nutrition/pot-cook?id=${encodeURIComponent(template.id)}`).then(({ pot }) => line.replaceChildren(nutritionPotLine(pot)), () => {});
+  void api(`/api/nutrition/pot-cook?id=${encodeURIComponent(template.id)}`).then(({ pot }) => { line.replaceChildren(nutritionPotLine(pot)); onPot(pot); }, () => {});
   return [line, h("div", "edit-controls", h("label", null, "Gekocht (g)", weight), cooked)];
 }
 
@@ -198,7 +210,7 @@ function openNutritionTemplateLog(template, mealType = "", draft = false) {
   const save = h("button", { type: "submit" }, draft ? "Als Entwurf eintragen" : "Eintragen");
   // A pot's cook comes under the title, before the amount; its button sends through the dialog built below.
   let ui;
-  const cook = pot ? nutritionPotCookFields(template, () => ui) : [];
+  const cook = pot ? nutritionPotCookFields(template, () => ui, (found) => amount.cook(found?.cooked_weight_g)) : [];
   ui = nutritionTemplateDialog(template.name, [...cook, ...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
