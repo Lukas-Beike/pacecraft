@@ -32,6 +32,8 @@ OATS: dict[str, Any] = {
     "package_unit": None,
 }
 RICE = {"id": "f-rice", "name": "Reis roh"}
+# What a row says of its mark (#5002), in this order.
+_BOUGHT_FIELDS = ("checked", "bought", "open_amount", "open_packages")
 
 
 def _product(product: dict[str, Any], amount: float, unit: str = "g") -> dict[str, Any]:
@@ -281,12 +283,13 @@ class ShoppingListTests(unittest.TestCase):
         self.assertEqual(after, service.check(key, True))
         self.assertEqual(5, service.check(key, False)["open"])
         service.check(key, True)
-        # A draft changes another row's amount: its check stays. This row's
-        # total grows (more to buy): its check is gone.
+        # This row's total grows: it is open again, with only the difference.
         drafts.append(_draft("d5", "Skyr", _composite(_product(SKYR, 100))))
-        grown = service.read()
-        self.assertFalse(next(r for r in grown["items"] if r["key"] == key)["checked"])
-        # A removed draft shrinks it back: the old total counts as unchanged.
+        grown = next(r for r in service.read()["items"] if r["key"] == key)
+        self.assertEqual(
+            (False, 750.0, 100.0, 1), tuple(grown[k] for k in _BOUGHT_FIELDS)
+        )
+        # A removed draft shrinks it back: it is checked again.
         drafts.pop()
         self.assertTrue(
             next(r for r in service.read()["items"] if r["key"] == key)["checked"]
@@ -295,6 +298,164 @@ class ShoppingListTests(unittest.TestCase):
         drafts[:] = [d for d in drafts if d["id"] != "d1" and d["id"] != "d2"]
         service.check(service.read()["items"][0]["key"], True)
         self.assertNotIn(key, json.loads(state["value"]))
+
+    def test_a_check_stores_the_bought_amount_and_growth_leaves_the_difference(
+        self,
+    ) -> None:
+        state: dict[str, Any] = {}
+        drafts = [_draft("a", "Skyr", _composite(_product(SKYR, 1500)))]
+        service = _service(drafts, state)
+        key = "product:p-skyr:g"
+
+        def row() -> dict[str, Any]:
+            return service.read()["items"][0]
+
+        def fields() -> tuple[Any, ...]:
+            return tuple(row()[k] for k in _BOUGHT_FIELDS)
+
+        # Not bought: all of it is open, with its packages.
+        self.assertEqual((False, None, 1500.0, 3), fields())
+        service.check(key, True)
+        self.assertEqual({key: 1500.0}, json.loads(state["value"]))
+        self.assertEqual((True, 1500.0, 0.0, 0), fields())
+        # 300 g more: open again with only 300 g (1 package) to buy; the row
+        # keeps the total planned next to the amount bought.
+        drafts.append(_draft("b", "Skyr", _composite(_product(SKYR, 300))))
+        self.assertEqual((False, 1500.0, 300.0, 1), fields())
+        self.assertEqual((1800.0, 4), (row()["amount"], row()["packages"]))
+        self.assertEqual(1, service.read()["open"])
+        # Checking again buys the new total.
+        service.check(key, True)
+        self.assertEqual({key: 1800.0}, json.loads(state["value"]))
+        self.assertTrue(row()["checked"])
+        # Less planned keeps it checked; checking again changes nothing, and
+        # unchecking clears the amount bought.
+        drafts.pop()
+        self.assertEqual((True, 1800.0, 0.0, 0), fields())
+        service.check(key, True)
+        self.assertEqual({key: 1800.0}, json.loads(state["value"]))
+        service.check(key, False)
+        self.assertEqual((False, None, 1500.0, 3), fields())
+        self.assertEqual({}, json.loads(state["value"]))
+
+    def test_an_old_mark_is_the_bought_amount_and_a_text_mark_counts_drafts(
+        self,
+    ) -> None:
+        # Before #5002 a mark was the row's total when checked: the same number.
+        old = {"product:p-skyr:g": 750.0, sl._text_key("Brot mit Honig"): 1.0}
+        found = _service(list(DRAFTS), {"value": json.dumps(old)}).read()
+        skyr = next(r for r in found["items"] if r["key"] == "product:p-skyr:g")
+        bread = next(
+            r for r in found["without_product"] if r["name"] == "Brot mit Honig"
+        )
+        self.assertEqual((True, 750.0), (skyr["checked"], skyr["bought"]))
+        self.assertTrue(bread["checked"])
+        self.assertEqual(3, found["open"])
+
+    def test_the_list_ends_on_the_chosen_day_and_refuses_one_outside_the_week(
+        self,
+    ) -> None:
+        def entry(day: int, amount: float) -> dict[str, Any]:
+            return {
+                **_draft(f"d{day}", "Skyr", _composite(_product(SKYR, amount))),
+                "meal_date": f"2026-12-{day}",
+            }
+
+        drafts = [entry(13, 100), entry(15, 200), entry(18, 400)]
+
+        def drafts_between(start: date, end: date) -> list[dict[str, Any]]:
+            span = (start.isoformat(), end.isoformat())
+            return [d for d in drafts if span[0] <= d["meal_date"] <= span[1]]
+
+        state: dict[str, Any] = {}
+        service = sl.ShoppingListService(
+            lambda: TODAY,
+            drafts_between,
+            lambda ids: {"p-skyr": SKYR},
+            lambda: state.get("value"),
+            lambda value: state.update(value=value),
+        )
+
+        def total(until: str | None) -> tuple[str, float]:
+            found = service.read(until)
+            return found["end"], found["items"][0]["amount"]
+
+        # Without a choice: today + 7. A chosen day: only the drafts up to it.
+        self.assertEqual(("2026-12-20", 700.0), total(None))
+        self.assertEqual(("2026-12-15", 300.0), total("2026-12-15"))
+        self.assertEqual(("2026-12-13", 100.0), total("2026-12-13"))
+        self.assertEqual(("2026-12-20", 700.0), total("2026-12-20"))
+        # A check of the short list buys what it shows; the whole week then has
+        # the rest open and a shorter list stays checked.
+        service.check("product:p-skyr:g", True, "2026-12-15")
+        whole = service.read()["items"][0]
+        self.assertEqual(
+            (False, 300.0, 400.0),
+            (whole["checked"], whole["bought"], whole["open_amount"]),
+        )
+        self.assertTrue(service.read("2026-12-13")["items"][0]["checked"])
+        for until in ("2026-12-12", "2026-12-21", "morgen", "20261215", "", 5):
+            with self.subTest(until=until), self.assertRaises(AppError) as raised:
+                service.read(until)
+            self.assertEqual(
+                (400, "invalid_shopping_range"),
+                (raised.exception.status, raised.exception.reason),
+            )
+        with self.assertRaises(AppError):
+            service.check("product:p-skyr:g", True, "2026-12-21")
+        # A check of a short list drops no mark of a row beyond its end.
+        drafts.append({**entry(19, 50), "id": "other"})
+        drafts[-1]["nutrition_basis"] = _product(OATS, 50)["nutrition_basis"]
+        service.check("product:p-oats:g", True, "2026-12-20")
+        service.check("product:p-skyr:g", True, "2026-12-15")
+        self.assertEqual(
+            {"product:p-oats:g", "product:p-skyr:g"}, set(json.loads(state["value"]))
+        )
+        # A row only beyond the chosen day is no row of that list.
+        with self.assertRaises(AppError) as unknown:
+            service.check("product:p-oats:g", True, "2026-12-15")
+        self.assertEqual("unknown_shopping_item", unknown.exception.reason)
+
+    def test_the_whole_packages_bought_leave_a_remainder_while_the_row_is_checked(
+        self,
+    ) -> None:
+        drafts = [
+            _draft(
+                "a",
+                "Frühstück",
+                _composite(
+                    _product(SKYR, 480),
+                    _product(OATS, 80),
+                    _product(SKYR, 1, "package"),
+                ),
+            )
+        ]
+        service = _service(drafts, {})
+        self.assertEqual([], service.read()["leftovers"])
+        # 480 g in 500 g packages: 1 package bought, 20 g over.
+        remainder = {
+            "key": "product:p-skyr:g",
+            "name": "Skyr natur",
+            "amount": 20.0,
+            "unit": "g",
+        }
+        self.assertEqual(
+            [remainder], service.check(remainder["key"], True)["leftovers"]
+        )
+        # No package size known (oats), or counted in packages: no remainder.
+        service.check("product:p-oats:g", True)
+        found = service.check("product:p-skyr:package", True)
+        self.assertEqual([remainder], found["leftovers"])
+        # 20 g more are planned: open again, no remainder; bought again, the
+        # package is used up exactly.
+        drafts.append(_draft("b", "Mehr", _composite(_product(SKYR, 20))))
+        self.assertEqual([], service.read()["leftovers"])
+        self.assertEqual([], service.check(remainder["key"], True)["leftovers"])
+        # Only 300 g planned of the 500 g bought: 200 g over.
+        drafts[:] = [_draft("c", "Weniger", _composite(_product(SKYR, 300)))]
+        self.assertEqual([200.0], [r["amount"] for r in service.read()["leftovers"]])
+        # Unchecking takes the remainder along.
+        self.assertEqual([], service.check(remainder["key"], False)["leftovers"])
 
     def test_a_text_row_reopens_when_another_draft_names_the_same_text(self) -> None:
         drafts = [_draft("d4", "Brot mit Honig", {"kind": "manual"})]
@@ -345,9 +506,38 @@ class ShoppingListTests(unittest.TestCase):
         handler = Mock()
         dispatch_route(get, handler, "/api/nutrition/shopping")
         self.assertEqual(5, handler.send_json.call_args.args[1]["open"])
-        handler.read_json.return_value = {"key": "product:p-skyr:g", "checked": True}
+        # The query's `until` ends the list; one outside the week is a 400.
+        dispatch_route(get, handler, "/api/nutrition/shopping?until=2026-12-15")
+        self.assertEqual("2026-12-15", handler.send_json.call_args.args[1]["end"])
+        with self.assertRaises(AppError) as refused:
+            dispatch_route(get, handler, "/api/nutrition/shopping?until=2026-12-30")
+        self.assertEqual("invalid_shopping_range", refused.exception.reason)
+        handler.read_json.return_value = {
+            "key": "product:p-skyr:g",
+            "checked": True,
+            "until": "2026-12-15",
+        }
         dispatch_route(put, handler, "/api/nutrition/shopping/check", method="PUT")
-        self.assertEqual(4, handler.send_json.call_args.args[1]["open"])
+        self.assertEqual(
+            ("2026-12-15", 4),
+            tuple(handler.send_json.call_args.args[1][k] for k in ("end", "open")),
+        )
+        # A check queued offline that arrives after its last day counts up to
+        # today instead of being refused; a malformed day is still a 400.
+        handler.read_json.return_value = {
+            "key": "product:p-skyr:g",
+            "checked": True,
+            "until": "2026-12-10",
+        }
+        dispatch_route(put, handler, "/api/nutrition/shopping/check", method="PUT")
+        self.assertEqual("2026-12-13", handler.send_json.call_args.args[1]["end"])
+        handler.read_json.return_value = {
+            "key": "product:p-skyr:g",
+            "checked": True,
+            "until": "2026-1-1",
+        }
+        with self.assertRaises(AppError):
+            dispatch_route(put, handler, "/api/nutrition/shopping/check", method="PUT")
         # Without the service neither route exists.
         self.assertFalse(
             [r for r in NutritionPutRoutes(Mock()).routes() if "shopping" in r.path]

@@ -176,8 +176,9 @@ _RULES_FILE = "coach-rules.md"
 # logging only: Pacecraft plans no training (#4866); version 16 adds the
 # shopping list to Home Assistant (#4996); version 17 the week's plan (#4994);
 # version 18 the meals and snacks per day type (#5010); version 19 moves meal
-# planning into its own skill meal-planning (#5022).
-SKILL_VERSION = 19
+# planning into its own skill meal-planning (#5022); version 20 sends only
+# what is still open of a partly bought row (#5002).
+SKILL_VERSION = 20
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "

@@ -231,26 +231,32 @@ class NutritionGetRoutes:
             {"ok": True, "pot": next(iter(found["pots"]), None), "note": found["note"]},
         )
 
-    def _shopping_list(self, handler: Any, _request: RouteRequest) -> None:
-        """The shopping list of the draft meals of today to today + 7 (#4933).
+    def _shopping_list(self, handler: Any, request: RouteRequest) -> None:
+        """The shopping list of the draft meals of today to a chosen day (#4933, #5002).
 
-        Request: no query.
+        Request: optional query `until`, an ISO day of today to today + 7 (default
+        today + 7).
 
         Response: 200 `{"ok": true, "start", "end", "items", "without_product",
-        "open"}`. `items` has one row per saved product or database food and unit:
-        `key`, `kind` (`product` or `food`), `name`, `amount` (the total of every
-        draft's components) with `unit`, `packages` (whole packages, `null` unless
-        the saved product's package size is known in that unit) with `package_size`
-        (`amount`, `unit`), `meals` (the drafts it stands in) and `checked` (the
-        athlete's mark, which holds only while `amount` is unchanged).
-        `without_product` lists drafts and components without a product as `key`,
-        `name`, `meals` and `checked`. `open` counts the rows not checked. Reads
-        only.
+        "leftovers", "open"}`. `items` has one row per saved product or database
+        food and unit: `key`, `kind` (`product` or `food`), `name`, `amount` (the
+        total of every draft's components) with `unit`, `packages` (whole packages,
+        `null` unless the saved product's package size is known in that unit) with
+        `package_size` (`amount`, `unit`), `meals` (the drafts it stands in),
+        `bought` (the amount the athlete checked off, `null` if none),
+        `open_amount` with `open_packages` (what is still to buy: all of `amount`
+        until bought, the difference when more is planned than was bought) and
+        `checked` (bought and nothing left to buy). `without_product` lists drafts
+        and components without a product as `key`, `name`, `meals` and `checked`.
+        `leftovers` lists per checked row with a known package size what its
+        whole packages leave over (`key`, `name`, `amount`, `unit`). `open` counts
+        the rows not checked. Reads only.
 
-        Errors: none beyond the common ones.
+        Errors: 400 `invalid_shopping_range` for an `until` outside today to today + 7.
         """
         if self._shopping is not None:
-            handler.send_json(200, self._shopping().read())
+            until = request.query.get("until", [None])[0]
+            handler.send_json(200, self._shopping().read(until))
 
     def _race(self, handler: Any, _request: RouteRequest) -> None:
         """The next race's loading, pre-race meal and fuelling plan (#4913).
@@ -1431,22 +1437,27 @@ class NutritionPutRoutes:
         return routes
 
     def _check_shopping(self, handler: Any, _request: RouteRequest) -> None:
-        """Mark a row of the shopping list bought or open (#4933).
+        """Mark a row of the shopping list bought or open (#4933, #5002).
 
-        Request: JSON body `{"key": string, "checked": boolean}`; `key` is a row's
-        `key` of `GET /api/nutrition/shopping`. The mark stays while the row's
-        total is unchanged and goes with the row. The same call again changes
-        nothing.
+        Request: JSON body `{"key": string, "checked": boolean, "until"?: day}`;
+        `key` is a row's `key` of `GET /api/nutrition/shopping`, `until` the day
+        the list was read to (default today + 7). Checking stores the row's
+        total as the amount bought; unchecking clears it. The mark goes with the
+        row. The same call again changes nothing.
 
-        Response: 200 the list as `GET /api/nutrition/shopping`.
+        Response: 200 the list as `GET /api/nutrition/shopping` with that `until`.
 
-        Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 404
+        Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 400
+        `invalid_shopping_range` for an `until` outside today to today + 7; 404
         `unknown_shopping_item` "Der Posten steht nicht mehr auf der Liste.".
         """
         payload = _read_object(handler)
         if self._shopping is not None:
             handler.send_json(
-                200, self._shopping().check(payload.get("key"), payload.get("checked"))
+                200,
+                self._shopping().check(
+                    payload.get("key"), payload.get("checked"), payload.get("until")
+                ),
             )
 
     def _set_day_mark(self, handler: Any, _request: RouteRequest) -> None:
