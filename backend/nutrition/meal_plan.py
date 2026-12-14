@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from statistics import median
@@ -58,8 +58,9 @@ PLAN_TARGETS_KEY: Final = "plan_targets"
 MAIN_MEAL_TYPES: Final = frozenset({"breakfast", "lunch", "dinner"})
 TARGET_CHANGE_SHARE: Final = 0.05
 USUAL_DAYS: Final = 28
-USUAL_LIMIT: Final = 40
-# Beside 40 usual meals and a week of drafts the pack stays within its budget.
+# Beside 30 usual meals, 20 usual foods, the favourites, the exclusions and a
+# week of drafts the pack stays within its budget (#4993).
+USUAL_LIMIT: Final = 30
 USUAL_FOODS_LIMIT: Final = 20
 # A food eaten in this many ISO weeks is a habit; in one week only it is recent.
 HABIT_WEEKS: Final = 2
@@ -98,8 +99,17 @@ PRE_FIT_MIN_CARBS_PCT: Final = 50
 PRE_FIT_MAX_FAT_PCT: Final = 25
 PRE_FIT_MAX_PROTEIN_PCT: Final = 25
 PRE_FIT_MAX_FIBRE_G: Final = 8
+# Per plan week: at most this many new dishes, dinner on easy days only (#4993).
+NEW_DISHES_BUDGET: Final = 2
+# The starred products and saved meals, and the excluded ones, the pack names.
+FAVORITES_LIMIT: Final = 15
+NOT_SUGGESTED_LIMIT: Final = 30
+# Their names are cut to this: the id names the item.
+NAME_CHARS: Final = 60
+# The ids an item may reference; a database food comes from ``lookup_food``.
+_REFERENCES: Final = ("product_id", "template_id", "food_id")
 _ITEM_KEYS: Final = frozenset(
-    {"time", "meal_type", "product_id", "amount", "unit", "template_id"}
+    {"time", "meal_type", "product_id", "amount", "unit", "template_id", "food_id"}
     | {"portions", "cooked_g", "name", "fiber_g", *MACROS}
 )
 
@@ -239,18 +249,23 @@ def _habit(days: Sequence[Any]) -> dict[str, Any]:
 
 
 def usual_meals(
-    entries: Sequence[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
+    entries: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    excluded: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """The meals of ``entries`` grouped, the habits first: the most ISO weeks
     they were eaten in, then days, then count (a meal eaten in one week only
     is ``recent`` and ranks after every habit). Each carries how often, the
     usual meal type and time, and the median amount (a product's) and
-    nutrients of one serving."""
+    nutrients of one serving. A product or saved meal whose id is in
+    ``excluded`` ("nicht vorschlagen", #4993) has no row."""
     names = template_ids(templates)
     groups: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     refs: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in entries:
         key, ref = meal_key(entry, names)
+        if key[0] != "text" and key[1] in excluded:
+            continue
         groups[key].append(entry)
         refs.setdefault(key, ref)
     found = []
@@ -284,21 +299,38 @@ def usual_meals(
     return found[:USUAL_LIMIT]
 
 
+def _per_100(parts: Sequence[Mapping[str, Any]]) -> dict[str, float | None]:
+    """The median kcal, carbohydrate, protein and fat per 100 g or ml of the
+    components in g or ml; None where none is known."""
+    return {
+        name: _median(
+            p[name] / p["amount"] * 100
+            for p in parts
+            if isinstance(p.get(name), (int, float))
+            and isinstance(p.get("amount"), (int, float))
+            and p["amount"] > 0
+            and p.get("unit") in ("g", "ml")
+        )
+        for name in MACROS
+    }
+
+
 def usual_foods(
     entries: Sequence[Mapping[str, Any]],
     hints: Mapping[str, Mapping[str, Any]],
+    excluded: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """The foods (saved products and database foods) the meals of ``entries``
     were made of, from their components (#4993), in the order of
     ``usual_meals``: how many days and ISO weeks, the median amount and unit,
     the food group (None unknown) and kcal, carbohydrate, protein and fat per
     100 g or ml where known. A component without a food (an estimate, manual
-    values) has no row."""
+    values) has no row, nor has a food in ``excluded`` ("nicht vorschlagen")."""
     found: dict[str, dict[str, Any]] = {}
     for entry in sorted(entries, key=lambda e: str(e.get("logged_at"))):
         for component in entry_components(dict(entry)):
             ids = basis_product_ids(component.get("nutrition_basis"))
-            if len(ids) != 1:
+            if len(ids) != 1 or not ids.isdisjoint(excluded):
                 continue
             row = found.setdefault(next(iter(ids)), {"days": [], "parts": []})
             # The newest meal names the food and gives its group.
@@ -309,17 +341,7 @@ def usual_foods(
     for food_id, row in found.items():
         parts = row["parts"]
         units = {p.get("unit") for p in parts}
-        per_100 = {
-            name: _median(
-                p[name] / p["amount"] * 100
-                for p in parts
-                if isinstance(p.get(name), (int, float))
-                and isinstance(p.get("amount"), (int, float))
-                and p["amount"] > 0
-                and p.get("unit") in ("g", "ml")
-            )
-            for name in MACROS
-        }
+        per_100 = _per_100(parts)
         rows.append(
             {
                 ("food_id" if row["kind"] == "database" else "product_id"): food_id,
@@ -336,6 +358,107 @@ def usual_foods(
         )
     rows.sort(key=lambda r: (-r["weeks"], -r["days"], -r["count"], r["name"]))
     return rows[:USUAL_FOODS_LIMIT]
+
+
+def _food_key(food: Mapping[str, Any]) -> str:
+    """``product_id`` for an own product, ``food_id`` for a stored database food."""
+    return "product_id" if food.get("origin", "own") == "own" else "food_id"
+
+
+def not_suggested(
+    products: Sequence[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """The products, database foods and saved meals the athlete marked "nicht
+    vorschlagen" (#4993): a plan never proposes them."""
+    return [
+        *(
+            {_food_key(p): p["id"], "name": str(p["name"])[:NAME_CHARS]}
+            for p in products
+            if p.get("not_suggest")
+        ),
+        *(
+            {"template_id": t["id"], "name": str(t.get("name"))[:NAME_CHARS]}
+            for t in templates
+            if t.get("not_suggest") and t.get("id")
+        ),
+    ][:NOT_SUGGESTED_LIMIT]
+
+
+def favorites(
+    products: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    hints: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """The starred saved meals, then products and database foods (#4993), those
+    marked "nicht vorschlagen" left out: the id, name and food group (None
+    unknown) with the nutrients known (a saved meal's per portion, a pot's
+    whole values; a product's per 100 g or ml, with its ``unit``, or per
+    portion)."""
+    rows = [
+        {
+            "template_id": t["id"],
+            "name": str(t.get("name"))[:NAME_CHARS],
+            "group": food_groups.item_group(t, hints),
+            "per_portion": {name: t.get(name) for name in MACROS},
+            **(
+                {"cooked_weight_g": t["cooked_weight_g"]}
+                if t.get("cooked_weight_g")
+                else {}
+            ),
+        }
+        for t in templates
+        if t.get("favorite") and not t.get("not_suggest") and t.get("id")
+    ]
+    rows.extend(
+        _favorite_food(p)
+        for p in products
+        if p.get("favorite") and not p.get("not_suggest")
+    )
+    return rows[:FAVORITES_LIMIT]
+
+
+def _favorite_food(product: Mapping[str, Any]) -> dict[str, Any]:
+    """A starred product or database food: its nutrients per 100 g or ml (with
+    the ``unit``), or per portion for a portion basis; None where unknown."""
+    unit, amount = product.get("basis_unit"), product.get("basis_amount")
+    per_100 = unit in ("g", "ml")
+    per = 100 if per_100 else 1
+    nutrients = {}
+    for name in MACROS:
+        value = product.get(name)
+        nutrients[name] = (
+            None if not amount or value is None else round(value * per / amount, 1)
+        )
+    return {
+        _food_key(product): product["id"],
+        "name": str(product["name"])[:NAME_CHARS],
+        "group": food_groups.food_group(product)[0],
+        **({"unit": unit} if per_100 else {}),
+        ("per_100" if per_100 else "per_portion"): nutrients,
+    }
+
+
+def new_foods(entry: Mapping[str, Any], used: Collection[str]) -> list[str]:
+    """The names of the saved products and database foods in the components of
+    ``entry`` that no confirmed meal ever used (#4993): the athlete has not
+    tried them yet."""
+    found = {
+        str(component.get("name") or "")
+        for component in entry_components(dict(entry))
+        if not basis_product_ids(component.get("nutrition_basis")) <= set(used)
+    }
+    return sorted(found - {""})
+
+
+def new_dishes_planned(
+    drafts: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    used: Collection[str],
+) -> int:
+    """How many distinct draft meals hold a food never eaten (#4993): one dish
+    planned on several days counts once."""
+    names = template_ids(templates)
+    return len({meal_key(d, names)[0] for d in drafts if new_foods(d, used)})
 
 
 def variety(
@@ -611,8 +734,12 @@ def past_draft(entry: Mapping[str, Any], now: datetime) -> bool:
     )
 
 
-def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]:
-    """A day's draft meals (#4932) with their sums, outside every total."""
+def _drafts_of(
+    drafts: Sequence[Mapping[str, Any]], day: date, used: Collection[str]
+) -> dict[str, Any]:
+    """A day's draft meals (#4932) with their sums, outside every total; a
+    draft with foods no confirmed meal ever used names them as ``new_foods``
+    (#4993)."""
     found = [d for d in drafts if d.get("meal_date") == day.isoformat()]
     return {
         "entries": [
@@ -622,6 +749,7 @@ def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]
                 "meal_type": d.get("meal_type"),
                 "description": d.get("description"),
                 **{name: d.get(name) for name in MACROS},
+                **({"new_foods": new} if (new := new_foods(d, used)) else {}),
             }
             for d in found
         ],
@@ -969,11 +1097,11 @@ def proposed_items(value: Any) -> list[dict[str, Any]]:
 def _checked_item(item: Any) -> dict[str, Any]:
     if not isinstance(item, dict) or set(item) - _ITEM_KEYS:
         raise AppError(400, "Ungültiger Planeintrag.", reason="invalid_meal_plan")
-    refs = [k for k in ("product_id", "template_id") if item.get(k)]
+    refs = [k for k in _REFERENCES if item.get(k)]
     if len(refs) > 1 or (not refs and not isinstance(item.get("kcal"), (int, float))):
         raise AppError(
             400,
-            "Ein Planeintrag nennt product_id, template_id oder eigene Werte.",
+            "Ein Planeintrag nennt product_id, template_id, food_id oder eigene Werte.",
             reason="invalid_meal_plan",
         )
     if item.get("meal_type") not in (None, *VALID_MEAL_TYPES):
@@ -988,6 +1116,18 @@ def _checked_item(item: Any) -> dict[str, Any]:
             reason="invalid_meal_plan",
         )
     return item
+
+
+def _stated_values(
+    item: Mapping[str, Any],
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """The values an item states itself (an estimate), its name and its meal."""
+    values = {
+        name: None if item.get(name) is None else _number(item[name], name)
+        for name in (*MACROS, "fiber_g")
+    }
+    name = str(item.get("name") or "")[:120]
+    return values, name, {"description": name, **values}
 
 
 @dataclass(frozen=True)
@@ -1022,6 +1162,14 @@ class PlanReads:
     # The current manual food group and categories of stored products by id
     # (``group_hints``, #4993): a meal's frozen snapshot may predate them.
     food_hints: Callable[[Iterable[str]], Mapping[str, Mapping[str, Any]]]
+    # The ids of the products and database foods a confirmed meal used
+    # (``NutritionRepository.product_usage``; a draft is no use), for ``new_foods``.
+    used_foods: Callable[[], Collection[str]]
+    # The active products and stored database foods with a star or "nicht
+    # vorschlagen" (``NutritionProductRepository.marked``, #4993).
+    marked: Callable[[], Sequence[Mapping[str, Any]]]
+    # A database food's nutrients for an amount (``FoodDatabaseService.calculate``).
+    food: Callable[[str, Any, str], Mapping[str, Any]]
 
 
 class MealPlanService:
@@ -1072,6 +1220,12 @@ class MealPlanService:
         sessions = self._sessions(days, weight)
         kcal = kcal_targets(self._reads.energy_view(), days)
         templates = list(self._reads.templates())
+        marked = list(self._reads.marked())
+        # "Nicht vorschlagen" leaves the usual lists and the favourites (#4993).
+        excluded = {p["id"] for p in marked if p.get("not_suggest")} | {
+            str(t["id"]) for t in templates if t.get("not_suggest") and t.get("id")
+        }
+        offered = [t for t in templates if not t.get("not_suggest")]
         eaten = list(self._reads.entries(today, today))
         history = self._reads.entries(
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
@@ -1082,8 +1236,11 @@ class MealPlanService:
         missed = [d for d in every if past_draft(d, now)]
         drafts = [d for d in every if not past_draft(d, now)]
         planned = self._reads.planned_targets()
+        used = self._reads.used_foods()
         hints = self._reads.food_hints(
-            food_groups.food_ids([*eaten, *history, *drafts])
+            food_groups.food_ids(
+                [*eaten, *history, *drafts, *(t for t in offered if t.get("favorite"))]
+            )
         )
         found = []
         meals: dict[date, list[Mapping[str, Any]]] = {}
@@ -1101,9 +1258,9 @@ class MealPlanService:
                         if day == today
                         else {}
                     ),
-                    "drafts": _drafts_of(own, day),
+                    "drafts": _drafts_of(own, day, used),
                     **(
-                        {"missed_drafts": _drafts_of(missed, day)["entries"]}
+                        {"missed_drafts": _drafts_of(missed, day, used)["entries"]}
                         if day == today and missed
                         else {}
                     ),
@@ -1117,15 +1274,19 @@ class MealPlanService:
             "days": found,
             "groups": group_windows(days, found, meals, history, hints),
             "variety": variety(drafts, templates),
-            "usual_meals": usual_meals(history, templates),
-            "usual_foods": usual_foods(history, hints),
+            "new_dishes_planned": new_dishes_planned(drafts, templates, used),
+            "new_dishes_budget": NEW_DISHES_BUDGET,
+            "favorites": favorites(marked, offered, hints),
+            "not_suggested": not_suggested(marked, templates),
+            "usual_meals": usual_meals(history, templates, excluded),
+            "usual_foods": usual_foods(history, hints, excluded),
             "saved_meals": [
                 {
                     key: t.get(key)
                     for key in ("id", "name", "meal_type", *MACROS, "cooked_weight_g")
                     if t.get(key) is not None
                 }
-                for t in templates
+                for t in offered
             ],
         }
 
@@ -1217,48 +1378,58 @@ class MealPlanService:
             return None
         return day_target(facts["targets"])
 
+    def _stored_food(
+        self, item: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        """A saved product's nutrients for the item's amount, or a database
+        food's exact values (``food_id``): the values, the name and the meal."""
+        food = bool(item.get("food_id"))
+        found = (self._reads.food if food else self._reads.product)(
+            str(item["food_id" if food else "product_id"]),
+            item.get("amount"),
+            str(item.get("unit") or ""),
+        )
+        values = {name: found.get(name) for name in MACROS}
+        values["fiber_g"] = fibre_g(found)
+        basis = found.get("nutrition_basis") or {}
+        named = basis["ingredients"][0] if food else found.get("product")
+        meal = {"nutrition_basis": basis, **{n: values[n] for n in MACROS}}
+        return values, str((named or {}).get("name") or ""), meal
+
+    def _saved_meal(
+        self, item: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        """A saved meal's nutrients for the item's portions or a pot's cooked
+        grams, as log_nutrition_template scales them."""
+        found = self._reads.template(str(item["template_id"]))
+        portions, cooked = item.get("portions"), item.get("cooked_g")
+        amount, grams = _requested_amount(portions, cooked)
+        factor, _ = _logged_amount(dict(found), amount, portions, grams)
+        values = {name: _scaled(found.get(name), factor) for name in MACROS}
+        # A saved meal's basis is the snapshot its stored values stand for.
+        values["fiber_g"] = _scaled(fibre_g(found), factor)
+        # The saved meal's components, scaled like its values.
+        meal = {
+            "nutrition_basis": found.get("nutrition_basis"),
+            **{name: found.get(name) for name in MACROS},
+            "scale": factor,
+        }
+        return values, str(found.get("name") or ""), meal
+
     def _resolved(
         self, day: date, item: Mapping[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """One item with its nutrients from the saved product or meal, or its
-        own values, and the meal (``entry_components`` reads it) its food
-        groups are summed from; an item with own values and no food is unknown."""
-        meal: dict[str, Any]
-        if item.get("product_id"):
-            found = self._reads.product(
-                str(item["product_id"]), item.get("amount"), str(item.get("unit") or "")
-            )
-            product = found.get("product") or {}
-            values = {name: found.get(name) for name in MACROS}
-            values["fiber_g"] = fibre_g(found)
-            name = str(product.get("name") or "")
-            meal = {
-                "nutrition_basis": found.get("nutrition_basis"),
-                **{name: values[name] for name in MACROS},
-            }
+        """One item with its nutrients from the saved product or meal, from a
+        database food's exact values, or its own values (``values`` says
+        ``referenced`` or ``own``), and the meal (``entry_components`` reads
+        it) its food groups are summed from; an item with own values and no
+        food is unknown."""
+        if item.get("product_id") or item.get("food_id"):
+            values, name, meal = self._stored_food(item)
         elif item.get("template_id"):
-            found = self._reads.template(str(item["template_id"]))
-            portions, cooked = item.get("portions"), item.get("cooked_g")
-            # As log_nutrition_template scales it: portions, or a pot's cooked grams.
-            amount, grams = _requested_amount(portions, cooked)
-            factor, _ = _logged_amount(dict(found), amount, portions, grams)
-            values = {name: _scaled(found.get(name), factor) for name in MACROS}
-            # A saved meal's basis is the snapshot its stored values stand for.
-            values["fiber_g"] = _scaled(fibre_g(found), factor)
-            name = str(found.get("name") or "")
-            # The saved meal's components, scaled like its values.
-            meal = {
-                "nutrition_basis": found.get("nutrition_basis"),
-                **{name: found.get(name) for name in MACROS},
-                "scale": factor,
-            }
+            values, name, meal = self._saved_meal(item)
         else:
-            values = {
-                name: None if item.get(name) is None else _number(item[name], name)
-                for name in (*MACROS, "fiber_g")
-            }
-            name = str(item.get("name") or "")[:120]
-            meal = {"description": name, **values}
+            values, name, meal = _stated_values(item)
         moment = _at(day, item.get("time")) if item.get("time") else None
         ids = food_groups.food_ids([meal])
         hints = self._reads.food_hints(ids) if ids else {}
@@ -1267,7 +1438,10 @@ class MealPlanService:
             "meal_type": item.get("meal_type"),
             "time": item.get("time"),
             "at": None if moment is None else _iso(moment),
-            **{k: item[k] for k in ("product_id", "template_id") if item.get(k)},
+            **{k: item[k] for k in _REFERENCES if item.get(k)},
+            # A stored value of a product, saved meal or database food, or
+            # the numbers the item states itself (an estimate).
+            "values": "referenced" if any(item.get(k) for k in _REFERENCES) else "own",
             **values,
             "energy_shares_pct": energy_shares(values),
             # The one group of its components; None when mixed or unknown.

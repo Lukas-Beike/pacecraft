@@ -48,6 +48,16 @@ class NutritionPlaybookTests(unittest.TestCase):
             "fat_sources",
             "recent",
             "variety.repeated",
+            # #4993: favourites, exclusions, referenced foods and new dishes.
+            "favorites",
+            "Never propose anything in not_suggested",
+            "lookup_food with its food_id",
+            "values own",
+            '"geschätzt"',
+            "new_foods",
+            "1 to 2 new dishes per plan week",
+            "dinner on easy days only",
+            "not in race week",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, planning)

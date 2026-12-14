@@ -11,9 +11,11 @@ from backend import change_history
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import (
     MANUAL_ORIGIN,
+    NOT_SUGGEST_KEY,
     NUTRIENT_COLUMNS,
     PRODUCT_SIZE_FIELDS,
     FoodDatabaseEntryRepository,
+    NutritionProductRepository,
     database_origin,
     fill_empty_nutrients,
     own_size_fields,
@@ -34,6 +36,8 @@ def food_history_value(entry: dict[str, Any]) -> dict[str, Any]:
         **{key: entry["per_100"].get(key) for key in NUTRIENT_COLUMNS},
         **{key: entry.get(key) for key in PRODUCT_SIZE_FIELDS},
         "filled_fields": entry.get("filled_fields", {}),
+        # Present only while set (#4993).
+        **({NOT_SUGGEST_KEY: True} if entry.get(NOT_SUGGEST_KEY) is True else {}),
     }
 
 
@@ -175,6 +179,10 @@ class FoodDatabaseMirror:
             },
             target.get("filled_fields"),
         )
+        if NOT_SUGGEST_KEY in target:
+            NutritionProductRepository.set_not_suggest(
+                db, entity_id, target[NOT_SUGGEST_KEY] is True
+            )
         restored = self._entries.get(db, entity_id)
         return food_history_value(restored) if restored else {}
 

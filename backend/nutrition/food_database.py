@@ -863,6 +863,13 @@ class FoodDatabaseService:
                 continue
         return self._barcode_lookup(barcode)[1]
 
+    def keep(self, food_id: Any) -> None:
+        """Store a database food a search returned in the mirror (#4993), as a
+        lookup stores its hits; an unknown id raises 404. A stored food stays."""
+        food = self.resolve(food_id)
+        if self._mirror is not None and self._mirror.get(food["id"]) is None:
+            self._mirror.refresh([food])
+
     def forget(self, food_id: Any) -> None:
         if self._mirror is None or not isinstance(food_id, str):
             raise AppError(

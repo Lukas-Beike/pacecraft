@@ -93,6 +93,79 @@ class NutritionProductHistoryTests(unittest.TestCase):
         self.library.product_catalog.archive_product(saved["id"])
         self.assertEqual(self.history_actions(), ["create", "update", "update"])
 
+    def test_not_suggest_is_one_change_that_undo_takes_back(self) -> None:
+        saved = self.catalog.save_product(PRODUCT)
+        self.assertNotIn("not_suggest", self.catalog.get_product(saved["id"]))
+        marked, changes = self.collected(
+            lambda: self.catalog.set_not_suggest(saved["id"], True)
+        )
+        self.assertIs(marked["not_suggest"], True)
+        self.assertEqual(self.history_actions(), ["create", "update"])
+        # The same value again records nothing; an edit and a star keep it.
+        _, again = self.collected(
+            lambda: self.catalog.set_not_suggest(saved["id"], True)
+        )
+        self.assertEqual(again, [])
+        self.catalog.set_favorite(saved["id"], True)
+        self.catalog.update_product(saved["id"], {"name": "Skyr natur"})
+        self.assertIs(self.catalog.get_product(saved["id"])["not_suggest"], True)
+        with self.assertRaises(AppError) as stale:
+            self.undo(changes)
+        self.assertEqual(stale.exception.status, 409)
+        # Unset it; undoing that sets it again, undoing the first clears it.
+        _, unset = self.collected(
+            lambda: self.catalog.set_not_suggest(saved["id"], False)
+        )
+        self.assertNotIn("not_suggest", self.catalog.get_product(saved["id"]))
+        self.undo(unset)
+        self.assertIs(self.catalog.get_product(saved["id"])["not_suggest"], True)
+        self.assertEqual(self.catalog.get_product(saved["id"])["name"], "Skyr natur")
+        self.assertEqual(self.catalog.get_product(saved["id"])["favorite"], 1)
+        _, again_unset = self.collected(
+            lambda: self.catalog.set_not_suggest(saved["id"], False)
+        )
+        self.assertEqual(len(again_unset), 1)
+
+    def test_not_suggest_of_a_new_product_is_undone_with_its_change(self) -> None:
+        saved = self.catalog.save_product(PRODUCT)
+        _, changes = self.collected(
+            lambda: self.catalog.set_not_suggest(saved["id"], True)
+        )
+        self.undo(changes)
+        self.assertNotIn("not_suggest", self.catalog.get_product(saved["id"]))
+
+    def test_not_suggest_of_a_stored_food_is_a_food_change_and_needs_a_known_id(
+        self,
+    ) -> None:
+        food: dict[str, Any] = {
+            "id": "off:4006381333931",
+            "name": "Synthetic bar",
+            "basis_amount": 100,
+            "basis_unit": "g",
+            "per_100": {"kcal": 500},
+        }
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(db, food, "2026-09-01")
+        marked, changes = self.collected(
+            lambda: self.catalog.set_not_suggest(food["id"], True)
+        )
+        self.assertIs(marked["not_suggest"], True)
+        self.assertEqual(
+            [(c["entity_type"], c["action"]) for c in changes],
+            [("food_database_entry", "update")],
+        )
+        self.assertIs(self.stored_food(food["id"])["not_suggest"], True)
+        self.undo(changes)
+        self.assertNotIn("not_suggest", self.stored_food(food["id"]))
+        for product_id, value, status in (
+            ("missing", True, 404),
+            (food["id"], "true", 400),
+            (food["id"], None, 400),
+        ):
+            with self.subTest(value=value), self.assertRaises(AppError) as raised:
+                self.catalog.set_not_suggest(product_id, value)
+            self.assertEqual(raised.exception.status, status)
+
     def test_undo_of_a_created_product_removes_it(self) -> None:
         saved, changes = self.collected(
             lambda: self.library.product_catalog.save_product(PRODUCT)

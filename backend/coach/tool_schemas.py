@@ -476,7 +476,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 30,
-                    "description": "Each item names product_id with amount and unit (g, ml, portion, package), template_id with portions or cooked_g, or its own name and kcal, carbs_g, protein_g, fat_g; time HH:MM places it against the sessions (required for pre_session and during_session; an item without one counts in untimed_items and leaves a window's check unknown, never short).",
+                    "description": "Each item names product_id with amount and unit (g, ml, portion, package), template_id with portions or cooked_g, food_id (from lookup_food) with amount and unit (the food's basis unit, g or ml), or its own name and kcal, carbs_g, protein_g, fat_g (an estimate); each result item says values referenced (stored values) or own (stated numbers); time HH:MM places it against the sessions (required for pre_session and during_session; an item without one counts in untimed_items and leaves a window's check unknown, never short).",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -489,6 +489,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                                 "enum": ["g", "ml", "portion", "package"],
                             },
                             "template_id": {"type": "string"},
+                            "food_id": {"type": "string"},
                             "portions": {"type": "number", "exclusiveMinimum": 0},
                             "cooked_g": {"type": "number", "exclusiveMinimum": 0},
                             "name": {"type": "string", "maxLength": 120},

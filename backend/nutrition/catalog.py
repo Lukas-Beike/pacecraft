@@ -13,6 +13,7 @@ from backend.db.manager import DatabaseManager
 from backend.db.repositories import (
     CAFFEINE_KEY,
     MANUAL_ORIGIN,
+    NOT_SUGGEST_KEY,
     NUTRIENT_COLUMNS,
     PRODUCT_SIZE_FIELDS,
     FoodDatabaseEntryRepository,
@@ -38,6 +39,8 @@ from backend.nutrition.photo import (
 from backend.nutrition.product_audit import annotate, off_drift
 
 PRODUCT_NOT_FOUND = "Produkt nicht gefunden."
+# The ids a food search returns: a database food, not an own product (#4993).
+DATABASE_FOOD_ID = re.compile(r"(?:bls|off|yazio):")
 FOOD_NOT_FOUND = "Datenbankeintrag nicht gefunden."
 NOTHING_FILLED_NOTICE = "Keine leeren Felder konnten gefüllt werden."
 PRODUCT_ENTITY_TYPE = "nutrition_product"
@@ -458,6 +461,13 @@ class ProductCatalogService:
         if not isinstance(favorite, bool):
             raise AppError(400, "favorite muss true oder false sein.")
         product_id = str(product_id or "").strip()
+        if favorite and DATABASE_FOOD_ID.match(product_id):
+            # A search hit that is not stored yet is kept first (#4993); an
+            # unknown id keeps its refusal.
+            with self._database_manager.reader() as db:
+                stored = self._products.get_any(db, product_id)
+            if stored is None:
+                self.food_database.keep(product_id)
         with self._database_manager.unit_of_work() as db:
             if not self._products.set_favorite(db, product_id, favorite):
                 raise AppError(
@@ -465,6 +475,38 @@ class ProductCatalogService:
                 )
             product = self._products.get_any(db, product_id)
         return product or {"id": product_id, "favorite": int(favorite)}
+
+    def set_not_suggest(self, product_id: str, value: Any) -> dict[str, Any]:
+        """Set or clear "nicht vorschlagen" of an own product or a stored
+        database food (#4993); the change is in the history."""
+        if not isinstance(value, bool):
+            raise AppError(400, "not_suggest muss true oder false sein.")
+        product_id = str(product_id or "").strip()
+        with self._database_manager.unit_of_work() as db:
+            product = self._products.get_any(db, product_id)
+            if product is None:
+                raise AppError(
+                    404, PRODUCT_NOT_FOUND, reason="nutrition_product_not_found"
+                )
+            if product.get(NOT_SUGGEST_KEY, False) is value:
+                return product
+            food = self._foods.get(db, product_id)
+            self._products.set_not_suggest(db, product_id, value)
+            after = self._products.get_any(db, product_id) or product
+            if food is None:
+                change_history.record_change(
+                    db, PRODUCT_ENTITY_TYPE, product_id, "update", product, after
+                )
+            else:
+                change_history.record_change(
+                    db,
+                    FOOD_ENTITY_TYPE,
+                    product_id,
+                    "update",
+                    food_history_value(food),
+                    food_history_value(self._foods.get(db, product_id) or food),
+                )
+            return after
 
     def refresh_product(self, product: dict[str, Any]) -> dict[str, Any]:
         """Re-check an own product by its EAN; fill only its empty fields.
@@ -737,7 +779,12 @@ class ProductCatalogService:
                     "Diese EAN ist bereits einem lokalen Produkt zugeordnet.",
                     reason="nutrition_product_barcode_conflict",
                 )
-        return self._products.save(db, restored)
+        saved = self._products.save(db, restored)
+        # "Nicht vorschlagen" lives in ``details``, which a save leaves alone.
+        self._products.set_not_suggest(
+            db, entity_id, merged.get(NOT_SUGGEST_KEY) is True
+        )
+        return self._products.get(db, entity_id) or saved
 
 
 def _caffeine(value: Any) -> float | None:

@@ -139,7 +139,15 @@ foods together, sorted by name, each with its `origin`, `fetched_at`, favourite
 flag, `missing_fields` and `filled_fields`; `q` searches name, brand and EAN. A
 food whose EAN an own product holds appears only as that product. Every entry
 has the same actions: a stored food can be a favourite (kept across re-checks),
-be used for a meal like an own product, and be edited. An edit changes only the
+be used for a meal like an own product, and be edited.
+`POST /api/nutrition/products/favorite` also takes the id of a database food a
+search returned (`bls:...`, `off:...`, `yazio:...`) that is not stored yet: it
+is stored first, then marked. "Nicht vorschlagen" (#4993) keeps a product, a
+stored food or a saved meal out of every meal plan: `POST
+/api/nutrition/products/not-suggest` sets it on products and stored foods, and
+`POST /api/nutrition/templates/favorite` and `.../not-suggest` set the star and
+the flag of a saved meal; each change is in the history with an undo
+reference. No UI control exists yet, and no MCP tool sets either flag. An edit changes only the
 nutrient values; each edited field is marked `manual`, a re-check keeps it
 instead of the database's value, and the edit is in the change history and can
 be undone. "Aktualisieren" of an own product with an EAN checks the databases

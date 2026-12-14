@@ -392,6 +392,56 @@ class FoodDatabaseServiceMirrorTests(MirrorFixture):
         )
         return library
 
+    def test_starring_a_search_hit_stores_it_first_and_an_unknown_id_is_refused(self):
+        catalog = self.library().product_catalog
+        # A BLS food is no stored row yet (the file is read in memory); the star
+        # keeps it in the mirror, with its values and origin (#4993).
+        self.assertIsNone(self.mirror.get("bls:C133000"))
+        starred = catalog.set_favorite("bls:C133000", True)
+        self.assertEqual((starred["favorite"], starred["origin"]), (1, "bls"))
+        self.assertEqual(starred["name"], "Hafer Flocken")
+        self.assertEqual(self.mirror.get("bls:C133000")["per_100"]["kcal"], 348)
+        # An Open Food Facts hit is fetched by the lookup path that stores it.
+        self.assertEqual(catalog.set_favorite(f"off:{BARCODE}", True)["favorite"], 1)
+        self.assertEqual(self.off.calls, [("product", BARCODE)])
+        self.assertEqual(catalog.set_favorite("bls:C133000", False)["favorite"], 0)
+        for food_id, value, status in (
+            ("bls:X999999", True, 404),
+            ("off:4000000000017x", True, 404),
+            ("bls:C133001", False, 404),
+            ("nope", True, 404),
+        ):
+            with (
+                self.subTest(food_id=food_id),
+                patch.object(self.off, "product", side_effect=AssertionError),
+                self.assertRaises(AppError) as raised,
+            ):
+                catalog.set_favorite(food_id, value)
+            self.assertEqual(raised.exception.status, status)
+        self.assertIsNone(self.mirror.get("bls:X999999"))
+
+    def test_not_suggest_of_a_stored_food_survives_a_re_check(self):
+        catalog = self.library().product_catalog
+        food_id = f"off:{BARCODE}"
+        self.mirror.store([food()])
+        with change_history.collect_changes() as changes:
+            marked = catalog.set_not_suggest(food_id, True)
+        self.assertIs(marked["not_suggest"], True)
+        self.assertEqual(
+            [(c["entity_type"], c["action"]) for c in changes],
+            [("food_database_entry", "update")],
+        )
+        # The same value again records nothing.
+        with change_history.collect_changes() as again:
+            catalog.set_not_suggest(food_id, True)
+        self.assertEqual(again, [])
+        self.now += timedelta(days=100)
+        self.off.product = lambda barcode: food(name="Haselnuss Riegel neu")
+        self.assertEqual(
+            self.service.refresh_stored(food_id)["name"], "Haselnuss Riegel neu"
+        )
+        self.assertIs(self.mirror.get(food_id)["not_suggest"], True)
+
     def test_a_re_check_keeps_the_athletes_edit_and_the_favorite(self):
         catalog = self.library().product_catalog
         food_id = f"off:{BARCODE}"

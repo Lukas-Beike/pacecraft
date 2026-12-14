@@ -546,6 +546,23 @@ The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were 
 
 Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: Favourites, exclusions and new foods in meal plans
+The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list (#4993). `check_meal_plan` SHALL resolve a `food_id` item with the food database's values and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
+
+#### Scenario: Not suggested
+- **WHEN** a starred product is marked "nicht vorschlagen"
+- **THEN** it leaves `favorites`, `usual_meals`, `usual_foods` and `saved_meals` and is named in `not_suggested`; clearing the flag brings it back.
+
+#### Scenario: A new food
+- **WHEN** a draft holds a product no confirmed meal used
+- **THEN** it names the product in `new_foods` and counts once in `new_dishes_planned`; after a confirmed meal used the product, neither shows it.
+
+#### Scenario: Referenced and own values
+- **WHEN** a day holds 50 g of a database oat food by `food_id` and an item with stated numbers
+- **THEN** the first has the database's 174 kcal and `values` `referenced`, the second `own`.
+
+Evidence: `backend/nutrition/meal_plan.py::favorites`, `backend/nutrition/meal_plan.py::new_foods`; `backend/nutrition/catalog.py::set_not_suggest`, `backend/nutrition/meal_library.py::set_template_flag`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_history.py`.
+
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
 
