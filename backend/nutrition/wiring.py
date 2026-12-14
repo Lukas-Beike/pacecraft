@@ -692,6 +692,7 @@ def build_nutrition(
             saved,
             lambda: state.get(SHOPPING_KEY),
             lambda value: state.set(SHOPPING_KEY, value),
+            lambda: pot_remainders()["pots"],
         )
 
     def meal_plan() -> MealPlanService:

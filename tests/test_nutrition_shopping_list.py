@@ -111,6 +111,63 @@ DRAFTS = [
 ]
 
 
+def _pot_draft(draft_id: str, day: str, amount: str, **extra: Any) -> dict[str, Any]:
+    """A draft of the pot "Chili" (#5000): 100 g Skyr in its basis per draft."""
+    return {
+        **_draft(
+            draft_id,
+            f"Chili · {amount}: Bohnen",
+            _composite(_product(SKYR, 100)),
+        ),
+        "meal_date": day,
+        "logged_at": f"{day}T19:00:00",
+        **extra,
+    }
+
+
+CHILI = {
+    "template_id": "t-chili",
+    "name": "Chili",
+    "cooked_weight_g": 2400.0,
+    "remaining_g": 900.0,
+}
+
+
+class PotShoppingTests(unittest.TestCase):
+    """Drafts a cooked pot's remainder covers buy nothing (#5000)."""
+
+    def _read(self, drafts: list[dict[str, Any]], pots: list[Any]) -> dict[str, Any]:
+        service = _service(drafts, {})
+        service._pots = lambda: pots
+        return service.read()
+
+    def test_the_remainder_covers_the_earliest_drafts_and_a_part_of_the_next(
+        self,
+    ) -> None:
+        drafts = [
+            # Linked by template_id; a share of the pot is that share of its cook.
+            _pot_draft("a", "2026-12-13", "0,25 Portionen", template_id="t-chili"),
+            # Before v41: by its name; 600 g of which 300 g are left to cover.
+            _pot_draft("b", "2026-12-14", "600 g von 2400 g"),
+            # Its grams cannot be read: bought whole.
+            _pot_draft("c", "2026-12-15", "etwas", template_id="t-chili"),
+            # Another pot's draft is not this pot's.
+            _pot_draft("d", "2026-12-15", "600 g von 2400 g", template_id="t-other"),
+        ]
+        read = self._read(drafts, [CHILI])
+        # a: 0 of 100 g, b: half (300 of 600 g uncovered), c and d whole.
+        self.assertEqual([250.0], [row["amount"] for row in read["items"]])
+        self.assertEqual([{"name": "Chili", "covered_g": 900.0}], read["from_pots"])
+
+    def test_without_a_remainder_every_draft_buys_again(self) -> None:
+        drafts = [_pot_draft("a", "2026-12-13", "600 g von 2400 g")]
+        self.assertEqual([], self._read(drafts, [CHILI])["items"])
+        read = self._read(drafts, [])
+        self.assertEqual(
+            ([100.0], []), ([r["amount"] for r in read["items"]], read["from_pots"])
+        )
+
+
 class ShoppingListTests(unittest.TestCase):
     def test_rows_total_the_products_of_every_draft_with_packages_and_text_rows(
         self,
