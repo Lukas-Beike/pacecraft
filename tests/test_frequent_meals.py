@@ -599,5 +599,23 @@ class WeekTemplateTests(unittest.TestCase):
         )
 
 
+class OncePerDayTests(unittest.TestCase):
+    def test_a_bulk_copy_reads_each_days_target_once(self) -> None:
+        from datetime import date
+
+        from backend.nutrition.wiring import _once_per_day
+
+        reads: list[date] = []
+
+        def read(day: date) -> int:
+            reads.append(day)
+            return day.day
+
+        target = _once_per_day(read)
+        days = [date(2026, 12, 14), date(2026, 12, 14), date(2026, 12, 15)]
+        self.assertEqual([14, 14, 15], [target(day) for day in days])
+        self.assertEqual([date(2026, 12, 14), date(2026, 12, 15)], reads)
+
+
 if __name__ == "__main__":
     unittest.main()

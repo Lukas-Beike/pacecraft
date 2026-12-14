@@ -104,7 +104,7 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   refresh, meal (template) deletes; no other delete, full resync or sync. Lesend/`read_write` never write. No
   guard trusts clients. Phone: Remote Control into Claude Code.
 - Explicit current-data requests refresh through existing sync before coaching
-  where supported; never refresh every request.
+  where supported; never refresh every request unconditionally.
 - The app calls no model provider (#4404).
 - `APP_VERSION` in `server.py` must match the release tag. Daily release version
   changes require a PR, never a direct protected-`main` push; publishing rejects
@@ -142,7 +142,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
 - Never relax a guard, test, or check to make something pass. Report behavior,
   evidence, and unrun checks. Keep temporary plans and reports out of tracked
   source.
-- On Windows, write file content and edit scripts with Write or Edit,
+- On Windows, write files and edit scripts with Write or Edit,
   never through a heredoc or a `-c` one-liner (#2723).
 - Stop line growth: answer a static-analysis finding without splitting a module
   into more files, pass-through classes, or wrapper functions; if it cannot be

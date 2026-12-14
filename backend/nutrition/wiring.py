@@ -258,6 +258,19 @@ class NutritionServices:
 type InputsRead = Callable[[], tuple[date, EnergyInputs | None]]
 
 
+def _once_per_day(read: Callable[[date], Any]) -> Callable[[date], Any]:
+    """``read`` with each day's answer kept for the life of the returned
+    function, e.g. one copy of many drafts (#5004)."""
+    known: dict[date, Any] = {}
+
+    def once(day: date) -> Any:
+        if day not in known:
+            known[day] = read(day)
+        return known[day]
+
+    return once
+
+
 def _history_inputs(
     read: Callable[[], tuple[date, OwnHistory]],
 ) -> tuple[date, EnergyInputs | None]:
@@ -424,25 +437,33 @@ def build_nutrition(
             on_draft=keep_plan_target,
         )
 
-    def keep_plan_target(db: Any, draft: Mapping[str, Any]) -> None:
+    def keep_plan_target(
+        db: Any,
+        draft: Mapping[str, Any],
+        day_target: Callable[[date], Any] = lambda day: meal_plan().day_target(day),
+    ) -> None:
         # Inside the draft's transaction: a refused save keeps nothing (#4994).
         day = date.fromisoformat(str(draft["meal_date"]))
         kept = snapshots_with(
             ctx.key_values.get(db, PLAN_TARGETS_KEY),
             str(draft["id"]),
             day,
-            meal_plan().day_target(day),
+            day_target(day),
             ctx.clock.now().date(),
         )
         ctx.key_values.set(db, PLAN_TARGETS_KEY, kept)
 
     def frequent_meals() -> FrequentMealsService:
+        # One copy or template apply reads each day's target once (Fable, #5004).
         return FrequentMealsService(
             ctx.database(),
             NutritionRepository(utc_now),
             ctx.clock.now,
             intervals_push().changed,
-            on_draft=keep_plan_target,
+            on_draft=partial(
+                keep_plan_target,
+                day_target=_once_per_day(lambda day: meal_plan().day_target(day)),
+            ),
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
