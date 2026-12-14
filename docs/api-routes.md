@@ -894,7 +894,7 @@ Errors: 404 "Mahlzeit nicht gefunden."; 404 "An diesem Tag gibt es keine
 Mahlzeit dieser Art."; 400 for a bad date or meal type as in
 `GET /api/nutrition/frequent`; 400 "ids (eine Liste) und planned true sind
 erforderlich."; 400 "Nur erfasste Mahlzeiten lassen sich als Entwurf
-kopieren."; 400 `too_many_meals` for more than 30 `ids`; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
+kopieren."; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
 sieben Tagen.".
 
 ### `POST /api/nutrition/entry/session`

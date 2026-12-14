@@ -281,8 +281,6 @@ class FrequentMealsTests(unittest.TestCase):
             ({"ids": [eaten["id"], "nope"], "planned": True}, 404, None),
             ({"ids": [], "planned": True}, 400, None),
             ({"ids": None, "planned": True}, 400, None),
-            # At most 30 ids, counted before any write.
-            ({"ids": [eaten["id"]] * 31, "planned": True}, 400, "too_many_meals"),
             (
                 {"ids": [eaten["id"]], "planned": True, "meal_date": "2026-10-02"},
                 400,
@@ -300,9 +298,16 @@ class FrequentMealsTests(unittest.TestCase):
                 (raised.exception.status, getattr(raised.exception, "reason", None)),
                 (status, reason),
             )
+        # With a limit (MCP, 30) more ids are refused before any write; the
+        # app copies a day uncapped.
+        with self.assertRaises(AppError) as capped:
+            self.frequent.relog({"ids": [eaten["id"]] * 31, "planned": True}, limit=30)
+        self.assertEqual("too_many_meals", capped.exception.reason)
         with self.manager.reader() as db:
             row = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
         self.assertEqual(row["n"], 2)
+        copied = self.frequent.relog({"ids": [eaten["id"]] * 31, "planned": True})
+        self.assertEqual(1, len(copied["entries"]))
 
 
 class WeekTemplateTests(unittest.TestCase):

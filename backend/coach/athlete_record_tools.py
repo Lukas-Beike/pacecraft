@@ -181,7 +181,8 @@ class CoachAthleteRecordToolService:
                     "ids": payload.get("ids"),
                     "meal_date": payload.get("meal_date"),
                     "planned": True,
-                }
+                },
+                limit=MAX_COPY_DRAFTS,
             )
             return {"ok": True, "entries": copied["entries"]}
         if name == "save_week_template":

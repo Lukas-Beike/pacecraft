@@ -138,19 +138,20 @@ class FrequentMealsService:
             "previous": {"date": previous, "count": min(copied, MAX_COPY)},
         }
 
-    def relog(self, payload: Any) -> dict[str, Any]:
+    def relog(self, payload: Any, limit: int | None = None) -> dict[str, Any]:
         """Copy one stored entry (``id``) or the meals of one day and type (``from_date``
         with ``meal_type``) onto ``meal_date`` (default today) as new entries.
 
         A ``meal_type`` with an ``id`` puts the copy in that meal. Chosen eaten
         entries (``ids`` with ``planned`` true) become drafts of ``meal_date`` at
-        their time and type."""
+        their time and type, at most ``limit`` of them (MCP, #5004; the app
+        copies a day uncapped)."""
         if not isinstance(payload, dict):
             raise AppError(400, "Ernährungseintrag muss ein Objekt sein.")
         today = self._local_now().date().isoformat()
         target_day = validate_iso_date(payload.get("meal_date") or today)
         if "ids" in payload:
-            return self._copy_as_drafts(payload, target_day)
+            return self._copy_as_drafts(payload, target_day, limit)
         target_type = (
             _meal_type(payload["meal_type"]) if payload.get("meal_type") else None
         )
@@ -234,14 +235,16 @@ class FrequentMealsService:
         entry = normalize_nutrition_entry(raw, local_now_factory=self._local_now)
         return self._store(db, {**entry, "planned": True}, snapshot.get("template_id"))
 
-    def _copy_as_drafts(self, payload: dict[str, Any], day: str) -> dict[str, Any]:
+    def _copy_as_drafts(
+        self, payload: dict[str, Any], day: str, limit: int | None
+    ) -> dict[str, Any]:
         ids = payload["ids"]
         if payload.get("planned") is not True or not isinstance(ids, list) or not ids:
             raise AppError(400, "ids (eine Liste) und planned true sind erforderlich.")
-        if len(ids) > MAX_COPY_DRAFTS:
+        if limit is not None and len(ids) > limit:
             raise AppError(
                 400,
-                f"Höchstens {MAX_COPY_DRAFTS} Mahlzeiten lassen sich auf einmal kopieren.",
+                f"Höchstens {limit} Mahlzeiten lassen sich auf einmal kopieren.",
                 reason="too_many_meals",
             )
         with self._database_manager.unit_of_work() as db:
