@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-156 keys and 14 key patterns; `<value>` stands for a value the code computes.
+157 keys and 14 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -135,6 +135,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `openai_rate_limits` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `openai_usage` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
+| `plan_targets` | backend/nutrition/wiring.py:build_nutrition.keep_plan_target | - | yes | - | - |
 | `profile` | backend/db/bootstrap.py:apply_startup_invariants<br>backend/db/migrations.py:_v36_profile<br>backend/db/repositories.py:ProfileRepository.set<br>backend/privacy.py:PrivacyDeleteService.delete | - | no | yes | rewritten |
 | `provider_credentials` | backend/db/migrations.py:_v35_credentials<br>backend/db/migrations.py:_v36_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | backend/db/migrations.py:_v35_credentials<br>backend/db/migrations.py:_v36_credentials<br>backend/provider_credentials.py:ProviderCredentialService.update | no | - | - |
 | `push_counts` | backend/push/service.py:PushService.settle | - | yes | - | - |

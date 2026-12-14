@@ -139,6 +139,15 @@ class NutritionHttpApiTests(unittest.TestCase):
             },
             set(sent["plan"]),
         )
+        # #4994: a target moved since planning reaches the diary's tiles.
+        moved = {"planned_with": {"kcal": 2500}, "now": {"kcal": 2700}}
+        plan.draft_day.return_value = {**found, "target_changed": moved}
+        self.handler.send_json.reset_mock()
+        dispatch_route(routes, self.handler, "/api/nutrition/day")
+        self.assertEqual(
+            moved, self.handler.send_json.call_args.args[1]["plan"]["target_changed"]
+        )
+        plan.draft_day.return_value = found
         # A failing check leaves the day readable without a plan.
         plan.draft_day.side_effect = AppError(503, "weg")
         self.handler.send_json.reset_mock()

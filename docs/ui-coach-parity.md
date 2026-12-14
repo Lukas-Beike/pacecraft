@@ -40,7 +40,7 @@ that added a row conflicted on it (#4092).
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |
 | Nutrition | Take a draft meal of a meal plan over as eaten (#4932) | Tagebuch draft "Gegessen" `POST /api/nutrition/entry/confirm` | `update_nutrition_entry` (`eaten`) | receipt, undo | both | |
-| Nutrition | Plan a draft meal for today to today + 3 (#4978) | Tagebuch "+ Entwurf" `POST /api/nutrition/entry`, `POST /api/nutrition/templates/log` (`planned`) | `save_nutrition_entry`, `log_nutrition_template` (`planned`) | receipt, undo | both | |
+| Nutrition | Plan a draft meal for today to today + 7 (#4978) | Tagebuch "+ Entwurf" `POST /api/nutrition/entry`, `POST /api/nutrition/templates/log` (`planned`) | `save_nutrition_entry`, `log_nutrition_template` (`planned`) | receipt, undo | both | |
 | Nutrition | Sum a draft day against its targets (#4932, #4978) | Tagebuch "Tag mit Plan" `GET /api/nutrition/day` (`plan`) | `check_meal_plan` | stores nothing | both | |
 | Nutrition | Log a saved product as a meal | Produkt dialog `POST /api/nutrition/entry` | `save_nutrition_entry` | receipt, undo | both | |
 | Nutrition | Log a composed meal from several foods, with an estimated component ("Schätzung hinzufügen": name, kcal, macros, "Mengen nur geschätzt") | Produkte "Mahlzeit zusammenstellen" `POST /api/nutrition/entry` (`estimate` component, `estimate_uncertain`) | `save_nutrition_entry` | receipt, undo | both | |

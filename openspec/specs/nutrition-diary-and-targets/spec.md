@@ -486,7 +486,7 @@ An entry with a known time SHALL count by its time, whatever its meal type: befo
 Evidence: `backend/nutrition/session_fuelling.py::read_long_session_fuelling`, `backend/nutrition/session_fuelling.py::assign`, `backend/nutrition/session_fuelling.py::entry_sessions`, `backend/nutrition/sync_status.py::_add_sessions`, `backend/nutrition/diary.py::NutritionDiaryService._linked`, `public/nutrition.js::nutritionSessionBlock`; `tests/test_nutrition_session_fuelling.py`, `tests/nutrition-history.test.cjs::a diary card names the session of a slot entry and links the one the athlete picks`.
 
 ### Requirement: Meal plan facts
-The system SHALL read, for today to today + 3, each day's kcal target (priced as tomorrow's, with the goal's deficit of that day), its macro ranges and 2 g/kg protein target, its planned Intervals.icu sessions with fuelling windows, today's intake so far, and the meals of the last 28 days grouped with count, usual type, time, amount, nutrients, fibre and energy shares (#4932). The app plans nothing itself.
+The system SHALL read, for today to today + 7, each day's kcal target (priced as tomorrow's, with the goal's deficit of that day), its macro ranges and 2 g/kg protein target, its planned Intervals.icu sessions with fuelling windows, today's intake so far, and the meals of the last 28 days grouped with count, usual type, time, amount, nutrients, fibre and energy shares (#4932). The app plans nothing itself.
 
 #### Scenario: A usual meal before a session
 - **WHEN** a usual meal takes 60 % of its energy from carbohydrate, 10 % from fat and 15 % from protein and its fibre is unknown
@@ -497,6 +497,19 @@ The system SHALL read, for today to today + 3, each day's kcal target (priced as
 - **THEN** the first ride, long as the session fuelling list counts it (#4912), has 1-4 g/kg carbohydrates 1-4 h before it, the staged g/h during it and a window to 12:00 after it with 1.0-1.2 g/kg per hour until 14:00; the second, with no session within 8 h after it, has the window without a gram target.
 
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
+
+### Requirement: Meal plan week and changed targets
+The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
+
+#### Scenario: An unreadable target
+- **WHEN** the day's target cannot be read while a draft is saved
+- **THEN** the draft is saved and keeps no target.
+
+#### Scenario: The target moved after planning
+- **WHEN** a draft for tomorrow was saved against 2500 kcal and tomorrow's target is now 2700 kcal with the same carbohydrate range
+- **THEN** tomorrow carries `target_changed` with both targets, and none once the target is back within 5 %; a refused draft save keeps no target.
+
+Evidence: `backend/nutrition/meal_plan.py::target_changed`; `tests/test_nutrition_meal_plan.py`; `tests/test_nutrition.py`.
 
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
@@ -565,7 +578,7 @@ The system SHALL let the athlete mark a diary day `complete` or `exclude` for th
 Evidence: `backend/nutrition/diary_day_marks.py`, `backend/nutrition/energy_balance.py::day_reason`; `tests/test_nutrition_day_marks.py`, `tests/test_energy_balance.py`.
 
 ### Requirement: The check of a proposed meal day
-The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 3 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.
+The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 7 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.
 
 #### Scenario: A proposed day is checked
 - **WHEN** a client checks a day of 150 g of a saved product at 07:00 and a saved meal at 12:30 before a 2 h ride at 16:00
@@ -574,7 +587,7 @@ The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed da
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.check`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Draft meals of a meal plan
-A diary entry MAY be a draft meal (`planned`) for today to today + 3, saved by an MCP client within the Schreibend scope or in the app (#4932). A draft SHALL count nowhere (day totals, ranges, the energy model, completeness, product usage, the Intervals.icu totals) until the athlete takes it over as eaten, by one tap or by the client on the athlete's word; a later day's draft cannot be eaten yet. Drafts of past days SHALL expire, each delete recorded in the change history without a receipt.
+A diary entry MAY be a draft meal (`planned`) for today to today + 7, saved by an MCP client within the Schreibend scope or in the app (#4932). A draft SHALL count nowhere (day totals, ranges, the energy model, completeness, product usage, the Intervals.icu totals) until the athlete takes it over as eaten, by one tap or by the client on the athlete's word; a later day's draft cannot be eaten yet. Drafts of past days SHALL expire, each delete recorded in the change history without a receipt.
 
 #### Scenario: A draft is taken over
 - **WHEN** a dinner draft of 700 kcal is saved for today and then taken over with 650 kcal
@@ -583,7 +596,7 @@ A diary entry MAY be a draft meal (`planned`) for today to today + 3, saved by a
 Evidence: `backend/nutrition/diary.py::NutritionDiaryService.confirm_draft`, `backend/db/repositories.py::NutritionRepository.list_by_range`; `tests/test_nutrition.py`, `tests/test_intervals_nutrition_push.py`.
 
 ### Requirement: Planning drafts in the diary
-The diary SHALL offer "+ Entwurf" for today to today + 3 (the athlete's "+ Mahlzeit" stays for today and the past) and save the draft through the entry and saved-meal routes with `planned`; a draft is never queued offline. A day with drafts SHALL carry `plan` (#4978): what it holds and plans (eaten + drafts) against its targets, answered by the same service as `check_meal_plan` for that day.
+The diary SHALL offer "+ Entwurf" for today to today + 7 (the athlete's "+ Mahlzeit" stays for today and the past) and save the draft through the entry and saved-meal routes with `planned`; a draft is never queued offline. A day with drafts SHALL carry `plan` (#4978): what it holds and plans (eaten + drafts) against its targets, answered by the same service as `check_meal_plan` for that day.
 
 #### Scenario: Planned totals against targets
 - **WHEN** a day holds a 520 kcal breakfast and drafts of 1,470 kcal
@@ -592,7 +605,7 @@ The diary SHALL offer "+ Entwurf" for today to today + 3 (the athlete's "+ Mahlz
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.draft_day`, `backend/http_api/nutrition.py::NutritionGetRoutes._plan_of`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_api_and_sync.py`, `e2e/nutrition-drafts.spec.js`.
 
 ### Requirement: Shopping list of the draft meals
-The system SHALL list the products of the draft meals of today to today + 3 (#4933): one row per product and unit with its total over every draft's components, the whole packages where its package size is known, and the drafts it stands in; the rest is listed as text. A check mark SHALL hold only while its row's total is unchanged. The MCP pack `shopping` serves the list read-only.
+The system SHALL list the products of the draft meals of today to today + 7 (#4933): one row per product and unit with its total over every draft's components, the whole packages where its package size is known, and the drafts it stands in; the rest is listed as text. A check mark SHALL hold only while its row's total is unchanged. The MCP pack `shopping` serves the list read-only.
 
 #### Scenario: Two drafts of one product
 - **WHEN** drafts of 300 g and 250 g of a product with a 450 g package are planned for today and tomorrow

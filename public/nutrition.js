@@ -746,11 +746,14 @@ function syncNutritionDateName() {
   document.querySelector("#nutritionToday").disabled = shown === today;
 }
 
-// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 3 (#4978); a day of null shows neither.
+// Draft meals reach from today this many days ahead, as the server's draft window (#4994).
+const NUTRITION_DRAFT_DAYS = 7;
+
+// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 7 (#4978); a day of null shows neither.
 function setNutritionAddButtons(day) {
   const today = todayIso();
   document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
-  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, 3);
+  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, NUTRITION_DRAFT_DAYS);
   if (day === null) document.querySelector("#nutritionShopping").hidden = true;
 }
 
@@ -817,7 +820,19 @@ function nutritionPlanTiles(plan) {
   ];
   return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
     h("h3", null, "Tag mit Plan"),
+    plan.target_changed ? h("p", "tab-sync-detail nutrition-plan-changed", nutritionPlanChangedText(plan.target_changed)) : null,
     ...rows.map(([label, value, target, where]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, `${target} · ${where}`))));
+}
+
+// The day's target moved since its drafts were planned (#4994): the old and the new kcal and carbohydrates.
+// The server names what moved (`fields`), so a few grams of a weigh-in's drift never show.
+function nutritionPlanChangedText({ planned_with: before = {}, now = {}, fields = [] }) {
+  const kcal = (value) => AppFormat.number(value, { digits: 0 });
+  const range = (value) => (Array.isArray(value) ? `${value[0]}–${value[1]}` : "–");
+  const parts = [];
+  if (fields.includes("kcal")) parts.push(`${kcal(before.kcal)} → ${kcal(now.kcal)} kcal`);
+  if (fields.includes("carbs_g")) parts.push(`Kohlenhydrate ${range(before.carbs_g)} → ${range(now.carbs_g)} g`);
+  return `Ziel geändert seit Planung: ${parts.join(" · ")}`;
 }
 
 // A draft meal of a meal plan (#4932): dashed, marked "Entwurf"; "Gegessen" takes it over at the tap's time.

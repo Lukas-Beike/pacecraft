@@ -1,10 +1,11 @@
-"""Meal plan facts for today to today + 3 and the check of a proposed day (#4932).
+"""Meal plan facts for today to today + 7 and the check of a proposed day (#4932).
 
 The app suggests nothing itself (#4404): an MCP client plans from these facts
 and checks its proposal here, so no sum is the model's own. Per day the facts
 are its targets, the planned sessions with their fuelling windows and, for
 today, what is already eaten; across the days the meals the athlete really ate
-in the last 28 days.
+in the last 28 days. Today to today + 3 are planned in full, the days after as
+a skeleton of dinners and pots (athlete, 2026-12-13, #4994).
 
 The windows reuse the existing rules for the session list's long sessions
 (``session_fuelling``, #4912): carbohydrates of 1 to 4 g/kg 1 to 4 hours before
@@ -15,6 +16,7 @@ The windows reuse the existing rules for the session list's long sessions
 
 from __future__ import annotations
 
+import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -24,7 +26,11 @@ from statistics import median
 from typing import Any, Final
 
 from backend.errors import AppError
-from backend.nutrition.diary import _logged_amount, _requested_amount
+from backend.nutrition.diary import (
+    DRAFT_DAYS_AHEAD,
+    _logged_amount,
+    _requested_amount,
+)
 from backend.nutrition.intake_totals import basis_value
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.models import (
@@ -39,7 +45,13 @@ from backend.nutrition.session_fuelling import (
     carbohydrate_per_hour,
 )
 
-HORIZON_DAYS: Final = 4
+HORIZON_DAYS: Final = DRAFT_DAYS_AHEAD + 1
+# The days planned in full; the rest is a skeleton (#4994).
+FULL_DAYS: Final = 4
+# Each draft's day target when it was saved, in key/value state, so a changed
+# target shows (#4994): more than 5 % kcal or another carbohydrate range.
+PLAN_TARGETS_KEY: Final = "plan_targets"
+TARGET_CHANGE_SHARE: Final = 0.05
 USUAL_DAYS: Final = 28
 USUAL_LIMIT: Final = 40
 MAX_ITEMS: Final = 30
@@ -394,6 +406,91 @@ def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]
     }
 
 
+def day_target(targets: Mapping[str, Any]) -> dict[str, Any]:
+    """What a draft was planned against: the day's kcal and carbohydrates."""
+    return {"kcal": targets.get("kcal"), "carbs_g": targets.get("carbs_g")}
+
+
+def _snapshots(raw: str | None) -> dict[str, dict[str, Any]]:
+    try:
+        kept = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(kept, dict):
+        return {}
+    return {k: v for k, v in kept.items() if isinstance(v, dict)}
+
+
+def snapshots_with(
+    raw: str | None,
+    draft_id: str,
+    day: date,
+    target: Mapping[str, Any] | None,
+    today: date,
+) -> str:
+    """The kept targets of the drafts (``PLAN_TARGETS_KEY``) after a draft of
+    ``day`` was saved (#4994): the day is planned again, so every draft of it
+    takes ``target``; without one (unreadable) the saved draft keeps none.
+    Past days are dropped."""
+    kept = {
+        k: v
+        for k, v in _snapshots(raw).items()
+        if str(v.get("date")) >= today.isoformat()
+    }
+    if target is None:
+        kept.pop(draft_id, None)
+        return json.dumps(kept, sort_keys=True)
+    snapshot = {"date": day.isoformat(), **target}
+    for key, value in list(kept.items()):
+        if value.get("date") == day.isoformat():
+            kept[key] = snapshot
+    kept[draft_id] = snapshot
+    return json.dumps(kept, sort_keys=True)
+
+
+def _moved(old: Any, new: Any) -> bool:
+    """Two known values more than 5 % apart; an unknown one says nothing."""
+    if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
+        return False
+    return abs(new - old) > TARGET_CHANGE_SHARE * abs(old)
+
+
+def changed_fields(then: Mapping[str, Any], now: Mapping[str, Any]) -> list[str]:
+    """What moved since planning: kcal more than 5 %, a carbohydrate bound more
+    than 5 % (a weigh-in's drift of a few grams is no change)."""
+    old, new = then.get("carbs_g") or [None, None], now.get("carbs_g") or [None, None]
+    return [
+        name
+        for name, moved in (
+            ("kcal", _moved(then.get("kcal"), now.get("kcal"))),
+            ("carbs_g", any(_moved(a, b) for a, b in zip(old, new, strict=False))),
+        )
+        if moved
+    ]
+
+
+def target_changed(
+    drafts: Sequence[Mapping[str, Any]],
+    raw: str | None,
+    now: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """The target a day's earliest draft was planned against when it has
+    changed since (#4994), else None; a draft without a kept target of its own
+    day (saved before #4994, or moved back by an undo) says nothing."""
+    kept = _snapshots(raw)
+    for draft in sorted(drafts, key=lambda d: str(d.get("created_at") or "")):
+        then = kept.get(str(draft.get("id")))
+        if not then or then.get("date") != draft.get("meal_date"):
+            continue
+        if fields := changed_fields(then, now):
+            return {
+                "planned_with": day_target(then),
+                "now": day_target(now),
+                "fields": fields,
+            }
+    return None
+
+
 def _against(value: float | None, target: Any) -> dict[str, Any]:
     """A sum against a range (below, within, above with the distance) or a
     single kcal target (its difference)."""
@@ -647,10 +744,12 @@ class PlanReads:
     product: Callable[[str, Any, str], Mapping[str, Any]]
     # A saved meal by its id (404 when unknown).
     template: Callable[[str], Mapping[str, Any]]
+    # The kept targets of the drafts (``PLAN_TARGETS_KEY``, #4994), None without.
+    planned_targets: Callable[[], str | None]
 
 
 class MealPlanService:
-    """Facts to plan today to today + 3 and the check of one proposed day."""
+    """Facts to plan today to today + 7 and the check of one proposed day."""
 
     def __init__(self, reads: PlanReads) -> None:
         self._reads = reads
@@ -697,21 +796,29 @@ class MealPlanService:
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
         )
         drafts = self._reads.drafts(today, days[-1])
-        return {
-            "weight_kg": weight,
-            "source": POSITION_STAND,
-            "days": [
+        planned = self._reads.planned_targets()
+        found = []
+        for n, day in enumerate(days):
+            facts = self._day(day, weight, kcal[day], sessions[day])
+            own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
+            changed = target_changed(own, planned, facts["targets"])
+            found.append(
                 {
-                    **self._day(day, weight, kcal[day], sessions[day]),
+                    **facts,
+                    "plan": "full" if n < FULL_DAYS else "skeleton",
                     **(
                         {"eaten": {"entries": len(eaten), **_sums(eaten)}}
                         if day == today
                         else {}
                     ),
-                    "drafts": _drafts_of(drafts, day),
+                    "drafts": _drafts_of(own, day),
+                    **({"target_changed": changed} if changed else {}),
                 }
-                for day in days
-            ],
+            )
+        return {
+            "weight_kg": weight,
+            "source": POSITION_STAND,
+            "days": found,
             "usual_meals": usual_meals(history, templates),
             "saved_meals": [
                 {
@@ -734,7 +841,7 @@ class MealPlanService:
         if day not in days:
             raise AppError(
                 400,
-                "Geprüft werden nur heute bis in drei Tagen.",
+                "Geprüft werden nur heute bis in sieben Tagen.",
                 reason="invalid_meal_plan",
             )
         items = [
@@ -756,7 +863,7 @@ class MealPlanService:
     def draft_day(self, day: date) -> dict[str, Any] | None:
         """A day's draft meals checked as ``check`` checks a proposal (#4978), so
         the diary and the MCP tool give one answer; None outside today to
-        today + 3 or without drafts."""
+        today + 7 or without drafts."""
         if day not in self._days():
             return None
         drafts = self._reads.drafts(day, day)
@@ -766,7 +873,26 @@ class MealPlanService:
             {**d, "at": d.get("logged_at") if d.get("logged_time_known") else None}
             for d in drafts
         ]
-        return self._checked(day, items)
+        checked = self._checked(day, items)
+        changed = target_changed(
+            drafts, self._reads.planned_targets(), checked["targets"]
+        )
+        return {**checked, **({"target_changed": changed} if changed else {})}
+
+    def day_target(self, day: date) -> dict[str, Any] | None:
+        """``day``'s kcal target and carbohydrate range now, kept with a saved
+        draft (#4994); None outside today to today + 7 or when it cannot be
+        read: as for the diary's plan, an unreadable target never refuses a
+        draft."""
+        if day not in self._days():
+            return None
+        try:
+            weight = self._reads.weight_kg()
+            kcal = kcal_targets(self._reads.energy_view(), [day])[day]
+            facts = self._day(day, weight, kcal, [])
+        except AppError, OSError, RuntimeError, ValueError:
+            return None
+        return day_target(facts["targets"])
 
     def _resolved(self, day: date, item: Mapping[str, Any]) -> dict[str, Any]:
         """One item with its nutrients from the saved product or meal, or its

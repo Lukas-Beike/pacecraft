@@ -359,7 +359,7 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 #### Scenario: Plan pack
 - **WHEN** a client reads the `plan` pack
-- **THEN** it holds today to today + 3 with each day's targets and planned sessions, today's intake so far, the usual meals of the last 28 days, the saved meals, the saved products and the profile
+- **THEN** it holds today to today + 7 with each day's targets and planned sessions, today's intake so far, the usual meals of the last 28 days, the saved meals, the saved products and the profile
 
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date

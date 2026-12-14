@@ -1,4 +1,4 @@
-"""The shopping list of the draft meals of today to today + 3 (#4933)."""
+"""The shopping list of the draft meals of today to today + 7 (#4933, #4994)."""
 
 from __future__ import annotations
 
@@ -182,7 +182,7 @@ class ShoppingListTests(unittest.TestCase):
         self.assertEqual(2, rows["package"]["packages"])
         self.assertIsNone(rows["ml"]["packages"])
 
-    def test_the_list_reads_the_drafts_of_today_to_plus_three(self) -> None:
+    def test_the_list_reads_the_drafts_of_today_to_plus_seven(self) -> None:
         asked: list[tuple[date, date]] = []
 
         def drafts(start: date, end: date) -> list[dict[str, Any]]:
@@ -197,9 +197,9 @@ class ShoppingListTests(unittest.TestCase):
             lambda value: None,
         )
         found = service.read()
-        self.assertEqual([(TODAY, date(2026, 12, 16))], asked)
+        self.assertEqual([(TODAY, date(2026, 12, 20))], asked)
         self.assertEqual(
-            ("2026-12-13", "2026-12-16", [], [], 0),
+            ("2026-12-13", "2026-12-20", [], [], 0),
             (
                 found["start"],
                 found["end"],
