@@ -525,6 +525,15 @@ For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only 
 
 Evidence: `backend/nutrition/meal_plan.py::past_draft`; `tests/test_nutrition_meal_plan.py`; `e2e/nutrition-drafts.spec.js`.
 
+### Requirement: Carbohydrates the evening before a long or hard session
+A meal plan day whose next day has a planned session of at least 90 minutes or at least 85 % intensity SHALL carry `evening_before` with its reason (long or hard) and 1.5 g/kg carbohydrate in g (athlete, 2026-12-15, #4999). `check_meal_plan` SHALL then report `evening_carbs`: the dinner items' carbohydrate against 1.5 g/kg as a note, unknown without carbohydrate or weight. The day's carbohydrate range SHALL stay unchanged.
+
+#### Scenario: A long ride tomorrow
+- **WHEN** tomorrow holds a 2 h ride and a 70 kg athlete's dinner has 80 g carbohydrate
+- **THEN** today carries `evening_before` with 105 g, and the check reports 1.14 g/kg with `below` true; a 45 min easy ride tomorrow marks nothing.
+
+Evidence: `backend/nutrition/meal_plan.py::evening_before`, `backend/nutrition/meal_plan.py::evening_carbs`; `tests/test_nutrition_meal_plan.py`.
+
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
 

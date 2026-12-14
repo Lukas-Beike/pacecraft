@@ -771,6 +771,118 @@ class MealPlanServiceTests(unittest.TestCase):
             (counted["meal_count"]["wanted"], counted["meal_count"]["matches"]),
         )
 
+    def test_the_evening_before_a_long_or_hard_session_is_marked(self) -> None:
+        # #4999: the next day's session of 90 minutes or 85 % intensity.
+        def marks(duration_s: float, intensity: float, **reads: Any) -> list[Any]:
+            session = {**RIDE, "duration_s": duration_s, "intensity": intensity}
+            service = mp.MealPlanService(
+                _reads(
+                    workouts=lambda day: [session] if str(day) == RIDE["date"] else [],
+                    **reads,
+                )
+            )
+            return [d.get("evening_before") for d in service.facts()["days"]]
+
+        long = marks(5400, 60)
+        self.assertEqual({"reason": "long", "carbs_g_min": 105}, long[0])
+        # Only the day before: not the session's own day nor the days after.
+        self.assertEqual([None] * 7, long[1:])
+        # A hard session under 90 minutes is hard.
+        self.assertEqual("hard", marks(3600, 85)[0]["reason"])
+        # A short easy session marks nothing; each limit decides.
+        self.assertIsNone(marks(5399, 84.9)[0])
+        self.assertIsNone(marks(3600, 70)[0])
+        # Without a weight the grams are unknown, the mark stays.
+        self.assertIsNone(marks(5400, 60, weight_kg=lambda: None)[0]["carbs_g_min"])
+        # The calendar's + 8 marks + 7.
+        late = {**RIDE, "date": "2026-12-20", "duration_s": 7200.0}
+        found = mp.MealPlanService(
+            _reads(workouts=lambda day: [late] if str(day) == late["date"] else [])
+        ).facts()["days"]
+        self.assertEqual("long", found[7]["evening_before"]["reason"])
+
+    def test_the_evening_check_sums_the_dinner_against_one_and_a_half_g_per_kg(
+        self,
+    ) -> None:
+        service = mp.MealPlanService(_reads())
+
+        def check(*dinner: float | None, day: str = "2026-12-12") -> dict[str, Any]:
+            items = [
+                {"name": "x", "kcal": 1, "carbs_g": g, "meal_type": "dinner"}
+                for g in dinner
+            ]
+            # Other meals, proposed and eaten (08:00 breakfast), never count.
+            items.append({"kcal": 1, "carbs_g": 300, "meal_type": "lunch"})
+            return service.check({"date": day, "items": items})
+
+        found = check(50, 45)["evening_carbs"]
+        self.assertEqual(95.0, found["carbs_g"])
+        self.assertEqual((1.36, 1.5, True), (
+            found["g_per_kg"], found["min_g_per_kg"], found["below"]
+        ))  # fmt: skip
+        # The boundary: 105 g at 70 kg is 1.5 g/kg, not below.
+        self.assertIs(False, check(105)["evening_carbs"]["below"])
+        self.assertIs(True, check(104.9)["evening_carbs"]["below"])
+        self.assertEqual(0.0, check()["evening_carbs"]["carbs_g"])
+        # An unknown carbohydrate or weight is never guessed.
+        unknown = check(50, None)["evening_carbs"]
+        self.assertEqual((None, None, None), (
+            unknown["carbs_g"], unknown["g_per_kg"], unknown["below"]
+        ))  # fmt: skip
+        unweighed = mp.MealPlanService(_reads(weight_kg=lambda: None)).check(
+            {
+                "date": "2026-12-12",
+                "items": [{"kcal": 1, "carbs_g": 50, "meal_type": "dinner"}],
+            }
+        )["evening_carbs"]
+        self.assertEqual(
+            (50.0, None, None),
+            (unweighed["carbs_g"], unweighed["g_per_kg"], unweighed["below"]),
+        )
+
+        # One gram threshold, rounded up so it never sits below 1.5 g/kg:
+        # 70.2 kg (105.3 g) and 71 kg (106.5 g) need 106 g and 107 g.
+        def dinner_at(weight_kg: float, grams: float) -> bool | None:
+            service = mp.MealPlanService(_reads(weight_kg=lambda: weight_kg))
+            items = [{"kcal": 1, "carbs_g": grams, "meal_type": "dinner"}]
+            found = service.check({"date": "2026-12-12", "items": items})
+            return found["evening_carbs"]["below"]
+
+        self.assertEqual((False, True, False, True), (
+            dinner_at(70.2, 106), dinner_at(70.2, 105.9),
+            dinner_at(71.0, 107), dinner_at(71.0, 106.5),
+        ))  # fmt: skip
+        self.assertEqual(107, mp.evening_min_g(71.0))
+        # An untyped item is typed by its time, as saving it would type it.
+        timed = service.check(
+            {
+                "date": "2026-12-12",
+                "items": [{"kcal": 1, "carbs_g": 120, "time": "19:00"}],
+            }
+        )["evening_carbs"]
+        self.assertEqual((120.0, False), (timed["carbs_g"], timed["below"]))
+        # One of unknown meal and time may be the dinner: no shortfall claimed.
+        loose = [
+            {"kcal": 1, "carbs_g": 50, "meal_type": "dinner"},
+            {"kcal": 1, "carbs_g": 80},
+        ]
+        found = service.check({"date": "2026-12-12", "items": loose})["evening_carbs"]
+        self.assertEqual((50.0, None), (found["carbs_g"], found["below"]))
+        # A day without a long or hard session next has no such check.
+        self.assertNotIn("evening_carbs", check(50, day="2026-12-13"))
+        # The draft day computes it as the check does (the diary shows no tile:
+        # a visual change waits for its mockup); eaten dinner counts.
+        dinner = _entry(
+            "2026-12-12", "19:00", id="d9", meal_type="dinner", carbs_g=80.0
+        )
+        early = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+        drafted = mp.MealPlanService(
+            _reads(drafts=lambda start, end: [dinner], now=lambda: early)
+        )
+        found = drafted.draft_day(TODAY)
+        assert found is not None
+        self.assertEqual(80.0, found["evening_carbs"]["carbs_g"])
+
     def test_check_resolves_products_and_a_pot_by_cooked_grams(self) -> None:
         result = mp.MealPlanService(_reads()).check(
             {
