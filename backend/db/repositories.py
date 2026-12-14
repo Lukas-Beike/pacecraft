@@ -7,7 +7,7 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 
@@ -530,6 +530,29 @@ class NutritionProductRepository:
     def get_any(self, db: Any, product_id: str) -> dict[str, Any] | None:
         """An own product, else a stored database food."""
         return self.get(db, product_id) or self.get_database(db, product_id)
+
+    @staticmethod
+    def group_hints(db: Any, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """What the meal plan's food groups read of the stored products of
+        ``ids`` (#4993): the manual tag and the database's categories, kept in
+        ``details``; a product with neither is absent."""
+        wanted = sorted(set(ids))
+        found: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start : start + 500]
+            for row in db.execute(
+                "SELECT id, details FROM nutrition_products WHERE id IN "
+                f"({','.join('?' * len(chunk))})",
+                chunk,
+            ):
+                details = json.loads(row["details"])
+                if hint := {
+                    key: details[key]
+                    for key in ("food_group", "categories")
+                    if details.get(key)
+                }:
+                    found[row["id"]] = hint
+        return found
 
     def _listed(self, row: Any) -> dict[str, Any]:
         product = self._row(row)
