@@ -44,6 +44,8 @@ class NutritionHttpApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.handler = Mock()
         self.diary_service = Mock()
+        # A day without drafts unless a test plans some (#5032 reads each one).
+        self.diary_service.drafts.return_value = []
         self.meal_library_service = Mock()
         self.nutrition_refresh_service = Mock()
         self.local_now = lambda: datetime(2026, 9, 24, 12, 0, tzinfo=UTC)
@@ -139,6 +141,20 @@ class NutritionHttpApiTests(unittest.TestCase):
             },
             set(sent["plan"]),
         )
+        # #5032: at 12:00 today the 08:00 draft is missed, the 19:00 one ahead.
+        self.assertFalse(sent["drafts"][0]["missed"])
+        timed = {"meal_date": "2026-09-24", "logged_time_known": True}
+        self.diary_service.drafts.return_value = [
+            {"id": "d0", **timed, "logged_at": "2026-09-24T08:00"},
+            {"id": "d1", **timed, "logged_at": "2026-09-24T19:00"},
+        ]
+        self.handler.send_json.reset_mock()
+        dispatch_route(routes, self.handler, "/api/nutrition/day")
+        self.assertEqual(
+            [True, False],
+            [d["missed"] for d in self.handler.send_json.call_args.args[1]["drafts"]],
+        )
+        self.diary_service.drafts.return_value = [{"id": "d1"}]
         # #4994: a target moved since planning reaches the diary's tiles.
         moved = {"planned_with": {"kcal": 2500}, "now": {"kcal": 2700}}
         plan.draft_day.return_value = {**found, "target_changed": moved}
@@ -154,7 +170,8 @@ class NutritionHttpApiTests(unittest.TestCase):
         dispatch_route(routes, self.handler, "/api/nutrition/day")
         self.assertIsNone(self.handler.send_json.call_args.args[1]["plan"])
         self.assertEqual(
-            [{"id": "d1"}], self.handler.send_json.call_args.args[1]["drafts"]
+            [{"id": "d1", "missed": False}],
+            self.handler.send_json.call_args.args[1]["drafts"],
         )
 
     def test_day_reference_uses_weight_and_logged_energy(self) -> None:

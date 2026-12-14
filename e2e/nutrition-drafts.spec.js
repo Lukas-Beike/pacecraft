@@ -55,6 +55,53 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 780 kcal");
 });
 
+// #5032: today's draft past its time without "Gegessen" is greyed "nicht übernommen" and counts nowhere; the
+// tiles name the whole day's target and the distance to it, "Offene Kalorien" stays on the target so far.
+test("@responsive a past draft of today counts nowhere and the tiles name the whole-day target", async ({ page }) => {
+  await page.route("**/api/nutrition/day**", async (route) => {
+    const day = new URL(route.request().url()).searchParams.get("date") || await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
+    const breakfast = meal(day, "e1", "07:30", "Brötchen von Hand", 2000, false);
+    const past = { ...meal(day, "d0", "08:00", "Müsli laut Plan", 700, true), missed: true };
+    const ahead = { ...meal(day, "d1", "23:30", "Nudeln laut Plan", 900, true), missed: false };
+    return route.fulfill({ json: {
+      ok: true, date: day, entry_count: 1, entries: [breakfast], drafts: [past, ahead],
+      total_kcal: 2000, total_carbs_g: 50, total_protein_g: 20, total_fat_g: 10,
+      plan: {
+        against_targets: {
+          kcal: { value: 2900, target: 3758, difference: -858 },
+          carbs_g: { value: 300, target: [420, 700], status: "below", by: 120 },
+          fat_g: { value: 100, target: [60, 90], status: "above", by: 10 },
+        },
+        protein_target: { value: 140, target: 140, difference: 0 },
+      },
+    } });
+  });
+  await page.goto("/#nutrition/diary");
+  const missed = page.locator("#nutritionEntries .nutrition-draft-missed");
+  await expect(missed).toHaveCount(1);
+  await expect(missed).toContainText("Müsli laut Plan");
+  await expect(missed).toContainText("nicht übernommen");
+  await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 900 kcal");
+  const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
+  await expect(tiles).toHaveCount(4);
+  await expect(tiles.nth(0)).toContainText("Ziel ganzer Tag 3.758 kcal · noch 858 kcal");
+  await expect(tiles.nth(1)).toContainText("Ziel ganzer Tag 420–700 g · noch 120 g");
+  await expect(tiles.nth(2)).toContainText("Ziel ganzer Tag 140 g · erreicht");
+  await expect(tiles.nth(3)).toContainText("Ziel ganzer Tag 60–90 g · 10 g darüber");
+  // The tiles keep their words inside the screen at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const width = document.documentElement.clientWidth;
+    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *, #nutritionEntries .nutrition-draft-missed *")]
+      .filter((element) => element.getClientRects().length && !(element instanceof SVGElement))
+      .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+});
+
 // #4978: "+ Entwurf" creates a draft for today to today + 7 through the real server; the day then says in
 // words where Gegessenes + Entwürfe stand against the targets. "+ Mahlzeit" stays for today and the past.
 test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan against the targets", async ({ page }) => {

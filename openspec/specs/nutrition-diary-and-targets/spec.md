@@ -507,6 +507,15 @@ The profile SHALL hold the meals (1 to 6) and snacks (0 to 4) a meal plan has on
 
 Evidence: `backend/athlete/profile.py::MEAL_COUNT_FIELDS`; `backend/nutrition/meal_plan.py::meal_structure`; `tests/test_nutrition_meal_plan.py`; `e2e/energy.spec.js`.
 
+### Requirement: Today's past drafts
+For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; "Offene Kalorien" names "Ziel bis jetzt".
+
+#### Scenario: Logged by hand instead of taken over
+- **WHEN** at 12:00 today a meal of 2,000 kcal was logged by hand and the drafts of 08:00 (700 kcal) and 19:00 (900 kcal) stand
+- **THEN** the plan sums 2,000 + 900 kcal and the 08:00 draft is greyed "nicht übernommen".
+
+Evidence: `backend/nutrition/meal_plan.py::past_draft`; `tests/test_nutrition_meal_plan.py`; `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
 
