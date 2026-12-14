@@ -124,10 +124,21 @@ test("a draft's components become the composer's rows and its save sends them as
     { kind: "database", food_id: "bls:C133000", amount: 50, unit: "g" },
     { kind: "estimate", name: "Kaffee mit Milch", amount: 1, unit: "portion", kcal: 40, carbs_g: 3, protein_g: null, fat_g: 2 },
   ]);
+  // A meal marked "Menge geschätzt" keeps the mark on its estimate rows; an unmarked one has none.
+  assert.equal(prefill.rows[2].uncertain, false);
+  await context.openNutritionComposeFromDraft({ id: "d2", description: "Chili · 1 Portion: Topf", estimate_uncertain: true }, new FakeElement("button"));
+  assert.equal(opened[1].rows[2].uncertain, true);
+  assert.equal(opened[1].rows[0].uncertain, undefined);
+  // A saved meal's draft takes the saved meal's name, the part before the dot.
+  assert.equal(opened[1].name, "Chili");
+  // An estimate without energy stays unknown, never 0.
+  const unknown = context.nutritionComposeRowsOf([{ kind: "estimate", name: "Soße", amount: 1, unit: "portion", kcal: null, carbs_g: 4, protein_g: null, fat_g: null, nutrition_basis: { kind: "estimate" } }]);
+  assert.equal(unknown[0].component.kcal, null);
+  assert.equal(unknown[0].component.carbs_g, 4);
 });
 
 test("the composer opens with the prefilled name and rows and a draft that cannot be read says so", async () => {
-  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionQueuedMeal", "openNutritionCompose", "searchNutritionCompose"], {
+  const { context, dialogs, sent } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionQueuedMeal", "nutritionEstimateComponent", "nutritionComposeComponents", "openNutritionCompose", "searchNutritionCompose"], {
     api: async () => ({}), isSessionEndedError: () => false, messageActionButton: CARD_GLOBALS.messageActionButton, createStatusChip: CARD_GLOBALS.createStatusChip,
   });
   context.openNutritionCompose({ name: "Quarkfrühstück", rows: [{ key: "product_id", id: "p1", name: "Quark", unit: "g", amount: "250" }] });
@@ -135,6 +146,13 @@ test("the composer opens with the prefilled name and rows and a draft that canno
   assert.equal(form.elements.name.value, "Quarkfrühstück");
   assert.deepEqual(plain(nodes.filter((node) => node.tag === "li").map((row) => textOf(row))), ["Quarkg"]);
   assert.equal(nodes.find((node) => node.tag === "input" && node.type === "number").value, "250");
+  // A prefilled estimate without energy is refused in the composer; nothing is sent.
+  const soup = context.nutritionEstimateComponent("Soße", "", "4", "", "");
+  context.openNutritionCompose({ name: "Suppe", rows: [{ key: "estimate", component: soup, name: "Soße", uncertain: false }] });
+  const [keep] = dialogs[1].buttons;
+  keep.fire("click");
+  assert.equal(dialogs[1].status.textContent, "„Soße“ hat keine kcal.");
+  assert.equal(sent.length, 0);
   const status = new FakeElement("output");
   const failing = templateHarness(["openNutritionComposeFromDraft"], {
     api: async () => { throw new Error("weg"); }, setSaving() {}, isSessionEndedError: () => false, nutritionTemplateStatus: () => status,

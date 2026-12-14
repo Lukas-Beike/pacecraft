@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import partial
@@ -745,6 +745,10 @@ def build_nutrition(
             with ctx.database().reader() as db:
                 return products.used_ids(db, NutritionRepository.product_usage(db))
 
+        def used_among(ids: Iterable[str]) -> set[str]:
+            with ctx.database().reader() as db:
+                return products.used_among(db, ids)
+
         def marked_foods() -> list[dict[str, Any]]:
             with ctx.database().reader() as db:
                 return products.marked(db)
@@ -776,6 +780,7 @@ def build_nutrition(
                     meal_library_service().product_catalog.group_hints(ids)
                 ),
                 used_foods=used_foods,
+                used_among=used_among,
                 marked=marked_foods,
                 food=lambda food_id, amount, unit: (
                     # A read tool: no fetch, no write (#4993).

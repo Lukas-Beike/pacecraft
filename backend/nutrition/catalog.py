@@ -179,13 +179,13 @@ class ProductCatalogService:
                     words, f"{product.get('name') or ''} {product.get('brand') or ''}"
                 )
             ]
-        found = self._with_groups(found)
         return annotate(found, everything, self._off_drift_found()) if audit else found
 
-    def _with_groups(self, foods: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def with_groups(self, foods: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """``foods`` (products or database hits), each with its ``group`` (a
         ``GROUPS`` name) when known: the athlete's tag, else the group of its BLS
-        code or stored categories (#4993). One batched hint read."""
+        code or stored categories (#4993). One batched hint read, so only the
+        Produkte list and the online search ask for it."""
         hints = self.group_hints(str(f["id"]) for f in foods if f.get("id"))
         found = []
         for food in foods:
@@ -196,7 +196,7 @@ class ProductCatalogService:
     def _grouped(self, answer: dict[str, Any]) -> dict[str, Any]:
         """A lookup ``answer`` whose ``foods`` carry their ``group``, and its
         ``product`` the first of them."""
-        foods = self._with_groups(answer.get("foods") or [])
+        foods = self.with_groups(answer.get("foods") or [])
         return {**answer, "foods": foods, "product": foods[0] if foods else None}
 
     def list_audited_products(self, limit: int = 50) -> list[dict[str, Any]]:

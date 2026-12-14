@@ -131,12 +131,12 @@ class NutritionGetRoutes:
         if query.get("source", [None])[0] == "database":
             return {"ok": True, "foods": meal_library.list_database_foods(term)}
         if query.get("scope", [None])[0] == "all":
-            return {
-                "ok": True,
-                "products": meal_library.product_catalog.list_all_products(
-                    term, audit=query.get("audit", [None])[0] == "1"
-                ),
-            }
+            catalog = meal_library.product_catalog
+            listed = catalog.list_all_products(
+                term, audit=query.get("audit", [None])[0] == "1"
+            )
+            # The food group chip is this list's only (#4993).
+            return {"ok": True, "products": catalog.with_groups(listed)}
         if barcode:
             return meal_library.product_catalog.lookup_product({"barcode": barcode})
         return {
@@ -244,7 +244,10 @@ class NutritionGetRoutes:
     def _plan_groups(self, handler: Any, request: RouteRequest) -> None:
         """The food groups of the plan week and the new foods of a day's drafts (#4993).
         The diary asks for it after it drew a day with drafts, so the day's own read
-        (`GET /api/nutrition/day`) stays without the week's group read.
+        (`GET /api/nutrition/day`) stays without the week's group read. Its cost is
+        one read of the week's meals and hints plus one lookup of the foods of that
+        day's drafts in the meal log, bounded by their number: only the meals that
+        name those foods are parsed, not the whole diary's usage.
 
         Request: query `date` (`YYYY-MM-DD`, default today), the day whose drafts
         are named.

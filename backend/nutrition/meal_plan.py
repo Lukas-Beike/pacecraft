@@ -1194,6 +1194,9 @@ class PlanReads:
     # The ids of the products and database foods a confirmed meal used
     # (``NutritionRepository.product_usage``; a draft is no use), for ``new_foods``.
     used_foods: Callable[[], Collection[str]]
+    # Those of the given ids a confirmed meal used, bounded by their number
+    # (``NutritionProductRepository.used_among``), for the diary's lazy read.
+    used_among: Callable[[Iterable[str]], Collection[str]]
     # The active products and stored database foods with a star or "nicht
     # vorschlagen" (``NutritionProductRepository.marked``, #4993).
     marked: Callable[[], Sequence[Mapping[str, Any]]]
@@ -1414,7 +1417,8 @@ class MealPlanService:
         hints = self._reads.food_hints(food_groups.food_ids([*eaten, *week]))
         window = group_window([*eaten, *week], [], hints)
         own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
-        used = self._reads.used_foods() if own else ()
+        # Only the day's own foods are looked up, not the whole diary's usage.
+        used = self._reads.used_among(food_groups.food_ids(own)) if own else ()
         fresh = {str(d["id"]): new_foods(d, used) for d in own}
         return {
             "from": days[0].isoformat(),

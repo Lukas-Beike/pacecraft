@@ -168,7 +168,10 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "marked": list,
         "food": food_by_id,
     }
-    return mp.PlanReads(**(values | overrides))
+    merged = values | overrides
+    # The lazy read asks about the day's foods only; by default the same set.
+    merged.setdefault("used_among", lambda ids: set(ids) & set(merged["used_foods"]()))
+    return mp.PlanReads(**merged)
 
 
 class MealPlanRuleTests(unittest.TestCase):
@@ -1082,18 +1085,28 @@ class MealPlanServiceTests(unittest.TestCase):
         # Only the draft with a never-eaten food is new, named by that food.
         self.assertEqual({"d2": ["Mangold"]}, found["new_foods"])
         self.assertEqual(["hints"], reads)
-        # A day without drafts names none and never reads the usage of foods.
-        used: list[str] = []
+        # The usage is asked for the day's own foods only, never the whole diary's;
+        # a day without drafts names none and asks nothing.
+        asked: list[set[str]] = []
 
-        def used_foods() -> set[str]:
-            used.append("read")
+        def used_among(ids: Any) -> set[str]:
+            asked.append(set(ids))
             return set()
 
+        def whole_diary() -> set[str]:
+            raise AssertionError("the lazy read scans no whole-diary usage")
+
         quiet = mp.MealPlanService(
-            _reads(drafts=lambda start, end: dishes, used_foods=used_foods)
+            _reads(
+                drafts=lambda start, end: dishes,
+                used_foods=whole_diary,
+                used_among=used_among,
+            )
         )
         self.assertEqual({}, quiet.draft_groups(date(2026, 12, 15))["new_foods"])
-        self.assertEqual([], used)
+        self.assertEqual([], asked)
+        quiet.draft_groups(date(2026, 12, 13))
+        self.assertEqual([{SPINACH, OIL, chard}], asked)
 
     def test_the_check_names_a_database_food_and_labels_every_value(self) -> None:
         service = mp.MealPlanService(_reads())

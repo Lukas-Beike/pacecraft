@@ -138,7 +138,9 @@ class NutritionProductHistoryTests(unittest.TestCase):
         self.assertEqual(self.history_actions(), ["create", "update"])
         # The list names the group of the tag; an untagged own product has none.
         other = self.catalog.save_product({**PRODUCT, "name": "Salz", "barcode": None})
-        groups = {p["name"]: p.get("group") for p in self.catalog.list_all_products()}
+        listed = self.catalog.list_all_products()
+        self.assertFalse(any("group" in p for p in listed))
+        groups = {p["name"]: p.get("group") for p in self.catalog.with_groups(listed)}
         self.assertEqual({"Skyr": "dairy", "Salz": None}, groups)
         self.assertNotIn("food_group", self.catalog.get_product(other["id"]))
         # An edit that leaves it out keeps it; an unknown group is refused.

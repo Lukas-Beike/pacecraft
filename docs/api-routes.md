@@ -75,7 +75,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
-| GET | `/api/nutrition/plan/groups` | Session | no | The food groups of the plan week and the new foods of a day's drafts (#4993). The diary asks for it after it drew a day with drafts, so the day's own read (`GET /api/nutrition/day`) stays without the week's group read. |
+| GET | `/api/nutrition/plan/groups` | Session | no | The food groups of the plan week and the new foods of a day's drafts (#4993). The diary asks for it after it drew a day with drafts, so the day's own read (`GET /api/nutrition/day`) stays without the week's group read. Its cost is one read of the week's meals and hints plus one lookup of the foods of that day's drafts in the meal log, bounded by their number: only the meals that name those foods are parsed, not the whole diary's usage. |
 | GET | `/api/nutrition/pot-cook` | Session | no | What is left of one cooked saved pot, for its log dialog (#5000). |
 | POST | `/api/nutrition/pot-cook` | Session + CSRF | after access | Store that a saved pot was cooked today, replacing its earlier cook (#5000). |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |

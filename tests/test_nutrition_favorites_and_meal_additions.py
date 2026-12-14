@@ -124,6 +124,42 @@ class FavoritesAndMealAdditionTests(unittest.TestCase):
         self.assertEqual({food_id, own["id"]}, used)
         self.assertNotIn(other["id"], used)
 
+    def test_a_food_is_new_until_a_confirmed_meal_uses_it_asked_by_id(self) -> None:
+        # #4993: the lazy read asks for the day's foods only and answers as the
+        # whole-catalog usage does, EAN merge included.
+        used_among = NutritionProductRepository.used_among
+        food_id = self.store_food()
+        own = self.product("Apfelmus", barcode="4000000000017")
+        skyr = self.product("Skyr")
+        ids = [food_id, own["id"], skyr["id"], "bls:X999999"]
+
+        def asked() -> set[str]:
+            with self.manager.reader() as db:
+                return used_among(db, ids)
+
+        self.assertEqual(set(), asked())
+        # A draft is no use.
+        self.diary.log_meal(
+            {
+                "meal_date": "2026-11-04",
+                "product_id": skyr["id"],
+                "amount": 100,
+                "unit": "g",
+                "planned": True,
+            }
+        )
+        self.assertEqual(set(), asked())
+        self.diary.log_product(skyr["id"], 100, "g")
+        self.assertEqual({skyr["id"]}, asked())
+        # The meal of the food counts for the own product of its EAN too.
+        self.diary.log_product(food_id, 100, "g")
+        self.assertEqual({skyr["id"], food_id, own["id"]}, asked())
+        with self.manager.reader() as db:
+            whole = NutritionProductRepository.used_ids(
+                db, NutritionRepository.product_usage(db)
+            )
+        self.assertEqual(whole & set(ids), asked())
+
     def test_an_own_product_keeps_the_uses_of_the_food_of_its_ean(self) -> None:
         # #3435 review: the list hides the food behind the own product of its EAN.
         catalog = self.library.product_catalog

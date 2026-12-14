@@ -512,6 +512,42 @@ class NutritionProductRepository:
         return set(NutritionProductRepository._with_hidden_foods(db, usage))
 
     @staticmethod
+    def used_among(db: Any, ids: Iterable[str]) -> set[str]:
+        """Those of ``ids`` a confirmed meal used, as ``used_ids`` answers for the
+        whole catalog, but bounded by the number of ids (#4993): the meals are
+        found by their quoted id in the stored basis, 100 ids a query, and only
+        those rows are parsed; an own product also counts the meals of the
+        database foods of its EAN."""
+        wanted = sorted(set(ids))
+        aliases = {product_id: {product_id} for product_id in wanted}
+        for start in range(0, len(wanted), 100):
+            chunk = wanted[start : start + 100]
+            for row in db.execute(
+                "SELECT own.id AS own_id, food.id AS food_id "
+                "FROM nutrition_products own JOIN nutrition_products food "
+                "ON food.barcode = own.barcode AND food.origin <> 'own' "
+                "WHERE own.origin = 'own' AND own.status = 'active' "
+                f"AND own.id IN ({','.join('?' * len(chunk))})",
+                chunk,
+            ):
+                own_id, food_id = row_values(row)
+                aliases[str(own_id)].add(str(food_id))
+        searched = sorted(set().union(*aliases.values()))
+        seen: set[str] = set()
+        for start in range(0, len(searched), 100):
+            chunk = searched[start : start + 100]
+            clause = " OR ".join("instr(nutrition_basis, ?) > 0" for _ in chunk)
+            for row in db.execute(
+                f"SELECT nutrition_basis FROM nutrition_logs WHERE planned = 0 AND ({clause})",
+                [json.dumps(product_id) for product_id in chunk],
+            ):
+                try:
+                    seen |= basis_product_ids(json.loads(row_values(row)[0]))
+                except TypeError, ValueError:
+                    continue
+        return {product_id for product_id, group in aliases.items() if group & seen}
+
+    @staticmethod
     def _with_hidden_foods(
         db: Any, usage: Mapping[str, ProductUse]
     ) -> dict[str, tuple[int, str | None]]:

@@ -283,7 +283,7 @@ function openNutritionTemplateFromEntry(item) {
 // portion's own, an empty macro stays unknown.
 function nutritionEstimateComponent(name, kcal, carbs, protein, fat) {
   const macro = (text) => (String(text).trim() === "" ? null : Number(text));
-  return { kind: "estimate", name: String(name).trim(), amount: 1, unit: "portion", kcal: Number(kcal), carbs_g: macro(carbs), protein_g: macro(protein), fat_g: macro(fat) };
+  return { kind: "estimate", name: String(name).trim(), amount: 1, unit: "portion", kcal: macro(kcal), carbs_g: macro(carbs), protein_g: macro(protein), fat_g: macro(fat) };
 }
 
 // The components of a composed meal, as the server takes them; a food never carries a nutrient value.
@@ -341,15 +341,16 @@ async function searchNutritionCompose(ui, rows, redraw, results) {
 }
 
 // The composer's rows of a meal's components (#4993): a saved product or database food by its id and amount, any
-// other component (an estimate, a typed meal) as an estimate with its own values.
-function nutritionComposeRowsOf(components) {
+// other component (an estimate, a typed meal) as an estimate with its own values, as uncertain as the meal was
+// marked; an unknown energy stays unknown, and the composer refuses it.
+function nutritionComposeRowsOf(components, uncertain = false) {
   return components.map((component) => {
     const basis = component.nutrition_basis || {};
     const productId = basis.product?.id;
     const id = productId ?? basis.food?.id;
     if (id) return { key: productId ? "product_id" : "food_id", id, name: component.name, unit: component.unit, amount: String(component.amount) };
     const estimate = nutritionEstimateComponent(component.name, component.kcal ?? "", component.carbs_g ?? "", component.protein_g ?? "", component.fat_g ?? "");
-    return { key: "estimate", component: estimate, name: estimate.name };
+    return { key: "estimate", component: estimate, name: estimate.name, uncertain };
   });
 }
 
@@ -359,7 +360,9 @@ async function openNutritionComposeFromDraft(item, button) {
   setSaving(button, true);
   try {
     const { components } = await api(`/api/nutrition/entry/components?id=${encodeURIComponent(item.id)}`);
-    openNutritionCompose({ name: String(item.description || "").slice(0, 120), rows: nutritionComposeRowsOf(components) });
+    // A saved meal's or product's draft reads "Name · 1 Portion: …": the name is the part before the dot.
+    const name = String(item.description || "").split(" · ")[0].slice(0, 120);
+    openNutritionCompose({ name, rows: nutritionComposeRowsOf(components, item.estimate_uncertain === true) });
   } catch (error) {
     if (!isSessionEndedError(error)) nutritionTemplateStatus().textContent = `Mahlzeit konnte nicht geladen werden: ${error.message}`;
   }
@@ -419,6 +422,9 @@ function openNutritionCompose(prefill = {}) {
   const body = () => ({ name: ui.form.elements.name.value.trim(), components: nutritionComposeComponents(rows), estimate_uncertain: rows.some((row) => row.key === "estimate" && row.uncertain) });
   const ready = () => {
     if (!rows.length) { ui.status.textContent = "Mindestens eine Zutat."; return false; }
+    // A prefilled estimate may lack its energy; it stays unknown, never 0.
+    const unknown = rows.find((row) => row.key === "estimate" && row.component.kcal === null);
+    if (unknown) { ui.status.textContent = `„${unknown.name}“ hat keine kcal.`; return false; }
     return ui.form.reportValidity();
   };
   search.addEventListener("click", () => void searchNutritionCompose(ui, rows, redraw, results));
