@@ -203,7 +203,7 @@ API: `GET /api/settings/mcp`, `POST /api/settings/mcp`, `POST /api/settings/mcp/
 **What is offered.** The local read tools with their own schemas: `read_coach_context` (sections `durable_profile`, `body`, `nutrition_products`, `mcp_changes`, `source_policy`), `read_profile`, `list_change_history`, `read_nutrition` (day, range of up to 31 days, `energy`), `list_incomplete_nutrition_products` (with `audit` true: the read-only product audit, flagged products most used first), `check_meal_plan`, `lookup_food` and `calculate_food_nutrition` (30 calls per hour, "Schreibend" only) and `get_sync_job`.
 The pack `read_context_pack` has the tasks `meals`, `weeks`, `sources`, `plan` and `shopping`, and the nutrition playbook is `get_coaching_playbook`.
 Training, plans, the calendar and session analysis are not offered; they live in Intervals.icu.
-Playbooks, prompts and the skill `meal-logging` (version 14) are the Coach's own texts with a short MCP note, never athlete data.
+Playbooks, prompts and the skills `meal-logging` and `meal-planning` (version 19) are the Coach's own texts with a short MCP note, never athlete data.
 The skill starts with its context pack, and these texts are reference data that let no tool do more than the server allows.
 `get_coaching_playbook` and the prompts stay for clients without the Skills extension.
 "Schreibend" adds the local write tools for meals (`save_nutrition_entry`, `update_nutrition_entry`, `delete_nutrition_entry`), meal templates (`save_nutrition_template` with an optional `cooked_weight_g` for a batch recipe's whole pot, `log_nutrition_template` by `portions` or, for a batch, by `cooked_g`, `delete_nutrition_template`) and products (`save_nutrition_product`, `fill_nutrition_product_gaps` writes empty fields only, `manage_nutrition_products` takes only `favorite`).
@@ -240,7 +240,7 @@ The app suggests nothing itself; `check_meal_plan` returns the exact sums of a p
 Each day also lists its draft meals with their sums, which count nowhere until eaten.
 `pot_remainders` lists the saved pots cooked in the last 3 days with something left (#5000): `name`, `template_id`, `cooked_on`, `cooked_weight_g`, `remaining_g` (the cooked weight minus the cooked grams eaten since the cook day), `planned_g` (its draft meals, not subtracted), `use_by` (the cook day + 3 days), `name_derived_g` (grams read from entries logged before the pot link existed, by the saved meal's name) and `unknown_entries`, with the note that it holds only when every portion is logged.
 The task `shopping` (#4933) is the shopping list of those drafts, as the app shows it: one row per saved product or database food and unit with the total amount over every draft's components, the whole packages where the product's package size is known in that unit, the number of drafts it stands in and whether it is checked off, and the drafts and components without a product as text rows; `from_pots` names the grams each cooked pot's remainder covers instead (#5000); a check holds only while the row's total is unchanged, and only the app sets one.
-The playbook kind `nutrition` maps to it.
+The playbook kind `nutrition` maps to it; the tasks `plan` and `shopping` follow the kind `meal_planning`, a part of its own with its own size budget (#5022).
 The pack names the tools that read more, so start every meal task with it.
 A pack stays under 58,000 characters.
 It names in `projection` what it cut: every section is present, truncated (`truncated_sections`) or left out (`omitted_sections`), and `complete` is false then.

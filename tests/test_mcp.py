@@ -525,7 +525,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "18"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "19"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -856,7 +856,7 @@ class EndpointTests(unittest.TestCase):
         }
         self.assertEqual(
             set(listed),
-            {"meal-logging"},
+            {"meal-logging", "meal-planning"},
         )
         for name, entry in listed.items():
             self.assertEqual(entry["uri"], f"skill://{name}/SKILL.md")
