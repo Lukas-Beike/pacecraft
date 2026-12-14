@@ -48,7 +48,8 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 
   await cards.nth(1).getByRole("button", { name: "Gegessen" }).click();
-  expect(confirmed).toEqual({ id: "d1" });
+  // The click returns before the route handler has run: wait for the request, not for the click.
+  await expect.poll(() => confirmed).toEqual({ id: "d1" });
   await expect(page.locator("#nutritionStatus")).toContainText("Als gegessen erfasst.");
   await expect(page.locator("#nutritionEntries .nutrition-draft")).toHaveCount(1);
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 780 kcal");
