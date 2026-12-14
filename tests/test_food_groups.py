@@ -59,6 +59,27 @@ BLS_CASES = (
     ("Linse reif, gekocht", "legumes", False),
     ("Tofu", "legumes", False),
     ("Hummus/Kichererbsenmus", "legumes", False),
+    # Plant drinks and yoghurt alternatives count as dairy only with calcium.
+    ("Sojadrink ungesüßt", "other", False),
+    ("Sojadrink ungesüßt, angereichert mit Vitaminen und Calcium", "dairy", False),
+    ("Mandeldrink gesüßt, aromatisiert, angereichert mit Calcium", "dairy", False),
+    # Oat and rice drinks sit under C6.
+    (
+        "Haferdrink ungesüßt, angereichert mit Vitaminen, Calcium und Jod",
+        "dairy",
+        False,
+    ),
+    ("Reisdrink ungesüßt, angereichert mit Vitaminen und Calcium", "dairy", False),
+    (
+        "Soja-Joghurtalternative ungesüßt, angereichert mit Vitaminen und Calcium",
+        "dairy",
+        False,
+    ),
+    (
+        "Dessert/Puddingalternative, pflanzlich, angereichert mit Vitaminen und Calcium",
+        "other",
+        False,
+    ),
     ("Mandeldrink ungesüßt", "other", False),
     ("Veganes Schnitzel", "other", False),
     ("Walnuss", "nuts_seeds", True),
@@ -341,6 +362,143 @@ class CategoryGroupTests(unittest.TestCase):
         self.assertEqual((None, False), fg.food_group({**own, "food_group": "pizza"}))
 
 
+class CarrierTests(unittest.TestCase):
+    """Dairy kinds, oily fish and leafy vegetables (#5005)."""
+
+    def mark(self, food: dict[str, Any], hint: dict[str, Any] | None = None) -> Any:
+        return fg.carrier(food, fg.food_group(food, hint)[0], hint)
+
+    def test_bls_dairy_counts_in_the_portion_of_its_kind(self) -> None:
+        for name, kind in (
+            ("Vollmilch frisch, 3,5 % Fett, pasteurisiert", "milk"),
+            ("Buttermilch", "milk"),
+            ("Joghurt mild, mind. 3,5 % Fett", "yoghurt"),
+            ("Sahnejoghurt mind. 10 % Fett", "yoghurt"),
+            ("Speisequark Magerstufe, Magerquark < 10 % Fett i. Tr.", "yoghurt"),
+            ("Skyr, Frischkäse < 10 % Fett i. Tr.", "yoghurt"),
+            ("Kefir mind. 3,5 % Fett", "yoghurt"),
+            ("Dickmilch/Sauermilch, entrahmt, max. 0,5 % Fett", "yoghurt"),
+            ("Gouda 48 % Fett i. Tr.", "cheese"),
+            ("Mozzarella mind. 45 % Fett i. Tr.", "cheese"),
+            ("Sauermilchkäse < 10 % Fett i. Tr.", "cheese"),
+            ("Frischkäsezubereitung Natur, mind. 60 % Fett i. Tr.", "cheese"),
+            # Fortified plant drinks and alternatives follow their model.
+            ("Sojadrink ungesüßt, angereichert mit Vitaminen und Calcium", "milk"),
+            (
+                "Soja-Joghurtalternative ungesüßt, angereichert mit Vitaminen und Calcium",
+                "yoghurt",
+            ),
+            (
+                "Haferdrink ungesüßt, angereichert mit Vitaminen, Calcium und Jod",
+                "milk",
+            ),
+            ("Reisdrink ungesüßt, angereichert mit Vitaminen und Calcium", "milk"),
+            # Fresh cheeses are eaten by the spoonful: the 150 g portion.
+            ("Körniger Frischkäse < 10 % Fett i. Tr.", "yoghurt"),
+            ("Schichtkäse mind. 10 % Fett i. Tr.", "yoghurt"),
+            ("Ricotta, Molkeneiweißkäse, mind. 45 % Fett i. Tr.", "yoghurt"),
+            # "Magermilchpulverzusatz" is an ingredient, not milk powder.
+            ("Joghurt mind. 3,5 % Fett, mit Magermilchpulverzusatz", "yoghurt"),
+            # Cream, mascarpone, condensed milk, powder and whey give no portion.
+            ("Mascarpone mind. 80 % Fett i. Tr.", None),
+            ("Schlagsahne mind. 36 % Fett", None),
+            ("Sauerrahm/Schmand, mind. 20 % Fett", None),
+            ("Sahneersatz (Mischung aus pflanzlichen Fetten und Milch)", None),
+            ("Kondensmilch 10 % Fett", None),
+            ("Vollmilchpulver", None),
+            ("Süßmolke", None),
+            # Not dairy, not a carrier.
+            ("Sojadrink ungesüßt", None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(kind, self.mark(bls(name)))
+
+    def test_oily_fish_is_the_named_list_never_tuna_or_roe(self) -> None:
+        for name, kind in (
+            ("Lachs roh", "oily_fish"),
+            ("Lachs geräuchert (Räucherlachs)", "oily_fish"),
+            ("Hering roh", "oily_fish"),
+            ("Heringsfilet in Tomatencreme/Tomatensauce, Konserve", "oily_fish"),
+            ("Makrele roh", "oily_fish"),
+            ("Sardine in Öl, Konserve, abgetropft", "oily_fish"),
+            ("Bückling (Hering) heiß geräuchert", "oily_fish"),
+            ("Wildlachs roh", "oily_fish"),
+            ("Königslachs roh", "oily_fish"),
+            ("Buckellachs roh", "oily_fish"),
+            ("Bismarckhering Präserve, abgetropft", "oily_fish"),
+            ("Brathering Konserve, abgetropft", "oily_fish"),
+            ("Bratmakrele Konserve, abgetropft", "oily_fish"),
+            ("Rollmops Konserve, abgetropft", "oily_fish"),
+            # Lean look-alikes: pollock, horse mackerel, sea trout, tuna.
+            ("Köhler/Seelachs, roh", None),
+            ("Schildmakrele/Stöcker, roh", None),
+            ("Meerforelle roh", None),
+            ("Thunfisch roh", None),
+            ("Forelle roh", None),
+            ("Karpfen roh", None),
+            ("Lachsrogen roh", None),
+            ("Heringsrogen roh", None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(kind, self.mark(bls(name)))
+        # Seelachs (pollock) is lean; compounds of the named fish are not.
+        self.assertIsNone(fg.carrier({"id": "own-1", "name": "Seelachs"}, "fish"))
+        for own in ("Räucherlachs", "Wildlachsfilet", "Ölsardinen", "Lachsersatz"):
+            expected = None if "ersatz" in own else "oily_fish"
+            self.assertEqual(expected, fg.carrier({"id": "own-1", "name": own}, "fish"))
+
+    def test_leafy_vegetables_are_the_leaf_and_salad_subgroups(self) -> None:
+        for name, kind in (
+            ("Spinat roh", "leafy"),
+            ("Spinat tiefgefroren, gekocht", "leafy"),
+            ("Mangold gekocht", "leafy"),
+            ("Rucola roh", "leafy"),
+            ("Feldsalat/Rapunzel, roh", "leafy"),
+            ("Bleichsellerie roh", None),
+            ("Petersilienblatt roh", None),
+            ("Zucchini roh", None),
+            ("Karotte/Möhre, gekocht", None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(kind, self.mark(bls(name)))
+
+    def test_category_tags_and_names_mark_the_carriers(self) -> None:
+        def mark(*tags: str, name: str = "Produkt") -> Any:
+            return self.mark({"id": "off:1", "name": name, "categories": list(tags)})
+
+        for tags, kind in (
+            (("en:dairies", "en:milks"), "milk"),
+            (("en:dairies",), "milk"),
+            (("en:dairies", "en:yogurts"), "yoghurt"),
+            (("en:dairies", "en:quarks"), "yoghurt"),
+            (("en:dairies", "en:cheeses"), "cheese"),
+            (("en:dairies", "en:creams"), None),
+            (("en:fishes", "en:salmons"), "oily_fish"),
+            (("en:fishes", "en:smoked-salmons"), "oily_fish"),
+            (("en:fishes", "en:herrings"), "oily_fish"),
+            (("en:fishes", "en:tunas"), None),
+            (("en:vegetables", "en:leaf-vegetables"), "leafy"),
+            (("en:fresh-vegetables",), None),
+            (("en:meats",), None),
+        ):
+            with self.subTest(tags=tags):
+                self.assertEqual(kind, mark(*tags))
+        self.assertEqual("yoghurt", mark("en:dairies", name="Skyr natur"))
+        # A hint (the product's current categories) beats a frozen snapshot.
+        food = {"id": "own-1", "name": "Frischer Lachs"}
+        self.assertIsNone(self.mark(food))
+        self.assertEqual("oily_fish", self.mark(food, {"food_group": "fish"}))
+
+    def test_a_plant_milk_is_dairy_only_when_its_name_says_calcium(self) -> None:
+        tags = ["en:plant-based-milk-alternatives", "en:soy-milks"]
+        plain = {"id": "off:2", "name": "Sojadrink natur", "categories": tags}
+        enriched = {**plain, "name": "Sojadrink mit Calcium"}
+        self.assertEqual((None, False), fg.food_group(plain))
+        self.assertEqual(("dairy", False), fg.food_group(enriched))
+        self.assertEqual("milk", self.mark(enriched))
+        self.assertIsNone(self.mark(plain))
+
+
 class GramsTests(unittest.TestCase):
     def test_grams_come_from_g_ml_of_liquid_groups_and_known_portions(self) -> None:
         sized = {"id": "own-1", "portion_amount": 30.0, "portion_unit": "g"}
@@ -408,6 +566,50 @@ class GroupReportTests(unittest.TestCase):
         saved = meal(component(bls("Spinat roh"), 200, fat_g=1), scale=1.5)
         report = fg.group_report([saved], {})
         self.assertEqual({"vegetables": 300.0}, report["grams"])
+
+    def test_carriers_count_known_portions_and_never_the_unknown(self) -> None:
+        milk = bls("Vollmilch frisch, 3,5 % Fett, pasteurisiert")
+        report = fg.group_report(
+            [
+                meal(
+                    component(milk, 500, "ml"),
+                    component(bls("Joghurt mild, mind. 3,5 % Fett"), 150),
+                    component(bls("Gouda 48 % Fett i. Tr."), 60),
+                    # Cream is dairy grams but no portion.
+                    component(bls("Schlagsahne mind. 36 % Fett"), 200),
+                ),
+                meal(
+                    component(bls("Lachs roh"), 180),
+                    component(bls("Thunfisch roh"), 200),
+                    component(bls("Spinat roh"), 100),
+                ),
+                # A portion without a size: unknown, no portions counted.
+                meal(component({"id": "own-1", "name": "Skyr"}, 1, "portion")),
+            ],
+            {"own-1": {"food_group": "dairy"}},
+        )
+        # 500 ml milk are 2 portions, 150 g yoghurt 1, 60 g cheese 2; 180 g
+        # salmon 1.5 (the tuna counts for fish, not as oily fish).
+        self.assertEqual(
+            {
+                "dairy_portions": 5.0,
+                "oily_fish_portions": 1.5,
+                "leafy_vegetables_g": 100.0,
+            },
+            report["carriers"],
+        )
+        self.assertEqual(1, report["unknown"]["entries"])
+        self.assertEqual(380.0, report["grams"]["fish"])
+        # A scaled item scales its portions; no carrier leaves the key empty.
+        scaled = fg.group_report([meal(component(milk, 250, "ml"), scale=2)], {})
+        self.assertEqual({"dairy_portions": 2.0}, scaled["carriers"])
+        plain = fg.group_report([meal(component(bls("Apfel roh"), 100))], {})
+        self.assertEqual({}, plain["carriers"])
+        # Portions are cut down to a tenth, never rounded up to a whole one.
+        for grams, portions in ((114, 0.9), (119.9, 0.9), (120, 1.0), (126, 1.0)):
+            with self.subTest(grams=grams):
+                one = fg.group_report([meal(component(bls("Lachs roh"), grams))], {})
+                self.assertEqual({"oily_fish_portions": portions}, one["carriers"])
 
     def test_item_group_is_the_one_group_all_components_share(self) -> None:
         spinach = meal(component(bls("Spinat roh"), 100))

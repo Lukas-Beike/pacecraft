@@ -564,6 +564,15 @@ The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were 
 
 Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: Dairy, oily fish and iron carriers per week
+The plan pack's `groups.week` and `groups.last_7_days` SHALL carry `carriers` (#5005): dairy (milk, products, calcium-fortified plant drinks) in portions against 14, oily fish against 1, and the grams of the iron carriers (meat, legumes, whole grain, leafy vegetables) without a target. A target SHALL read `reached` from known portions only; each day's `groups`, also in `check_meal_plan`, SHALL carry the day's known portions. No blood value and no mg SHALL be named.
+
+#### Scenario: Unknown is never a portion
+- **WHEN** the week holds 3250 ml of milk (13 portions of 250 g) and a draft without a food
+- **THEN** dairy is `open` at 13.0 of 14 and `unknown` counts the draft; with 3500 ml it is `reached`.
+
+Evidence: `backend/nutrition/food_groups.py::carrier`, `backend/nutrition/meal_plan.py::group_window`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
+
 ### Requirement: Favourites, exclusions and new foods in meal plans
 The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list, a usual meal with only excluded components included (#4993). `check_meal_plan` SHALL resolve a `food_id` item from stored data without network or write and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
 

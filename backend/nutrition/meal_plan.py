@@ -90,6 +90,10 @@ WEEKLY_FLOORS: Final = {
     "legumes": (("legumes",), 125),
     "fish": (("fish",), 120),
 }
+# The weekly portions of the DGE 2024 (#5005): 2 a day of dairy (milk and
+# products, fortified plant drinks) and one of oily fish. Iron carriers have no
+# target and are only counted.
+WEEKLY_CARRIERS: Final = {"dairy": 14, "oily_fish": 1}
 MAX_ITEMS: Final = 30
 # Before a long session: 1 to 4 g/kg, 1 to 4 hours ahead.
 PRE_HOURS: Final = (1, 4)
@@ -575,7 +579,9 @@ def group_window(
     (#4993). A floor reads ``reached`` from the known grams only; ``unknown``
     counts the meals whose group or grams are unknown, so ``open`` may only be
     short of knowledge. The grain, meat, sausage, egg and juice are information
-    without a verdict; the whole-grain share is that of ``grain_entries``."""
+    without a verdict; the whole-grain share is that of ``grain_entries``. The
+    ``carriers`` read the same way: dairy and oily-fish portions against their
+    weekly targets (#5005), the iron carriers' grams counted without a target."""
     report = food_groups.group_report(entries, hints)
     grams = report["grams"]
 
@@ -592,8 +598,30 @@ def group_window(
     }
     grain = food_groups.group_report(grain_entries, hints)["grams"]
     whole, refined = grain.get("whole_grain", 0.0), grain.get("grain", 0.0)
+    carried = report["carriers"]
+    known = {
+        "dairy": carried.get("dairy_portions", 0.0),
+        "oily_fish": carried.get("oily_fish_portions", 0.0),
+    }
+    iron = {
+        "meat": total("meat"),
+        "legumes": total("legumes"),
+        "whole_grain": total("whole_grain"),
+        "leafy": carried.get("leafy_vegetables_g", 0.0),
+    }
     return {
         "floors": floors,
+        "carriers": {
+            **{
+                name: {
+                    "target_portions": target,
+                    "known_portions": known[name],
+                    "status": "reached" if known[name] >= target else "open",
+                }
+                for name, target in WEEKLY_CARRIERS.items()
+            },
+            "iron_g": {name: grams for name, grams in iron.items() if grams},
+        },
         "information": {
             "grain_g": total("whole_grain", "grain"),
             "whole_grain_share_pct": round(whole / (whole + refined) * 100)

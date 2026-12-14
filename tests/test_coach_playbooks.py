@@ -58,6 +58,9 @@ class NutritionPlaybookTests(unittest.TestCase):
             "1 to 2 new dishes per plan week",
             "dinner on easy days only",
             "not in race week",
+            # #5005: the carriers, counts without blood values or mg.
+            "reach dairy 14, oily_fish 1 portion a week",
+            "no blood values or mg",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, planning)
