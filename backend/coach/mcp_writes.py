@@ -546,7 +546,8 @@ class McpWriteService:
     ) -> None:
         """The mcp_action push of a full credential's bulk call or removal with
         its counts; a refresh has none."""
-        if result.get("ok") is False:
+        # A call that changed nothing (a template that planned no day) says nothing.
+        if result.get("ok") is False or result.get("status") == "unchanged":
             return
         removed = result.get("removed")
         if isinstance(removed, dict) and removed and kind != "bulk":

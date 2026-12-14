@@ -51,7 +51,7 @@ INVALID_ENTRY_ID = "Ungültige Eintrags-ID."
 ENTRY_NOT_FOUND = "Ernährungseintrag nicht gefunden."
 ENTITY_TYPE = "nutrition_entry"
 # Draft meals of a meal plan reach from today this many days ahead (#4932),
-# a week since #4994.
+# a week since #4994: the one source of the window.
 DRAFT_DAYS_AHEAD = 7
 # Alternative names the Coach and API clients use for stored entry fields.
 MEAL_FIELD_ALIASES = {
@@ -63,6 +63,20 @@ MEAL_FIELD_ALIASES = {
     "protein": "protein_g",
     "fat": "fat_g",
 }
+
+
+def in_draft_window(day: date, today: date) -> bool:
+    """Whether a draft meal may sit on ``day``: today to today + ``DRAFT_DAYS_AHEAD``."""
+    return today <= day <= today + timedelta(days=DRAFT_DAYS_AHEAD)
+
+
+def check_draft_day(meal_date: str, today: date) -> None:
+    if not in_draft_window(date.fromisoformat(meal_date), today):
+        raise AppError(
+            400,
+            "Entwürfe gibt es nur für heute bis in sieben Tagen.",
+            reason="draft_out_of_range",
+        )
 
 
 def _canonical_meal_changes(changes: dict[str, Any]) -> dict[str, Any]:
@@ -420,17 +434,7 @@ class NutritionDiaryService:
         return {**entry, "planned": True}
 
     def _draft_day(self, meal_date: str) -> None:
-        today = self._local_now().date()
-        if (
-            not today
-            <= date.fromisoformat(meal_date)
-            <= today + timedelta(days=DRAFT_DAYS_AHEAD)
-        ):
-            raise AppError(
-                400,
-                "Entwürfe gibt es nur für heute bis in sieben Tagen.",
-                reason="draft_out_of_range",
-            )
+        check_draft_day(meal_date, self._local_now().date())
 
     def get_meal(self, entry_id: str) -> dict[str, Any]:
         clean_id = str(entry_id or "").strip()

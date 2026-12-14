@@ -748,12 +748,18 @@ function syncNutritionDateName() {
 
 // Draft meals reach from today this many days ahead, as the server's draft window (#4994).
 const NUTRITION_DRAFT_DAYS = 7;
+// The diary day shown, for the "Tag kopieren" sheet (#5004).
+let nutritionShownDay = null;
 
-// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 7 (#4978); a day of null shows neither.
-function setNutritionAddButtons(day) {
+// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" with "Wochenvorlagen" for today to today + 7 (#4978, #5004);
+// "Tag kopieren" on a past day with eaten meals. A day of null shows none.
+function setNutritionAddButtons(day, eaten = false) {
   const today = todayIso();
+  const draftDay = day !== null && day >= today && day <= addDateKey(today, NUTRITION_DRAFT_DAYS);
   document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
-  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, NUTRITION_DRAFT_DAYS);
+  document.querySelector("#nutritionAddDraft").hidden = !draftDay;
+  document.querySelector("#nutritionWeekTemplates").hidden = !draftDay;
+  document.querySelector("#nutritionCopyDay").hidden = day === null || day >= today || !eaten;
   if (day === null) document.querySelector("#nutritionShopping").hidden = true;
 }
 
@@ -774,7 +780,8 @@ function renderNutritionDay(day) {
   const drafts = Array.isArray(day.drafts) ? day.drafts : [];
   empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
-  setNutritionAddButtons(day.date);
+  nutritionShownDay = day;
+  setNutritionAddButtons(day.date, Boolean(day.entry_count));
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();

@@ -208,6 +208,8 @@ def _context_packs(ctx: Any) -> McpContextPacks:
             "proven_before_long": nutrition.proven_meals(),
             # The cooked pots with something left (#5000).
             "pot_remainders": nutrition.pot_remainders(None),
+            # The saved week templates, summarized (#5004).
+            "week_templates": nutrition.week_templates().pack(),
         },
         shopping=lambda: {"shopping": nutrition.shopping_list().read()},
     )
@@ -356,7 +358,7 @@ def _domain_routes(
             nutrition.day_marks,
             nutrition.shopping_list,
         ),
-        NutritionRelogRoutes(nutrition.frequent_meals),
+        NutritionRelogRoutes(nutrition.frequent_meals, nutrition.week_templates),
         PrivacyRestorePostRoutes(
             session_auth_service, ctx.backup.restore_service, MAX_BACKUP_BYTES
         ),

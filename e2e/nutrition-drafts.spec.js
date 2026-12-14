@@ -311,3 +311,131 @@ for (const [button, heading] of [["+ Mahlzeit", "Mahlzeit hinzufügen"], ["+ Ent
     }
   });
 }
+
+// The sheet keeps its chips and buttons inside the dialog at 200 % text size.
+const sheetOverflow = (page) => page.evaluate(() => {
+  document.documentElement.style.fontSize = "200%";
+  const sheet = document.querySelector("#nutritionTemplateDialog form").getBoundingClientRect();
+  const found = [...document.querySelectorAll("#nutritionTemplateDialog form *")]
+    .filter((element) => element.getClientRects().length)
+    .filter((element) => element.getBoundingClientRect().right > sheet.right + 1 || element.scrollWidth > element.clientWidth + 1)
+    .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+  document.documentElement.style.fontSize = "";
+  return found;
+});
+
+// Eaten meals of one day, made through the API: [meal type, description, time, kcal] each; their ids come back.
+const logMeals = (page, offset, meals) => page.evaluate(async ({ offset, meals }) => {
+  const ids = [];
+  for (const [meal_type, description, meal_time, kcal] of meals) {
+    const body = { meal_date: addDateKey(todayIso(), offset), meal_type, description, meal_time, kcal };
+    ids.push((await api("/api/nutrition/entry", { method: "POST", body: JSON.stringify(body) })).entry.id);
+  }
+  return ids;
+}, { offset, meals });
+
+// The drafts of the days from today on as [description, time], then the cleanup of what a test planned.
+const draftsOf = (page, offset) => page.evaluate(async (offset) => (await api(`/api/nutrition/day?date=${addDateKey(todayIso(), offset)}`)).drafts.map((item) => [item.description, item.logged_at.slice(11, 16), item.meal_type]), offset);
+const removeNutritionEntries = (page, ids, draftOffsets = []) => page.evaluate(async ({ ids, draftOffsets }) => {
+  for (const offset of draftOffsets) ids.push(...(await api(`/api/nutrition/day?date=${addDateKey(todayIso(), offset)}`)).drafts.map((item) => item.id));
+  for (const id of ids) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id }) }).catch(() => {});
+}, { ids, draftOffsets });
+
+// #5004: "Tag kopieren" on a past day copies the chosen eaten meals as drafts of a day from today to today + 3,
+// each at its time and type; "Rückgängig" takes them back. Today has no such button.
+test("@responsive Tag kopieren plans the chosen meals of a past day as drafts of tomorrow", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const ids = await logMeals(page, -2, [["breakfast", "Kopie Haferflocken", "07:30", 520], ["lunch", "Kopie Reis · 1 Portion", "12:45", 690], ["snack", "Kopie Banane", "16:00", 110]]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Tag kopieren", exact: true })).toBeHidden();
+  for (const step of [1, 2]) await page.locator("#nutritionPrevious").click();
+  const copy = page.getByRole("button", { name: "Tag kopieren", exact: true });
+  await expect(copy).toBeVisible();
+  await expect(page.getByRole("button", { name: "Wochenvorlagen", exact: true })).toBeHidden();
+  await copy.click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await expect(dialog.getByRole("heading", { name: "Tag als Entwurf kopieren" })).toBeVisible();
+  expect(await sheetOverflow(page)).toEqual([]);
+  // The days are today to today + 7 and tomorrow is chosen; the meals carry their time and the name before " · ".
+  await expect(dialog.locator("input[name=to]")).toHaveCount(8);
+  const tomorrow = await page.evaluate(() => addDateKey(todayIso(), 1));
+  await expect(dialog.locator("input[name=to]:checked")).toHaveValue(tomorrow);
+  for (const box of await dialog.locator("input[name=meal]").all()) await box.uncheck();
+  await dialog.getByLabel("07:30 Kopie Haferflocken").check();
+  await dialog.getByLabel("12:45 Kopie Reis", { exact: true }).check();
+  await dialog.getByRole("button", { name: "Kopieren", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const status = page.locator("#nutritionStatus");
+  await expect(status).toContainText("2 Mahlzeiten als Entwurf für");
+  expect(await draftsOf(page, 1)).toEqual([["Kopie Haferflocken", "07:30", "breakfast"], ["Kopie Reis · 1 Portion", "12:45", "lunch"]]);
+  // The copy is a draft: the day it came from and its totals stay as they were.
+  await status.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(status).toContainText("Zurückgenommen.");
+  expect(await draftsOf(page, 1)).toEqual([]);
+  await removeNutritionEntries(page, ids);
+});
+
+// #5004: "Wochenvorlagen" keeps the last 7 eaten days per week type; a saved type is replaced only after the
+// question, and "Ab morgen planen" makes drafts from tomorrow on, leaving a day that has drafts alone.
+test("@responsive Wochenvorlagen save a week, ask before replacing it and plan it from tomorrow", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const ids = [
+    ...await logMeals(page, -7, [["breakfast", "Vorlage Müsli", "08:00", 400]]),
+    ...await logMeals(page, -6, [["dinner", "Vorlage Pasta", "19:00", 800]]),
+  ];
+  // Tapering exists before the test, whatever an earlier run left.
+  await page.evaluate(() => api("/api/nutrition/week-templates", { method: "POST", body: JSON.stringify({ kind: "taper", replace: true }) }));
+  const saved = () => page.evaluate(async () => Object.fromEntries((await api("/api/nutrition/week-templates")).templates.map((item) => [item.kind, item.saved_at])));
+  const before = (await saved()).taper;
+  await page.reload();
+  const open = page.getByRole("button", { name: "Wochenvorlagen", exact: true });
+  await expect(open).toBeVisible();
+  await open.click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await expect(dialog.getByRole("heading", { name: "Wochenvorlagen" })).toBeVisible();
+  await expect(dialog.locator(".edit-row", { hasText: "Tapering" })).toContainText(/7 Tage · \d+ Mahlzeiten · Ø [\d.]+ kcal/);
+  expect(await sheetOverflow(page)).toEqual([]);
+  // A saved type asks first; "Abbrechen" keeps the template as it was.
+  const confirmation = page.locator("#confirmationDialog");
+  await dialog.getByLabel("Tapering").check();
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await expect(confirmation.getByRole("heading", { name: "Vorlage „Tapering“ ersetzen?" })).toBeVisible();
+  await confirmation.getByRole("button", { name: "Abbrechen" }).click();
+  await expect(dialog).toBeVisible();
+  expect((await saved()).taper).toBe(before);
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Ersetzen" }).click();
+  const status = page.locator("#nutritionStatus");
+  await expect(status).toContainText("Vorlage „Tapering“ gespeichert.");
+  // Another type saves without a question, unless an earlier run of this test left it in this fixture:
+  // then it asks, as for Tapering. The template is no undoable change.
+  const buildSaved = "build" in await saved();
+  await open.click();
+  await dialog.getByLabel("Aufbau").check();
+  await dialog.getByRole("button", { name: "Speichern", exact: true }).click();
+  if (buildSaved) {
+    await expect(confirmation.getByRole("heading", { name: "Vorlage „Aufbau“ ersetzen?" })).toBeVisible();
+    await confirmation.getByRole("button", { name: "Ersetzen" }).click();
+  }
+  await expect(status).toContainText("Vorlage „Aufbau“ gespeichert.");
+  // Without a saved Aufbau the question never came up.
+  await expect(confirmation).toBeHidden();
+  await expect(status.getByRole("button", { name: "Rückgängig" })).toHaveCount(0);
+  // Day 1 of the week (7 days ago) goes to tomorrow, day 2 to the day after.
+  await open.click();
+  await dialog.locator(".edit-row", { hasText: "Aufbau" }).getByRole("button", { name: "Ab morgen planen" }).click();
+  await expect(status).toContainText(/„Aufbau“: \d+ Tage? geplant/);
+  expect((await draftsOf(page, 1)).filter(([name]) => name === "Vorlage Müsli")).toEqual([["Vorlage Müsli", "08:00", "breakfast"]]);
+  expect((await draftsOf(page, 2)).filter(([name]) => name === "Vorlage Pasta")).toEqual([["Vorlage Pasta", "19:00", "dinner"]]);
+  // The same call again leaves those days alone and says so.
+  await open.click();
+  await dialog.locator(".edit-row", { hasText: "Aufbau" }).getByRole("button", { name: "Ab morgen planen" }).click();
+  await expect(status).toContainText(/0 Tage geplant, \d+ Tage? hatten? schon Entwürfe/);
+  expect((await draftsOf(page, 1)).filter(([name]) => name === "Vorlage Müsli")).toHaveLength(1);
+  await removeNutritionEntries(page, ids, [0, 1, 2, 3, 4, 5, 6, 7]);
+  // Eight days ahead plans nothing, so the button is gone there.
+  for (let step = 1; step <= 8; step += 1) await page.locator("#nutritionNext").click();
+  await expect(open).toBeHidden();
+});

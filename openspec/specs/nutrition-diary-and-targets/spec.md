@@ -620,6 +620,44 @@ The system SHALL let the athlete record that a saved pot (a saved meal with `coo
 
 Evidence: `backend/nutrition/pot_cooks.py`; `tests/test_nutrition_pot_cooks.py`, `tests/nutrition-meal-compose.test.cjs`, `e2e/saved-meals.spec.js`.
 
+### Requirement: Copy meals into drafts
+The system SHALL copy chosen eaten meals of any day as draft meals of one day from today to today + 7 (#5004): `POST /api/nutrition/entry/relog` with `ids`, `planned` true and `meal_date`, and the Schreibend MCP tool `copy_meals_as_drafts`. Each draft keeps the meal's clock time (or its unknown time), type, values and nutrient basis; a draft is never a source and nothing is sent to Intervals.icu. The diary's "Tag kopieren" sheet offers it for a past day.
+
+#### Scenario: A planned copy
+- **WHEN** a copy or an applied week template plans a draft
+- **THEN** the draft keeps its day's target like every saved draft (#4994), so a later change of the target shows.
+
+#### Scenario: Refused copy
+- **WHEN** an id is unknown, names a draft, more than 30 ids come, or the target day lies outside today to today + 7
+- **THEN** it is refused with 404, 400, 400 `too_many_meals` or 400 `draft_out_of_range` and no draft is written.
+
+Evidence: `backend/nutrition/frequent_meals.py::FrequentMealsService.relog`; `tests/test_frequent_meals.py`, `tests/test_coach_tool_coverage.py`, `e2e/nutrition-drafts.spec.js`.
+
+### Requirement: Week templates
+The system SHALL keep at most one week template per type `build`, `recovery` and `taper` (#5004), made from the eaten meals of yesterday and the 6 days before (never a draft) and stored in key/value state. The app (`/api/nutrition/week-templates`, "Wochenvorlagen") and the Schreibend MCP tools `save_week_template` and `apply_week_template` save and plan one; a template save has no undo.
+
+#### Scenario: A saved type
+- **WHEN** a save names a type that already has a template and does not say `replace` true
+- **THEN** it is refused with 409 `week_template_exists` and the template stays as it was.
+
+#### Scenario: Replacing over MCP
+- **WHEN** an MCP save says `replace` true
+- **THEN** the write gate denies it with `impact_not_confirmed`; replacing stays in the app, after its question.
+
+#### Scenario: Applying a template
+- **WHEN** a template is applied from a start day
+- **THEN** day 0 is planned on that day, day 1 on the next and so on as drafts, only for days from today to today + 7, and the answer names the days planned and skipped.
+
+#### Scenario: A large plan over MCP
+- **WHEN** an MCP apply would create more than 30 drafts
+- **THEN** it is refused with 400 `too_many_drafts` before any draft is written, and the week is planned in parts with `days` (template days 1 to 7); the app has no cap.
+
+#### Scenario: A day with a draft
+- **WHEN** a template is applied and a day of it already holds a draft
+- **THEN** that day is skipped with `drafts_exist` and its drafts stay as they were; once they are deleted, the same call plans it.
+
+Evidence: `backend/nutrition/week_templates.py`; `tests/test_frequent_meals.py`, `tests/test_coach_tool_coverage.py`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: The check of a proposed meal day
 The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 7 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.
 

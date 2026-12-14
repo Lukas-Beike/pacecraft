@@ -13,6 +13,7 @@ from backend.coach.authorization import (
 )
 from backend.errors import AppError
 from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.frequent_meals import MAX_COPY_DRAFTS
 from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_library import NutritionMealLibraryService
 
@@ -49,6 +50,10 @@ _RACE_PLAN_TOOLS = frozenset({"save_race_fuelling_plan"})
 _TOLERANCE_TOOLS = frozenset({"save_session_tolerance"})
 _DAY_MARK_TOOLS = frozenset({"set_diary_day_mark"})
 _POT_COOK_TOOLS = frozenset({"save_pot_cook"})
+# Copying a day's meals and the week templates plan drafts (#5004).
+_WEEK_PLAN_TOOLS = frozenset(
+    {"copy_meals_as_drafts", "save_week_template", "apply_week_template"}
+)
 
 
 class CoachAthleteRecordToolService:
@@ -82,6 +87,13 @@ class CoachAthleteRecordToolService:
         self._pot_cook = (
             None if nutrition_services is None else nutrition_services.pot_cook
         )
+        # The copy of meals as drafts and the week templates (#5004).
+        self._frequent_meals = (
+            None if nutrition_services is None else nutrition_services.frequent_meals
+        )
+        self._week_templates = (
+            None if nutrition_services is None else nutrition_services.week_templates
+        )
         # The Körper entry service of "weight", "body_fat" or "skinfolds" (#3640).
         self._body_entries = body_entries
         self._nutrition_diary = nutrition_diary
@@ -103,6 +115,7 @@ class CoachAthleteRecordToolService:
                     (_TOLERANCE_TOOLS, self._execute_tolerance),
                     (_DAY_MARK_TOOLS, self._execute_day_mark),
                     (_POT_COOK_TOOLS, self._execute_pot_cook),
+                    (_WEEK_PLAN_TOOLS, self._execute_week_plan),
                 )
                 if name in tools
             ),
@@ -145,6 +158,40 @@ class CoachAthleteRecordToolService:
         # An identical mark writes nothing: no change for the turn's undo.
         status = {} if saved["changed"] else {"status": "unchanged"}
         return {"ok": True, "tolerance": saved["tolerance"], **status}
+
+    def _execute_week_plan(
+        self, name: str, arguments: dict[str, Any], intent: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Copy eaten meals as drafts, save the last 7 days as a week template or
+        plan one as drafts (#5004); a template save is not in the change history."""
+        self._authorize(
+            intent,
+            name,
+            "Die strukturierte Coach-Autorisierung erlaubt diese Entwürfe nicht.",
+        )
+        require_coach_scope(intent, "local_nutrition")
+        if self._frequent_meals is None or self._week_templates is None:
+            raise AppError(500, _NUTRITION_UNAVAILABLE)
+        payload = {k: v for k, v in arguments.items() if not k.startswith("_")}
+        if name == "copy_meals_as_drafts":
+            # Named one by one: a missing ``ids`` must reach the refusal, never
+            # the copy of a day's meals as eaten entries.
+            copied = self._frequent_meals().relog(
+                {
+                    "ids": payload.get("ids"),
+                    "meal_date": payload.get("meal_date"),
+                    "planned": True,
+                },
+                limit=MAX_COPY_DRAFTS,
+            )
+            return {"ok": True, "entries": copied["entries"]}
+        if name == "save_week_template":
+            return {"ok": True, **self._week_templates().save(payload)}
+        # Over MCP at most 30 drafts per call (athlete, #5004); the app has no cap.
+        applied = self._week_templates().apply(payload, limit=MAX_COPY_DRAFTS)
+        # A call that planned no day writes nothing: no change for the turn's undo.
+        status = {} if applied["entries"] else {"status": "unchanged"}
+        return {"ok": True, **applied, **status}
 
     def _execute_day_mark(
         self, name: str, arguments: dict[str, Any], intent: dict[str, Any]

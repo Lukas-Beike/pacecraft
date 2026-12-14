@@ -23,8 +23,10 @@ and repair details remain with the provider capabilities.
 <!-- BEGIN GENERATED TOOL TABLE -->
 | Tool | Surface / effect | Gate domain | Owner | Requirements | Scenario tests |
 | --- | --- | --- | --- | --- | --- |
+| `apply_week_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Week templates` | `test_the_coach_copies_a_day_into_drafts_and_plans_a_week_template` |
 | `calculate_food_nutrition` | canonical_and_dialogue / read | read | CoachReadToolService | `coach-tool-authority / CA1 Complete owned tool capability catalog`; `coach-tool-authority / CA2 Exact effect scope of a write call` | `test_food_database_read_tools_calculate_without_writing` |
 | `check_meal_plan` | canonical_and_dialogue / read | read | CoachReadToolService | `nutrition-diary-and-targets / The check of a proposed meal day`; `coach-tool-authority / CA1 Complete owned tool capability catalog` | `test_a_proposed_day_is_checked_without_a_write` |
+| `copy_meals_as_drafts` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Copy meals into drafts` | `test_the_coach_copies_a_day_into_drafts_and_plans_a_week_template` |
 | `delete_nutrition_entry` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_nutrition_entries_can_be_saved_read_and_deleted` |
 | `delete_nutrition_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA2 Exact effect scope of a write call`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_saved_meals_run_through_authorized_coach_and_receipts` |
 | `fill_nutrition_product_gaps` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `food-catalog-and-meal-library / Coach fills empty product fields`; `coach-tool-authority / Tool-specific bulk threshold`; `coach-tool-authority / CA4 Named removing pairs and bulk kinds` | `test_incomplete_products_are_listed_and_filled_by_authorized_coach_turn` |
@@ -45,6 +47,7 @@ and repair details remain with the provider capabilities.
 | `save_race_fuelling_plan` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Race fuelling plan` | `test_the_coach_saves_a_race_fuelling_plan_with_its_scope` |
 | `save_session_tolerance` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Gut tolerance per session` | `test_the_coach_marks_the_gut_tolerance_of_a_session_with_its_scope` |
 | `save_skinfolds` | canonical_and_dialogue / local_write | body | CoachAthleteRecordToolService | `athlete-profile-and-checkins / Coach body entries` | `test_the_coach_records_skinfolds_with_the_dialogs_garmin_write` |
+| `save_week_template` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Week templates` | `test_the_coach_copies_a_day_into_drafts_and_plans_a_week_template` |
 | `set_diary_day_mark` | canonical_and_dialogue / local_write | nutrition | CoachAthleteRecordToolService | `coach-tool-authority / CA6 Meal and product definitions are saved directly`; `nutrition-diary-and-targets / Diary day mark` | `test_the_coach_marks_a_diary_day_for_the_energy_model_and_clears_it` |
 | `start_provider_refresh` | canonical_and_dialogue / provider_read_job | ungated | CoachSyncToolService | `coach-context-and-provenance / CP6 Explicit provider refresh and current results` | `test_provider_reads_and_job_status_use_correct_provider` |
 | `undo_training_change` | canonical_and_dialogue / local_write | undo | CoachUndoToolService | `change-history-and-undo / HU3 Read-only undo previews bound to current state`; `change-history-and-undo / HU4 Atomic hash-checked domain restore`; `change-history-and-undo / HU6 Scoped Coach undo` | `test_a_credential_undoes_its_own_change_after_a_bound_preview` |
@@ -80,6 +83,15 @@ Every dialogue tool marked `_request`* below requires this object:
 - `constraints`* (array of string; ≤24 items)
 - `remote_write`* (boolean)
 - `sync_scope`* (string/null; one of `"created"`, `"selected"`, `"all_pending"`, `null`)
+
+### `apply_week_template`
+
+effect `local_write`; gate domain `nutrition`; bulk from 1 records; receipt „Wochenvorlage als Entwürfe geplant“; proposal card „Wochenvorlage planen“; fully tracked by change history.
+
+- `kind` (string; one of `"build"`, `"recovery"`, `"taper"`)
+- `start_date` (string; date)
+- `days` (array of integer; ≥1 items; ≤7 items; unique items; each ≥1; each ≤7)
+- `_request`* (the envelope above)
 
 ### `calculate_food_nutrition`
 
@@ -130,6 +142,14 @@ effect `read`.
 - `items[].protein_g` (number; ≥0)
 - `items[].fat_g` (number; ≥0)
 - `items[].fiber_g` (number; ≥0)
+
+### `copy_meals_as_drafts`
+
+effect `local_write`; gate domain `nutrition`; bulk from 2 records; records counted from `ids`; receipt „Mahlzeiten als Entwurf kopiert“; proposal card „Mahlzeiten als Entwurf kopieren“; fully tracked by change history.
+
+- `ids` (array of string; ≥1 items; ≤30 items; unique items; each ≥1 chars)
+- `meal_date` (string; date)
+- `_request`* (the envelope above)
 
 ### `delete_nutrition_entry`
 
@@ -423,6 +443,14 @@ effect `local_write`; gate domain `body`; receipt „Hautfalten gespeichert“; 
 - `folds_mm.triceps` (number ≥2 ≤80 or array ≥1 items ≤3 items)
 - `folds_mm.suprailiac` (number ≥2 ≤80 or array ≥1 items ≤3 items)
 - `replace`* (boolean)
+- `_request`* (the envelope above)
+
+### `save_week_template`
+
+effect `local_write`; gate domain `nutrition`; receipt „Wochenvorlage gespeichert“; proposal card „Wochenvorlage speichern“; not fully tracked (no turn undo).
+
+- `kind` (string; one of `"build"`, `"recovery"`, `"taper"`)
+- `replace` (boolean)
 - `_request`* (the envelope above)
 
 ### `set_diary_day_mark`

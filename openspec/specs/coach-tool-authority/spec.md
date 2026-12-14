@@ -67,7 +67,7 @@ The system SHALL pass a local delete or archive only as a (tool, action) pair `M
 Evidence: `backend/coach/write_gate.py:MCP_FULL_ALLOWED`, `backend/coach/write_gate.py:MCP_FULL_DELETES`, `backend/coach/write_gate.py:call_impact`; `tests/test_coach_write_gate.py`.
 
 ### Requirement: Tool-specific bulk threshold
-A write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL pass only for a tool `MCP_FULL_ALLOWED` names for bulk, failing closed like any bulk change. Filling product gaps counts as bulk from two products.
+A write tool MAY declare that it counts as a bulk change from a lower number of records than the general threshold; a call reaching that number SHALL pass only for a tool `MCP_FULL_ALLOWED` names for bulk, failing closed like any bulk change. Filling product gaps counts as bulk from two products, and copying meals as drafts from two meals; planning a week template (`apply_week_template`) is always bulk, capped at 30 drafts per call over MCP (athlete, 2026-12-14, #5004).
 
 #### Scenario: Several products filled
 - **WHEN** a Schreibend credential fills gaps of two or more products in one call

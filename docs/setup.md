@@ -203,11 +203,11 @@ API: `GET /api/settings/mcp`, `POST /api/settings/mcp`, `POST /api/settings/mcp/
 **What is offered.** The local read tools with their own schemas: `read_coach_context` (sections `durable_profile`, `body`, `nutrition_products`, `mcp_changes`, `source_policy`), `read_profile`, `list_change_history`, `read_nutrition` (day, range of up to 31 days, `energy`), `list_incomplete_nutrition_products` (with `audit` true: the read-only product audit, flagged products most used first), `check_meal_plan`, `lookup_food` and `calculate_food_nutrition` (30 calls per hour, "Schreibend" only) and `get_sync_job`.
 The pack `read_context_pack` has the tasks `meals`, `weeks`, `sources`, `plan` and `shopping`, and the nutrition playbook is `get_coaching_playbook`.
 Training, plans, the calendar and session analysis are not offered; they live in Intervals.icu.
-Playbooks, prompts and the skills `meal-logging` and `meal-planning` (version 21) are the Coach's own texts with a short MCP note, never athlete data.
+Playbooks, prompts and the skills `meal-logging` and `meal-planning` (version 22) are the Coach's own texts with a short MCP note, never athlete data.
 The skill starts with its context pack, and these texts are reference data that let no tool do more than the server allows.
 `get_coaching_playbook` and the prompts stay for clients without the Skills extension.
 "Schreibend" adds the local write tools for meals (`save_nutrition_entry`, `update_nutrition_entry`, `delete_nutrition_entry`), meal templates (`save_nutrition_template` with an optional `cooked_weight_g` for a batch recipe's whole pot, `log_nutrition_template` by `portions` or, for a batch, by `cooked_g`, `delete_nutrition_template`) and products (`save_nutrition_product`, `fill_nutrition_product_gaps` writes empty fields only, `manage_nutrition_products` takes only `favorite`).
-It also has the gut tolerance of a fuelled session (`save_session_tolerance`, changed but never deleted), the mark of a diary day for the energy model (`set_diary_day_mark`, also cleared), the cook of a saved pot (`save_pot_cook`, never deleted), the profile (`update_profile`), weight, body fat and skinfolds (`save_body_entry`, `save_skinfolds`), the own undo (`undo_training_change`) and a normal refresh (`start_provider_refresh`, never a full resync).
+It also has the gut tolerance of a fuelled session (`save_session_tolerance`, changed but never deleted), the mark of a diary day for the energy model (`set_diary_day_mark`, also cleared), the cook of a saved pot (`save_pot_cook`, never deleted), drafts copied from eaten meals (`copy_meals_as_drafts`, at most 30 ids), a week template saved for a type that has none yet (`save_week_template`; replacing one stays in the app and cannot be undone) and planned as drafts (`apply_week_template`, at most 30 drafts per call; `days` 1 to 7 plans a larger week in parts), the profile (`update_profile`), weight, body fat and skinfolds (`save_body_entry`, `save_skinfolds`), the own undo (`undo_training_change`) and a normal refresh (`start_provider_refresh`, never a full resync).
 They run through the Coach's own checks with an MCP authority.
 An MCP call has no stored athlete message, so every delete, archive, bulk change, sync or approval the delete paragraph below does not name is refused and stays in the app.
 Weight, body fat and skinfolds entered over MCP are the athlete's own input and go to Garmin and Wahoo exactly like an entry in the app.
@@ -252,12 +252,13 @@ A pack stays under 58,000 characters.
 It names in `projection` what it cut: every section is present, truncated (`truncated_sections`) or left out (`omitted_sections`), and `complete` is false then.
 
 **Deletes, snapshots and visibility.** A "Schreibend" access (the former "Vollzugriff", #4402, #4519) deletes locally only what it names (#4432): a meal (`delete_nutrition_entry`) and a meal template (`delete_nutrition_template`).
-Every other delete or archive stays in the app: forgetting, archiving or cleaning up products, replacing a body value or skinfolds, and deleting body values or skinfolds.
+Every other delete or archive stays in the app: forgetting, archiving or cleaning up products, replacing a body value, skinfolds or a week template, and deleting body values or skinfolds.
 Each delete runs in an MCP turn of its own, and its receipt and push name how many records of each kind it removed.
 On a day with any, an evening push from 20:00 sums up those not undone and opens the MCP card, where the access can be revoked.
 Every change of many products (a gap fill of two or more) and every delete keeps an undo copy of the rows it changed (kept 30 days, the newest 3 always, deleted by the local data purge).
 Each is a turn of its own, and "Änderungen über MCP" lists the newest 50 such turns whose copy is still kept and counts the rest.
 Its undo restores the rows as they were from that copy alone, or nothing when a row changed since.
+Copying two or more meals as drafts and planning a week template are bulk changes too (athlete, #5004): each is a turn of its own, announced by push, and its drafts are undone through their change history (a template save has no undo).
 Revoking the access cancels the refresh jobs its calls queued that have not started, and a job that already runs finishes.
 Its bulk changes, deletes and a refused other address are announced by push, whatever the notification switches say, and the MCP card warns while no device receives push.
 Each call checks the access and its client address again under the write lock.
