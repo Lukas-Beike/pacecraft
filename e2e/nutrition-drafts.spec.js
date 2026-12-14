@@ -108,6 +108,43 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
 // #4993: "Tag mit Plan" lists the weekly food-group floors below its tiles from a lazy read after the day is drawn
 // (the day's own read has none); a draft with a never-eaten food says "neu"; "Als Mahlzeit speichern" opens the
 // composer with the draft's foods and amounts and saves it as a meal.
+// A slow group read of one day never draws on the day shown after it (the guard in renderNutritionPlanGroups).
+test("@responsive a delayed group read of today is dropped once tomorrow is shown", async ({ page }) => {
+  let releaseToday;
+  const todayHeld = new Promise((resolve) => { releaseToday = resolve; });
+  const groups = (known) => ({
+    ok: true, from: "2026-12-12", to: "2026-12-18",
+    floors: { vegetables_fruit: { floor_g: 3850, known_g: known, status: "open" } },
+    unknown: { entries: 0, kcal: 0 }, new_foods: {},
+  });
+  await page.route("**/api/nutrition/day**", async (route) => {
+    const day = new URL(route.request().url()).searchParams.get("date") || await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
+    return route.fulfill({ json: {
+      ok: true, date: day, entry_count: 0, entries: [], drafts: [meal(day, "d1", "23:30", "Reis", 400, true)],
+      total_kcal: null, total_carbs_g: null, total_protein_g: null, total_fat_g: null,
+      plan: { against_targets: { kcal: { value: 400, target: 2700 } }, protein_target: { value: 10, target: 140 } },
+    } });
+  });
+  await page.route("**/api/nutrition/plan/groups**", async (route) => {
+    const day = new URL(route.request().url()).searchParams.get("date");
+    if (day === await page.evaluate(() => todayIso())) {
+      await todayHeld;
+      return route.fulfill({ json: groups(1111) });
+    }
+    return route.fulfill({ json: groups(2222) });
+  });
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#nutritionTotals .nutrition-plan-tile")).toHaveCount(4);
+  await page.locator("#nutritionNext").click();
+  const list = page.locator("#nutritionTotals .grp-list");
+  await expect(list).toContainText("2.222 von 3.850 g");
+  releaseToday();
+  // Today's answer arrives after the switch and is dropped: tomorrow keeps its one list.
+  await page.waitForTimeout(500);
+  await expect(list).toHaveCount(1);
+  await expect(list).not.toContainText("1.111");
+});
+
 test("@responsive the plan lists the weekly food groups, marks new dishes and saves a draft as a meal", async ({ page }) => {
   const groupReads = [];
   const saved = [];
