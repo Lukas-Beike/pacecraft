@@ -799,6 +799,30 @@ class WorkflowSourceTests(unittest.TestCase):
         # The browser shards, the pinned weekdays and the calendar edge days.
         self.assertEqual(pulls, 3)
 
+    def test_browser_jobs_have_a_timeout_that_fits_the_worst_case_pull(self):
+        # 3 attempts of 300 s and 2 pauses of 10 s end a pull by 15.3 min, so a job
+        # needs that plus its healthy run (2.3-6.1 min measured) to fail by its own
+        # timeout and never earlier, and no job may hang for hours (#5038).
+        root = Path(__file__).resolve().parents[1]
+        container = (root / ".github/workflows/publish-container.yml").read_text(
+            encoding="utf-8"
+        )
+        edges = (root / ".github/workflows/calendar-edges.yml").read_text(
+            encoding="utf-8"
+        )
+        jobs = {
+            "shards": _job(container, "e2e", "e2e_weekdays"),
+            "weekdays": _job(container, "e2e_weekdays", "browser"),
+            "edges": _job(edges, "edges", "report"),
+        }
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                limit = re.search(
+                    r"\n    timeout-minutes: (\d+)\n", job.split("steps:", 1)[0]
+                )
+                self.assertIsNotNone(limit)
+                self.assertGreaterEqual(int(limit.group(1)), 15.3 + 5)
+
     @unittest.skipUnless(BASH, "bash is not available")
     def test_docker_pull_retry_passes_on_a_later_attempt_and_fails_after_the_last(self):
         root = Path(__file__).resolve().parents[1]
