@@ -1073,7 +1073,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         # #4932: today to today + 7 (#4994), yesterday's meal among the usual ones.
         today = server.ATHLETE_CLOCK.now().date()
         diary = server.APP.nutrition.diary_service()
-        diary.log_meal(
+        eaten = diary.log_meal(
             {
                 "meal_date": (today - timedelta(days=1)).isoformat(),
                 "meal_type": "lunch",
@@ -1107,6 +1107,22 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(
             ["durable_profile", "nutrition_products"], sorted(facts["context"])
         )
+        # #5004: drafts made by a copy and by a week template keep the day's target
+        # as the diary's own drafts do, so a later change of it shows.
+        copied = server.APP.nutrition.frequent_meals().relog(
+            {
+                "ids": [eaten["id"]],
+                "planned": True,
+                "meal_date": (today + timedelta(days=2)).isoformat(),
+            }
+        )["entries"]
+        planned = server.APP.nutrition.week_templates().apply({"kind": "recovery"})
+        with server.database_manager().reader() as db:
+            kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
+        made = [*copied, *planned["entries"]]
+        self.assertEqual(2, len(made))
+        for draft in made:
+            self.assertEqual(draft["meal_date"], kept[draft["id"]]["date"])
 
     def test_the_shopping_pack_totals_the_drafts_of_the_next_days(self):
         # #4933: two drafts of one saved product, tomorrow's included; an eaten

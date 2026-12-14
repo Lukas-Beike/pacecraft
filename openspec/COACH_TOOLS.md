@@ -90,6 +90,7 @@ effect `local_write`; gate domain `nutrition`; bulk from 1 records; receipt „W
 
 - `kind` (string; one of `"build"`, `"recovery"`, `"taper"`)
 - `start_date` (string; date)
+- `days` (array of integer; ≥1 items; ≤7 items; unique items; each ≥1; each ≤7)
 - `_request`* (the envelope above)
 
 ### `calculate_food_nutrition`

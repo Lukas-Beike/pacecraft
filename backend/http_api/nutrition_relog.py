@@ -95,7 +95,7 @@ class NutritionRelogRoutes:
         `GET /api/nutrition/frequent`; 400 "ids (eine Liste) und planned true sind
         erforderlich."; 400 "Nur erfasste Mahlzeiten lassen sich als Entwurf
         kopieren."; 400 `too_many_meals` for more than 30 `ids`; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
-        drei Tagen.".
+        sieben Tagen.".
         """
         payload = handler.read_json()
         if not isinstance(payload, dict):
@@ -145,12 +145,13 @@ class NutritionRelogRoutes:
     def _apply(self, handler: Any, _request: RouteRequest) -> None:
         """Plan a week template as draft meals.
 
-        Request: JSON body `{"kind": string, "start_date": string}`; `start_date`
-        (`YYYY-MM-DD`) defaults to today and lies from today to today + 7. Day 0 of the
-        template goes to `start_date`,
-        day 1 to the next, and so on, each meal at its time and type. Only a day from
-        today to today + 7 gets drafts, and only a day without a draft: a day that
-        has one is left as it is, and a template day without meals plans nothing.
+        Request: JSON body `{"kind": string, "start_date": string, "days": [int]}`;
+        `start_date` (`YYYY-MM-DD`) defaults to today and lies from today to today + 7.
+        Day 1 of the template goes to `start_date`, day 2 to the next, and so on, each
+        meal at its time and type; `days` (1 to 7, default all) plans only those days.
+        Only a day from today to today + 7 gets drafts, and only a day without a
+        draft: a day that has one is left as it is, and a template day without meals
+        plans nothing.
 
         Response: 200 `{"ok": true, "entries", "changes", "planned", "skipped",
         "message"}`. `planned` lists the days planned; `skipped` lists `{"date",
@@ -158,7 +159,7 @@ class NutritionRelogRoutes:
         words; `changes` are the undo references of the new drafts.
 
         Errors: 400 for a bad `kind` as in `POST /api/nutrition/week-templates`; 400
-        for a bad date; 400 `draft_out_of_range` for a start outside today to today +
+        for a bad date; 400 `invalid_days` for a bad `days`; 400 `draft_out_of_range` for a start outside today to today +
         7; 404 `week_template_missing` "Die Vorlage „Aufbau“ gibt es
         nicht.".
         """

@@ -48,7 +48,7 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   context.
 - Preserve the root `.env`, `/data`, the encrypted database, Garmin token store,
   and database recovery backups. Do not delete, reset, truncate, or replace the
-  live database except through the validated restore workflow.
+  live database except through the implemented, validated restore workflow.
   Named exception (athlete, 2026-11-14, #2914): after a completed restore whose
   new recovery copy is verified, the older restore copies are deleted so only
   the newest remains. Automatic backups keep 7 nightly copies and the newest
@@ -100,7 +100,7 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   tracked; deletes and bulk changes pass only as the Schreibend list names
   them, never by wording. Named exception (athlete, 2026-11-30/12-04/07/14,
   #4402, #4432, #4595, #5004): Schreibend, uncapped: local writes, #3403/#3559
-  body push, product-gap bulk, copied or planned drafts (≤30), own undo, Garmin
+  body push, product-gap bulk, copied/planned drafts (≤30), own undo, Garmin
   refresh, meal (template) deletes; no other delete, full resync or sync. Lesend/`read_write` never write. No
   guard trusts clients. Phone: Remote Control into Claude Code.
 - Explicit current-data requests refresh through existing sync before coaching

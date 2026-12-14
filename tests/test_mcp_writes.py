@@ -866,16 +866,17 @@ class McpWriteTests(unittest.TestCase):
             server.database_manager, server.APP.history.undo_service
         ).undo(copied["receipt"]["mcp_turn_id"])
         self.assertEqual([], diary.drafts("2026-09-08"))
-        # A day of 31 meals a week ago makes a template of 31 drafts.
-        for number in range(31):
-            diary.log_meal(
-                {
-                    "meal_date": "2026-08-31",
-                    "meal_type": "snack",
-                    "description": f"Synthetic bite {number}",
-                    "kcal": 50,
-                }
-            )
+        # A week of 35 meals: 20 on day 1 (7 days ago), 15 on day 2.
+        for day, count in (("2026-08-31", 20), ("2026-09-01", 15)):
+            for number in range(count):
+                diary.log_meal(
+                    {
+                        "meal_date": day,
+                        "meal_type": "snack",
+                        "description": f"Synthetic bite {number}",
+                        "kcal": 50,
+                    }
+                )
         saved = self.call("save_week_template", {"kind": "build", "_request": scope})
         self.assertTrue(saved["ok"], saved)
         replaced = self.call(
@@ -889,7 +890,35 @@ class McpWriteTests(unittest.TestCase):
         )
         self.assertFalse(refused["ok"], refused)
         self.assertEqual("too_many_drafts", refused["reason"])
+        self.assertIn("mit days einen Teil der Woche planen", refused["error"])
         self.assertEqual([], diary.drafts("2026-09-07"))
+        # The week in two calls by template day; a bad days is refused before a write.
+        start = "2026-09-07"
+        bad = self.call(
+            "apply_week_template",
+            {"kind": "build", "start_date": start, "days": [8], "_request": scope},
+        )
+        self.assertFalse(bad["ok"], bad)
+        planned = []
+        for days in ([1], [2]):
+            self.clock.value += 4000
+            part = self.call(
+                "apply_week_template",
+                {"kind": "build", "start_date": start, "days": days, "_request": scope},
+            )
+            self.assertTrue(part["ok"], part)
+            planned += part["planned"]
+        self.assertEqual(["2026-09-07", "2026-09-08"], planned)
+        self.assertEqual((20, 15), tuple(len(diary.drafts(day)) for day in planned))
+        # A call that plans no day (both days hold drafts now) pushes nothing.
+        pushes = len(self.pushes)
+        self.clock.value += 4000
+        nothing = self.call(
+            "apply_week_template",
+            {"kind": "build", "start_date": start, "days": [1], "_request": scope},
+        )
+        self.assertEqual(("unchanged", []), (nothing["status"], nothing["planned"]))
+        self.assertEqual(pushes, len(self.pushes))
 
     def test_a_read_credential_is_denied_every_write(self) -> None:
         for tool in (

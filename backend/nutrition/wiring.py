@@ -442,6 +442,7 @@ def build_nutrition(
             NutritionRepository(utc_now),
             ctx.clock.now,
             intervals_push().changed,
+            on_draft=keep_plan_target,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:

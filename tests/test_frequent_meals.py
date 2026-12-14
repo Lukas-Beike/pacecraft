@@ -26,6 +26,8 @@ class FrequentMealsTests(unittest.TestCase):
             self.manager, lambda: NOW.isoformat(), lambda: NOW
         )
         self.changed: list[list[str]] = []
+        # The drafts the service told its plan-target hook (#4994, #5004).
+        self.drafted: list[str] = []
 
         def changed(_db: Any, days: Any) -> str:
             self.changed.append(list(days))
@@ -36,6 +38,7 @@ class FrequentMealsTests(unittest.TestCase):
             NutritionRepository(lambda: NOW.isoformat()),
             lambda: NOW,
             changed,
+            on_draft=lambda _db, draft: self.drafted.append(draft["id"]),
         )
 
     def log(
@@ -242,10 +245,29 @@ class FrequentMealsTests(unittest.TestCase):
         )
         self.assertTrue(result["entries"][2]["estimate_uncertain"])
         self.assertEqual(len(changes), 3)
+        # Each draft told the plan-target hook, as the diary's own drafts do.
+        self.assertEqual(self.drafted, [e["id"] for e in result["entries"]])
         self.assertEqual(self.changed, [])
         # The sources stay as they were, eaten and on their own day.
         self.assertFalse(self.diary.get_meal(first["id"])["planned"])
         self.assertEqual(self.diary.get_meal(first["id"])["meal_date"], "2026-09-22")
+
+    def test_a_copy_of_a_pots_portion_stays_one_of_that_pot(self) -> None:
+        # #5000: the draft copy and the eaten relog both keep the pot's id.
+        source = self.log("2026-09-22", "Chili", 700)
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_logs SET template_id = 'pot-1' WHERE id = ?",
+                (source["id"],),
+            )
+        draft = self.frequent.relog(
+            {"ids": [source["id"]], "planned": True, "meal_date": "2026-09-25"}
+        )
+        eaten = self.frequent.relog({"id": source["id"]})
+        self.assertEqual(
+            ["pot-1", "pot-1"],
+            [draft["entries"][0]["template_id"], eaten["entries"][0]["template_id"]],
+        )
 
     def test_the_draft_copy_refuses_a_draft_source_a_day_outside_the_window_and_writes_nothing(
         self,
@@ -291,10 +313,16 @@ class WeekTemplateTests(unittest.TestCase):
         )
         repository = NutritionRepository(lambda: NOW.isoformat())
         self.kv: dict[str, str] = {}
+        self.drafted: list[str] = []
         self.templates = WeekTemplateService(
             self.manager,
             repository,
-            FrequentMealsService(self.manager, repository, lambda: NOW),
+            FrequentMealsService(
+                self.manager,
+                repository,
+                lambda: NOW,
+                on_draft=lambda _db, draft: self.drafted.append(draft["id"]),
+            ),
             lambda: NOW,
             lambda: self.kv.get(KV_KEY),
             lambda value: self.kv.__setitem__(KV_KEY, value),
@@ -413,6 +441,8 @@ class WeekTemplateTests(unittest.TestCase):
             self.drafts("2026-09-27"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
         )
         self.assertEqual(self.drafts("2026-09-30"), [("Pasta", "19:00")])
+        # Every planned draft told the plan-target hook, in the same transaction.
+        self.assertEqual(self.drafted, [e["id"] for e in result["entries"]])
         self.assertEqual(len(result["entries"]), 3)
         # The source days stay as they were: six eaten meals, the planned ones are drafts.
         with self.manager.reader() as db:
@@ -507,6 +537,22 @@ class WeekTemplateTests(unittest.TestCase):
             ["2026-10-01"],
         )
 
+    def test_a_template_planned_draft_of_a_pot_stays_one_of_that_pot(self) -> None:
+        self.week()
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_logs SET template_id = 'pot-1' "
+                "WHERE description = 'Pasta'"
+            )
+        self.templates.save({"kind": "build"})
+        self.templates.apply({"kind": "build", "start_date": "2026-09-27"})
+        pot = self.diary.drafts("2026-09-30")
+        plain = self.diary.drafts("2026-09-27")
+        self.assertEqual(
+            (["pot-1"], [None, None]),
+            ([d["template_id"] for d in pot], [d["template_id"] for d in plain]),
+        )
+
     def test_a_limited_apply_is_refused_before_any_draft_is_written(self) -> None:
         self.week()
         self.templates.save({"kind": "build"})
@@ -521,6 +567,27 @@ class WeekTemplateTests(unittest.TestCase):
             self.assertEqual(self.drafts(day), [])
         planned = self.templates.apply({"kind": "build"}, limit=4)
         self.assertEqual(len(planned["entries"]), 4)
+
+    def test_days_plan_only_those_template_days_and_split_a_week_under_the_limit(
+        self,
+    ) -> None:
+        self.week()
+        self.templates.save({"kind": "build"})
+        # The week has meals on days 1, 4 and 7; day 1 of the template is the start day.
+        first = self.templates.apply({"kind": "build", "days": [1, 7]}, limit=3)
+        self.assertEqual(first["planned"], ["2026-09-24", "2026-09-30"])
+        second = self.templates.apply({"kind": "build", "days": [4]}, limit=3)
+        self.assertEqual(second["planned"], ["2026-09-27"])
+        self.assertEqual(self.drafts("2026-09-27"), [("Pasta", "19:00")])
+        # All four meals at once are over a limit of 3; the refusal names days.
+        with self.assertRaises(AppError) as raised:
+            self.templates.apply({"kind": "build", "start_date": "2026-09-25"}, limit=3)
+        self.assertEqual(raised.exception.reason, "too_many_drafts")
+        self.assertIn("mit days einen Teil der Woche planen", str(raised.exception))
+        for days in ([], [0], [8], ["1"], [True], "1", [1, 1.5]):
+            with self.subTest(days=days), self.assertRaises(AppError) as raised:
+                self.templates.apply({"kind": "build", "days": days})
+            self.assertEqual(raised.exception.reason, "invalid_days")
 
     def test_the_pack_names_each_template_without_its_meals(self) -> None:
         self.assertEqual(self.templates.pack(), [])

@@ -71,7 +71,10 @@ class FrequentMealsService:
         nutrition_repository: NutritionRepository,
         local_now: Callable[[], datetime],
         on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
+        on_draft: Callable[[Any, Mapping[str, Any]], None] | None = None,
     ) -> None:
+        # Told each draft made inside its transaction, as the diary does (#4994, #5004).
+        self._on_draft = on_draft
         self._database_manager = database_manager
         self._nutrition_repository = nutrition_repository
         self._local_now = local_now
@@ -212,6 +215,9 @@ class FrequentMealsService:
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
         )
+        if created["planned"] and self._on_draft is not None:
+            # The day's target the draft was planned against is kept with it (#4994).
+            self._on_draft(db, created)
         return created
 
     def plan_snapshot(

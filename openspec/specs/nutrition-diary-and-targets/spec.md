@@ -623,6 +623,10 @@ Evidence: `backend/nutrition/pot_cooks.py`; `tests/test_nutrition_pot_cooks.py`,
 ### Requirement: Copy meals into drafts
 The system SHALL copy chosen eaten meals of any day as draft meals of one day from today to today + 7 (#5004): `POST /api/nutrition/entry/relog` with `ids`, `planned` true and `meal_date`, and the Schreibend MCP tool `copy_meals_as_drafts`. Each draft keeps the meal's clock time (or its unknown time), type, values and nutrient basis; a draft is never a source and nothing is sent to Intervals.icu. The diary's "Tag kopieren" sheet offers it for a past day.
 
+#### Scenario: A planned copy
+- **WHEN** a copy or an applied week template plans a draft
+- **THEN** the draft keeps its day's target like every saved draft (#4994), so a later change of the target shows.
+
 #### Scenario: Refused copy
 - **WHEN** an id is unknown, names a draft, more than 30 ids come, or the target day lies outside today to today + 7
 - **THEN** it is refused with 404, 400, 400 `too_many_meals` or 400 `draft_out_of_range` and no draft is written.
@@ -646,7 +650,7 @@ The system SHALL keep at most one week template per type `build`, `recovery` and
 
 #### Scenario: A large plan over MCP
 - **WHEN** an MCP apply would create more than 30 drafts
-- **THEN** it is refused with 400 `too_many_drafts` before any draft is written; the app has no cap.
+- **THEN** it is refused with 400 `too_many_drafts` before any draft is written, and the week is planned in parts with `days` (template days 1 to 7); the app has no cap.
 
 #### Scenario: A day with a draft
 - **WHEN** a template is applied and a day of it already holds a draft

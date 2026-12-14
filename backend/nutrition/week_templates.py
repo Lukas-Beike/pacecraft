@@ -38,6 +38,24 @@ def _kind(value: Any) -> str:
     return str(value)
 
 
+def _week_days(value: Any) -> frozenset[int]:
+    """The template days (1 to 7, day 1 on the start day) an apply plans;
+    without ``days`` all of them."""
+    if value is None:
+        return frozenset(range(1, DAYS + 1))
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(type(day) is int and 1 <= day <= DAYS for day in value)
+    ):
+        raise AppError(
+            400,
+            f"days ist eine Liste von Tagen der Vorlage, 1 bis {DAYS}.",
+            reason="invalid_days",
+        )
+    return frozenset(value)
+
+
 def _plural(count: int, one: str, many: str) -> str:
     return f"{count} {one if count == 1 else many}"
 
@@ -148,12 +166,14 @@ class WeekTemplateService:
 
     def apply(self, payload: Any, limit: int | None = None) -> dict[str, Any]:
         """Plan the template of ``kind`` as drafts from ``start_date`` (default
-        today): day 0 on that day, day 1 on the next, and so on. A day outside
+        today): day 1 of the template on that day, day 2 on the next, and so on;
+        ``days`` (a list of 1 to 7) plans only those days. A day outside
         the draft window or with a draft already is skipped and named. With a
         ``limit`` a plan of more drafts is refused (400) before any write."""
         if not isinstance(payload, dict):
             raise AppError(400, "Wochenvorlage muss ein Objekt sein.")
         kind = _kind(payload.get("kind"))
+        chosen = _week_days(payload.get("days"))
         today = self._local_now().date()
         start = date.fromisoformat(
             validate_iso_date(payload.get("start_date") or today.isoformat())
@@ -171,7 +191,7 @@ class WeekTemplateService:
         with self._database_manager.unit_of_work() as db:
             for offset, meals in enumerate(template["days"]):
                 day = start + timedelta(days=offset)
-                if not meals:
+                if not meals or offset + 1 not in chosen:
                     continue
                 if not in_draft_window(day, today):
                     skipped.append(
@@ -188,7 +208,8 @@ class WeekTemplateService:
             if limit is not None and count > limit:
                 raise AppError(
                     400,
-                    f"Die Vorlage würde {count} Entwürfe anlegen; über MCP sind höchstens {limit} je Aufruf möglich.",
+                    f"Die Vorlage würde {count} Entwürfe anlegen: höchstens {limit} "
+                    "Entwürfe je Aufruf; mit days einen Teil der Woche planen.",
                     reason="too_many_drafts",
                 )
             created = [

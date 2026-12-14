@@ -922,8 +922,18 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
             ),
             _canonical_coach_tool(
                 "apply_week_template",
-                "Plan a saved week template as draft meals (scope local_nutrition), when the athlete asks in this message: day 1 of the template goes to start_date (today to today + 7, default today), day 2 to the next, each meal at its time and type. Only days from today to today + 7 get drafts, a day that already holds a draft is left as it is, and a plan of more than 30 drafts is refused; the result names the days planned and skipped, so tell the athlete which. Check the plan with check_meal_plan.",
-                {"kind": week_kind, "start_date": {"type": "string", "format": "date"}},
+                "Plan a saved week template as draft meals (scope local_nutrition), when the athlete asks in this message: day 1 of the template goes to start_date (today to today + 7, default today), day 2 to the next, each meal at its time and type. Only days from today to today + 7 get drafts, a day that already holds a draft is left as it is, and a plan of more than 30 drafts is refused: plan part of the week with days (template days 1 to 7, default all) in several calls; the result names the days planned and skipped, so tell the athlete which. Check the plan with check_meal_plan.",
+                {
+                    "kind": week_kind,
+                    "start_date": {"type": "string", "format": "date"},
+                    "days": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "uniqueItems": True,
+                        "items": {"type": "integer", "minimum": 1, "maximum": 7},
+                    },
+                },
             ),
         ]
     )
