@@ -150,8 +150,9 @@ PACK_DESCRIPTION = (
     "before long sessions marked good; "
     "check a proposal with check_meal_plan) or shopping (the shopping "
     "list of those draft meals: one row per product with its total amount and "
-    "packages, rows without a product, what is checked off and what cooked "
-    "pots cover). Read-only; "
+    "packages, rows without a product, the amount bought and open_amount "
+    "still to buy, the package leftovers and what cooked pots cover). "
+    "Read-only; "
     "start every task with it."
 )
 

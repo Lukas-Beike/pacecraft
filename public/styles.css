@@ -861,6 +861,8 @@ textarea,
 /* The shopping list sheet (#4933): one row per product with a check; checked rows sink, struck through. */
 .shop-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .shop-row label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; min-height: 52px; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+/* A package remainder (#5002) has no check. */
+.shop-row > span { display: block; padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .shop-row input { width: 26px; height: 26px; }
 .shop-row strong, .shop-row small { display: block; overflow-wrap: anywhere; }
 .shop-row small { color: var(--muted); }

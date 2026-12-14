@@ -591,13 +591,27 @@ async function relogNutritionMeal(button, payload, name) {
   }
 }
 
-// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to today + 7 with
-// their totals, a sheet with a check per row. The last list is kept on the device, so the sheet opens offline;
-// a check shows at once and waits in the outbox when offline (the server keeps it only while the row's total
-// stays the same).
+// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to the day chosen
+// under "Bis" (#5002) with their totals, a sheet with a check per row. The last list is kept on the device, so
+// the sheet opens offline; a check shows at once and waits in the outbox when offline (the server stores the
+// amount bought: more planned later leaves only the difference).
 const NUTRITION_SHOPPING = "/api/nutrition/shopping";
+const NUTRITION_SHOPPING_UNTIL = "nutritionShoppingDays";
+const NUTRITION_SHOPPING_DAYS = 3;
 let nutritionShoppingReads = 0;
 let nutritionShoppingList = null;
+
+// The days ahead the list reaches, the last choice on this device.
+function nutritionShoppingDays() {
+  try {
+    const stored = localStorage.getItem(NUTRITION_SHOPPING_UNTIL);
+    const days = Number(stored);
+    if (stored !== null && Number.isInteger(days) && days >= 0 && days <= NUTRITION_DRAFT_DAYS) return days;
+  } catch { /* storage may be blocked */ }
+  return NUTRITION_SHOPPING_DAYS;
+}
+
+const nutritionShoppingPath = (days) => `${NUTRITION_SHOPPING}?until=${addDateKey(todayIso(), days)}`;
 
 function nutritionShoppingRows(list) {
   return [...list.items, ...list.without_product];
@@ -615,10 +629,11 @@ async function renderNutritionShopping(day) {
   let list = null;
   if (day >= todayIso() && day <= addDateKey(todayIso(), NUTRITION_DRAFT_DAYS)) {
     const epoch = viewCacheEpoch;
+    const path = nutritionShoppingPath(nutritionShoppingDays());
     try {
-      list = await api(NUTRITION_SHOPPING);
-      rememberViewCache(NUTRITION_SHOPPING, list, epoch);
-    } catch { list = readViewCache(NUTRITION_SHOPPING); }
+      list = await api(path);
+      rememberViewCache(path, list, epoch);
+    } catch { list = readViewCache(path); }
   }
   if (read !== nutritionShoppingReads) return;
   nutritionShoppingList = list;
@@ -633,49 +648,90 @@ function nutritionShoppingAmount(item) {
   return `${number} ${item.unit}`;
 }
 
-function nutritionShoppingPacks(item) {
-  if (!item.packages || !item.package_size) return "";
-  return `${item.packages} ${item.packages === 1 ? "Packung" : "Packungen"} (à ${AppFormat.number(item.package_size.amount, { digits: 0 })} ${item.package_size.unit})`;
+function nutritionShoppingPacks(packages, size) {
+  if (!packages || !size) return "";
+  return `${packages} ${packages === 1 ? "Packung" : "Packungen"} (à ${AppFormat.number(size.amount, { digits: 0 })} ${size.unit})`;
 }
 
+// A row bought for less than is planned now shows only what is still to buy and, below, what was bought (#5002).
 function nutritionShoppingRow(item, onCheck) {
   const box = h("input", { type: "checkbox", checked: item.checked });
   box.addEventListener("change", () => onCheck(item, box.checked));
-  const detail = [item.amount === undefined ? "" : nutritionShoppingAmount(item), item.packages ? nutritionShoppingPacks(item) : ""].filter(Boolean).join(" · ");
+  const partial = item.bought != null && !item.checked;
+  const shown = partial ? { unit: item.unit, amount: item.open_amount } : item;
+  const lead = partial ? "noch " : "";
+  const detail = [item.amount === undefined ? "" : lead + nutritionShoppingAmount(shown), nutritionShoppingPacks(partial ? item.open_packages : item.packages, item.package_size)].filter(Boolean).join(" · ");
+  const bought = partial ? `${nutritionShoppingAmount({ unit: item.unit, amount: item.bought })} gekauft, ${nutritionShoppingAmount(item)} geplant` : "";
   return h("li", "shop-row" + (item.checked ? " is-done" : ""),
-    h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`))));
+    h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`), bought ? h("small", null, bought) : null)));
 }
 
 async function openNutritionShopping() {
-  const list = nutritionShoppingList;
+  let list = nutritionShoppingList;
   if (!list) return;
+  let days = nutritionShoppingDays();
   const items = h("ul", "shop-list");
   const without = h("ul", "shop-list");
   const heading = h("h3", null, "Ohne Produkt");
-  const info = h("p", "tab-sync-detail", `Entwürfe vom ${dateLabel(list.start)} bis ${dateLabel(list.end)}`);
-  const ui = nutritionTemplateDialog("Einkaufsliste", [info, items, heading, without]);
+  const rest = h("ul", "shop-list");
+  const restHeading = h("h3", null, "Packungsreste");
+  const info = h("p", "tab-sync-detail");
+  const until = h("fieldset", "chip-field", h("legend", null, "Bis"), h("div", "chip-group", Array.from({ length: NUTRITION_DRAFT_DAYS + 1 }, (_, ahead) =>
+    h("label", "chip", h("input", { type: "radio", name: "shopping_until", value: String(ahead), checked: ahead === days }), h("span", null, nutritionRaceDay(addDateKey(todayIso(), ahead), true))))));
+  const ui = nutritionTemplateDialog("Einkaufsliste", [info, until, items, heading, without, restHeading, rest]);
   ui.dialog.querySelector(".dialog-actions button").textContent = "Schließen";
   const draw = () => {
     // Open rows first, checked ones below, struck through.
     const order = (rows) => [...rows.filter((row) => !row.checked), ...rows.filter((row) => row.checked)];
+    info.textContent = `Entwürfe von heute bis ${nutritionPotDay(list.end)}`;
     items.replaceChildren(...order(list.items).map((item) => nutritionShoppingRow(item, check)));
     without.replaceChildren(...order(list.without_product).map((item) => nutritionShoppingRow(item, check)));
     heading.hidden = without.hidden = !list.without_product.length;
+    // What the whole packages of a checked row leave over; a row opened offline takes its remainder along.
+    const left = list.leftovers.filter((found) => list.items.some((item) => item.key === found.key && item.checked));
+    rest.replaceChildren(...left.map((found) => h("li", "shop-row", h("span", null, h("strong", null, found.name), h("small", null, `${nutritionShoppingAmount(found)} übrig`)))));
+    restHeading.hidden = rest.hidden = !left.length;
     list.open = nutritionShoppingRows(list).filter((row) => !row.checked).length;
     nutritionShoppingCount(document.querySelector("#nutritionShopping"), list);
-    rememberViewCache(NUTRITION_SHOPPING, list, viewCacheEpoch);
+    rememberViewCache(nutritionShoppingPath(days), list, viewCacheEpoch);
   };
   async function check(item, checked) {
-    item.checked = checked;
+    const before = { ...item };
+    Object.assign(item, { checked, bought: checked ? item.amount ?? null : null, open_amount: checked ? 0 : item.amount, open_packages: checked ? 0 : item.packages });
     draw();
     try {
-      await saveOwnEntry({ kind: "shopping-check", method: "PUT", path: `${NUTRITION_SHOPPING}/check`, payload: { key: item.key, checked }, label: `„${item.name}“ ${checked ? "abgehakt" : "wieder offen"}` });
+      const answer = await saveOwnEntry({ kind: "shopping-check", method: "PUT", path: `${NUTRITION_SHOPPING}/check`, payload: { key: item.key, checked, until: list.end }, label: `„${item.name}“ ${checked ? "abgehakt" : "wieder offen"}` });
+      // Online, the server's list (its amounts bought and package remainders) replaces the shown one.
+      if (answer?.items) nutritionShoppingList = list = answer;
     } catch (error) {
-      item.checked = !checked;
-      draw();
+      Object.assign(item, before);
       if (!isSessionEndedError(error)) ui.status.textContent = error.message;
     }
+    draw();
   }
+  // A new "Bis" reads the list again (offline: the one last read for that day, else the old range stays).
+  until.addEventListener("change", async (event) => {
+    const chosen = Number(event.target.value);
+    const path = nutritionShoppingPath(chosen);
+    const epoch = viewCacheEpoch;
+    let next = null;
+    try {
+      next = await api(path);
+      rememberViewCache(path, next, epoch);
+    } catch (error) {
+      next = readViewCache(path);
+      if (!next) {
+        if (!isSessionEndedError(error)) ui.status.textContent = error.message;
+        until.querySelector(`input[value="${days}"]`).checked = true;
+        return;
+      }
+    }
+    ui.status.textContent = "";
+    days = chosen;
+    try { localStorage.setItem(NUTRITION_SHOPPING_UNTIL, String(days)); } catch { /* storage may be blocked */ }
+    nutritionShoppingList = list = next;
+    draw();
+  });
   draw();
   showAccessibleDialog(ui.dialog);
 }
