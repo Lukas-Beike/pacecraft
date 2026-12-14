@@ -666,6 +666,14 @@ function nutritionShoppingRow(item, onCheck) {
     h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`), bought ? h("small", null, bought) : null)));
 }
 
+// The whole packages bought of a checked row less its planned total, when above 0 (`_leftovers` on the server).
+function nutritionShoppingLeftover(item) {
+  const size = item.package_size?.amount;
+  if (!item.checked || !size || item.bought == null) return null;
+  const amount = Math.round((Math.ceil(item.bought / size - 1e-9) * size - item.amount) * 10) / 10;
+  return amount > 0 ? { key: item.key, name: item.name, amount, unit: item.unit } : null;
+}
+
 async function openNutritionShopping() {
   let list = nutritionShoppingList;
   if (!list) return;
@@ -687,8 +695,9 @@ async function openNutritionShopping() {
     items.replaceChildren(...order(list.items).map((item) => nutritionShoppingRow(item, check)));
     without.replaceChildren(...order(list.without_product).map((item) => nutritionShoppingRow(item, check)));
     heading.hidden = without.hidden = !list.without_product.length;
-    // What the whole packages of a checked row leave over; a row opened offline takes its remainder along.
-    const left = list.leftovers.filter((found) => list.items.some((item) => item.key === found.key && item.checked));
+    // What the whole packages of a checked row leave over, as the server's `leftovers` count it, so a check made
+    // offline shows its remainder at once and a row opened offline takes its remainder along.
+    const left = list.items.map(nutritionShoppingLeftover).filter(Boolean);
     rest.replaceChildren(...left.map((found) => h("li", "shop-row", h("span", null, h("strong", null, found.name), h("small", null, `${nutritionShoppingAmount(found)} übrig`)))));
     restHeading.hidden = rest.hidden = !left.length;
     list.open = nutritionShoppingRows(list).filter((row) => !row.checked).length;

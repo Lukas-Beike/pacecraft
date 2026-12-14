@@ -328,3 +328,15 @@ test("the one-tap log of a saved meal opens the batch dialog for a pot and logs 
   assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t2", portions: 1, meal_date: "2026-12-12", meal_type: dialogs[0].form.elements.meal_type.value }]]);
   assert.equal(opened.length, 1);
 });
+
+// #5002: the sheet counts a checked row's package remainder itself, so a check made offline shows it at once.
+test("a checked row with a package size leaves the rest of its whole packages", () => {
+  const { nutritionShoppingLeftover: left } = extractFunctions("nutrition-templates.js", ["nutritionShoppingLeftover"], {});
+  const row = { key: "k", name: "Haferflocken", amount: 480, unit: "g", package_size: { amount: 500, unit: "g" }, checked: true, bought: 480 };
+  assert.deepEqual(JSON.parse(JSON.stringify(left(row))), { key: "k", name: "Haferflocken", amount: 20, unit: "g" });
+  // Bought 480 g, 900 g planned now: open, so no remainder; unchecked or without a package size neither.
+  assert.equal(left({ ...row, amount: 900, checked: false }), null);
+  assert.equal(left({ ...row, package_size: null }), null);
+  // Whole packages used up exactly leave nothing.
+  assert.equal(left({ ...row, amount: 500, bought: 500 }), null);
+});
