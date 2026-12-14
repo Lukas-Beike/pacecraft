@@ -23,7 +23,7 @@ from backend.coach.mcp_packs import (
     McpContextPacks,
     pack_schema,
 )
-from backend.coach.playbooks import nutrition_playbook
+from backend.coach.playbooks import meal_planning_playbook, nutrition_playbook
 from backend.coach.prompt import COACH_PROMPT
 from backend.coach.prompt import INSTRUCTIONS as DIALOGUE_INSTRUCTIONS
 from backend.coach.read_tools import CoachReadToolService
@@ -39,7 +39,9 @@ from backend.errors import AppError
 PLAYBOOK_TOOL = "get_coaching_playbook"
 CORE_KIND = "coach"
 NUTRITION_KIND = "nutrition"
-PLAYBOOK_KINDS = (CORE_KIND, NUTRITION_KIND)
+# Meal plans, drafts and the shopping list, a part of their own (#5022).
+MEAL_PLANNING_KIND = "meal_planning"
+PLAYBOOK_KINDS = (CORE_KIND, NUTRITION_KIND, MEAL_PLANNING_KIND)
 _SCOPE_TOOLS = {
     MCP_READ: {MCP_READ},
     # Schreibend (#4519, the former Vollzugriff of #4402): every offered tool.
@@ -127,6 +129,8 @@ def coaching_text(kind: str) -> str:
         )
     elif kind == NUTRITION_KIND:
         text = nutrition_playbook(True)
+    elif kind == MEAL_PLANNING_KIND:
+        text = meal_planning_playbook()
     else:
         raise AppError(400, "Unbekanntes Playbook.", reason="unknown_playbook")
     return _offered_rules(text) + MCP_NOTE + MCP_SIZE_NOTE
@@ -169,20 +173,29 @@ _RULES_FILE = "coach-rules.md"
 # Version 1 was the in-app Coach's text (#4391); version 2 is MCP-native:
 # the context pack first, offered tools only (#4401); versions 3 to 13 added
 # the training skills and rules (#4402 to #4585); version 14 keeps meal
-# logging only: Pacecraft plans no training (#4866).
-SKILL_VERSION = 15
+# logging only: Pacecraft plans no training (#4866); version 16 adds the
+# shopping list to Home Assistant (#4996); version 17 the week's plan (#4994);
+# version 18 the meals and snacks per day type (#5010); version 19 moves meal
+# planning into its own skill meal-planning (#5022); version 20 sends only
+# what is still open of a partly bought row (#5002).
+SKILL_VERSION = 20
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "
     "checks decide what any tool call may change."
 )
 # The first step of each skill: its context pack (mcp_packs.TASKS).
-_SKILL_START = {"meal-logging": "meals"}
+_SKILL_START = {"meal-logging": "meals", "meal-planning": "plan"}
 # name -> (description, the Coach source of SKILL.md, extra files by name)
 _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] = {
     "meal-logging": (
         "Log and check meals with the Fuelcraft Coach's nutrition rules.",
         lambda: coaching_text(NUTRITION_KIND),
+        {},
+    ),
+    "meal-planning": (
+        "Plan meals, drafts and the shopping list with the Fuelcraft Coach's rules.",
+        lambda: coaching_text(MEAL_PLANNING_KIND),
         {},
     ),
 }
@@ -471,7 +484,8 @@ class McpCoachSurface:
                 "name": PLAYBOOK_TOOL,
                 "description": (
                     "The Fuelcraft Coach's own rules and playbooks: 'coach' for the "
-                    "core rules or 'nutrition'. Static text, no athlete data."
+                    "core rules, 'nutrition', or 'meal_planning' for meal plans, "
+                    "drafts and the shopping list. Static text, no athlete data."
                 ),
                 "inputSchema": _playbook_schema(),
                 "annotations": {"readOnlyHint": True, "openWorldHint": False},

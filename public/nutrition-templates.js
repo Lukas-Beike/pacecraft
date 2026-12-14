@@ -135,21 +135,71 @@ const NUTRITION_POT_SHARES = [["¼", 1 / 4], ["⅓", 1 / 3], ["½", 1 / 2], ["Al
 function nutritionPotLogFields(template) {
   const pot = template.cooked_weight_g;
   const grams = h("input", { name: "cooked_g", type: "number", min: 0.01, max: pot * 20, step: "any", required: true, inputMode: "decimal" });
-  const radios = NUTRITION_POT_SHARES.map(([, share]) => h("input", { type: "radio", name: "pot_share", value: String(share === 1 ? pot : Math.round(pot * share)) }));
-  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", NUTRITION_POT_SHARES.map(([label], index) =>
-    h("label", "chip", radios[index], h("span", null, `${label} · ${nutritionNumber(radios[index].value)} g`)))));
+  const radios = NUTRITION_POT_SHARES.map(() => h("input", { type: "radio", name: "pot_share" }));
+  const labels = NUTRITION_POT_SHARES.map(() => h("span"));
+  // The chips' grams are the shares of this cook's weight, which the server deducts (#5000); the saved weight
+  // until the cook is read.
+  const cook = (weight) => {
+    const of = Number(weight) > 0 ? Number(weight) : pot;
+    NUTRITION_POT_SHARES.forEach(([label, share], index) => {
+      radios[index].value = String(share === 1 ? of : Math.round(of * share));
+      labels[index].textContent = `${label} · ${nutritionNumber(radios[index].value)} g`;
+    });
+  };
+  cook(pot);
+  const chips = h("fieldset", "chip-field", h("legend", null, "Anteil vom Topf"), h("div", "chip-group", radios.map((radio, index) => h("label", "chip", radio, labels[index]))));
   const live = h("p", { "aria-live": "polite" });
+  // The share of a chosen chip, else null: the server takes that share of the cook's own weight (#5000).
+  const share = () => {
+    const index = radios.findIndex((radio) => radio.checked && Number(radio.value) === Number(grams.value));
+    return index < 0 ? null : NUTRITION_POT_SHARES[index][1];
+  };
   const show = (event) => {
     // A chip fills the grams; a typed amount keeps a chip only while it is that chip's amount.
     if (event.target.name === "pot_share") grams.value = event.target.value;
     else for (const chip of radios) chip.checked = Number(chip.value) === Number(grams.value) && chip.checked;
     const amount = Number(grams.value);
-    const scaled = (value) => nutritionNumber(value == null ? null : (Number(value) * amount) / pot);
+    // A share scales the saved values by that share, typed grams by their part of the saved pot, as the server does.
+    const factor = share() ?? amount / pot;
+    const scaled = (value) => nutritionNumber(value == null ? null : Number(value) * factor);
     live.replaceChildren(...(grams.value !== "" && amount > 0
-      ? [h("strong", null, `${Math.round((template.kcal * amount) / pot)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
+      ? [h("strong", null, `${Math.round(template.kcal * factor)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
       : []));
   };
-  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
+  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show, share, cook };
+}
+
+// "Do. 17.12." for an ISO day (#5000).
+function nutritionPotDay(day) {
+  const weekday = new Intl.DateTimeFormat("de-DE", { weekday: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)).replace(".", "");
+  return `${weekday}. ${day.slice(8, 10)}.${day.slice(5, 7)}.`;
+}
+
+// The line of a pot's cook (#5000): what is left of it, what is planned, the last day it keeps; the server
+// lists no pot without a cook, with nothing left or past that day.
+function nutritionPotLine(pot) {
+  if (!pot) return "Kein Kochtag eingetragen.";
+  const grams = (value) => `${AppFormat.number(value, { digits: 0 })} g`;
+  return [`Rest ${grams(pot.remaining_g)} von ${grams(pot.cooked_weight_g)}`, pot.planned_g > 0 ? `verplant ${grams(pot.planned_g)}` : "", `haltbar bis ${nutritionPotDay(pot.use_by)}`].filter(Boolean).join(" · ");
+}
+
+// Under a pot's title: the remainder line and "Gekocht (g)" with "Heute gekocht", which stores today as the cook
+// day and shows its receipt (#5000). The line fills when the read returns.
+function nutritionPotCookFields(template, dialog, onPot = () => {}) {
+  const line = h("p", "tab-sync-detail");
+  const weight = h("input", { name: "pot_cooked_g", type: "number", min: 0.01, max: 50000, step: "any", inputMode: "decimal", value: template.cooked_weight_g });
+  const cooked = h("button", { type: "button", className: "secondary-button" }, "Heute gekocht");
+  const send = () => {
+    const grams = Number(weight.value);
+    const ui = dialog();
+    if (!(weight.value !== "" && grams > 0 && grams <= 50000)) { ui.status.textContent = "Das gekochte Gewicht liegt über 0 und höchstens bei 50.000 g."; return; }
+    void nutritionTemplateSend(ui, "/api/nutrition/pot-cook", { id: template.id, cooked_weight_g: grams }, "Topf als gekocht eingetragen.", cooked);
+  };
+  cooked.addEventListener("click", send);
+  // Enter in this field cooks; the log form's submit is the amount's.
+  weight.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); send(); } });
+  void api(`/api/nutrition/pot-cook?id=${encodeURIComponent(template.id)}`).then(({ pot }) => { line.replaceChildren(nutritionPotLine(pot)); onPot(pot); }, () => {});
+  return [line, h("div", "edit-controls", h("label", null, "Gekocht (g)", weight), cooked)];
 }
 
 function openNutritionTemplateLog(template, mealType = "", draft = false) {
@@ -158,11 +208,17 @@ function openNutritionTemplateLog(template, mealType = "", draft = false) {
     ? nutritionPotLogFields(template)
     : { fields: [h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }))] };
   const save = h("button", { type: "submit" }, draft ? "Als Entwurf eintragen" : "Eintragen");
-  const ui = nutritionTemplateDialog(template.name, [...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
+  // A pot's cook comes under the title, before the amount; its button sends through the dialog built below.
+  let ui;
+  const cook = pot ? nutritionPotCookFields(template, () => ui, (found) => amount.cook(found?.cooked_weight_g)) : [];
+  ui = nutritionTemplateDialog(template.name, [...cook, ...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
+    // A chosen share of the pot goes as that share; typed grams as grams.
+    const chip = pot ? amount.share() : null;
+    let size = { portions: chip ?? Number(ui.form.elements.portions?.value) };
+    if (pot && chip == null) size = { cooked_g: Number(ui.form.elements.cooked_g.value) };
     const fields = nutritionTemplateMealFields(ui.form);
     void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields, ...(draft ? { planned: true } : {}) }, draft ? "Entwurf geplant." : "Mahlzeit eingetragen.", undefined, draft ? null : nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
   });
@@ -403,7 +459,39 @@ async function logNutritionAddedMeal(ui, row, log, draft = false) {
   }
 }
 
-// "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 3: it saves with `planned`
+// The eating-out placeholder (#5003): a draft of estimated kcal, its macros optional (unknown when empty), marked
+// "Menge geschätzt" so the shopping list skips it.
+const NUTRITION_EAT_OUT_MACROS = [["carbs_g", "Kohlenhydrate g"], ["protein_g", "Eiweiß g"], ["fat_g", "Fett g"]];
+
+function nutritionEatOutFields() {
+  const number = (name, label, min, max, step = "any") => h("label", null, label, h("input", { name, type: "number", inputMode: "decimal", min, max, step }));
+  const add = h("button", { type: "button", className: "secondary-button" }, "Auswärts eintragen");
+  const box = h("div", "nutrition-eat-out",
+    h("h3", null, "Auswärts essen"),
+    h("label", null, "Was", h("input", { name: "away_name", type: "text", maxLength: 120, placeholder: "Restaurant" })),
+    number("away_kcal", "kcal (geschätzt)", "1", "10000", "1"),
+    h("div", "nutrition-eat-out-macros", NUTRITION_EAT_OUT_MACROS.map(([key, label]) => number(`away_${key}`, label, "0", "1000"))),
+    add);
+  return { box, add };
+}
+
+function saveNutritionEatOut(ui, add) {
+  const fields = ui.form.elements;
+  const kcal = fields.away_kcal;
+  kcal.required = true;
+  const valid = [fields.away_name, kcal, ...NUTRITION_EAT_OUT_MACROS.map(([key]) => fields[`away_${key}`])].every((field) => field.reportValidity());
+  kcal.required = false;
+  if (!valid) return;
+  const name = fields.away_name.value.trim() || "Auswärts essen";
+  const mealType = fields.meal_type.value;
+  const macros = NUTRITION_EAT_OUT_MACROS.filter(([key]) => fields[`away_${key}`].value !== "").map(([key]) => [key, Number(fields[`away_${key}`].value)]);
+  void nutritionTemplateSend(ui, "/api/nutrition/entry", {
+    description: name, kcal: Number(kcal.value), ...Object.fromEntries(macros), meal_type: mealType,
+    meal_date: nutritionSelectedDay(), source: "manual", planned: true, estimate_uncertain: true,
+  }, `„${name}“ als ${NUTRITION_MEAL_LABELS[mealType]} (Entwurf) geplant.`, add);
+}
+
+// "+ Entwurf" (#4978) opens the same sheet for a draft meal of today to today + 7: it saves with `planned`
 // and counts nowhere until "Gegessen".
 async function openNutritionAddMeal(draft = false) {
   const rows = [];
@@ -415,12 +503,15 @@ async function openNutritionAddMeal(draft = false) {
   const chosen = nutritionAddMealType();
   const types = h("fieldset", "chip-field", h("legend", null, "Mahlzeit"), h("div", "chip-group", NUTRITION_ADD_TYPES.map((type) =>
     h("label", "chip", h("input", { type: "radio", name: "meal_type", value: type, checked: type === chosen }), h("span", null, NUTRITION_MEAL_LABELS[type])))));
+  const away = draft ? nutritionEatOutFields() : null;
   const fields = [
     types,
+    ...(away ? [away.box, h("h3", null, "Produkt oder Gericht")] : []),
     h("label", null, "Produkt oder Lebensmittel", h("input", { name: "query", type: "search", autocomplete: "off" })),
     search, results, list, saved,
   ];
   const ui = nutritionTemplateDialog(draft ? "Entwurf hinzufügen" : "Mahlzeit hinzufügen", fields, log);
+  away?.add.addEventListener("click", () => saveNutritionEatOut(ui, away.add));
   // One food per meal here: a new pick replaces the earlier one.
   const redraw = () => {
     rows.splice(0, rows.length - 1);
@@ -500,13 +591,27 @@ async function relogNutritionMeal(button, payload, name) {
   }
 }
 
-// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to today + 3 with
-// their totals, a sheet with a check per row. The last list is kept on the device, so the sheet opens offline;
-// a check shows at once and waits in the outbox when offline (the server keeps it only while the row's total
-// stays the same).
+// "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to the day chosen
+// under "Bis" (#5002) with their totals, a sheet with a check per row. The last list is kept on the device, so
+// the sheet opens offline; a check shows at once and waits in the outbox when offline (the server stores the
+// amount bought: more planned later leaves only the difference).
 const NUTRITION_SHOPPING = "/api/nutrition/shopping";
+const NUTRITION_SHOPPING_UNTIL = "nutritionShoppingDays";
+const NUTRITION_SHOPPING_DAYS = 3;
 let nutritionShoppingReads = 0;
 let nutritionShoppingList = null;
+
+// The days ahead the list reaches, the last choice on this device.
+function nutritionShoppingDays() {
+  try {
+    const stored = localStorage.getItem(NUTRITION_SHOPPING_UNTIL);
+    const days = Number(stored);
+    if (stored !== null && Number.isInteger(days) && days >= 0 && days <= NUTRITION_DRAFT_DAYS) return days;
+  } catch { /* storage may be blocked */ }
+  return NUTRITION_SHOPPING_DAYS;
+}
+
+const nutritionShoppingPath = (days) => `${NUTRITION_SHOPPING}?until=${addDateKey(todayIso(), days)}`;
 
 function nutritionShoppingRows(list) {
   return [...list.items, ...list.without_product];
@@ -522,12 +627,13 @@ async function renderNutritionShopping(day) {
   if (!button) return;
   const read = ++nutritionShoppingReads;
   let list = null;
-  if (day >= todayIso() && day <= addDateKey(todayIso(), 3)) {
+  if (day >= todayIso() && day <= addDateKey(todayIso(), NUTRITION_DRAFT_DAYS)) {
     const epoch = viewCacheEpoch;
+    const path = nutritionShoppingPath(nutritionShoppingDays());
     try {
-      list = await api(NUTRITION_SHOPPING);
-      rememberViewCache(NUTRITION_SHOPPING, list, epoch);
-    } catch { list = readViewCache(NUTRITION_SHOPPING); }
+      list = await api(path);
+      rememberViewCache(path, list, epoch);
+    } catch { list = readViewCache(path); }
   }
   if (read !== nutritionShoppingReads) return;
   nutritionShoppingList = list;
@@ -542,49 +648,99 @@ function nutritionShoppingAmount(item) {
   return `${number} ${item.unit}`;
 }
 
-function nutritionShoppingPacks(item) {
-  if (!item.packages || !item.package_size) return "";
-  return `${item.packages} ${item.packages === 1 ? "Packung" : "Packungen"} (à ${AppFormat.number(item.package_size.amount, { digits: 0 })} ${item.package_size.unit})`;
+function nutritionShoppingPacks(packages, size) {
+  if (!packages || !size) return "";
+  return `${packages} ${packages === 1 ? "Packung" : "Packungen"} (à ${AppFormat.number(size.amount, { digits: 0 })} ${size.unit})`;
 }
 
+// A row bought for less than is planned now shows only what is still to buy and, below, what was bought (#5002).
 function nutritionShoppingRow(item, onCheck) {
   const box = h("input", { type: "checkbox", checked: item.checked });
   box.addEventListener("change", () => onCheck(item, box.checked));
-  const detail = [item.amount === undefined ? "" : nutritionShoppingAmount(item), item.packages ? nutritionShoppingPacks(item) : ""].filter(Boolean).join(" · ");
+  const partial = item.bought != null && !item.checked;
+  const shown = partial ? { unit: item.unit, amount: item.open_amount } : item;
+  const lead = partial ? "noch " : "";
+  const detail = [item.amount === undefined ? "" : lead + nutritionShoppingAmount(shown), nutritionShoppingPacks(partial ? item.open_packages : item.packages, item.package_size)].filter(Boolean).join(" · ");
+  const bought = partial ? `${nutritionShoppingAmount({ unit: item.unit, amount: item.bought })} gekauft, ${nutritionShoppingAmount(item)} geplant` : "";
   return h("li", "shop-row" + (item.checked ? " is-done" : ""),
-    h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`))));
+    h("label", null, box, h("span", null, h("strong", null, item.name), detail ? h("small", null, detail) : null, h("small", null, `aus ${item.meals} ${item.meals === 1 ? "Mahlzeit" : "Mahlzeiten"}`), bought ? h("small", null, bought) : null)));
+}
+
+// The whole packages bought of a checked row less its planned total, when above 0 (`_leftovers` on the server).
+function nutritionShoppingLeftover(item) {
+  const size = item.package_size?.amount;
+  if (!item.checked || !size || item.bought == null) return null;
+  const amount = Math.round((Math.ceil(item.bought / size - 1e-9) * size - item.amount) * 10) / 10;
+  return amount > 0 ? { key: item.key, name: item.name, amount, unit: item.unit } : null;
 }
 
 async function openNutritionShopping() {
-  const list = nutritionShoppingList;
+  let list = nutritionShoppingList;
   if (!list) return;
+  let days = nutritionShoppingDays();
   const items = h("ul", "shop-list");
   const without = h("ul", "shop-list");
   const heading = h("h3", null, "Ohne Produkt");
-  const info = h("p", "tab-sync-detail", `Entwürfe vom ${dateLabel(list.start)} bis ${dateLabel(list.end)}`);
-  const ui = nutritionTemplateDialog("Einkaufsliste", [info, items, heading, without]);
+  const rest = h("ul", "shop-list");
+  const restHeading = h("h3", null, "Packungsreste");
+  const info = h("p", "tab-sync-detail");
+  const until = h("fieldset", "chip-field", h("legend", null, "Bis"), h("div", "chip-group", Array.from({ length: NUTRITION_DRAFT_DAYS + 1 }, (_, ahead) =>
+    h("label", "chip", h("input", { type: "radio", name: "shopping_until", value: String(ahead), checked: ahead === days }), h("span", null, nutritionRaceDay(addDateKey(todayIso(), ahead), true))))));
+  const ui = nutritionTemplateDialog("Einkaufsliste", [info, until, items, heading, without, restHeading, rest]);
   ui.dialog.querySelector(".dialog-actions button").textContent = "Schließen";
   const draw = () => {
     // Open rows first, checked ones below, struck through.
     const order = (rows) => [...rows.filter((row) => !row.checked), ...rows.filter((row) => row.checked)];
+    info.textContent = `Entwürfe von heute bis ${nutritionPotDay(list.end)}`;
     items.replaceChildren(...order(list.items).map((item) => nutritionShoppingRow(item, check)));
     without.replaceChildren(...order(list.without_product).map((item) => nutritionShoppingRow(item, check)));
     heading.hidden = without.hidden = !list.without_product.length;
+    // What the whole packages of a checked row leave over, as the server's `leftovers` count it, so a check made
+    // offline shows its remainder at once and a row opened offline takes its remainder along.
+    const left = list.items.map(nutritionShoppingLeftover).filter(Boolean);
+    rest.replaceChildren(...left.map((found) => h("li", "shop-row", h("span", null, h("strong", null, found.name), h("small", null, `${nutritionShoppingAmount(found)} übrig`)))));
+    restHeading.hidden = rest.hidden = !left.length;
     list.open = nutritionShoppingRows(list).filter((row) => !row.checked).length;
     nutritionShoppingCount(document.querySelector("#nutritionShopping"), list);
-    rememberViewCache(NUTRITION_SHOPPING, list, viewCacheEpoch);
+    rememberViewCache(nutritionShoppingPath(days), list, viewCacheEpoch);
   };
   async function check(item, checked) {
-    item.checked = checked;
+    const before = { ...item };
+    Object.assign(item, { checked, bought: checked ? item.amount ?? null : null, open_amount: checked ? 0 : item.amount, open_packages: checked ? 0 : item.packages });
     draw();
     try {
-      await saveOwnEntry({ kind: "shopping-check", method: "PUT", path: `${NUTRITION_SHOPPING}/check`, payload: { key: item.key, checked }, label: `„${item.name}“ ${checked ? "abgehakt" : "wieder offen"}` });
+      const answer = await saveOwnEntry({ kind: "shopping-check", method: "PUT", path: `${NUTRITION_SHOPPING}/check`, payload: { key: item.key, checked, until: list.end }, label: `„${item.name}“ ${checked ? "abgehakt" : "wieder offen"}` });
+      // Online, the server's list (its amounts bought and package remainders) replaces the shown one.
+      if (answer?.items) nutritionShoppingList = list = answer;
     } catch (error) {
-      item.checked = !checked;
-      draw();
+      Object.assign(item, before);
       if (!isSessionEndedError(error)) ui.status.textContent = error.message;
     }
+    draw();
   }
+  // A new "Bis" reads the list again (offline: the one last read for that day, else the old range stays).
+  until.addEventListener("change", async (event) => {
+    const chosen = Number(event.target.value);
+    const path = nutritionShoppingPath(chosen);
+    const epoch = viewCacheEpoch;
+    let next = null;
+    try {
+      next = await api(path);
+      rememberViewCache(path, next, epoch);
+    } catch (error) {
+      next = readViewCache(path);
+      if (!next) {
+        if (!isSessionEndedError(error)) ui.status.textContent = error.message;
+        until.querySelector(`input[value="${days}"]`).checked = true;
+        return;
+      }
+    }
+    ui.status.textContent = "";
+    days = chosen;
+    try { localStorage.setItem(NUTRITION_SHOPPING_UNTIL, String(days)); } catch { /* storage may be blocked */ }
+    nutritionShoppingList = list = next;
+    draw();
+  });
   draw();
   showAccessibleDialog(ui.dialog);
 }

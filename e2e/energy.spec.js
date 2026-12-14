@@ -604,6 +604,44 @@ test("@responsive the energy goal is set from the diary and priced there", async
   }
 });
 
+// #5010: meals and snacks per day by day type, a row under the energy goal in Körper; the dialog saves at once.
+test("@responsive meals per day are set under the energy goal", async ({ page }) => {
+  await page.goto("/#nutrition/body");
+  const row = page.locator("#mealCountRow");
+  await expect(row).toContainText("nicht gesetzt");
+  await row.getByRole("button", { name: "Mahlzeiten pro Tag festlegen" }).click();
+  const dialog = page.locator("#mealCountDialog");
+  await expect(dialog).toBeVisible();
+  const training = dialog.locator("fieldset", { hasText: "Trainingstag" });
+  const rest = dialog.locator("fieldset", { hasText: "Ruhetag" });
+  await training.getByLabel("Mahlzeiten").fill("3");
+  await training.getByLabel("Snacks").fill("2");
+  await rest.getByLabel("Mahlzeiten").fill("3");
+  await rest.getByLabel("Snacks").fill("1");
+  // The fields keep their labels inside the dialog at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const box = document.querySelector("#mealCountDialogForm").getBoundingClientRect();
+    const found = [...document.querySelectorAll("#mealCountDialogForm *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > box.right + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  try {
+    await dialog.getByRole("button", { name: "Speichern" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row).toContainText("Training 3 + 2 Snacks · Ruhe 3 + 1 Snack");
+    const saved = (await page.evaluate(() => api("/api/profile"))).profile;
+    expect([saved.meals_training, saved.snacks_training, saved.meals_rest, saved.snacks_rest]).toEqual(["3", "2", "3", "1"]);
+  } finally {
+    // The fixture keeps no counts for the other scenarios.
+    await page.evaluate(() => api("/api/profile", { method: "PUT", body: JSON.stringify({ meals_training: "", snacks_training: "", meals_rest: "", snacks_rest: "" }) }));
+  }
+});
+
 
 // #3852: "gegessen" in Offene Kalorien follows the diary totals after every meal write, with no
 // manual reload: a changed day intake reads the energy table again instead of keeping the old one.

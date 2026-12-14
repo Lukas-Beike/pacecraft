@@ -60,7 +60,13 @@ from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.frequent_meals import FrequentMealsService
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
-from backend.nutrition.meal_plan import MealPlanService, PlanReads
+from backend.nutrition.meal_plan import (
+    PLAN_TARGETS_KEY,
+    MealPlanService,
+    PlanReads,
+    snapshots_with,
+)
+from backend.nutrition.pot_cooks import PotCookService, read_pot_remainders
 from backend.nutrition.product_cleanup import ProductCleanupService
 from backend.nutrition.product_refresh import ProductRefreshRunner
 from backend.nutrition.product_reprice import ProductRepriceService
@@ -72,6 +78,7 @@ from backend.nutrition.race_plan import (
 )
 from backend.nutrition.session_tolerance import (
     SessionToleranceService,
+    read_proven_meals,
     read_session_fuelling,
 )
 from backend.nutrition.shopping_list import KV_KEY as SHOPPING_KEY
@@ -223,9 +230,11 @@ class NutritionServices:
     frequent_meals: Callable[[], FrequentMealsService]
     # The long sessions of the last weeks with their fuelling (#4912).
     session_fuelling: Callable[[], dict[str, Any]]
+    # The meals before long sessions marked good, for the meal plan (#5001).
+    proven_meals: Callable[[], dict[str, Any]]
     # The days of loading water around a race, no tissue (#4913).
     water_days: Callable[[Any, date, date], Collection[date]]
-    # Meal plan facts for today to today + 3 (#4932).
+    # Meal plan facts for today to today + 7 (#4932, #4994).
     meal_plan: Callable[[], MealPlanService]
     # The shopping list of those days' draft meals and its check marks (#4933).
     shopping_list: Callable[[], ShoppingListService]
@@ -236,6 +245,9 @@ class NutritionServices:
     session_tolerance: Callable[[], SessionToleranceService]
     # The athlete's marks of diary days for the energy model (#4922).
     day_marks: Callable[[], DiaryDayMarkService]
+    # The cook of a saved pot, and the pots with something left; one pot by id (#5000).
+    pot_cook: Callable[[], PotCookService]
+    pot_remainders: Callable[[str | None], dict[str, Any]]
 
 
 # A read of energy inputs ending on the date it names.
@@ -405,7 +417,20 @@ def build_nutrition(
             own_day_totals=own_day_totals,
             on_change=intervals_push().changed,
             day_statuses=day_statuses,
+            on_draft=keep_plan_target,
         )
+
+    def keep_plan_target(db: Any, draft: Mapping[str, Any]) -> None:
+        # Inside the draft's transaction: a refused save keeps nothing (#4994).
+        day = date.fromisoformat(str(draft["meal_date"]))
+        kept = snapshots_with(
+            ctx.key_values.get(db, PLAN_TARGETS_KEY),
+            str(draft["id"]),
+            day,
+            meal_plan().day_target(day),
+            ctx.clock.now().date(),
+        )
+        ctx.key_values.set(db, PLAN_TARGETS_KEY, kept)
 
     def frequent_meals() -> FrequentMealsService:
         return FrequentMealsService(
@@ -616,8 +641,26 @@ def build_nutrition(
                 db, energy_sources(), ctx.clock.now().date(), templates
             )
 
+    def proven_meals() -> dict[str, Any]:
+        templates = meal_library_service().list_templates()
+        with ctx.database().reader() as db:
+            return read_proven_meals(
+                db, energy_sources(), ctx.clock.now().date(), templates
+            )
+
+    def pot_remainders(template_id: str | None = None) -> dict[str, Any]:
+        templates = meal_library_service().list_templates()
+        with ctx.database().reader() as db:
+            return read_pot_remainders(
+                db,
+                ctx.clock.now().date(),
+                templates,
+                NutritionRepository(utc_now),
+                template_id,
+            )
+
     def plan_energy() -> dict[str, Any]:
-        # Today's view with today to today + 3's expected totals (#4932).
+        # Today's view with today to today + 7's expected totals (#4932).
         today = ctx.clock.now().date()
         with ctx.database().reader() as db:
             return read_energy_view(
@@ -649,6 +692,7 @@ def build_nutrition(
             saved,
             lambda: state.get(SHOPPING_KEY),
             lambda value: state.set(SHOPPING_KEY, value),
+            lambda: pot_remainders()["pots"],
         )
 
     def meal_plan() -> MealPlanService:
@@ -678,6 +722,10 @@ def build_nutrition(
                 template=lambda template_id: meal_library_service().get_template(
                     template_id
                 ),
+                planned_targets=lambda: KeyValueService(
+                    ctx.database, ctx.key_values
+                ).get(PLAN_TARGETS_KEY),
+                profile=ctx.athlete_profile.get,
             )
         )
 
@@ -727,6 +775,7 @@ def build_nutrition(
         product_refresh=product_refresh,
         frequent_meals=frequent_meals,
         session_fuelling=session_fuelling,
+        proven_meals=proven_meals,
         water_days=_water_days(calendar),
         meal_plan=meal_plan,
         shopping_list=shopping_list,
@@ -735,6 +784,15 @@ def build_nutrition(
         ),
         race_week=race_week,
         session_tolerance=lambda: SessionToleranceService(ctx.database(), utc_now),
+        pot_cook=lambda: PotCookService(
+            ctx.database(),
+            utc_now,
+            lambda: ctx.clock.now().date(),
+            lambda db, template_id: meal_library_service().get_template_in_transaction(
+                db, template_id
+            ),
+        ),
+        pot_remainders=pot_remainders,
         day_marks=lambda: DiaryDayMarkService(
             ctx.database(),
             utc_now,

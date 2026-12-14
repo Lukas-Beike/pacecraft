@@ -62,6 +62,8 @@ ENTITY_TYPES = {
     # The athlete's mark of one diary day for the energy model; its entity id is
     # the day (#4922).
     "diary_day_mark",
+    # The cook of a saved pot; its entity id is the saved meal's id (#5000).
+    "pot_cook",
 }
 RACE_FUELLING_PLAN_FIELDS = (
     "race_date",
@@ -124,6 +126,11 @@ PROFILE_FIELDS = {
     "sleep_target_hours",
     "energy_goal",
     "energy_goal_kcal",
+    # Meals and snacks per day type (#5010).
+    "meals_training",
+    "snacks_training",
+    "meals_rest",
+    "snacks_rest",
     "learned_everyday_checked",
     "preferred_source_body",
 }
@@ -221,6 +228,7 @@ NUTRITION_ENTRY_FIELDS = (
     "session_id",
     "session_chosen",
     "planned",
+    "template_id",
 )
 # A saved meal; the update time is not tracked, so a save without a change
 # records nothing and a restore stamps the time again.
@@ -423,6 +431,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         # The session's local day names the line; it is read, never restored.
         "session_tolerance": {"mark", "symptoms", "date"},
         "diary_day_mark": {"mark", "date"},
+        "pot_cook": {"cooked_on", "cooked_weight_g"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:
@@ -498,6 +507,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("energy_goal", "energy_goal_kcal"),
         # #3577: the date the athlete took the learned everyday term over.
         ("learned_everyday_checked",),
+        # #5010: meals and snacks per training and rest day.
+        ("meals_training", "snacks_training", "meals_rest", "snacks_rest"),
     ),
     # #4590: the tags of a planned unit.
     "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),
@@ -520,6 +531,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("session_chosen",),
         # #4932: a draft meal of a meal plan, counted nowhere until confirmed.
         ("planned",),
+        # #5000: the saved pot an entry was logged from.
+        ("template_id",),
     ),
     # Schema v33 (#3452): a product's portion and package size.
     # #4930: its caffeine per basis.

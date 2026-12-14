@@ -36,11 +36,12 @@ that added a row conflicted on it (#4092).
 | Profile | Read the profile | Mehr › Profil `GET /api/profile` | `read_profile`, `read_coach_context` | — | both | |
 | Profile | Edit profile fields, time zone, preferred source | Mehr › Profil `PUT /api/profile` | `update_profile` | receipt, undo | both | |
 | Profile | Set the energy goal | Ernährung › Körper "Energieziel" `PUT /api/profile` | `update_profile` (`energy_goal`, `energy_goal_kcal`) | receipt | both | |
+| Profile | Set meals and snacks per day (#5010) | Ernährung › Körper "Mahlzeiten pro Tag" `PUT /api/profile` | `update_profile` (`meals_training`, `snacks_training`, `meals_rest`, `snacks_rest`) | receipt | both | |
 | History | Undo a change | receipt "Rückgängig" `POST /api/change-history/undo`, `POST /api/change-history/undo-turn`, `POST /api/change-history/undo-batch` | `undo_training_change` | bound preview, confirmation; over MCP only an own change or an own tracked MCP turn that created no record | both | |
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |
 | Nutrition | Take a draft meal of a meal plan over as eaten (#4932) | Tagebuch draft "Gegessen" `POST /api/nutrition/entry/confirm` | `update_nutrition_entry` (`eaten`) | receipt, undo | both | |
-| Nutrition | Plan a draft meal for today to today + 3 (#4978) | Tagebuch "+ Entwurf" `POST /api/nutrition/entry`, `POST /api/nutrition/templates/log` (`planned`) | `save_nutrition_entry`, `log_nutrition_template` (`planned`) | receipt, undo | both | |
+| Nutrition | Plan a draft meal for today to today + 7 (#4978) | Tagebuch "+ Entwurf" `POST /api/nutrition/entry`, `POST /api/nutrition/templates/log` (`planned`) | `save_nutrition_entry`, `log_nutrition_template` (`planned`) | receipt, undo | both | |
 | Nutrition | Sum a draft day against its targets (#4932, #4978) | Tagebuch "Tag mit Plan" `GET /api/nutrition/day` (`plan`) | `check_meal_plan` | stores nothing | both | |
 | Nutrition | Log a saved product as a meal | Produkt dialog `POST /api/nutrition/entry` | `save_nutrition_entry` | receipt, undo | both | |
 | Nutrition | Log a composed meal from several foods, with an estimated component ("Schätzung hinzufügen": name, kcal, macros, "Mengen nur geschätzt") | Produkte "Mahlzeit zusammenstellen" `POST /api/nutrition/entry` (`estimate` component, `estimate_uncertain`) | `save_nutrition_entry` | receipt, undo | both | |
@@ -57,6 +58,7 @@ that added a row conflicted on it (#4092).
 | Nutrition | Check a row of the shopping list of the draft meals off or open (#4933; the list itself is read over MCP in the `read_context_pack` task `shopping`) | Tagebuch "Einkaufsliste" `GET /api/nutrition/shopping`, `PUT /api/nutrition/shopping/check` | — | repeatable, waits in the outbox offline | UI only | |
 | Nutrition | Log a frequent meal or the day before's meals again | Tagebuch row `GET /api/nutrition/frequent`, `POST /api/nutrition/entry/relog` | — | receipt, undo | UI only | |
 | Nutrition | Mark the gut tolerance of a fuelled session | Verpflegung "Verpflegung lange Einheiten" "Eintragen"/"Ändern" `GET /api/nutrition/session-fuelling`, `POST /api/nutrition/session-tolerance` | `read_nutrition` (`sessions`), `save_session_tolerance` | receipt, undo | both | |
+| Nutrition | Record that a saved pot was cooked today (#5000; the remainders are read over MCP in the `read_context_pack` task `plan`) | Produkte "Eintragen" of a pot, "Heute gekocht" `GET /api/nutrition/pot-cook`, `POST /api/nutrition/pot-cook` | `save_pot_cook` | receipt, undo | both | |
 | Nutrition | Mark a diary day as complete or not to be counted, or clear the mark | Tagebuch "Zählt für dein Modell" choice `GET /api/body/energy`, `PUT /api/nutrition/day-mark` | `read_nutrition` (`day_status`), `set_diary_day_mark` | receipt, undo | both | |
 | Products | Search foods and products | Produkte `GET /api/nutrition/products`, `POST /api/nutrition/products/lookup` | `lookup_food`, `calculate_food_nutrition` | — | both | |
 | Products | Save a confirmed product | Produkte `POST /api/nutrition/products` | `save_nutrition_product` | receipt | both | |

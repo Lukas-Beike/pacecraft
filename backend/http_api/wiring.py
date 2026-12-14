@@ -201,8 +201,14 @@ def _context_packs(ctx: Any) -> McpContextPacks:
             today=_local_today(ctx),
             entries=nutrition.diary_service().sync_status.list_entries,
         ),
-        # The meal plan facts of today to today + 3 (#4932).
-        plan=lambda: nutrition.meal_plan().facts(),
+        # The meal plan facts of today to today + 7 (#4932, #4994) and the meals
+        # before long sessions marked good (#5001).
+        plan=lambda: {
+            **nutrition.meal_plan().facts(),
+            "proven_before_long": nutrition.proven_meals(),
+            # The cooked pots with something left (#5000).
+            "pot_remainders": nutrition.pot_remainders(None),
+        },
         shopping=lambda: {"shopping": nutrition.shopping_list().read()},
     )
 
@@ -343,6 +349,7 @@ def _domain_routes(
             nutrition.race_week,
             nutrition.meal_plan,
             nutrition.shopping_list,
+            nutrition.pot_remainders,
         ),
         NutritionPutRoutes(
             nutrition.meal_library_service,
@@ -363,6 +370,7 @@ def _domain_routes(
             nutrition.race_plan,
             nutrition.product_reprice,
             nutrition.session_tolerance,
+            nutrition.pot_cook,
         ),
         SyncCommandPostRoute(sync_command_endpoint),
         PrivacyDeletePostRoutes(privacy_delete),

@@ -75,6 +75,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
+| GET | `/api/nutrition/pot-cook` | Session | no | What is left of one cooked saved pot, for its log dialog (#5000). |
+| POST | `/api/nutrition/pot-cook` | Session + CSRF | after access | Store that a saved pot was cooked today, replacing its earlier cook (#5000). |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
 | POST | `/api/nutrition/products` | Session + CSRF | after access | Save a confirmed product. |
 | PUT | `/api/nutrition/products` | Session + CSRF | before access | Update a confirmed saved product. |
@@ -95,8 +97,8 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/refresh` | Session + CSRF | after access | Run a targeted nutrition refresh. |
 | GET | `/api/nutrition/session-fuelling` | Session | no | The long sessions of the last weeks with their fuelling (#4912). |
 | POST | `/api/nutrition/session-tolerance` | Session + CSRF | after access | Store the gut tolerance of one fuelled session, replacing its mark (#4925). |
-| GET | `/api/nutrition/shopping` | Session | no | The shopping list of the draft meals of today to today + 3 (#4933). |
-| PUT | `/api/nutrition/shopping/check` | Session + CSRF | before access | Mark a row of the shopping list bought or open (#4933). |
+| GET | `/api/nutrition/shopping` | Session | no | The shopping list of the draft meals of today to a chosen day (#4933, #5002). |
+| PUT | `/api/nutrition/shopping/check` | Session + CSRF | before access | Mark a row of the shopping list bought or open (#4933, #5002). |
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
@@ -686,11 +688,13 @@ macro total is `null` unless every entry reports it. `macro_ranges` maps
 `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
 calendar allow it. `drafts` lists the day's draft meals of a meal plan (#4932),
 entries with `planned` true that no total, range or sync counts; a past day
-has none. `plan` (a day with drafts from today to today + 3, else null)
+has none. `plan` (a day with drafts from today to today + 7, else null)
 holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
 `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
 `target`, `status` below, within, above or unknown), `protein_target` and
-`targets`, as the MCP tool `check_meal_plan` returns them for the same day.
+`targets`, as the MCP tool `check_meal_plan` returns them for the same day,
+and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
+since the day's drafts were saved (#4994).
 
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
 an invalid `date`.
@@ -727,7 +731,7 @@ and 18:00, other types today the current time, else no known time),
 `during_session`; default derived from the time, never a session slot),
 `volume_ml` (drink volume above 0 up to 10000, absent when not stated),
 `source` (`manual`, `voice`, `photo`, `coach`; anything else is
-`manual`), `planned` (`true` saves a draft meal for today to today + 3 that
+`manual`), `planned` (`true` saves a draft meal for today to today + 7 that
 counts nowhere until it is taken over, #4932; else 400 `draft_out_of_range`),
 `packaging_label` (`true` marks label values), `food_ingredients`
 (list of `{food_id, amount, unit}`) or `product_id` with `amount` and `unit`
@@ -909,6 +913,36 @@ meals of this type it has (at most 20).
 
 Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
 snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
+
+### `GET /api/nutrition/pot-cook`
+
+Request: query `id`, the saved meal's id.
+
+Response: 200 `{"ok": true, "pot", "note"}`; `pot` is `null` without a cook
+of the last 3 days or when nothing is left, else `name`, `template_id`,
+`cooked_on`, `cooked_weight_g`, `remaining_g` (the cooked weight minus the
+cooked grams eaten since the cook day), `planned_g` (its draft meals from
+today, never subtracted), `use_by` (the cook day + 3 days),
+`name_derived_g` (grams of entries read from the meal's name, logged before
+the link existed) and `unknown_entries` (entries whose grams could not be
+read). `note` says the rest holds only when every portion is logged.
+
+Errors: 400 `invalid_pot_cook` for a missing `id`.
+
+### `POST /api/nutrition/pot-cook`
+
+Request: JSON body `{"id": string, "cooked_weight_g": number}`; `id` is a
+saved meal with a `cooked_weight_g`; `cooked_weight_g` (above 0 up to 50000)
+is the weight of this cook and defaults to the saved meal's own. The cook
+day is the local today. The same cook the MCP tool `save_pot_cook` stores.
+
+Response: 200 `{"ok": true, "pot_cook", "change"}` with the cook (`name`,
+`cooked_on`, `cooked_weight_g`) and the undo reference; `change` is `null`
+when the same cook was already stored today.
+
+Errors: 400 `invalid_pot_cook` for an unknown field, a bad `id` or a weight
+outside the range; 400 `not_a_pot` for a saved meal without a cooked
+weight; 404 "Gespeicherte Mahlzeit nicht gefunden.".
 
 ### `GET /api/nutrition/products`
 
@@ -1240,31 +1274,38 @@ Errors: 400 `invalid_tolerance` for an unknown field, mark or symptom,
 
 ### `GET /api/nutrition/shopping`
 
-Request: no query.
+Request: optional query `until`, an ISO day of today to today + 7 (default
+today + 7).
 
 Response: 200 `{"ok": true, "start", "end", "items", "without_product",
-"open"}`. `items` has one row per saved product or database food and unit:
-`key`, `kind` (`product` or `food`), `name`, `amount` (the total of every
-draft's components) with `unit`, `packages` (whole packages, `null` unless
-the saved product's package size is known in that unit) with `package_size`
-(`amount`, `unit`), `meals` (the drafts it stands in) and `checked` (the
-athlete's mark, which holds only while `amount` is unchanged).
-`without_product` lists drafts and components without a product as `key`,
-`name`, `meals` and `checked`. `open` counts the rows not checked. Reads
-only.
+"leftovers", "open"}`. `items` has one row per saved product or database
+food and unit: `key`, `kind` (`product` or `food`), `name`, `amount` (the
+total of every draft's components) with `unit`, `packages` (whole packages,
+`null` unless the saved product's package size is known in that unit) with
+`package_size` (`amount`, `unit`), `meals` (the drafts it stands in),
+`bought` (the amount the athlete checked off, `null` if none),
+`open_amount` with `open_packages` (what is still to buy: all of `amount`
+until bought, the difference when more is planned than was bought) and
+`checked` (bought and nothing left to buy). `without_product` lists drafts
+and components without a product as `key`, `name`, `meals` and `checked`.
+`leftovers` lists per checked row with a known package size what its
+whole packages leave over (`key`, `name`, `amount`, `unit`). `open` counts
+the rows not checked. Reads only.
 
-Errors: none beyond the common ones.
+Errors: 400 `invalid_shopping_range` for an `until` outside today to today + 7.
 
 ### `PUT /api/nutrition/shopping/check`
 
-Request: JSON body `{"key": string, "checked": boolean}`; `key` is a row's
-`key` of `GET /api/nutrition/shopping`. The mark stays while the row's
-total is unchanged and goes with the row. The same call again changes
-nothing.
+Request: JSON body `{"key": string, "checked": boolean, "until"?: day}`;
+`key` is a row's `key` of `GET /api/nutrition/shopping`, `until` the day
+the list was read to (default today + 7). Checking stores the row's
+total as the amount bought; unchecking clears it. The mark goes with the
+row. The same call again changes nothing.
 
-Response: 200 the list as `GET /api/nutrition/shopping`.
+Response: 200 the list as `GET /api/nutrition/shopping` with that `until`.
 
-Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 404
+Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 400
+`invalid_shopping_range` for an `until` outside today to today + 7; 404
 `unknown_shopping_item` "Der Posten steht nicht mehr auf der Liste.".
 
 ### `GET /api/nutrition/templates`
@@ -1327,7 +1368,7 @@ name errors of `POST /api/nutrition/templates`.
 Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
 "meal_date": string, "meal_time": string, "meal_type": string,
 "volume_ml": number, "planned": boolean}`; `planned` true saves a draft meal
-for today to today + 3 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
+for today to today + 7 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
 batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
 quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
 to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
@@ -1489,6 +1530,9 @@ characters. Fields: `name`, `goals`, `height_cm` (50 to 250), `sex`
 12), `energy_goal` (`lose`,
 `hold`, `build` or empty) with `energy_goal_kcal` (whole kcal per day, 0
 to 1500, required for `lose` and `build`, empty for `hold`),
+`meals_training`, `meals_rest` (whole meals per day, 1 to 6) and
+`snacks_training`, `snacks_rest` (0 to 4) for meal plans (#5010; empty
+is not set),
 `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
 everyday term over, or empty; the Coach cannot set it, #3577) and
 `preferred_source_body` (`garmin` or empty). `weight_kg` and
@@ -1503,7 +1547,7 @@ Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
 "Unbekanntes Geschlecht; erlaubt: male, female oder leer."; 400 "Das
 Geburtsjahr muss zwischen 1920 und 2010 liegen."; 400 "Die Größe muss
 zwischen 50 und 250 cm liegen.", "Das Schlafziel muss zwischen 4 und 12
-Stunden liegen.".
+Stunden liegen."; 400 `invalid_meal_count` for a count outside its range.
 
 ### `GET /api/providers/connections`
 

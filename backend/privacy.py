@@ -51,6 +51,8 @@ PRIVACY_DELETE_SCOPE = (
             "session_tolerance",
             # The athlete's marks of diary days (#4922).
             "diary_day_marks",
+            # The cook of each saved pot (#5000).
+            "pot_cooks",
         ),
     ),
     ("sessions", "Anmeldesitzungen", ("sessions",)),

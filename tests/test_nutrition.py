@@ -3,13 +3,14 @@ from __future__ import annotations
 import threading
 import unittest
 from datetime import UTC, datetime
+from typing import Any
 from unittest.mock import patch
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
 from backend.athlete.clock import AthleteLocalClock
-from backend.db.repositories import NutritionRepository
+from backend.db.repositories import KeyValueRepository, NutritionRepository
 from backend.errors import AppError
 from backend.nutrition import (
     meal_type_from_hour,
@@ -921,15 +922,15 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
             [draft["id"]], [d["id"] for d in self.service.drafts("2026-09-24")]
         )
         self.assertEqual(120, self.service.drafts("2026-09-24")[0]["kcal"])
-        # Only today to today + 3; a later day's draft cannot be eaten yet.
-        for day in ("2026-09-23", "2026-09-28"):
+        # Only today to today + 7 (#4994); a later day's draft cannot be eaten yet.
+        for day in ("2026-09-23", "2026-10-02"):
             with self.subTest(day=day), self.assertRaises(AppError) as raised:
                 self.service.log_meal(
                     {"meal_date": day, "description": "X", "kcal": 1, "planned": True}
                 )
             self.assertEqual("draft_out_of_range", raised.exception.reason)
         # Editing a draft's day keeps it inside the same range.
-        for day in ("2026-09-23", "2026-09-28"):
+        for day in ("2026-09-23", "2026-10-02"):
             with self.subTest(edit=day), self.assertRaises(AppError) as raised:
                 self.service.correct_meal(later["id"], {"meal_date": day})
             self.assertEqual("draft_out_of_range", raised.exception.reason)
@@ -957,6 +958,63 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
             self.assertEqual(
                 {product["id"]: (1, "2026-09-24")}, repository.product_usage(db)
             )
+
+    def test_a_saved_draft_keeps_its_target_inside_its_own_transaction(self) -> None:
+        # #4994: each saved or edited draft is told inside its transaction, so a
+        # refused or failed save keeps no target.
+        state = KeyValueRepository(lambda: self.fixed_now)
+        told: list[str] = []
+
+        def keep(db: Any, draft: Any) -> None:
+            told.append(draft["id"])
+            state.set(db, "plan_targets", draft["id"])
+
+        def stored() -> str | None:
+            with self.manager.reader() as db:
+                return state.get(db, "plan_targets")
+
+        self.service._on_draft = keep
+        self.service.log_meal(
+            {"meal_date": "2026-09-24", "description": "Müsli", "kcal": 400}
+        )
+        self.assertEqual([], told)
+        draft = self.service.log_meal(
+            {
+                "meal_date": "2026-09-25",
+                "description": "Plan",
+                "kcal": 500,
+                "planned": True,
+            }
+        )
+        self.service.correct_meal(draft["id"], {"kcal": 600})
+        self.assertEqual([draft["id"], draft["id"]], told)
+        with self.assertRaises(AppError):
+            self.service.log_meal(
+                {
+                    "meal_date": "2026-10-02",
+                    "description": "Plan",
+                    "kcal": 1,
+                    "planned": True,
+                }
+            )
+        self.assertEqual(2, len(told))
+
+        def broken(db: Any, draft: Any) -> None:
+            state.set(db, "plan_targets", "lost")
+            raise AppError(500, "Ziel nicht lesbar.")
+
+        self.service._on_draft = broken
+        with self.assertRaises(AppError):
+            self.service.log_meal(
+                {
+                    "meal_date": "2026-09-26",
+                    "description": "Plan",
+                    "kcal": 1,
+                    "planned": True,
+                }
+            )
+        self.assertEqual([], self.service.drafts("2026-09-26"))
+        self.assertEqual(draft["id"], stored())
 
     def test_draft_meals_of_past_days_expire_into_the_change_history(self) -> None:
         draft = self.service.log_meal(

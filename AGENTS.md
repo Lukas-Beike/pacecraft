@@ -15,8 +15,8 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
 - Upgrades start only at the baseline or a later released schema. Production
   runs v40 since release 3.0.14 (releases in
   `docs/schema-history.md`); the frozen
-  baseline fixture is v26 (release 2.0.5), v27 to v39 are accepted by their
-  frozen digests, and v40 is the current schema. Older schemas are refused
+  baseline fixture is v26 (release 2.0.5), v27 to v40 are accepted by their
+  frozen digests, and v41 is the current schema. Older schemas are refused
   unchanged, and release 2.0.5 opens v21 to v25 databases or backups first.
   Keep one frozen baseline fixture and one
   transactional SQLCipher migration chain to current; a

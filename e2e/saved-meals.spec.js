@@ -228,3 +228,77 @@ test("@responsive a pot is composed with its cooked weight and logged by grams",
   await page.evaluate((id) => api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) }), product);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+// #5000: "Heute gekocht" stores today as the pot's cook day; the dialog's line then names what is left, what is
+// planned and the last day it keeps, and every logged portion lowers the rest.
+test("@responsive a pot is cooked today, names its rest and the rest drops with a logged portion", async ({ page }) => {
+  await page.goto("/#nutrition/products");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const pot = await page.evaluate(async () => {
+    const saved = await api("/api/nutrition/templates", { method: "POST", body: JSON.stringify({ name: "Rest-Topf Fixture", description: "Bohnen und Reis", kcal: 2400, carbs_g: 300, protein_g: 100, fat_g: 60, cooked_weight_g: 2400 }) });
+    return (saved.template || saved).id;
+  });
+  await page.reload();
+  const section = await openTemplates(page);
+  const card = section.locator("article", { hasText: "Rest-Topf Fixture" });
+  const dialog = page.locator("#nutritionTemplateDialog");
+  const line = dialog.locator("p.tab-sync-detail").first();
+  const rest = (left, planned = "") => new RegExp(`^Rest ${left} g von 2\\.300 g${planned} · haltbar bis \\p{L}{2}\\. \\d{2}\\.\\d{2}\\.$`, "u");
+
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(line).toHaveText("Kein Kochtag eingetragen.");
+  await expect(dialog.getByLabel("Gekocht (g)")).toHaveValue("2400");
+  // This cook weighed less than the saved pot.
+  await dialog.getByLabel("Gekocht (g)").fill("2300");
+  const cooked = page.waitForResponse((response) => response.url().endsWith("/api/nutrition/pot-cook") && response.request().method() === "POST");
+  await dialog.getByRole("button", { name: "Heute gekocht" }).click();
+  const change = (await (await cooked).json()).change;
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Topf als gekocht eingetragen.");
+  await expect(page.locator("#nutritionProductStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(line).toHaveText(rest("2\\.300"));
+  await dialog.getByLabel("Menge (g)").fill("350");
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
+  // A chip is a share of this cook's weight: a quarter of 2300 g, not of the saved 2400 g.
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(line).toHaveText(rest("1\\.950"));
+  // The chips name the grams of this cook, which the rest then loses.
+  await expect(dialog.locator(".chip")).toHaveText(["¼ · 575 g", "⅓ · 767 g", "½ · 1.150 g", "Alles · 2.300 g"]);
+  await dialog.locator(".chip", { hasText: "¼" }).click();
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
+
+  // A draft of the pot is planned apart and does not lower the rest.
+  await page.evaluate((id) => api("/api/nutrition/templates/log", { method: "POST", body: JSON.stringify({ id, cooked_g: 450, planned: true }) }), pot);
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(line).toHaveText(rest("1\\.375", " · verplant 450 g"));
+
+  // The line and the row keep their text inside the screen at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const form = document.querySelector("#nutritionTemplateDialog form");
+    const width = document.documentElement.clientWidth;
+    const found = [form.querySelector("p.tab-sync-detail"), ...form.querySelectorAll(".edit-controls, .edit-controls *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > width + 1 || (element.tagName !== "INPUT" && element.scrollWidth > element.clientWidth + 1))
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  await dialog.getByRole("button", { name: "Abbrechen" }).click();
+
+  // The data of this test goes again: its entries, the cook through its undo, the saved meal.
+  await page.evaluate(async ({ id, hash, changeId }) => {
+    const { entries, drafts } = await api(`/api/nutrition/day?date=${todayIso()}`);
+    for (const item of [...entries, ...drafts].filter((entry) => entry.description.startsWith("Rest-Topf Fixture"))) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: changeId, expected_current_hash: hash }) });
+    await api("/api/nutrition/templates/delete", { method: "POST", body: JSON.stringify({ id, confirmed: true }) });
+  }, { id: pot, hash: change.after_hash, changeId: change.id });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});

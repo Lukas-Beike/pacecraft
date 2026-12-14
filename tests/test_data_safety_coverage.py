@@ -80,6 +80,7 @@ EXPORTED_TABLE_MEMBERS: dict[str, tuple[str, ...]] = {
     "race_fuelling_plans": ("race_fuelling_plans.jsonl",),
     "session_tolerance": ("session_tolerance.jsonl",),
     "diary_day_marks": ("diary_day_marks.jsonl",),
+    "pot_cooks": ("pot_cooks.jsonl",),
     # Every key/value row except the excluded keys, in four members.
     "kv": (
         "application_state.json",
@@ -124,6 +125,8 @@ EXPORT_FORMAT_FOR_SCHEMA = {
     39: 29,
     # #4932: the draft mark of diary entries.
     40: 30,
+    # #5000: the cook of each saved pot and the pot link of a diary entry.
+    41: 31,
 }
 
 # Key/value families (exact key or prefix ending in ":") and what the privacy

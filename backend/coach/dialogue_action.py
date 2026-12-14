@@ -49,6 +49,8 @@ _NUTRITION_TOOLS = frozenset(
         "save_session_tolerance",
         # A day's mark for the energy model is nutrition data (#4922).
         "set_diary_day_mark",
+        # A pot's cook day is nutrition data (#5000).
+        "save_pot_cook",
     }
 )
 

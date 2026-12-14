@@ -35,6 +35,15 @@ COACH_READ_ONLY_FIELDS = frozenset({LEARNED_EVERYDAY_FIELD})
 # Their stored values and history stay data, read as dated weigh-ins and
 # skinfold readings (#3557).
 BODY_FIELDS = ("weight_kg", "body_fat_pct")
+# How many meals (1 to 6) and snacks (0 to 4, those around a session
+# included) a meal plan has on a training and on a rest day (#5010); empty
+# is not set.
+MEAL_COUNT_FIELDS = {
+    "meals_training": (1, 6),
+    "snacks_training": (0, 4),
+    "meals_rest": (1, 6),
+    "snacks_rest": (0, 4),
+}
 
 
 def coach_profile(profile: Mapping[str, Any]) -> dict[str, Any]:
@@ -57,6 +66,8 @@ DEFAULT_PROFILE = {
     "sleep_target_hours": "",
     "energy_goal": "",
     "energy_goal_kcal": "",
+    # Meals and snacks a meal plan has per day, by day type (#5010).
+    **dict.fromkeys(MEAL_COUNT_FIELDS, ""),
     LEARNED_EVERYDAY_FIELD: "",
     **dict.fromkeys(PREFERRED_SOURCE_FIELDS, ""),
 }
@@ -200,6 +211,22 @@ def _normalize_energy_goal(result: dict[str, str], *, strict: bool) -> None:
         result["energy_goal"] = result["energy_goal_kcal"] = ""
 
 
+def _normalize_meal_counts(result: dict[str, str], *, strict: bool) -> None:
+    """Keep a whole count in its range; reject (strict) or clear another."""
+    for field_name, (low, high) in MEAL_COUNT_FIELDS.items():
+        text = result[field_name]
+        if not text or (text.isascii() and text.isdigit() and low <= int(text) <= high):
+            result[field_name] = str(int(text)) if text else ""
+            continue
+        if strict:
+            raise AppError(
+                400,
+                f"Mahlzeiten pro Tag: {low} bis {high} als ganze Zahl.",
+                reason="invalid_meal_count",
+            )
+        result[field_name] = ""
+
+
 BIRTH_YEARS = (1920, 2010)
 
 
@@ -270,6 +297,7 @@ def normalize_profile(
     _normalize_sex(result, strict=validate_timezone)
     _normalize_birth_year(result, strict=validate_timezone)
     _normalize_energy_goal(result, strict=validate_timezone)
+    _normalize_meal_counts(result, strict=validate_timezone)
     _normalize_learned_check(result, strict=validate_timezone)
     _normalize_numbers(result, previous, strict=validate_timezone)
     if validate_timezone:  # a save keeps what is stored (#3640)

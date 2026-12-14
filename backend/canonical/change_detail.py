@@ -24,6 +24,7 @@ _ENTITY_NAMES = {
     "race_fuelling_plan": "Verpflegungsplan",
     "session_tolerance": "Verträglichkeit",
     "diary_day_mark": "Tageswertung",
+    "pot_cook": "Topf gekocht",
 }
 _SUBJECT_FIELDS = ("name", "description", "race_name")
 _DATE_FIELDS = (
@@ -33,6 +34,7 @@ _DATE_FIELDS = (
     "checkin_date",
     "start_date",
     "race_date",
+    "cooked_on",
 )
 # Changed fields a line may name, with their label and unit.
 _FIELDS = {
@@ -53,6 +55,7 @@ _FIELDS = {
     "weight_kg": ("Gewicht", " kg"),
     "body_fat_pct": ("Körperfett", " %"),
     "value": ("Wert", ""),
+    "cooked_weight_g": ("Gekocht", " g"),
 }
 _WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 _MAX_FIELDS = 3

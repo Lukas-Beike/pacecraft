@@ -17,6 +17,7 @@ from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.meal_plan import MealPlanService
 from backend.nutrition.models import validate_iso_date
+from backend.nutrition.pot_cooks import PotCookService
 from backend.nutrition.race_plan import RaceFuellingPlanService
 from backend.nutrition.session_tolerance import SessionToleranceService
 from backend.nutrition.shopping_list import ShoppingListService
@@ -26,6 +27,7 @@ NUTRITION_PRODUCTS_PATH = "/api/nutrition/products"
 TEMPLATES_PATH = "/api/nutrition/templates"
 DAY_MARK_PATH = "/api/nutrition/day-mark"
 SHOPPING_PATH = "/api/nutrition/shopping"
+POT_COOK_PATH = "/api/nutrition/pot-cook"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
 REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
@@ -54,7 +56,9 @@ class NutritionGetRoutes:
         race_week: Callable[[], dict[str, Any]] | None = None,
         meal_plan: Callable[[], MealPlanService] | None = None,
         shopping: Callable[[], ShoppingListService] | None = None,
+        pot_remainders: Callable[[str | None], dict[str, Any]] | None = None,
     ) -> None:
+        self._pot_remainders = pot_remainders
         self._meal_plan = meal_plan
         self._shopping = shopping
         self._session_fuelling = session_fuelling
@@ -104,7 +108,15 @@ class NutritionGetRoutes:
         if found is None:
             return None
         keys = ("proposed", "eaten", "total", "against_targets", "protein_target")
-        return {key: found[key] for key in keys} | {"targets": found["targets"]}
+        # The target the drafts were planned against, when it moved (#4994).
+        changed = (
+            {"target_changed": found["target_changed"]}
+            if "target_changed" in found
+            else {}
+        )
+        return (
+            {key: found[key] for key in keys} | {"targets": found["targets"]} | changed
+        )
 
     def _products(self, query: dict[str, list[str]]) -> dict[str, Any]:
         meal_library = self._meal_library_service()
@@ -188,28 +200,63 @@ class NutritionGetRoutes:
             routes.append(
                 Route("GET", SHOPPING_PATH, Access.SESSION, self._shopping_list)
             )
+        if self._pot_remainders is not None:
+            routes.append(Route("GET", POT_COOK_PATH, Access.SESSION, self._pot))
         return routes
 
-    def _shopping_list(self, handler: Any, _request: RouteRequest) -> None:
-        """The shopping list of the draft meals of today to today + 3 (#4933).
+    def _pot(self, handler: Any, request: RouteRequest) -> None:
+        """What is left of one cooked saved pot, for its log dialog (#5000).
 
-        Request: no query.
+        Request: query `id`, the saved meal's id.
+
+        Response: 200 `{"ok": true, "pot", "note"}`; `pot` is `null` without a cook
+        of the last 3 days or when nothing is left, else `name`, `template_id`,
+        `cooked_on`, `cooked_weight_g`, `remaining_g` (the cooked weight minus the
+        cooked grams eaten since the cook day), `planned_g` (its draft meals from
+        today, never subtracted), `use_by` (the cook day + 3 days),
+        `name_derived_g` (grams of entries read from the meal's name, logged before
+        the link existed) and `unknown_entries` (entries whose grams could not be
+        read). `note` says the rest holds only when every portion is logged.
+
+        Errors: 400 `invalid_pot_cook` for a missing `id`.
+        """
+        if self._pot_remainders is None:
+            return
+        pot_id = request.query.get("id", [""])[0].strip()
+        if not pot_id:
+            raise AppError(400, "id ist erforderlich.", reason="invalid_pot_cook")
+        found = self._pot_remainders(pot_id)
+        handler.send_json(
+            200,
+            {"ok": True, "pot": next(iter(found["pots"]), None), "note": found["note"]},
+        )
+
+    def _shopping_list(self, handler: Any, request: RouteRequest) -> None:
+        """The shopping list of the draft meals of today to a chosen day (#4933, #5002).
+
+        Request: optional query `until`, an ISO day of today to today + 7 (default
+        today + 7).
 
         Response: 200 `{"ok": true, "start", "end", "items", "without_product",
-        "open"}`. `items` has one row per saved product or database food and unit:
-        `key`, `kind` (`product` or `food`), `name`, `amount` (the total of every
-        draft's components) with `unit`, `packages` (whole packages, `null` unless
-        the saved product's package size is known in that unit) with `package_size`
-        (`amount`, `unit`), `meals` (the drafts it stands in) and `checked` (the
-        athlete's mark, which holds only while `amount` is unchanged).
-        `without_product` lists drafts and components without a product as `key`,
-        `name`, `meals` and `checked`. `open` counts the rows not checked. Reads
-        only.
+        "leftovers", "open"}`. `items` has one row per saved product or database
+        food and unit: `key`, `kind` (`product` or `food`), `name`, `amount` (the
+        total of every draft's components) with `unit`, `packages` (whole packages,
+        `null` unless the saved product's package size is known in that unit) with
+        `package_size` (`amount`, `unit`), `meals` (the drafts it stands in),
+        `bought` (the amount the athlete checked off, `null` if none),
+        `open_amount` with `open_packages` (what is still to buy: all of `amount`
+        until bought, the difference when more is planned than was bought) and
+        `checked` (bought and nothing left to buy). `without_product` lists drafts
+        and components without a product as `key`, `name`, `meals` and `checked`.
+        `leftovers` lists per checked row with a known package size what its
+        whole packages leave over (`key`, `name`, `amount`, `unit`). `open` counts
+        the rows not checked. Reads only.
 
-        Errors: none beyond the common ones.
+        Errors: 400 `invalid_shopping_range` for an `until` outside today to today + 7.
         """
         if self._shopping is not None:
-            handler.send_json(200, self._shopping().read())
+            until = request.query.get("until", [None])[0]
+            handler.send_json(200, self._shopping().read(until))
 
     def _race(self, handler: Any, _request: RouteRequest) -> None:
         """The next race's loading, pre-race meal and fuelling plan (#4913).
@@ -364,11 +411,13 @@ class NutritionGetRoutes:
         `protein_g`, `carbs_g` and `fat_g` to `[low, high]` where weight and training
         calendar allow it. `drafts` lists the day's draft meals of a meal plan (#4932),
         entries with `planned` true that no total, range or sync counts; a past day
-        has none. `plan` (a day with drafts from today to today + 3, else null)
+        has none. `plan` (a day with drafts from today to today + 7, else null)
         holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
         `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
         `target`, `status` below, within, above or unknown), `protein_target` and
-        `targets`, as the MCP tool `check_meal_plan` returns them for the same day.
+        `targets`, as the MCP tool `check_meal_plan` returns them for the same day,
+        and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
+        since the day's drafts were saved (#4994).
 
         Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
         an invalid `date`.
@@ -393,7 +442,9 @@ class NutritionPostRoutes:
         race_plan: Callable[[], RaceFuellingPlanService] | None = None,
         product_reprice: Callable[[], Any] | None = None,
         session_tolerance: Callable[[], SessionToleranceService] | None = None,
+        pot_cook: Callable[[], PotCookService] | None = None,
     ) -> None:
+        self._pot_cook = pot_cook
         self._session_tolerance = session_tolerance
         self._race_plan = race_plan
         self._product_cleanup = product_cleanup
@@ -486,6 +537,11 @@ class NutritionPostRoutes:
                 else []
             )
             + (
+                [Route("POST", POT_COOK_PATH, Access.SESSION_CSRF, self._save_pot_cook)]
+                if self._pot_cook is not None
+                else []
+            )
+            + (
                 [
                     Route("GET", CLEANUP_PATH, Access.SESSION, self._cleanup_preview),
                     Route("POST", CLEANUP_PATH, Access.SESSION_CSRF, self._cleanup),
@@ -568,6 +624,36 @@ class NutritionPostRoutes:
         change = _change(changes, "session_tolerance").get("change")
         handler.send_json(
             200, {"ok": True, "tolerance": saved["tolerance"], "change": change}
+        )
+
+    def _save_pot_cook(self, handler: Any, _request: RouteRequest) -> None:
+        """Store that a saved pot was cooked today, replacing its earlier cook (#5000).
+
+        Request: JSON body `{"id": string, "cooked_weight_g": number}`; `id` is a
+        saved meal with a `cooked_weight_g`; `cooked_weight_g` (above 0 up to 50000)
+        is the weight of this cook and defaults to the saved meal's own. The cook
+        day is the local today. The same cook the MCP tool `save_pot_cook` stores.
+
+        Response: 200 `{"ok": true, "pot_cook", "change"}` with the cook (`name`,
+        `cooked_on`, `cooked_weight_g`) and the undo reference; `change` is `null`
+        when the same cook was already stored today.
+
+        Errors: 400 `invalid_pot_cook` for an unknown field, a bad `id` or a weight
+        outside the range; 400 `not_a_pot` for a saved meal without a cooked
+        weight; 404 "Gespeicherte Mahlzeit nicht gefunden.".
+        """
+        if self._pot_cook is None:
+            return
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            saved = self._pot_cook().save(payload)
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "pot_cook": saved["pot_cook"],
+                "change": _change(changes, "pot_cook").get("change"),
+            },
         )
 
     def _refresh_all(self, handler: Any, _request: RouteRequest) -> None:
@@ -707,7 +793,7 @@ class NutritionPostRoutes:
         `during_session`; default derived from the time, never a session slot),
         `volume_ml` (drink volume above 0 up to 10000, absent when not stated),
         `source` (`manual`, `voice`, `photo`, `coach`; anything else is
-        `manual`), `planned` (`true` saves a draft meal for today to today + 3 that
+        `manual`), `planned` (`true` saves a draft meal for today to today + 7 that
         counts nowhere until it is taken over, #4932; else 400 `draft_out_of_range`),
         `packaging_label` (`true` marks label values), `food_ingredients`
         (list of `{food_id, amount, unit}`) or `product_id` with `amount` and `unit`
@@ -847,7 +933,7 @@ class NutritionPostRoutes:
         Request: JSON body `{"id": string, "portions": number, "cooked_g": number,
         "meal_date": string, "meal_time": string, "meal_type": string,
         "volume_ml": number, "planned": boolean}`; `planned` true saves a draft meal
-        for today to today + 3 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
+        for today to today + 7 (#4932, #4978); `portions` is above 0 up to 20 (default 1; for a
         batch meal with `cooked_weight_g` the share of the whole pot, 0.25 is a
         quarter, and one of `portions` or `cooked_g` is required). `cooked_g` is the weighed amount eaten of a batch meal, above 0 up
         to 20 times its `cooked_weight_g`; the entry is `cooked_g / cooked_weight_g`
@@ -1351,22 +1437,27 @@ class NutritionPutRoutes:
         return routes
 
     def _check_shopping(self, handler: Any, _request: RouteRequest) -> None:
-        """Mark a row of the shopping list bought or open (#4933).
+        """Mark a row of the shopping list bought or open (#4933, #5002).
 
-        Request: JSON body `{"key": string, "checked": boolean}`; `key` is a row's
-        `key` of `GET /api/nutrition/shopping`. The mark stays while the row's
-        total is unchanged and goes with the row. The same call again changes
-        nothing.
+        Request: JSON body `{"key": string, "checked": boolean, "until"?: day}`;
+        `key` is a row's `key` of `GET /api/nutrition/shopping`, `until` the day
+        the list was read to (default today + 7). Checking stores the row's
+        total as the amount bought; unchecking clears it. The mark goes with the
+        row. The same call again changes nothing.
 
-        Response: 200 the list as `GET /api/nutrition/shopping`.
+        Response: 200 the list as `GET /api/nutrition/shopping` with that `until`.
 
-        Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 404
+        Errors: 400 `invalid_shopping` "key und checked sind erforderlich."; 400
+        `invalid_shopping_range` for an `until` outside today to today + 7; 404
         `unknown_shopping_item` "Der Posten steht nicht mehr auf der Liste.".
         """
         payload = _read_object(handler)
         if self._shopping is not None:
             handler.send_json(
-                200, self._shopping().check(payload.get("key"), payload.get("checked"))
+                200,
+                self._shopping().check(
+                    payload.get("key"), payload.get("checked"), payload.get("until")
+                ),
             )
 
     def _set_day_mark(self, handler: Any, _request: RouteRequest) -> None:

@@ -16,7 +16,7 @@ required when the athlete explicitly chooses to start over. Future schema
 changes add explicit, versioned and transactional migrations from the baseline
 with upgrade regression tests; the baseline moves only after the athlete
 confirms a newer production schema from the diagnostics report.
-The current schema is version 40. This table is the only place that lists
+The current schema is version 41. This table is the only place that lists
 which releases wrote each schema; other documents name a schema by the release
 that introduced it ("v29, since 2.1.17"), so a release with an unchanged schema
 needs no documentation edit (#3130).
@@ -44,8 +44,9 @@ needs no documentation edit (#3130).
 | 38 | 3.0.12 |
 | 39 | 3.0.13 |
 | 40 | since 3.0.14 |
+| 41 | not released yet |
 
-Versions 27 to 39 keep only their shape digests; each enters the chain at its own
+Versions 27 to 40 keep only their shape digests; each enters the chain at its own
 upgrade step. Version 10 adds canonical activity detail
 (streams, laps and zone times), version 11 the food-database mirror, version 12
 stores the Garmin collection as one keyed row per element instead of one large
@@ -183,6 +184,15 @@ draft meal of a meal plan that counts nowhere until the athlete takes it over
 keeps every value as eaten. The privacy export carries the column in
 `nutrition_logs.jsonl` (export format 30), and draft meals of past days expire
 (athlete decision), each delete kept in the change history.
+Version 41 adds `pot_cooks`, one row per saved pot (a saved meal with a cooked
+weight) with the local day it was cooked and the weighed cooked weight of that
+cook, set in the app or by an MCP client (#5000), and the nullable column
+`template_id` to `nutrition_logs`, the pot a new entry was logged from; the
+upgrade creates the empty table and adds the column, and every stored entry
+keeps every value with its link empty (older entries are matched to a pot by the
+saved meal's name). The privacy export adds `pot_cooks.jsonl` and the column in
+`nutrition_logs.jsonl` (export format 31), and the local data purge deletes the
+cooks with the diary.
 Release
 2.0.5 upgrades a version 21 to 25 database or backup to it in place within one
 transaction, and a failed upgrade leaves it unchanged. Change-history entries

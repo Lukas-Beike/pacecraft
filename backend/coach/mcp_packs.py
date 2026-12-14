@@ -48,6 +48,7 @@ _MORE = {
         "most); read_context_pack task weeks for the weekly means"
     ),
     "plan": (
+        "get_coaching_playbook kind meal_planning for the rules; "
         "check_meal_plan with date and items for the exact sums of a proposed "
         "day; read_nutrition with date for a day's entries and drafts"
     ),
@@ -139,14 +140,19 @@ PACK_DESCRIPTION = (
     "and saved products), weeks (a block's calendar weeks up to 12 months: "
     "intake, own expenditure, balance, weight, body fat, energy availability, "
     "the period's deficit), sources (the top products of kcal, carbohydrate, "
-    "protein, fibre and salt over up to 12 months) or plan (today to +3 days: "
+    "protein, fibre and salt over up to 12 months) or plan (today to +7 days, "
+    "+4 to +7 as a skeleton of dinners and pots: "
     "kcal target and "
     "carbohydrate, protein and fat ranges, the planned sessions with the "
     "carbohydrates before, during and after them, today's intake so far, each "
-    "day's draft meals, the meals eaten in the last 28 days and the saved "
-    "meals; check a proposal with check_meal_plan) or shopping (the shopping "
+    "day's draft meals, the meals eaten in the last 28 days, the saved "
+    "meals, the cooked pots with what is left and the dinners and breakfasts "
+    "before long sessions marked good; "
+    "check a proposal with check_meal_plan) or shopping (the shopping "
     "list of those draft meals: one row per product with its total amount and "
-    "packages, rows without a product, and what is checked off). Read-only; "
+    "packages, rows without a product, the amount bought and open_amount "
+    "still to buy, the package leftovers and what cooked pots cover). "
+    "Read-only; "
     "start every task with it."
 )
 
@@ -176,7 +182,7 @@ class McpContextPacks:
         self._read_tools = read_tools
         self._today = today
         self._reviews = {"weeks": weeks, "sources": sources}
-        # The facts of today to today + 3: the meal plan (#4932) and the
+        # The facts of today to today + 7: the meal plan (#4932) and the
         # shopping list of its drafts (#4933).
         self._ahead = {"plan": plan, "shopping": shopping}
 

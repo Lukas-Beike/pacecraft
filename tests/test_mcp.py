@@ -66,6 +66,8 @@ _LOCAL_WRITES = {
     "save_session_tolerance",
     # The athlete's mark of one diary day (#4922).
     "set_diary_day_mark",
+    # The cook of one saved pot (#5000).
+    "save_pot_cook",
     "save_skinfolds",
     "update_nutrition_entry",
 }
@@ -523,7 +525,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "15"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "20"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")
@@ -854,7 +856,7 @@ class EndpointTests(unittest.TestCase):
         }
         self.assertEqual(
             set(listed),
-            {"meal-logging"},
+            {"meal-logging", "meal-planning"},
         )
         for name, entry in listed.items():
             self.assertEqual(entry["uri"], f"skill://{name}/SKILL.md")

@@ -48,13 +48,14 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
   await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 
   await cards.nth(1).getByRole("button", { name: "Gegessen" }).click();
-  expect(confirmed).toEqual({ id: "d1" });
+  // The click returns before the route handler has run: wait for the request, not for the click.
+  await expect.poll(() => confirmed).toEqual({ id: "d1" });
   await expect(page.locator("#nutritionStatus")).toContainText("Als gegessen erfasst.");
   await expect(page.locator("#nutritionEntries .nutrition-draft")).toHaveCount(1);
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 780 kcal");
 });
 
-// #4978: "+ Entwurf" creates a draft for today to today + 3 through the real server; the day then says in
+// #4978: "+ Entwurf" creates a draft for today to today + 7 through the real server; the day then says in
 // words where Gegessenes + Entwürfe stand against the targets. "+ Mahlzeit" stays for today and the past.
 test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan against the targets", async ({ page }) => {
   await page.goto("/#nutrition/diary");
@@ -102,8 +103,10 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   expect(overflow).toEqual([]);
   // A draft is never queued: the day's totals do not count it.
   await expect(page.locator("#nutritionTotals .nutrition-total")).toHaveCount(0);
-  // Today and the day after tomorrow's three days keep the button; four days ahead has none.
-  for (const reach of [1, 1, 1]) await page.locator("#nutritionNext").click();
+  // Today to today + 7 keep the button (#4994); eight days ahead has none.
+  for (let reach = 2; reach <= 7; reach += 1) await page.locator("#nutritionNext").click();
+  await expect(draft).toBeVisible();
+  await page.locator("#nutritionNext").click();
   await expect(draft).toBeHidden();
   // The draft and the product of this test go again.
   await page.evaluate(async (id) => {
@@ -113,7 +116,57 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   }, product);
 });
 
-// #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 3 with their
+// #5003: "Auswärts essen" in the "+ Entwurf" sheet plans an estimated draft by its kcal; carbohydrate, protein
+// and fat stay unknown when empty, the card says "Menge geschätzt" and the shopping list never names it.
+test("@responsive an eating-out placeholder plans estimated kcal and stays off the shopping list", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  await page.locator("#nutritionNext").click();
+  await page.getByRole("button", { name: "+ Entwurf", exact: true }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await dialog.getByLabel("Abendessen").check();
+  await dialog.getByLabel("Was").fill("Restaurant: Italiener");
+  const add = dialog.getByRole("button", { name: "Auswärts eintragen" });
+  // Without kcal nothing is saved.
+  await add.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("kcal (geschätzt)")).toBeFocused();
+  await dialog.getByLabel("kcal (geschätzt)").fill("1100");
+  await dialog.getByLabel("Eiweiß g").fill("45");
+  // The fields keep their labels inside the sheet at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const sheet = document.querySelector("#nutritionTemplateDialog form").getBoundingClientRect();
+    const found = [...document.querySelectorAll(".nutrition-eat-out *")]
+      .filter((element) => element.getClientRects().length)
+      .filter((element) => element.getBoundingClientRect().right > sheet.right + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+  await add.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toContainText("„Restaurant: Italiener“ als Abendessen (Entwurf) geplant.");
+  const card = page.locator(".nutrition-card.nutrition-draft", { hasText: "Restaurant: Italiener" });
+  await expect(card).toContainText("Menge geschätzt");
+  await expect(card).toContainText("1.100 kcal");
+  const read = await page.evaluate(async () => {
+    const day = addDateKey(todayIso(), 1);
+    const { drafts } = await api(`/api/nutrition/day?date=${day}`);
+    const shopping = await api("/api/nutrition/shopping");
+    for (const item of drafts) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    const away = drafts.find((item) => item.description === "Restaurant: Italiener");
+    return {
+      values: [away.kcal, away.carbs_g, away.protein_g, away.fat_g, away.estimate_uncertain],
+      listed: [...shopping.items, ...shopping.without_product].map((row) => row.name),
+    };
+  });
+  expect(read.values).toEqual([1100, null, 45, null, true]);
+  expect(read.listed).not.toContain("Restaurant: Italiener");
+});
+
+// #4933: "Einkaufsliste (n)" under the diary opens the products of the drafts of today to today + 7 with their
 // totals and packages; a check holds while the total is unchanged and goes when more is planned.
 test("@responsive the shopping list totals the drafts and a check goes when the total changes", async ({ page }) => {
   await page.goto("/#nutrition/diary");
@@ -127,7 +180,7 @@ test("@responsive the shopping list totals the drafts and a check goes when the 
   await page.reload();
   const open = page.getByRole("button", { name: /^Einkaufsliste \(\d+\)$/ });
   await expect(open).toBeVisible();
-  const mine = page.locator("#nutritionTemplateDialog .shop-row", { hasText: "Liste Skyr" });
+  const mine = page.locator("#nutritionTemplateDialog .shop-row", { hasText: "Liste Skyr", hasNotText: "übrig" });
   await open.click();
   await expect(mine).toContainText("550 g · 2 Packungen (à 450 g)");
   await expect(mine).toContainText("aus 2 Mahlzeiten");
@@ -141,32 +194,91 @@ test("@responsive the shopping list totals the drafts and a check goes when the 
   await page.reload();
   await open.click();
   await expect(mine.getByRole("checkbox")).toBeChecked();
+  // #5002: 2 packages of 450 g were bought for 550 g planned: 350 g are left over.
+  const rest = dialog.locator(".shop-list .shop-row", { hasText: "Liste Skyr" }).filter({ hasText: "übrig" });
+  await expect(dialog.getByRole("heading", { name: "Packungsreste" })).toBeVisible();
+  await expect(rest).toContainText("350 g übrig");
   await dialog.getByRole("button", { name: "Schließen" }).click();
-  // More planned: the total grows and the row is open again.
+  // More planned: the row is open again with only the difference, and its remainder is gone.
   await page.evaluate((id) => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: todayIso(), meal_type: "snack", product_id: id, amount: 100, unit: "g", planned: true }) }), ids.product);
   await page.reload();
   await open.click();
-  await expect(mine).toContainText("650 g · 2 Packungen (à 450 g)");
+  await expect(mine).toContainText("noch 100 g · 1 Packung (à 450 g)");
+  await expect(mine).toContainText("550 g gekauft, 650 g geplant");
   await expect(mine.getByRole("checkbox")).not.toBeChecked();
-  // The sheet keeps its text inside the screen at 200 % text size.
-  const overflow = await page.evaluate(() => {
+  await expect(dialog.getByRole("heading", { name: "Packungsreste" })).toBeHidden();
+  // The sheet keeps its text inside the screen at 200 % text size, with the partly bought row and with a remainder.
+  const overflowing = () => page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const sheet = document.querySelector("#nutritionTemplateDialog");
     const width = document.documentElement.clientWidth;
-    const found = [...sheet.querySelectorAll(".shop-list, .shop-list *")]
+    const found = [...sheet.querySelectorAll(".shop-list, .shop-list *, .chip-field, .chip-field *")]
       .filter((element) => element.getClientRects().length)
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
     document.documentElement.style.fontSize = "";
     return found;
   });
-  expect(overflow).toEqual([]);
+  expect(await overflowing()).toEqual([]);
+  // Checked again, the bought amount is the new total: 900 g bought for 650 g planned leave 250 g.
+  await mine.getByRole("checkbox").check();
+  await expect(mine).not.toContainText("gekauft");
+  await expect(rest).toContainText("250 g übrig");
+  expect(await overflowing()).toEqual([]);
   await dialog.getByRole("button", { name: "Schließen" }).click();
   // The drafts and the product of this test go again.
   await page.evaluate(async ({ product, drafts }) => {
     const today = await api(`/api/nutrition/day?date=${todayIso()}`);
     for (const id of [...drafts, ...today.drafts.map((item) => item.id)]) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id }) }).catch(() => {});
     await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id: product, confirmed: true }) });
+  }, ids);
+});
+
+// #5002: "Bis" ends the list on a day of today to today + 7 (default today + 3); the device remembers the choice
+// and the count button follows it.
+test("@responsive the shopping list ends on the day chosen under Bis and the device remembers it", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const ids = await page.evaluate(async () => {
+    const make = async (name) => (await api("/api/nutrition/products", { method: "POST", body: JSON.stringify({ confirmed: true, name, basis_amount: 100, basis_unit: "g", kcal: 60, carbs_g: 4, protein_g: 11, fat_g: 0.2 }) })).product.id;
+    const plan = async (product, offset, amount) => (await api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: addDateKey(todayIso(), offset), meal_type: "snack", product_id: product, amount, unit: "g", planned: true }) })).entry.id;
+    const near = await make("Bis Nah");
+    const far = await make("Bis Fern");
+    return { products: [near, far], drafts: [await plan(near, 0, 200), await plan(near, 5, 300), await plan(far, 5, 100)] };
+  });
+  await page.reload();
+  const label = (days) => page.evaluate((n) => nutritionRaceDay(addDateKey(todayIso(), n), true), days);
+  const open = page.getByRole("button", { name: /^Einkaufsliste \(\d+\)$/ });
+  const dialog = page.locator("#nutritionTemplateDialog");
+  const near = dialog.locator(".shop-row", { hasText: "Bis Nah" });
+  const far = dialog.locator(".shop-row", { hasText: "Bis Fern" });
+  await expect(open).toBeVisible();
+  const before = Number((await open.textContent()).match(/\d+/)[0]);
+  await open.click();
+  // Default today + 3: the draft of today only, the chip of that day chosen.
+  await expect(dialog.getByRole("radio", { name: await label(3) })).toBeChecked();
+  await expect(dialog.locator(".tab-sync-detail", { hasText: "Entwürfe von heute bis" })).toContainText(await page.evaluate(() => nutritionPotDay(addDateKey(todayIso(), 3))));
+  await expect(near).toContainText("200 g");
+  await expect(far).toHaveCount(0);
+  // Today + 5: both drafts of the product, and the second product.
+  await dialog.locator(".chip", { hasText: await label(5) }).click();
+  await expect(near).toContainText("500 g");
+  await expect(far).toContainText("100 g");
+  await expect(open).toHaveText(`Einkaufsliste (${before + 1})`);
+  await dialog.getByRole("button", { name: "Schließen" }).click();
+  // The choice stays across a reload, in the sheet and on the button.
+  await page.reload();
+  await expect(open).toHaveText(`Einkaufsliste (${before + 1})`);
+  await open.click();
+  await expect(dialog.getByRole("radio", { name: await label(5) })).toBeChecked();
+  await expect(near).toContainText("500 g");
+  // Back to the default; the drafts and products of this test go again.
+  await dialog.locator(".chip", { hasText: await label(3) }).click();
+  await expect(far).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Schließen" }).click();
+  await page.evaluate(async ({ products, drafts }) => {
+    for (const id of drafts) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id }) }).catch(() => {});
+    for (const id of products) await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) });
   }, ids);
 });
 

@@ -174,11 +174,11 @@ The system SHALL expose the Coach's static nutrition coaching knowledge over MCP
 
 #### Scenario: Same text as the Coach
 - **WHEN** `prompts/get` or `get_coaching_playbook` is called
-- **THEN** the text equals the Coach's nutrition playbook (or the core prompt) followed by the fixed MCP note, and no copy of the playbook exists for MCP
+- **THEN** the text equals the Coach's nutrition playbook, its meal-planning part (`meal_planning`, #5022) or the core prompt, followed by the fixed MCP note, and no copy of the playbook exists for MCP
 
 #### Scenario: Skills extension
 - **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI
-- **THEN** it gets the skill `meal-logging`, a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
+- **THEN** it gets the skills `meal-logging` and `meal-planning` (#5022), each a SKILL.md with `name` and `description` frontmatter plus `coach-rules.md`, every file listed with its `sha256:` digest and byte size and built from the Coach's own texts; an unknown URI answers `-32602`, and no skill changes a guard
 
 #### Scenario: No athlete data
 - **WHEN** the coaching texts are built for a seeded athlete
@@ -359,7 +359,7 @@ The system SHALL offer every MCP credential the read tool `read_context_pack` wi
 
 #### Scenario: Plan pack
 - **WHEN** a client reads the `plan` pack
-- **THEN** it holds today to today + 3 with each day's targets and planned sessions, today's intake so far, the usual meals of the last 28 days, the saved meals, the saved products and the profile
+- **THEN** it holds today to today + 7 with each day's targets and planned sessions, today's intake so far, the usual meals of the last 28 days, the saved meals, the saved products and the profile
 
 #### Scenario: Unknown task
 - **WHEN** a client names another task or an invalid date

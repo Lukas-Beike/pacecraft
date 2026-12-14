@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import unittest
 
-from backend.coach.playbooks import nutrition_playbook
+from backend.coach.playbooks import (
+    PLAYBOOK_CHARS,
+    meal_planning_playbook,
+    nutrition_playbook,
+)
 from backend.coach.prompt import COACH_PROMPT
 
 
@@ -15,13 +19,44 @@ class NutritionPlaybookTests(unittest.TestCase):
     def test_the_playbook_is_bounded_and_carries_the_write_rules(self) -> None:
         text = nutrition_playbook(True)
         self.assertTrue(text.strip().startswith("<nutrition_playbook>"))
-        self.assertLess(len(text), 6000)
+        self.assertLess(len(text), PLAYBOOK_CHARS)
         for marker in (
             "log_nutrition_template with the exact ID",
             "Never save hypothetical or negated consumption.",
             "Never split one meal into multiple diary writes",
             "nutrition_product:<id>",
             "The energy notes inform and never block.",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_meal_planning_is_its_own_bounded_part(self) -> None:
+        # #5022: rules 6i.4 and 6i.5 moved out; the nutrition part points to them.
+        planning = meal_planning_playbook()
+        self.assertTrue(planning.strip().startswith("<meal_planning_playbook>"))
+        self.assertLess(len(planning), PLAYBOOK_CHARS)
+        for marker in (
+            "6i.4 Meal plans (#4932)",
+            "check_meal_plan",
+            "planned true",
+            "target_changed",
+            "meal_count",
+            "proven_before_long",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, planning)
+        nutrition = nutrition_playbook(True)
+        self.assertIn("get_coaching_playbook with kind meal_planning", nutrition)
+        self.assertNotIn("6i.5", nutrition)
+
+    def test_the_playbook_names_the_shopping_list_flow_without_a_write(self) -> None:
+        text = meal_planning_playbook()
+        for marker in (
+            "Shopping list to Home Assistant (#4996)",
+            "read_context_pack task shopping",
+            "Only with a Home Assistant connector attached",
+            "skip checked rows",
+            "Writes nothing to Fuelcraft",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)

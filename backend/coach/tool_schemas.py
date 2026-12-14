@@ -27,7 +27,7 @@ VOLUME_ML: dict[str, Any] = {
 # A draft meal of a meal plan (#4932).
 PLANNED: dict[str, Any] = {
     "type": "boolean",
-    "description": "True saves a draft meal of a meal plan for today to today + 3: it counts nowhere (balance, energy, Intervals.icu) until the athlete takes it over as eaten; drafts of past days expire.",
+    "description": "True saves a draft meal of a meal plan for today to today + 7: it counts nowhere (balance, energy, Intervals.icu) until the athlete takes it over as eaten; drafts of past days expire.",
 }
 # Intake before or during a session, linked to a Garmin activity (#4912).
 MEAL_TYPE: dict[str, Any] = {
@@ -466,11 +466,11 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "check_meal_plan",
-            "Check a proposed day of meals for today to today + 3 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. Reads only, stores nothing.",
+            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict). Reads only, stores nothing.",
             {
                 "date": {
                     "type": "string",
-                    "description": "YYYY-MM-DD, today to today + 3",
+                    "description": "YYYY-MM-DD, today to today + 7",
                 },
                 "items": {
                     "type": "array",
@@ -880,6 +880,20 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                 "mark": {
                     "type": ["string", "null"],
                     "enum": ["complete", "exclude", None],
+                },
+            },
+        )
+    )
+    COACH_STRUCTURED_TOOLS.append(
+        _canonical_coach_tool(
+            "save_pot_cook",
+            "Store that a saved pot (a saved meal with cooked_weight_g) was cooked today (scope local_nutrition); only when the athlete says so in this message. It replaces the pot's earlier cook and sets today as the cook day; the plan pack's pot_remainders then counts the cooked grams eaten since. id is the saved meal's id from the plan pack's saved meals; cooked_weight_g is the weight of this cook as weighed (default: the saved meal's own). Never deletes.",
+            {
+                "id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "cooked_weight_g": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 50000,
                 },
             },
         )

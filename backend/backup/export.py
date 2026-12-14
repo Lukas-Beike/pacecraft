@@ -104,7 +104,9 @@ TimeoutErrorFactory = Callable[[], Exception]
 # (schema v39, #4922).
 # Version 30 adds planned to nutrition_logs.jsonl: 1 marks a draft meal of a
 # meal plan that counts nowhere until confirmed (schema v40, #4932).
-PRIVACY_EXPORT_FORMAT_VERSION = 30
+# Version 31 adds pot_cooks.jsonl, the cook of each saved pot, and template_id to
+# nutrition_logs.jsonl, the saved pot an entry was logged from (schema v41, #5000).
+PRIVACY_EXPORT_FORMAT_VERSION = 31
 
 
 class PrivacyArchiveExportService:
@@ -443,6 +445,7 @@ PRIVACY_EXPORT_JSONL_SOURCES: tuple[tuple[str, RowSource], ...] = (
             "race_fuelling_plans",
             "session_tolerance",
             "diary_day_marks",
+            "pot_cooks",
         )
     ),
     (
