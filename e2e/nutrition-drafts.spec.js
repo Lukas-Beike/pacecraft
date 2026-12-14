@@ -205,11 +205,13 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   }]);
 
   // A day without drafts has no plan and asks no group read; a failing read leaves the list out without a word.
-  const reads = groupReads.length;
+  // A late read of today (the save draws the day again) may still land; no read asks for the next day.
   await page.locator("#nutritionNext").click();
   await expect(page.locator("#nutritionEmptyDay")).toBeVisible();
-  expect(groupReads).toHaveLength(reads);
+  expect(groupReads.filter((day) => day !== today)).toEqual([]);
   groupsFail = true;
+  // The baseline right before the click, so the read counted after it is the one the click asked for.
+  const reads = groupReads.length;
   await page.locator("#nutritionToday").click();
   await expect(page.locator("#nutritionTotals .nutrition-plan-tile")).toHaveCount(4);
   await expect.poll(() => groupReads.length).toBeGreaterThan(reads);
