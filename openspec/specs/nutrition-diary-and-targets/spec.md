@@ -567,6 +567,23 @@ The meal plan facts SHALL name starred saved meals, products and database foods 
 
 Evidence: `backend/nutrition/meal_plan.py::favorites`, `backend/nutrition/meal_plan.py::new_foods`; `backend/nutrition/catalog.py::set_not_suggest`, `backend/nutrition/meal_library.py::set_template_flag`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_history.py`.
 
+### Requirement: Food groups, favourites and new dishes in the app
+The diary SHALL list the weekly food-group floors of the plan week below "Tag mit Plan" from its own read after the day is drawn, never from the day's read, and leave the list out when that read fails (#4993). A draft with a never-eaten food SHALL carry the chip "neu". Product and saved-meal cards SHALL toggle the star and "Nicht vorschlagen", and an own product SHALL take a "Lebensmittelgruppe".
+
+#### Scenario: Floors below the tiles
+- **WHEN** a day with drafts is drawn
+- **THEN** `GET /api/nutrition/plan/groups` is read for it and each floor shows "<known> von <floor> g" with a bar capped at the floor; a failing read leaves no list and no message.
+
+#### Scenario: Excluded in the list
+- **WHEN** the athlete presses ⊘ on a product card
+- **THEN** the card shows "nicht vorschlagen" and the receipt offers "Rückgängig".
+
+#### Scenario: A draft becomes a saved meal
+- **WHEN** the athlete presses "Als Mahlzeit speichern" on a draft
+- **THEN** the composer opens with the draft's name, foods and amounts; saving is the usual template save.
+
+Evidence: `public/nutrition.js::nutritionGroupList`, `public/nutrition.js::nutritionFlagButton`, `public/nutrition-templates.js::openNutritionComposeFromDraft`; `backend/nutrition/meal_plan.py::draft_groups`, `backend/nutrition/catalog.py::_manual_group`; `tests/nutrition-history.test.cjs`, `tests/nutrition-lookup-status.test.cjs`, `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`, `e2e/nutrition.spec.js`.
+
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
 

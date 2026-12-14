@@ -279,6 +279,8 @@ NUTRITION_PRODUCT_FIELDS = (
     "package_unit",
     "caffeine_mg",
     "not_suggest",
+    # #4993: the manual food group, present only while set.
+    "food_group",
 )
 # A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
@@ -549,6 +551,7 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
         ("caffeine_mg",),
         ("not_suggest",),
+        ("food_group",),
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.
@@ -579,7 +582,7 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 # The flags of #4993 are present only while set: a row recorded before one was
 # set no longer matches, so undoing an older create never deletes a flagged item.
 _AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
-    "nutrition_product": frozenset({"caffeine_mg", "not_suggest"}),
+    "nutrition_product": frozenset({"caffeine_mg", "not_suggest", "food_group"}),
     "nutrition_template": frozenset({"favorite", "not_suggest"}),
     "food_database_entry": frozenset({"not_suggest"}),
 }

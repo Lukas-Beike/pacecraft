@@ -48,8 +48,15 @@ test("@responsive nutrition product library supports review, local save and favo
 
   await card.getByRole("button", { name: "Bearbeiten" }).click();
   await editor.locator('[name="protein_g"]').fill("73");
+  // The food group is the athlete's tag: "automatisch" first, none until chosen (#4993).
+  const group = editor.getByLabel("Lebensmittelgruppe");
+  await expect(group).toHaveValue("");
+  await expect(group.locator("option").first()).toHaveText("automatisch");
+  await expect(card.locator(".grp-chip")).toHaveCount(0);
+  await group.selectOption("dairy");
   await editor.getByRole("button", { name: "Produkt lokal speichern" }).click();
   await expect(card).toContainText("73,0 g");
+  await expect(card.locator(".grp-chip")).toHaveText("Milch");
 
   await card.getByRole("button", { name: "Verwenden" }).click();
   await page.locator("#nutritionProductUseAmount").fill("25");
@@ -106,6 +113,21 @@ test("@responsive nutrition product library supports review, local save and favo
   await expect(card).toHaveCount(1);
   await expect(card.getByRole("button", { name: /Favorit entfernen/ })).toHaveAttribute("aria-pressed", "true");
   await expect(cards.filter({ hasText: productName })).toHaveCount(0);
+  await expect(card.locator(".grp-chip")).toHaveText("Milch");
+
+  // "Nicht vorschlagen" (#4993): the ⊘ marks the product with a chip and a receipt; the receipt's undo takes it back.
+  const block = card.getByRole("button", { name: `Nicht vorschlagen: ${productName}` });
+  await expect(block).toHaveAttribute("aria-pressed", "false");
+  await expect(card).not.toContainText("nicht vorschlagen");
+  await block.click();
+  const productStatus = page.locator("#nutritionProductStatus");
+  await expect(productStatus).toContainText(`„${productName}“ wird nicht vorgeschlagen.`);
+  await expect(card).toContainText("nicht vorschlagen");
+  await expect(block).toHaveAttribute("aria-pressed", "true");
+  await productStatus.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(productStatus).toContainText("Zurückgenommen.");
+  await expect(card).not.toContainText("nicht vorschlagen");
+  await expect(block).toHaveAttribute("aria-pressed", "false");
 
   // An own product is archived at once (G-03); its undo line follows.
   await card.getByRole("button", { name: "Löschen" }).click();
@@ -291,10 +313,10 @@ test("@responsive the product list has sections, markers and the same four actio
   const products = [
     { ...base, id: "yazio:0a1b2c3d-0000-4000-8000-000000000001", name: "Apfelmus", brand: "", barcode: "4000000000031", origin: "yazio", source: "yazio", fetched_at: "2026-09-30", favorite: 1 },
     { ...base, id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", origin: "open_food_facts", source: "open_food_facts", fetched_at: "2026-10-01", sugar_g: null, salt_g: null },
-    { ...base, id: "own-musli", name: "Müsli", brand: "Fixture", barcode: null, origin: "own", source: "manual", fetched_at: null, sugar_g: null, salt_g: null },
+    { ...base, id: "own-musli", name: "Müsli", brand: "Fixture", barcode: null, origin: "own", source: "manual", fetched_at: null, sugar_g: null, salt_g: null, group: "whole_grain" },
     { ...base, id: "own-whey", name: "Whey", brand: "Fixture", barcode: "4000000000017", origin: "own", source: "manual", fetched_at: null },
   ];
-  const requests = { listed: [], favorite: [], put: [], refresh: [], forget: [] };
+  const requests = { listed: [], favorite: [], notSuggest: [], put: [], refresh: [], forget: [] };
   const withMissing = (product) => ({ ...product, missing_fields: ["kcal", "carbs_g", "protein_g", "fat_g", "sugar_g", "fiber_g", "salt_g"].filter((key) => product[key] == null) });
   await page.route("**/api/nutrition/products**", async (route) => {
     const request = route.request();
@@ -307,6 +329,11 @@ test("@responsive the product list has sections, markers and the same four actio
     }
     const body = request.postDataJSON();
     if (url.pathname.endsWith("/favorite")) { requests.favorite.push(body); find(body.id).favorite = body.favorite ? 1 : 0; return route.fulfill({ json: { ok: true, product: find(body.id) } }); }
+    if (url.pathname.endsWith("/not-suggest")) {
+      requests.notSuggest.push(body);
+      find(body.id).not_suggest = body.not_suggest || undefined;
+      return route.fulfill({ json: { ok: true, product: find(body.id), change: { id: "00000000-0000-4000-8000-000000000001", entity_type: "nutrition_product", action: "update", after_hash: "h" } } });
+    }
     if (url.pathname.endsWith("/database/refresh")) {
       requests.refresh.push(body);
       return route.fulfill({ status: 400, json: { ok: false, error: "Zum Aktualisieren braucht das Produkt eine EAN.", reason: "nutrition_product_barcode_missing" } });
@@ -344,7 +371,28 @@ test("@responsive the product list has sections, markers and the same four actio
   await expect(cards.filter({ hasText: "Whey" }).getByRole("img")).toHaveCount(0);
   for (const name of ["Verwenden", "Bearbeiten", "Aktualisieren", "Löschen"]) await expect(cards.getByRole("button", { name })).toHaveCount(3);
   await expect(cards.getByRole("button", { name: /Favorit/ })).toHaveCount(3);
+  await expect(cards.getByRole("button", { name: /^Nicht vorschlagen: / })).toHaveCount(3);
   await expect(page.getByRole("button", { name: "Lokal speichern" })).toHaveCount(0);
+  // The group chip names a known food group in German, only where one is known (#4993).
+  await expect(cards.locator(".grp-chip")).toHaveText(["Vollkorn"]);
+  await expect(cards.filter({ hasText: "Müsli" }).locator(".grp-chip")).toHaveCount(1);
+
+  // The ⊘ marks a product "nicht vorschlagen" with a chip and the usual receipt (#4993).
+  const whey = cards.filter({ hasText: "Whey" });
+  const wheyBlock = whey.getByRole("button", { name: "Nicht vorschlagen: Whey" });
+  await expect(wheyBlock).toHaveAttribute("aria-pressed", "false");
+  await wheyBlock.click();
+  await expect(page.locator("#nutritionProductStatus")).toContainText("„Whey“ wird nicht vorgeschlagen.");
+  await expect(page.locator("#nutritionProductStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
+  expect(requests.notSuggest).toEqual([{ id: "own-whey", not_suggest: true }]);
+  await expect(whey.locator(".nosug-chip")).toHaveText("nicht vorschlagen");
+  await expect(whey.getByRole("button", { name: "Nicht vorschlagen: Whey" })).toHaveAttribute("aria-pressed", "true");
+  const box = await whey.getByRole("button", { name: "Nicht vorschlagen: Whey" }).boundingBox();
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  await whey.getByRole("button", { name: "Nicht vorschlagen: Whey" }).click();
+  await expect(page.locator("#nutritionProductStatus")).toContainText("„Whey“ wird wieder vorgeschlagen.");
+  await expect(whey.locator(".nosug-chip")).toHaveCount(0);
+  expect(requests.notSuggest.at(-1)).toEqual({ id: "own-whey", not_suggest: false });
 
   // A database entry can be marked as a favorite; its card moves from Alle Produkte to Favoriten.
   await oat.getByRole("button", { name: /Als Favorit markieren/ }).click();

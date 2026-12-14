@@ -21,6 +21,7 @@ from backend.http_api.nutrition import (
     NutritionPostRoutes,
     NutritionPutRoutes,
 )
+from backend.http_api.route_table import Access
 
 # server.py MAX_BODY_BYTES: the cap of every JSON route without its own.
 GLOBAL_BODY_BYTES = 1_000_000
@@ -103,6 +104,42 @@ class NutritionHttpApiTests(unittest.TestCase):
             },
         )
 
+    def test_the_plan_groups_route_is_a_session_read_of_one_day(self) -> None:
+        plan = Mock()
+        plan.draft_groups.return_value = {"floors": {}, "new_foods": {"d1": ["Quark"]}}
+        routes = NutritionGetRoutes(
+            diary_service=lambda: self.diary_service,
+            meal_library_service=lambda: self.meal_library_service,
+            local_now=self.local_now,
+            meal_plan=lambda: plan,
+        )
+        route = next(r for r in routes.routes() if r.path.endswith("/plan/groups"))
+        self.assertEqual(Access.SESSION, route.access)
+        self.handler.path = "/api/nutrition/plan/groups?date=2026-09-25"
+        dispatch_route(routes, self.handler, "/api/nutrition/plan/groups")
+        plan.draft_groups.assert_called_once_with(date(2026, 9, 25))
+        self.handler.send_json.assert_called_once_with(
+            200, {"ok": True, "floors": {}, "new_foods": {"d1": ["Quark"]}}
+        )
+        # No date reads today, in the athlete's zone.
+        self.handler.path = "/api/nutrition/plan/groups"
+        dispatch_route(routes, self.handler, "/api/nutrition/plan/groups")
+        plan.draft_groups.assert_called_with(date(2026, 9, 24))
+        # A bad date is refused before any read.
+        plan.draft_groups.reset_mock()
+        self.handler.path = "/api/nutrition/plan/groups?date=morgen"
+        with self.assertRaises(AppError) as refused:
+            dispatch_route(routes, self.handler, "/api/nutrition/plan/groups")
+        self.assertEqual(400, refused.exception.status)
+        plan.draft_groups.assert_not_called()
+        # Without a meal plan the route does not exist.
+        bare = NutritionGetRoutes(
+            diary_service=lambda: self.diary_service,
+            meal_library_service=lambda: self.meal_library_service,
+            local_now=self.local_now,
+        )
+        self.assertFalse([r for r in bare.routes() if r.path.endswith("/plan/groups")])
+
     def test_a_day_with_drafts_carries_the_plan_of_the_check_service(self) -> None:
         # #4978: the same service as check_meal_plan, only for a day with drafts.
         found = {
@@ -130,6 +167,8 @@ class NutritionHttpApiTests(unittest.TestCase):
         dispatch_route(routes, self.handler, "/api/nutrition/day")
         sent = self.handler.send_json.call_args.args[1]
         plan.draft_day.assert_called_once_with(date(2026, 9, 24))
+        # The week's group read is its own request, never part of the day's (#4732).
+        plan.draft_groups.assert_not_called()
         self.assertEqual(
             {
                 "proposed",

@@ -49,9 +49,21 @@ function nutritionTemplateCard(template) {
     ? nutritionPotLines(template)
     : [`${nutritionNumber(template.kcal)} kcal · KH ${nutritionNumber(template.carbs_g, "g")} g · Protein ${nutritionNumber(template.protein_g, "g")} g · Fett ${nutritionNumber(template.fat_g, "g")} g`];
   return h("article", { className: "nutrition-card", dataset: { templateId: template.id } },
-    h("h3", null, template.name),
+    h("div", "nutrition-product-head", h("h3", null, template.name), nutritionTemplateFlagButton(template, "favorite"), nutritionTemplateFlagButton(template, "not_suggest")),
+    template.not_suggest ? h("div", "nutrition-product-marks", nutritionNotSuggestChip(template)) : null,
     ...lines.map((line) => h("p", null, line)),
     h("div", "nutrition-template-actions", log, edit, remove));
+}
+
+// The star and the ⊘ of a saved meal (#4993): one write, then the list and the diary read again and the receipt
+// names it with "Rückgängig".
+function nutritionTemplateFlagButton(template, flag) {
+  const star = flag === "favorite";
+  return nutritionFlagButton(flag, template, async (value) => {
+    const { change } = await api(`/api/nutrition/templates/${star ? "favorite" : "not-suggest"}`, { method: "POST", body: JSON.stringify({ id: template.id, value }) });
+    const done = { favorite: ["ist kein Favorit mehr", "ist Favorit"], not_suggest: ["wird wieder vorgeschlagen", "wird nicht vorgeschlagen"] }[flag][Number(value)];
+    await nutritionTemplateChanged(`„${template.name}“ ${done}.`, change);
+  }, (error) => { if (!isSessionEndedError(error)) toast(error.message, true); });
 }
 
 // A batch meal (#4916) stores the whole pot's values with its cooked weight: the card names both and
@@ -328,9 +340,35 @@ async function searchNutritionCompose(ui, rows, redraw, results) {
   }
 }
 
+// The composer's rows of a meal's components (#4993): a saved product or database food by its id and amount, any
+// other component (an estimate, a typed meal) as an estimate with its own values.
+function nutritionComposeRowsOf(components) {
+  return components.map((component) => {
+    const basis = component.nutrition_basis || {};
+    const productId = basis.product?.id;
+    const id = productId ?? basis.food?.id;
+    if (id) return { key: productId ? "product_id" : "food_id", id, name: component.name, unit: component.unit, amount: String(component.amount) };
+    const estimate = nutritionEstimateComponent(component.name, component.kcal ?? "", component.carbs_g ?? "", component.protein_g ?? "", component.fat_g ?? "");
+    return { key: "estimate", component: estimate, name: estimate.name };
+  });
+}
+
+// "Als Mahlzeit speichern" on a draft card: the composer opens with the draft's name, foods and amounts; it saves
+// as any composed meal does.
+async function openNutritionComposeFromDraft(item, button) {
+  setSaving(button, true);
+  try {
+    const { components } = await api(`/api/nutrition/entry/components?id=${encodeURIComponent(item.id)}`);
+    openNutritionCompose({ name: String(item.description || "").slice(0, 120), rows: nutritionComposeRowsOf(components) });
+  } catch (error) {
+    if (!isSessionEndedError(error)) nutritionTemplateStatus().textContent = `Mahlzeit konnte nicht geladen werden: ${error.message}`;
+  }
+  setSaving(button, false);
+}
+
 // "Mahlzeit zusammenstellen": foods with amounts, then logged in the diary or kept as a saved meal.
-function openNutritionCompose() {
-  const rows = [];
+function openNutritionCompose(prefill = {}) {
+  const rows = prefill.rows ?? [];
   const list = h("ul", "edit-list");
   const results = h("div", "swap-sections");
   const log = h("button", { type: "button" }, "Eintragen");
@@ -339,7 +377,7 @@ function openNutritionCompose() {
   const estimate = h("button", { type: "button", className: "secondary-button" }, "Schätzung hinzufügen");
   const pot = nutritionPotWeightField();
   const fields = [
-    h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off" })),
+    h("label", null, "Name", h("input", { name: "name", maxLength: 120, required: true, autocomplete: "off", value: prefill.name ?? "" })),
     list,
     h("label", null, "Zutat suchen", h("input", { name: "query", type: "search", autocomplete: "off", placeholder: "Name, Marke oder EAN" })),
     search, estimate, results,
@@ -348,6 +386,7 @@ function openNutritionCompose() {
   ];
   const ui = nutritionTemplateDialog("Mahlzeit zusammenstellen", fields, keep, log);
   const redraw = () => list.replaceChildren(...rows.map((row) => nutritionComposeRow(rows, row, redraw)));
+  redraw();
   estimate.addEventListener("click", () => {
     const number = (name, label, extra) => h("label", null, label, h("input", { name, type: "number", min: 0, step: "any", inputMode: "decimal", ...extra }));
     const add = h("button", { type: "button", className: "push-button" }, "Übernehmen");

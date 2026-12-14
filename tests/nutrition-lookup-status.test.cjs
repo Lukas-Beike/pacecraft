@@ -237,7 +237,7 @@ test("product editor follows the barcode result before the product lists", () =>
 });
 
 // The product page: one merged list in two sections (#2267).
-const LIST_FUNCTIONS = ["clearNutritionOnlineSearch", "nutritionOnlineQuery", "showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
+const LIST_FUNCTIONS = ["clearNutritionOnlineSearch", "nutritionOnlineQuery", "showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "nutritionFlagButton", "nutritionNotSuggestButton", "nutritionProductMarkButtons", "nutritionGroupChip", "nutritionNotSuggestChip", "NUTRITION_FOOD_GROUPS", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
 const OWN = { id: "own-1", name: "Whey", brand: "Fixture", barcode: "4000000000017", basis_amount: 100, basis_unit: "g", origin: "own", fetched_at: null, favorite: 1, kcal: 380, carbs_g: 5, protein_g: 72, fat_g: 6, sugar_g: 2, fiber_g: 1, salt_g: 0.1, missing_fields: [] };
 const FOOD = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", basis_amount: 100, basis_unit: "ml", origin: "open_food_facts", source: "open_food_facts", fetched_at: "2026-10-01T08:00:00+00:00", favorite: 0, kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: null, fiber_g: 0, salt_g: null, missing_fields: ["sugar_g", "salt_g"] };
 
@@ -253,6 +253,8 @@ function listContext() {
     api: async () => ({}),
     useNutritionProduct() {}, saveNutritionProduct() {}, refreshNutritionProduct() {}, deleteNutritionProduct() {}, reloadNutritionProducts() {},
     showNutritionProductError() {}, stopNutritionBarcode() {},
+    NUTRITION_FOOD_ID: /^(bls|off|yazio):/, setSaving() {}, showNutritionReceipt() {},
+    createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }),
   });
   return { context, target: targets["#nutritionProducts"], lookup: targets["#nutritionLookupResult"] };
 }
@@ -330,7 +332,9 @@ test("every card shows its origin, its missing fields and the same actions and s
   assert.match(textOf(food), /EAN 4006381333931 · Basis: 100 ml/);
   for (const card of [own, food]) {
     assert.deepEqual(withClass(card, "nutrition-actions")[0].children.map((button) => textOf(button) || button.attributes["aria-label"].split(":")[0]), ["Verwenden", "Produkt bearbeiten", "Aktualisieren", "Produkt löschen"]);
-    assert.equal(withClass(card, "nutrition-favorite").length, 1);
+    // The star and the ⊘ of #4993.
+    assert.equal(withClass(card, "nutrition-favorite").length, 2);
+    assert.equal(withClass(card, "nutrition-not-suggest").length, 1);
   }
   assert.equal(withClass(food, "nutrition-favorite")[0].attributes["aria-pressed"], "false");
 });
@@ -380,7 +384,9 @@ test("a live lookup hit is not a stored product: it only offers saving it locall
   context.renderNutritionProducts([{ id: "off:4006381333931", name: "Bio Haferdrink", brands: "Beispiel", source: "open_food_facts", local: false, per_100: { kcal: 46 } }], { local: false, targetId: "#nutritionLookupResult" });
   const [card] = lookup.children;
   assert.deepEqual(card.children.filter((child) => child.tag === "button").map(textOf), ["Lokal speichern"]);
-  assert.equal(withClass(card, "nutrition-favorite").length, 0);
+  // The star only (#4993): it stores the food and marks it; "nicht vorschlagen" is for stored products.
+  assert.deepEqual(withClass(card, "nutrition-favorite").map((button) => button.attributes["aria-label"]), ["Als Favorit markieren: Bio Haferdrink"]);
+  assert.equal(withClass(card, "nutrition-not-suggest").length, 0);
   assert.equal(textOf(withClass(card, "nutrition-origin")[0]), "Datenbank");
 });
 
@@ -596,16 +602,121 @@ test("only an edit that changed a value offers the correction (#4926)", () => {
 
 test("the product editor takes the label's caffeine in mg beside sugar, fibre and salt (#4930)", () => {
   const document = fakeDocument();
-  const { populateNutritionProductFields } = extractFunctions("nutrition.js", ["nutritionProductValue", "populateNutritionProductFields"], { document });
+  const { populateNutritionProductFields } = extractFunctions("nutrition.js", ["nutritionProductValue", "NUTRITION_FOOD_GROUPS", "populateNutritionProductFields"], { document });
   const grid = new FakeElement("div");
   const form = { elements: { namedItem: () => null }, querySelector: () => grid };
   populateNutritionProductFields(form, { sugar_g: 4, caffeine_mg: 32.5 });
   const fields = grid.children.map((label) => [textOf(label), label.children.find((node) => node.tag === "input")]);
-  assert.deepEqual(fields.map(([text]) => text), ["Zucker (g)", "Ballaststoffe (g)", "Salz (g)", "Koffein (mg)"]);
+  assert.deepEqual(fields.slice(0, 4).map(([text]) => text), ["Zucker (g)", "Ballaststoffe (g)", "Salz (g)", "Koffein (mg)"]);
   const [, caffeine] = fields[3];
   assert.deepEqual([caffeine.name, caffeine.type, caffeine.min, caffeine.max, caffeine.value], ["caffeine_mg", "number", "0", "1000", "32.5"]);
   assert.equal(grid.children[3].dataset.productCaffeine, "");
   // Unknown stays empty, never 0.
   populateNutritionProductFields(form, {});
-  assert.equal(grid.children[7].children.find((node) => node.tag === "input").value, "");
+  assert.equal(grid.children[8].children.find((node) => node.tag === "input").value, "");
+});
+
+// #4993: the product's own food group is a select in the editor: "automatisch" (no tag) and one option per group.
+test("the product editor offers the food group as a select with automatisch first and the saved tag chosen", () => {
+  const { populateNutritionProductFields, NUTRITION_FOOD_GROUPS } = extractFunctions("nutrition.js", ["nutritionProductValue", "NUTRITION_FOOD_GROUPS", "populateNutritionProductFields"], { document: fakeDocument() });
+  const group = (product) => {
+    const grid = new FakeElement("div");
+    populateNutritionProductFields({ elements: { namedItem: () => null }, querySelector: () => grid }, product);
+    const label = grid.children.find((node) => node.dataset.productGroup === "");
+    return { label, select: label.children.find((node) => node.tag === "select") };
+  };
+  const { label, select } = group({ food_group: "fish" });
+  assert.equal(textOf(label.children[0]), "Lebensmittelgruppe");
+  assert.equal(select.name, "food_group");
+  const options = select.children.flat();
+  assert.deepEqual([options[0].value, textOf(options[0])], ["", "automatisch"]);
+  assert.deepEqual(options.slice(1).map((option) => [option.value, textOf(option)]), Object.entries(NUTRITION_FOOD_GROUPS));
+  assert.deepEqual(options.filter((option) => option.selected).map((option) => option.value), ["fish"]);
+  // Without a tag no group is chosen: the select shows "automatisch" and the save sends none.
+  assert.deepEqual(group({}).select.children.flat().filter((option) => option.selected).map((option) => option.value), []);
+});
+
+// #4993: the German names are one list for the select and the chips; every group of the backend has one.
+test("every food group of the backend has a German name, once", () => {
+  const { NUTRITION_FOOD_GROUPS } = extractFunctions("nutrition.js", ["NUTRITION_FOOD_GROUPS"]);
+  const source = fs.readFileSync(path.join(__dirname, "..", "backend", "nutrition", "food_groups.py"), "utf8");
+  const groups = [...source.match(/GROUPS: Final = \(([^)]*)\)/)[1].matchAll(/"(\w+)"/g)].map((found) => found[1]);
+  assert.equal(groups.length, 16);
+  assert.deepEqual(Object.keys(NUTRITION_FOOD_GROUPS), groups);
+  const names = Object.values(NUTRITION_FOOD_GROUPS);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(names.every((name) => /^\p{Lu}\p{L}+( \p{L}+)*$/u.test(name)), "plain German words, no codes");
+});
+
+// #4993: a stored product has the star and the ⊘; a search hit only the star, by its database id; the chips name
+// the group and the exclusion.
+function markHarness(extra = {}) {
+  const sent = [];
+  const receipts = [];
+  const errors = [];
+  const context = extractFunctions("nutrition.js", ["NUTRITION_FOOD_GROUPS", "nutritionFlagButton", "nutritionFavoriteButton", "nutritionNotSuggestButton", "nutritionProductMarkButtons", "nutritionGroupChip", "nutritionNotSuggestChip"], {
+    document: fakeDocument(),
+    NUTRITION_FOOD_ID: /^(bls|off|yazio):/,
+    setSaving: (button, busy) => { button.disabled = busy; },
+    createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }),
+    api: async (path, options) => { sent.push([path, JSON.parse(options.body)]); return { change: { id: "c1" } }; },
+    reloadNutritionProducts: async () => {},
+    showNutritionReceipt: (_status, message, change) => receipts.push([message, change.id]),
+    showNutritionProductError: (prefix, error) => errors.push(`${prefix}: ${error.message}`),
+    ...extra,
+  });
+  return { context, sent, receipts, errors };
+}
+const plain2 = (value) => JSON.parse(JSON.stringify(value));
+
+test("a stored product card has a star and a ⊘ that name their state and name the product (#4993)", async () => {
+  const { context, sent, receipts } = markHarness();
+  const [star, block] = context.nutritionProductMarkButtons({ id: "p1", name: "Skyr", favorite: 0 }, true);
+  assert.deepEqual([star.attributes["aria-label"], star.attributes["aria-pressed"], textOf(star)], ["Als Favorit markieren: Skyr", "false", "☆"]);
+  assert.deepEqual([block.attributes["aria-label"], block.attributes["aria-pressed"], textOf(block)], ["Nicht vorschlagen: Skyr", "false", "⊘"]);
+  await block.fire("click");
+  assert.deepEqual(plain2(sent), [["/api/nutrition/products/not-suggest", { id: "p1", not_suggest: true }]]);
+  assert.deepEqual(receipts, [["„Skyr“ wird nicht vorgeschlagen.", "c1"]]);
+  assert.equal(block.attributes["aria-pressed"], "true");
+  // Pressed again: the exclusion goes.
+  await block.fire("click");
+  assert.deepEqual(plain2(sent[1]), ["/api/nutrition/products/not-suggest", { id: "p1", not_suggest: false }]);
+  assert.equal(receipts[1][0], "„Skyr“ wird wieder vorgeschlagen.");
+  const set = context.nutritionProductMarkButtons({ id: "p1", name: "Skyr", favorite: 1, not_suggest: true }, true);
+  assert.deepEqual(plain2(set.map((button) => button.attributes["aria-pressed"])), ["true", "true"]);
+  assert.equal(set[0].attributes["aria-label"], "Favorit entfernen: Skyr");
+});
+
+test("a search hit that is not stored yet has the star only, which stores it by its database id (#4993)", async () => {
+  const { context, sent, errors } = markHarness();
+  const online = context.nutritionProductMarkButtons({ external_id: "off:4061458", name: "Räucherlachs" }, false);
+  assert.equal(online.length, 1);
+  assert.equal(online[0].attributes["aria-label"], "Als Favorit markieren: Räucherlachs");
+  await online[0].fire("click");
+  assert.deepEqual(plain2(sent), [["/api/nutrition/products/favorite", { id: "off:4061458", favorite: true }]]);
+  // The card stays and shows the star set.
+  assert.deepEqual([online[0].attributes["aria-pressed"], textOf(online[0]), online[0].disabled], ["true", "★", false]);
+  const bls = context.nutritionProductMarkButtons({ id: "bls:T815000", name: "Lachs" }, false);
+  assert.equal(bls.length, 1);
+  assert.equal(context.nutritionProductMarkButtons({ name: "Ohne Datenbank" }, false).length, 0);
+  // A failed write leaves the star as it was and says so.
+  const failing = markHarness({ api: async () => { throw new Error("offline"); } });
+  const [star] = failing.context.nutritionProductMarkButtons({ external_id: "bls:T815000", name: "Lachs" }, false);
+  await star.fire("click");
+  assert.equal(star.attributes["aria-pressed"], "false");
+  assert.deepEqual(failing.errors, ["Favorit konnte nicht geändert werden: offline"]);
+  assert.deepEqual(errors, []);
+});
+
+test("a card's chips name the group in German and the exclusion while set (#4993)", () => {
+  const { context } = markHarness();
+  const group = context.nutritionGroupChip("nuts_seeds");
+  assert.equal(textOf(group), "Nüsse und Samen");
+  assert.match(group.className, /grp-chip/);
+  // Unknown, absent and the unlisted "other" show no chip.
+  assert.deepEqual(["", undefined, null, "other"].map((value) => context.nutritionGroupChip(value)), [null, null, null, null]);
+  const marked = context.nutritionNotSuggestChip({ not_suggest: true });
+  assert.equal(textOf(marked), "nicht vorschlagen");
+  assert.match(marked.className, /warning nosug-chip/);
+  assert.equal(context.nutritionNotSuggestChip({}), null);
 });

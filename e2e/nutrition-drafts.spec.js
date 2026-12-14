@@ -1,5 +1,8 @@
 const { test, expect } = require("./helpers/today");
 
+// A failing group read is routed (#4993): the worker would pass it on (#3842).
+test.use({ serviceWorkers: "block" });
+
 // Draft meals of a meal plan (#4932): between the eaten meals by time, outside the totals, "Gegessen" takes one over.
 const meal = (day, id, time, description, kcal, planned) => ({
   id, meal_date: day, meal_type: "lunch", logged_at: `${day}T${time}:00`, logged_time_known: true, description, kcal,
@@ -102,6 +105,118 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   expect(overflow).toEqual([]);
 });
 
+// #4993: "Tag mit Plan" lists the weekly food-group floors below its tiles from a lazy read after the day is drawn
+// (the day's own read has none); a draft with a never-eaten food says "neu"; "Als Mahlzeit speichern" opens the
+// composer with the draft's foods and amounts and saves it as a meal.
+test("@responsive the plan lists the weekly food groups, marks new dishes and saves a draft as a meal", async ({ page }) => {
+  const groupReads = [];
+  const saved = [];
+  let groupsFail = false;
+  await page.route("**/api/nutrition/day**", async (route) => {
+    const day = new URL(route.request().url()).searchParams.get("date") || await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
+    const planned = day === await page.evaluate(() => todayIso());
+    const drafts = planned ? [meal(day, "d1", "23:30", "Quark mit Linsen", 640, true), meal(day, "d2", "23:45", "Reis", 400, true)] : [];
+    return route.fulfill({ json: {
+      ok: true, date: day, entry_count: 0, entries: [], drafts, total_kcal: null, total_carbs_g: null, total_protein_g: null, total_fat_g: null,
+      plan: planned ? {
+        against_targets: { kcal: { value: 1040, target: 2700 }, carbs_g: { value: 100, target: [420, 700], status: "below", by: 320 }, fat_g: { value: 20, target: [60, 90], status: "below", by: 40 } },
+        protein_target: { value: 40, target: 140 },
+      } : null,
+    } });
+  });
+  await page.route("**/api/nutrition/plan/groups**", async (route) => {
+    groupReads.push(new URL(route.request().url()).searchParams.get("date"));
+    if (groupsFail) return route.fulfill({ status: 503, json: { ok: false, error: "weg" } });
+    return route.fulfill({ json: {
+      ok: true, from: "2026-12-12", to: "2026-12-18",
+      floors: {
+        vegetables_fruit: { floor_g: 3850, known_g: 1250, status: "open" },
+        nuts_seeds: { floor_g: 175, known_g: 0, status: "open" },
+        plant_oil: { floor_g: 70, known_g: 90, status: "reached" },
+        legumes: { floor_g: 125, known_g: 125, status: "reached" },
+        fish: { floor_g: 120, known_g: 60, status: "open" },
+      },
+      fat_sources: { g: 130, share_of_fat_pct: 62 }, unknown: { entries: 2, kcal: 800 }, new_foods: { d1: ["Linsen"] },
+    } });
+  });
+  await page.route("**/api/nutrition/entry/components**", (route) => route.fulfill({ json: { ok: true, id: "d1", revision: "r1", components: [
+    { index: 0, kind: "local_product", name: "Quark", amount: 250, unit: "g", kcal: 160, carbs_g: 10, protein_g: 30, fat_g: 1, nutrition_basis: { kind: "local_product", product: { id: "p-quark", name: "Quark" } } },
+    { index: 1, kind: "estimate", name: "Linsensoße", amount: 1, unit: "portion", kcal: 120, carbs_g: 10, protein_g: null, fat_g: 6, nutrition_basis: { kind: "estimate" } },
+  ] } }));
+  await page.route("**/api/nutrition/templates", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, template: { id: "t-new", name: saved.at(-1).name }, change: { id: "00000000-0000-4000-8000-000000000002", entity_type: "nutrition_template", action: "create", after_hash: "h" } } });
+  });
+  await page.goto("/#nutrition/diary");
+  const today = await page.evaluate(() => todayIso());
+  const list = page.locator("#nutritionTotals .grp-list");
+  await expect(page.locator("#nutritionTotals").getByRole("heading", { name: "Lebensmittelgruppen" })).toBeVisible();
+  const rows = list.locator(".grp-row");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.locator("span")).toHaveText(["Obst und Gemüse", "Nüsse und Samen", "Pflanzenöl", "Hülsenfrüchte", "Fisch"]);
+  await expect(rows.locator("strong")).toHaveText(["1.250 von 3.850 g", "0 von 175 g", "90 von 70 g", "125 von 125 g", "60 von 120 g"]);
+  // The bar fills by the known grams, capped at the floor.
+  const fills = await rows.locator(".grp-bar > i").evaluateAll((bars) => bars.map((bar) => Math.round(bar.getBoundingClientRect().width / bar.parentElement.getBoundingClientRect().width * 100)));
+  expect(fills).toEqual([32, 0, 100, 100, 50]);
+  await expect(rows.nth(0)).toContainText("2 Einträge unbekannt");
+  await expect(rows.nth(2)).not.toContainText("unbekannt");
+  await expect(page.locator("#nutritionTotals .grp-fat")).toHaveText("Fettquellen 130 g · 62 % des Fetts");
+  // No verdict colours or words: the rows carry numbers only.
+  await expect(list).not.toContainText(/zu wenig|fehlt|erreicht|Ziel/);
+  // Each draw of the day asks once, for that day.
+  expect(groupReads.length).toBeGreaterThan(0);
+  expect(groupReads.every((day) => day === today)).toBe(true);
+
+  // "neu" stands on the draft with the new food, named in its label; the other draft has none.
+  const [dish, rice] = [page.locator(".nutrition-draft", { hasText: "Quark mit Linsen" }), page.locator(".nutrition-draft", { hasText: "Reis" })];
+  await expect(dish.getByRole("img", { name: "neu: Linsen" })).toHaveText("neu");
+  await expect(rice.getByRole("img")).toHaveCount(0);
+
+  // The list and the draft's actions keep their words inside the screen at 200 % text size.
+  const overflow = await page.evaluate(() => {
+    document.documentElement.style.fontSize = "200%";
+    const width = document.documentElement.clientWidth;
+    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *, #nutritionEntries .nutrition-draft, #nutritionEntries .nutrition-draft *")]
+      .filter((element) => element.getClientRects().length && !(element instanceof SVGElement))
+      .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
+      .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
+    document.documentElement.style.fontSize = "";
+    return found;
+  });
+  expect(overflow).toEqual([]);
+
+  // "Als Mahlzeit speichern" opens the composer with the name, the foods and the amounts of the draft.
+  await dish.getByRole("button", { name: "Als Mahlzeit speichern" }).click();
+  const dialog = page.locator("#nutritionTemplateDialog");
+  await expect(dialog.getByRole("heading", { name: "Mahlzeit zusammenstellen" })).toBeVisible();
+  await expect(dialog.getByLabel("Name")).toHaveValue("Quark mit Linsen");
+  await expect(dialog.getByLabel("Menge Quark")).toHaveValue("250");
+  await expect(dialog.locator(".edit-row", { hasText: "Linsensoße" })).toContainText("Schätzung");
+  await dialog.getByRole("button", { name: "Als Mahlzeit speichern" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toContainText("Mahlzeit gespeichert.");
+  expect(saved).toEqual([{
+    name: "Quark mit Linsen", description: "Quark, Linsensoße",
+    components: [
+      { kind: "local_product", product_id: "p-quark", amount: 250, unit: "g" },
+      { kind: "estimate", name: "Linsensoße", amount: 1, unit: "portion", kcal: 120, carbs_g: 10, protein_g: null, fat_g: 6 },
+    ],
+  }]);
+
+  // A day without drafts has no plan and asks no group read; a failing read leaves the list out without a word.
+  const reads = groupReads.length;
+  await page.locator("#nutritionNext").click();
+  await expect(page.locator("#nutritionEmptyDay")).toBeVisible();
+  expect(groupReads).toHaveLength(reads);
+  groupsFail = true;
+  await page.locator("#nutritionToday").click();
+  await expect(page.locator("#nutritionTotals .nutrition-plan-tile")).toHaveCount(4);
+  await expect.poll(() => groupReads.length).toBeGreaterThan(reads);
+  await expect(page.locator("#nutritionTotals .grp-list")).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toHaveText("");
+});
+
 // #4978: "+ Entwurf" creates a draft for today to today + 7 through the real server; the day then says in
 // words where Gegessenes + Entwürfe stand against the targets. "+ Mahlzeit" stays for today and the past.
 test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan against the targets", async ({ page }) => {
@@ -136,6 +251,11 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   await expect(tiles).toHaveCount(4);
   await expect(tiles.first()).toContainText("Energie");
   await expect(tiles.nth(1)).toContainText("Kohlenhydrate");
+  // The week's food groups come from the real read (#4993): five floors, and the new product's draft says "neu".
+  const floors = page.locator("#nutritionTotals .grp-row");
+  await expect(floors).toHaveCount(5);
+  await expect(floors.first()).toContainText("unbekannt");
+  await expect(card.getByRole("img", { name: "neu: Entwurf Skyr" })).toBeVisible();
   // The tiles keep their words inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
@@ -148,6 +268,15 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
     return found;
   });
   expect(overflow).toEqual([]);
+  // "Als Mahlzeit speichern" opens the composer with the draft's food and amount and keeps it as a saved meal (#4993).
+  await card.getByRole("button", { name: "Als Mahlzeit speichern" }).click();
+  await expect(dialog.getByRole("heading", { name: "Mahlzeit zusammenstellen" })).toBeVisible();
+  await expect(dialog.getByLabel("Name")).toHaveValue(/Entwurf Skyr/);
+  await expect(dialog.getByLabel("Menge Entwurf Skyr")).toHaveValue("300");
+  await dialog.getByLabel("Name").fill("Entwurf Skyr Vorlage");
+  await dialog.getByRole("button", { name: "Als Mahlzeit speichern" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionStatus")).toContainText("Mahlzeit gespeichert.");
   // A draft is never queued: the day's totals do not count it.
   await expect(page.locator("#nutritionTotals .nutrition-total")).toHaveCount(0);
   // Today to today + 7 keep the button (#4994); eight days ahead has none.
@@ -155,10 +284,12 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   await expect(draft).toBeVisible();
   await page.locator("#nutritionNext").click();
   await expect(draft).toBeHidden();
-  // The draft and the product of this test go again.
+  // The draft, the saved meal and the product of this test go again.
   await page.evaluate(async (id) => {
     const { drafts } = await api(`/api/nutrition/day?date=${addDateKey(todayIso(), 1)}`);
     for (const item of drafts) await api("/api/nutrition/entry/delete", { method: "POST", body: JSON.stringify({ id: item.id }) });
+    const { templates } = await api("/api/nutrition/templates");
+    for (const template of templates.filter((item) => item.name === "Entwurf Skyr Vorlage")) await api("/api/nutrition/templates/delete", { method: "POST", body: JSON.stringify({ id: template.id, confirmed: true }) });
     await api("/api/nutrition/products/archive", { method: "POST", body: JSON.stringify({ id, confirmed: true }) });
   }, product);
 });

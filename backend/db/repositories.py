@@ -71,6 +71,9 @@ CAFFEINE_KEY = "caffeine_mg"
 # "Nicht vorschlagen" of a product or stored database food, in ``details``;
 # absent unless set (#4993).
 NOT_SUGGEST_KEY = "not_suggest"
+# An own product's manual food group (``food_groups.GROUPS``) in ``details``; absent
+# unless set (#4993).
+FOOD_GROUP_KEY = "food_group"
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
@@ -387,6 +390,8 @@ class NutritionProductRepository:
         else:
             # Caffeine from the label (#4930) lives in details: no column for it.
             product["caffeine_mg"] = details.get(CAFFEINE_KEY)
+            if details.get(FOOD_GROUP_KEY):
+                product[FOOD_GROUP_KEY] = details[FOOD_GROUP_KEY]
         return product
 
     @staticmethod
@@ -644,6 +649,13 @@ class NutritionProductRepository:
             f"ELSE json_set(details, '$.{CAFFEINE_KEY}', ?1) END "
             "WHERE id = ?2 AND origin = 'own'",
             (product.get(CAFFEINE_KEY), product["id"]),
+        )
+        db.execute(
+            "UPDATE nutrition_products SET details = CASE WHEN ?1 IS NULL "
+            f"THEN json_remove(details, '$.{FOOD_GROUP_KEY}') "
+            f"ELSE json_set(details, '$.{FOOD_GROUP_KEY}', ?1) END "
+            "WHERE id = ?2 AND origin = 'own'",
+            (product.get(FOOD_GROUP_KEY), product["id"]),
         )
         return self.get(db, str(product["id"])) or product
 

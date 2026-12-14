@@ -60,11 +60,87 @@ function templateHarness(names, extra = {}) {
 }
 const LOG_NAMES = ["nutritionNumber", "NUTRITION_POT_SHARES", "nutritionPotLogFields", "nutritionPotDay", "nutritionPotLine", "nutritionPotCookFields", "openNutritionTemplateLog", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionQueuedMeal"];
 
+const CARD_NAMES = ["nutritionNumber", "nutritionPotLines", "nutritionTemplateCard", "nutritionTemplateFlagButton", "nutritionFlagButton", "nutritionNotSuggestChip"];
+const CARD_GLOBALS = { createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }), messageActionButton: (icon, label) => Object.assign(new FakeElement("button"), { attributes: { "aria-label": label } }), setSaving() {} };
+
 test("a batch meal's card names the pot and its values per 100 g, a plain meal's stays", () => {
-  const { context } = templateHarness(["nutritionNumber", "nutritionPotLines", "nutritionTemplateCard"]);
+  const { context } = templateHarness(CARD_NAMES, CARD_GLOBALS);
   const lines = (template) => context.nutritionTemplateCard(template).children.filter((node) => node.tag === "p").map(textOf);
   assert.deepEqual(lines(POT), ["Topf · 1.850 g gekocht · 3.330 kcal", "pro 100 g: 180 kcal · KH 14 g · Protein 12 g · Fett 8 g"]);
   assert.deepEqual(lines(PLAIN), ["520 kcal · KH 68,0 g · Protein 28,0 g · Fett 14,0 g"]);
+});
+
+// #4993: a saved meal has the star and the ⊘ like a product; each write ends in the usual receipt.
+test("a saved meal's card has a star and a ⊘ that write through their routes and show the chip while set", async () => {
+  const requests = [];
+  const changed = [];
+  const { context } = templateHarness(CARD_NAMES, {
+    ...CARD_GLOBALS,
+    api: async (path, options) => { requests.push([path, JSON.parse(options.body)]); return { change: { id: "c9" } }; },
+    nutritionTemplateChanged: async (message, change) => { changed.push([message, change.id]); },
+  });
+  const card = context.nutritionTemplateCard(PLAIN);
+  const [head] = card.children;
+  const [, star, block] = head.children;
+  assert.deepEqual([star.attributes["aria-label"], star.attributes["aria-pressed"]], ["Als Favorit markieren: Overnight Oats", "false"]);
+  assert.deepEqual([block.attributes["aria-label"], block.attributes["aria-pressed"]], ["Nicht vorschlagen: Overnight Oats", "false"]);
+  assert.equal(card.children.some((node) => node.className === "nutrition-product-marks"), false);
+  await star.fire("click");
+  await block.fire("click");
+  assert.deepEqual(plain(requests), [["/api/nutrition/templates/favorite", { id: "t2", value: true }], ["/api/nutrition/templates/not-suggest", { id: "t2", value: true }]]);
+  assert.deepEqual(plain(changed), [["„Overnight Oats“ ist Favorit.", "c9"], ["„Overnight Oats“ wird nicht vorgeschlagen.", "c9"]]);
+  assert.deepEqual([star.attributes["aria-pressed"], block.attributes["aria-pressed"]], ["true", "true"]);
+  const set = context.nutritionTemplateCard({ ...PLAIN, favorite: true, not_suggest: true });
+  assert.deepEqual(plain(set.children[0].children.slice(1).map((button) => button.attributes["aria-pressed"])), ["true", "true"]);
+  assert.equal(textOf(set.children.find((node) => node.className === "nutrition-product-marks")), "nicht vorschlagen");
+});
+
+// #4993: "Als Mahlzeit speichern" on a draft opens the composer with the draft's foods and amounts and its name.
+test("a draft's components become the composer's rows and its save sends them as the existing template save does", async () => {
+  const components = [
+    { index: 0, kind: "local_product", name: "Skyr", amount: 200, unit: "g", kcal: 126, nutrition_basis: { kind: "local_product", product: { id: "p1", name: "Skyr" } } },
+    { index: 1, kind: "database", name: "Haferflocken", amount: 50, unit: "g", kcal: 174, nutrition_basis: { kind: "database", food: { id: "bls:C133000", name: "Haferflocken" } } },
+    { index: 2, kind: "estimate", name: "Kaffee mit Milch", amount: 1, unit: "portion", kcal: 40, carbs_g: 3, protein_g: null, fat_g: 2, nutrition_basis: { kind: "estimate" } },
+  ];
+  const opened = [];
+  const requests = [];
+  const { context } = templateHarness(["nutritionEstimateComponent", "nutritionComposeComponents", "nutritionComposeRowsOf", "openNutritionComposeFromDraft"], {
+    api: async (path) => { requests.push(path); return { components }; },
+    setSaving() {}, isSessionEndedError: () => false,
+    openNutritionCompose: (prefill) => opened.push(prefill),
+  });
+  await context.openNutritionComposeFromDraft({ id: "d 1", description: "Frühstück mit Skyr" }, new FakeElement("button"));
+  assert.deepEqual(requests, ["/api/nutrition/entry/components?id=d%201"]);
+  const [prefill] = opened;
+  assert.equal(prefill.name, "Frühstück mit Skyr");
+  assert.deepEqual(plain(prefill.rows.map(({ key, id, name, unit, amount }) => ({ key, id, name, unit, amount }))), [
+    { key: "product_id", id: "p1", name: "Skyr", unit: "g", amount: "200" },
+    { key: "food_id", id: "bls:C133000", name: "Haferflocken", unit: "g", amount: "50" },
+    { key: "estimate", name: "Kaffee mit Milch" },
+  ]);
+  // The rows go to the template save as the composer sends any: ids and amounts, an estimate with its own values.
+  assert.deepEqual(plain(context.nutritionComposeComponents(prefill.rows)), [
+    { kind: "local_product", product_id: "p1", amount: 200, unit: "g" },
+    { kind: "database", food_id: "bls:C133000", amount: 50, unit: "g" },
+    { kind: "estimate", name: "Kaffee mit Milch", amount: 1, unit: "portion", kcal: 40, carbs_g: 3, protein_g: null, fat_g: 2 },
+  ]);
+});
+
+test("the composer opens with the prefilled name and rows and a draft that cannot be read says so", async () => {
+  const { context, dialogs } = templateHarness(["nutritionNumber", "nutritionPotWeightField", "nutritionTemplateDayFields", "nutritionMealTypeSelect", "nutritionTemplateMealFields", "nutritionSelectedDay", "nutritionComposeRow", "nutritionComposeEstimateRow", "nutritionQueuedMeal", "openNutritionCompose", "searchNutritionCompose"], {
+    api: async () => ({}), isSessionEndedError: () => false, messageActionButton: CARD_GLOBALS.messageActionButton, createStatusChip: CARD_GLOBALS.createStatusChip,
+  });
+  context.openNutritionCompose({ name: "Quarkfrühstück", rows: [{ key: "product_id", id: "p1", name: "Quark", unit: "g", amount: "250" }] });
+  const { form, nodes } = dialogs[0];
+  assert.equal(form.elements.name.value, "Quarkfrühstück");
+  assert.deepEqual(plain(nodes.filter((node) => node.tag === "li").map((row) => textOf(row))), ["Quarkg"]);
+  assert.equal(nodes.find((node) => node.tag === "input" && node.type === "number").value, "250");
+  const status = new FakeElement("output");
+  const failing = templateHarness(["openNutritionComposeFromDraft"], {
+    api: async () => { throw new Error("weg"); }, setSaving() {}, isSessionEndedError: () => false, nutritionTemplateStatus: () => status,
+  });
+  await failing.context.openNutritionComposeFromDraft({ id: "d1", description: "x" }, new FakeElement("button"));
+  assert.equal(status.textContent, "Mahlzeit konnte nicht geladen werden: weg");
 });
 
 test("the batch log dialog asks for grams, fills them from a chip and sends cooked_g", () => {

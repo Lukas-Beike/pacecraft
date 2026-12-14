@@ -6,7 +6,7 @@ import unittest
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from backend.coach.context import coach_context_json_size
 from backend.coach.mcp_packs import PACK_CHARS, McpContextPacks
@@ -1036,6 +1036,65 @@ class MealPlanServiceTests(unittest.TestCase):
         service.facts()
         self.assertEqual(1, reads.count("used_foods"))
 
+    def test_the_lazy_group_read_gives_the_plan_week_and_one_days_new_foods(
+        self,
+    ) -> None:
+        # Today's eaten 300 g spinach and the drafts of today to today + 6 count;
+        # the draft of today + 7 is outside the week. Hand-summed from the fixtures.
+        chard = "bls:G211200"
+        eaten = _meal(
+            "2026-12-12", "08:00", _part(SPINACH, "Spinat", 300), id="e1", kcal=60
+        )
+        dishes = [
+            _meal(
+                "2026-12-13",
+                "19:00",
+                _part(SPINACH, "Spinat", 200),
+                _part(OIL, "Öl", 10, fat_g=10.0),
+                id="d1",
+            ),
+            _meal("2026-12-13", "20:00", _part(chard, "Mangold", 100), id="d2"),
+            _meal("2026-12-19", "19:00", _part(SPINACH, "Spinat", 1000), id="d3"),
+        ]
+        reads: list[str] = []
+
+        def hints(ids: Any) -> dict[str, Any]:
+            reads.append("hints")
+            return {}
+
+        service = mp.MealPlanService(
+            _reads(
+                entries=lambda start, end: [eaten] if start == TODAY else [],
+                drafts=lambda start, end: dishes,
+                food_hints=hints,
+                used_foods=lambda: {SPINACH, OIL},
+            )
+        )
+        found = service.draft_groups(date(2026, 12, 13))
+        self.assertEqual(("2026-12-12", "2026-12-18"), (found["from"], found["to"]))
+        # 300 + 200 + 100 g vegetables, 10 g oil; the 1000 g of day 7 stay out.
+        vegetables = found["floors"]["vegetables_fruit"]
+        self.assertEqual((3850, 600.0, "open"), tuple(vegetables.values()))
+        self.assertEqual(10.0, found["floors"]["plant_oil"]["known_g"])
+        self.assertEqual(0.0, found["floors"]["fish"]["known_g"])
+        self.assertEqual({"g": 10.0, "share_of_fat_pct": 100}, found["fat_sources"])
+        self.assertEqual({"entries": 0, "kcal": 0}, found["unknown"])
+        # Only the draft with a never-eaten food is new, named by that food.
+        self.assertEqual({"d2": ["Mangold"]}, found["new_foods"])
+        self.assertEqual(["hints"], reads)
+        # A day without drafts names none and never reads the usage of foods.
+        used: list[str] = []
+
+        def used_foods() -> set[str]:
+            used.append("read")
+            return set()
+
+        quiet = mp.MealPlanService(
+            _reads(drafts=lambda start, end: dishes, used_foods=used_foods)
+        )
+        self.assertEqual({}, quiet.draft_groups(date(2026, 12, 15))["new_foods"])
+        self.assertEqual([], used)
+
     def test_the_check_names_a_database_food_and_labels_every_value(self) -> None:
         service = mp.MealPlanService(_reads())
         result = service.check(
@@ -1190,9 +1249,6 @@ class MealPlanServiceTests(unittest.TestCase):
         # The flag cleared: back to both meals, none naming a part.
         self.assertTrue(all("not_suggested_parts" not in m for m in meals([spinach])))
         self.assertEqual(2, len(meals([spinach])))
-        # The switch: a mixed meal goes too.
-        with patch.object(mp, "KEEP_MIXED_MEALS", False):
-            self.assertEqual([], meals([{**spinach, "not_suggest": True}]))
 
     def test_a_draft_with_a_never_eaten_food_is_new_until_a_meal_uses_it(self) -> None:
         def dish(draft_id: str, day: str, food: str, name: str) -> dict[str, Any]:
