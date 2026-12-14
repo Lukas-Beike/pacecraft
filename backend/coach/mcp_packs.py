@@ -48,6 +48,7 @@ _MORE = {
         "most); read_context_pack task weeks for the weekly means"
     ),
     "plan": (
+        "get_coaching_playbook kind meal_planning for the rules; "
         "check_meal_plan with date and items for the exact sums of a proposed "
         "day; read_nutrition with date for a day's entries and drafts"
     ),
