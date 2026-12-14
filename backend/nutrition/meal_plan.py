@@ -12,6 +12,13 @@ The windows reuse the existing rules for the session list's long sessions
 (Thomas, Erdman and Burke 2016, the source of the day ranges in
 ``macro_ranges``) and the staged grams per hour during it. The day ranges are
 ``macro_ranges``'s, its fat range taken from the day's kcal target.
+
+The evening before a long (at least 90 minutes) or hard key session (at least
+85 % intensity, ``training_calendar.is_key_workout``) the day's pack entry names
+it (``evening_before``) and the check reports the carbohydrate of the day's
+``dinner`` items, proposed and eaten, against 1.5 g/kg as a note (athlete,
+2026-12-15, #4999; derived from Thomas, Erdman and Burke 2016). The day's
+carbohydrate range stays as it is.
 """
 
 from __future__ import annotations
@@ -47,8 +54,10 @@ from backend.nutrition.session_fuelling import (
     POSITION_STAND,
     carbohydrate_per_hour,
 )
+from backend.nutrition.training_calendar import is_key_workout
 
 HORIZON_DAYS: Final = DRAFT_DAYS_AHEAD + 1
+ONE_DAY: Final = timedelta(days=1)
 # The days planned in full; the rest is a skeleton (#4994).
 FULL_DAYS: Final = 4
 # Each draft's day target when it was saved, in key/value state, so a changed
@@ -112,6 +121,10 @@ NEW_DISHES_BUDGET: Final = 2
 # The starred products and saved meals, and the excluded ones, the pack names.
 FAVORITES_LIMIT: Final = 15
 NOT_SUGGESTED_LIMIT: Final = 30
+# The evening before a long or hard session: the evening meal is the day's
+# dinner, with at least this many g/kg of carbohydrate (athlete, 2026-12-15).
+EVENING_MEAL_TYPE: Final = "dinner"
+EVENING_G_PER_KG: Final = 1.5
 # Their names are cut to this: the id names the item.
 NAME_CHARS: Final = 60
 # The ids an item may reference; a database food comes from ``lookup_food``.
@@ -721,6 +734,25 @@ def add_after_windows(
         session["after"] = after
 
 
+def evening_before(
+    tomorrow: Sequence[Mapping[str, Any]], weight_kg: float | None
+) -> dict[str, Any] | None:
+    """Why the next day has a long (at least ``LONG_SESSION_S``) or hard key
+    session, ``long`` first, with the dinner's carbohydrate minimum in g (None
+    without a weight); None when it has neither (#4999). The session itself is
+    in the next day's ``sessions``; the pack stays within its budget."""
+    if any((s.get("duration_s") or 0) >= LONG_SESSION_S for s in tomorrow):
+        reason = "long"
+    elif any(is_key_workout(s) for s in tomorrow):
+        reason = "hard"
+    else:
+        return None
+    return {
+        "reason": reason,
+        "carbs_g_min": round(weight_kg * EVENING_G_PER_KG) if weight_kg else None,
+    }
+
+
 _GOAL_SIGN: Final = {"lose": -1, "hold": 0, "build": 1}
 
 
@@ -798,6 +830,24 @@ def past_draft(entry: Mapping[str, Any], now: datetime) -> bool:
         and str(entry.get("meal_date")) == now.date().isoformat()
         and clock < now.strftime("%H:%M")
     )
+
+
+def evening_carbs(
+    items: Iterable[Mapping[str, Any]], weight_kg: float | None
+) -> dict[str, Any]:
+    """The carbohydrate of the ``dinner`` items (the only evening meal that
+    counts) in g and g/kg against the 1.5 g/kg note of ``evening_before``, no
+    verdict; unknown carbohydrate or weight leaves the rest None (#4999)."""
+    carbs = _sums(i for i in items if i.get("meal_type") == EVENING_MEAL_TYPE)[
+        "carbs_g"
+    ]
+    per_kg = None if carbs is None or not weight_kg else carbs / weight_kg
+    return {
+        "carbs_g": carbs,
+        "g_per_kg": None if per_kg is None else round(per_kg, 2),
+        "min_g_per_kg": EVENING_G_PER_KG,
+        "below": None if per_kg is None else per_kg < EVENING_G_PER_KG,
+    }
 
 
 def _drafts_of(
@@ -1100,7 +1150,8 @@ def check_day(
     weight_kg: float | None,
 ) -> dict[str, Any]:
     """Exact sums of a proposed day with what is already eaten, against the
-    day's targets and each planned session's windows."""
+    day's targets and each planned session's windows; the evening meal's
+    carbohydrate when a long or hard session follows (``evening_before``)."""
     timed = [
         *(i for i in proposed if i.get("at")),
         *({"at": e.get("logged_at"), **e} for e in eaten if _clock(e)),
@@ -1126,6 +1177,11 @@ def check_day(
         "protein_target": _against(total["protein_g"], targets.get("protein_target_g")),
         "untimed_items": untimed,
         "sessions": sessions,
+        **(
+            {"evening_carbs": evening_carbs([*proposed, *eaten], weight_kg)}
+            if day_facts.get("evening_before")
+            else {}
+        ),
     }
 
 
@@ -1260,13 +1316,14 @@ class MealPlanService:
         self, days: Sequence[date], weight: float | None
     ) -> dict[date, list[dict[str, Any]]]:
         """The planned sessions of ``days`` with their windows; the day after
-        is read too, for a recovery before its first session."""
+        is read too, for a recovery before its first session and the evening
+        before it (#4999), and returned with them."""
         found = {
             day: [session_windows(day, w, weight) for w in self._reads.workouts(day)]
             for day in [*days, days[-1] + timedelta(days=1)]
         }
         add_after_windows([s for rows in found.values() for s in rows], weight)
-        return {day: found[day] for day in days}
+        return found
 
     def _fibre(
         self,
@@ -1287,9 +1344,11 @@ class MealPlanService:
         weight: float | None,
         kcal: Mapping[str, Any],
         sessions: list[dict[str, Any]],
+        tomorrow: Sequence[Mapping[str, Any]] = (),
     ) -> dict[str, Any]:
         goal = self._reads.energy_goal()
         training = bool(sessions)
+        evening = evening_before(tomorrow, weight)
         count = meal_count(self._reads.profile(), training)
         return {
             "date": day.isoformat(),
@@ -1298,6 +1357,7 @@ class MealPlanService:
             # #5010: a planned session makes a training day.
             "day_type": "training" if training else "rest",
             **({"meal_count": count} if count else {}),
+            **({"evening_before": evening} if evening else {}),
         }
 
     def facts(self) -> dict[str, Any]:
@@ -1334,7 +1394,9 @@ class MealPlanService:
         meals: dict[date, list[Mapping[str, Any]]] = {}
         races = set(self._reads.race_days(today, days[-1] + timedelta(days=1)))
         for n, day in enumerate(days):
-            facts = self._day(day, weight, kcal[day], sessions[day])
+            facts = self._day(
+                day, weight, kcal[day], sessions[day], sessions[day + ONE_DAY]
+            )
             own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
             changed = target_changed(own, planned, facts["targets"])
             meals[day] = [*(eaten if day == today else ()), *own]
@@ -1417,7 +1479,8 @@ class MealPlanService:
         which the diary's day read leaves out to stay cheap (#4993)."""
         weight = self._reads.weight_kg()
         kcal = kcal_targets(self._reads.energy_view(), self._days())[day]
-        facts = self._day(day, weight, kcal, self._sessions([day], weight)[day])
+        sessions = self._sessions([day], weight)
+        facts = self._day(day, weight, kcal, sessions[day], sessions[day + ONE_DAY])
         eaten = self._reads.entries(day, day)
         checked = {
             **check_day(facts, items, eaten, weight),

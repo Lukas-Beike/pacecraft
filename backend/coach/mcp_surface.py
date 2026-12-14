@@ -180,8 +180,9 @@ _RULES_FILE = "coach-rules.md"
 # what is still open of a partly bought row (#5002); version 21 balances the
 # plan by food groups and habits (#4993); version 22 the copies and week
 # templates (#5004); version 23 favourites, exclusions, referenced foods and
-# new dishes (#4993); version 24 the day's fibre (#4998).
-SKILL_VERSION = 24
+# new dishes (#4993); version 24 the day's fibre (#4998); version 25 the
+# evening before a long or hard session (#4999).
+SKILL_VERSION = 25
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "
