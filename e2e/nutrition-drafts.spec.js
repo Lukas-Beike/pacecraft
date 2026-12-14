@@ -357,8 +357,8 @@ test("@responsive Tag kopieren plans the chosen meals of a past day as drafts of
   const dialog = page.locator("#nutritionTemplateDialog");
   await expect(dialog.getByRole("heading", { name: "Tag als Entwurf kopieren" })).toBeVisible();
   expect(await sheetOverflow(page)).toEqual([]);
-  // The days are today to today + 3 and tomorrow is chosen; the meals carry their time and the name before " · ".
-  await expect(dialog.locator("input[name=to]")).toHaveCount(4);
+  // The days are today to today + 7 and tomorrow is chosen; the meals carry their time and the name before " · ".
+  await expect(dialog.locator("input[name=to]")).toHaveCount(8);
   const tomorrow = await page.evaluate(() => addDateKey(todayIso(), 1));
   await expect(dialog.locator("input[name=to]:checked")).toHaveValue(tomorrow);
   for (const box of await dialog.locator("input[name=meal]").all()) await box.uncheck();
@@ -434,8 +434,8 @@ test("@responsive Wochenvorlagen save a week, ask before replacing it and plan i
   await dialog.locator(".edit-row", { hasText: "Aufbau" }).getByRole("button", { name: "Ab morgen planen" }).click();
   await expect(status).toContainText(/0 Tage geplant, \d+ Tage? hatten? schon Entwürfe/);
   expect((await draftsOf(page, 1)).filter(([name]) => name === "Vorlage Müsli")).toHaveLength(1);
-  await removeNutritionEntries(page, ids, [0, 1, 2, 3]);
-  // Four days ahead plans nothing, so the button is gone there.
-  for (const step of [1, 2, 3, 4]) await page.locator("#nutritionNext").click();
+  await removeNutritionEntries(page, ids, [0, 1, 2, 3, 4, 5, 6, 7]);
+  // Eight days ahead plans nothing, so the button is gone there.
+  for (let step = 1; step <= 8; step += 1) await page.locator("#nutritionNext").click();
   await expect(open).toBeHidden();
 });

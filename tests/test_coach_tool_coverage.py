@@ -1090,8 +1090,14 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
         self.assertEqual({"date", "kcal", "carbs_g"}, set(kept[draft["id"]]))
         self.assertEqual(last, kept[draft["id"]]["date"])
+        # #5004: a saved week template shows as its summary, never its meals.
+        server.APP.nutrition.week_templates().save({"kind": "recovery"})
         pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
         facts = pack["facts"]
+        self.assertEqual(
+            [{"kind": "recovery", "label": "Erholung", "meals": 1, "avg_kcal": 650}],
+            facts["week_templates"],
+        )
         self.assertEqual(
             [(today + timedelta(days=n)).isoformat() for n in range(8)],
             [day["date"] for day in facts["days"]],
@@ -1984,16 +1990,17 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual("week_template_exists", again["reason"])
         applied = self.run_tool(
             "apply_week_template",
-            {"kind": "build", "start_date": tomorrow.isoformat()},
+            {"kind": "build", "start_date": (today + timedelta(days=3)).isoformat()},
             ["local_nutrition"],
-            message="Plane die Aufbauwoche ab morgen.",
+            message="Plane die Aufbauwoche ab in drei Tagen.",
         )
+        # Day 0 is in the window of today + 7, day 6 (today + 9) is not.
         self.assertEqual(
             (
-                [tomorrow.isoformat()],
+                [(today + timedelta(days=3)).isoformat()],
                 [
                     {
-                        "date": (tomorrow + timedelta(days=6)).isoformat(),
+                        "date": (today + timedelta(days=9)).isoformat(),
                         "reason": "outside_window",
                     }
                 ],

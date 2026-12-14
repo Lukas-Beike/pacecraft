@@ -84,7 +84,7 @@ class NutritionRelogRoutes:
         "meal_date": string}` copies the chosen eaten entries of any day as draft meals
         (#5004) of `meal_date`, each at its time and meal type, with the stored values
         and nutrient basis; the draft rules of `POST /api/nutrition/entry` apply
-        (today to today + 3). A draft is no source, and nothing is sent to
+        (today to today + 7). A draft is no source, and nothing is sent to
         Intervals.icu.
 
         Response: 200 `{"ok": true, "entries", "changes", "remote"}`; `changes` are the
@@ -146,10 +146,10 @@ class NutritionRelogRoutes:
         """Plan a week template as draft meals.
 
         Request: JSON body `{"kind": string, "start_date": string}`; `start_date`
-        (`YYYY-MM-DD`) defaults to today and lies from today to today + 3. Day 0 of the
+        (`YYYY-MM-DD`) defaults to today and lies from today to today + 7. Day 0 of the
         template goes to `start_date`,
         day 1 to the next, and so on, each meal at its time and type. Only a day from
-        today to today + 3 gets drafts, and only a day without a draft: a day that
+        today to today + 7 gets drafts, and only a day without a draft: a day that
         has one is left as it is, and a template day without meals plans nothing.
 
         Response: 200 `{"ok": true, "entries", "changes", "planned", "skipped",
@@ -159,7 +159,7 @@ class NutritionRelogRoutes:
 
         Errors: 400 for a bad `kind` as in `POST /api/nutrition/week-templates`; 400
         for a bad date; 400 `draft_out_of_range` for a start outside today to today +
-        3; 404 `week_template_missing` "Die Vorlage „Aufbau“ gibt es
+        7; 404 `week_template_missing` "Die Vorlage „Aufbau“ gibt es
         nicht.".
         """
         with change_history.collect_changes() as changes:

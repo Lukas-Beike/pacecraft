@@ -262,7 +262,7 @@ class FrequentMealsTests(unittest.TestCase):
             # At most 30 ids, counted before any write.
             ({"ids": [eaten["id"]] * 31, "planned": True}, 400, "too_many_meals"),
             (
-                {"ids": [eaten["id"]], "planned": True, "meal_date": "2026-09-28"},
+                {"ids": [eaten["id"]], "planned": True, "meal_date": "2026-10-02"},
                 400,
                 "draft_out_of_range",
             ),
@@ -398,20 +398,21 @@ class WeekTemplateTests(unittest.TestCase):
     def test_applying_plans_each_day_from_the_start_inside_the_window(self) -> None:
         self.week()
         self.templates.save({"kind": "build"})
-        # From today: day 0 is 24 September, day 3 is the 27th, day 6 is the 30th.
-        result = self.templates.apply({"kind": "build"})
-        self.assertEqual(result["planned"], ["2026-09-24", "2026-09-27"])
+        # From the 27th: day 0 is the 27th, day 3 the 30th, day 6 3 October, after
+        # the window that ends on 1 October (today + 7).
+        result = self.templates.apply({"kind": "build", "start_date": "2026-09-27"})
+        self.assertEqual(result["planned"], ["2026-09-27", "2026-09-30"])
         self.assertEqual(
-            result["skipped"], [{"date": "2026-09-30", "reason": "outside_window"}]
+            result["skipped"], [{"date": "2026-10-03", "reason": "outside_window"}]
         )
         self.assertEqual(
             result["message"],
             "„Aufbau“: 2 Tage geplant, 1 Tag liegt außerhalb des Entwurfszeitraums.",
         )
         self.assertEqual(
-            self.drafts("2026-09-24"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
+            self.drafts("2026-09-27"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
         )
-        self.assertEqual(self.drafts("2026-09-27"), [("Pasta", "19:00")])
+        self.assertEqual(self.drafts("2026-09-30"), [("Pasta", "19:00")])
         self.assertEqual(len(result["entries"]), 3)
         # The source days stay as they were: six eaten meals, the planned ones are drafts.
         with self.manager.reader() as db:
@@ -423,7 +424,7 @@ class WeekTemplateTests(unittest.TestCase):
     def test_a_day_with_a_draft_is_left_alone_until_it_is_empty_again(self) -> None:
         self.week()
         self.templates.save({"kind": "build"})
-        # From tomorrow: day 0 is the 25th, day 3 the 28th (outside), day 6 the 31st.
+        # From tomorrow: day 0 is the 25th, day 3 the 28th, day 6 1 October.
         self.diary.log_meal(
             {
                 "meal_date": "2026-09-25",
@@ -434,27 +435,24 @@ class WeekTemplateTests(unittest.TestCase):
             }
         )
         first = self.templates.apply({"kind": "build", "start_date": "2026-09-25"})
-        self.assertEqual(first["planned"], [])
+        self.assertEqual(first["planned"], ["2026-09-28", "2026-10-01"])
         self.assertEqual(
-            first["skipped"],
-            [
-                {"date": "2026-09-25", "reason": "drafts_exist"},
-                {"date": "2026-09-28", "reason": "outside_window"},
-                {"date": "2026-10-01", "reason": "outside_window"},
-            ],
+            first["skipped"], [{"date": "2026-09-25", "reason": "drafts_exist"}]
         )
         self.assertEqual(
-            first["message"],
-            "„Aufbau“: 0 Tage geplant, 1 Tag hatte schon Entwürfe, "
-            "2 Tage liegen außerhalb des Entwurfszeitraums.",
+            first["message"], "„Aufbau“: 2 Tage geplant, 1 Tag hatte schon Entwürfe."
         )
-        self.assertEqual(first["entries"], [])
+        self.assertEqual(len(first["entries"]), 2)
         self.assertEqual(self.drafts("2026-09-25"), [("Eigener Entwurf", "12:00")])
-        # Once the athlete's draft is gone, the same call plans that day.
+        # Once the athlete's draft is gone, the same call plans that day; the days
+        # the first call planned have drafts now and stay as they are.
         (own,) = self.diary.drafts("2026-09-25")
         self.diary.delete_meal(own["id"])
         again = self.templates.apply({"kind": "build", "start_date": "2026-09-25"})
         self.assertEqual(again["planned"], ["2026-09-25"])
+        self.assertEqual(
+            [item["reason"] for item in again["skipped"]], ["drafts_exist"] * 2
+        )
         self.assertEqual(
             self.drafts("2026-09-25"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
         )
@@ -491,7 +489,7 @@ class WeekTemplateTests(unittest.TestCase):
             ),
             (
                 self.templates.apply,
-                {"kind": "build", "start_date": "2026-09-28"},
+                {"kind": "build", "start_date": "2026-10-02"},
                 "draft_out_of_range",
             ),
         ):
@@ -503,10 +501,34 @@ class WeekTemplateTests(unittest.TestCase):
         self.assertEqual(self.drafts("2026-09-24"), [])
         # The last day of the window is a valid start.
         self.assertEqual(
-            self.templates.apply({"kind": "build", "start_date": "2026-09-27"})[
+            self.templates.apply({"kind": "build", "start_date": "2026-10-01"})[
                 "planned"
             ],
-            ["2026-09-27"],
+            ["2026-10-01"],
+        )
+
+    def test_a_limited_apply_is_refused_before_any_draft_is_written(self) -> None:
+        self.week()
+        self.templates.save({"kind": "build"})
+        # The week holds 4 meals: a limit of 3 refuses, a limit of 4 plans them all.
+        with self.assertRaises(AppError) as raised:
+            self.templates.apply({"kind": "build"}, limit=3)
+        self.assertEqual(
+            (raised.exception.status, raised.exception.reason),
+            (400, "too_many_drafts"),
+        )
+        for day in ("2026-09-24", "2026-09-27", "2026-09-30"):
+            self.assertEqual(self.drafts(day), [])
+        planned = self.templates.apply({"kind": "build"}, limit=4)
+        self.assertEqual(len(planned["entries"]), 4)
+
+    def test_the_pack_names_each_template_without_its_meals(self) -> None:
+        self.assertEqual(self.templates.pack(), [])
+        self.week()
+        self.templates.save({"kind": "taper"})
+        self.assertEqual(
+            self.templates.pack(),
+            [{"kind": "taper", "label": "Tapering", "meals": 4, "avg_kcal": 800}],
         )
 
 

@@ -49,6 +49,14 @@ MATRIX = (
     ("save_body_entry", {"kind": "weight", "replace": True}, "impact_not_confirmed"),
     ("save_skinfolds", None, "ok"),
     ("save_skinfolds", {"replace": True}, "impact_not_confirmed"),
+    ("save_week_template", {"kind": "build"}, "ok"),
+    (
+        "save_week_template",
+        {"kind": "build", "replace": True},
+        "impact_not_confirmed",
+    ),
+    ("copy_meals_as_drafts", {"ids": ["a", "b"]}, "ok"),
+    ("apply_week_template", {"kind": "build"}, "ok"),
     ("undo_training_change", {"change_id": "c1"}, "ok"),
     (
         "save_nutrition_entry",
@@ -195,6 +203,24 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(
             gate.call_impact("save_skinfolds", {**folds, "replace": True}), {"delete"}
         )
+
+    def test_week_templates_replace_is_a_delete_and_drafts_in_bulk_are_bulk(self):
+        # #5004: replacing a saved template removes it, so it stays in the app; two
+        # copied meals and any applied template are the reviewed bulk of drafts.
+        save = {"kind": "build"}
+        self.assertEqual(gate.call_impact("save_week_template", save), frozenset())
+        self.assertEqual(
+            gate.call_impact("save_week_template", {**save, "replace": True}),
+            {"delete"},
+        )
+        copy = "copy_meals_as_drafts"
+        self.assertEqual(gate.call_impact(copy, {"ids": ["a"]}), frozenset())
+        self.assertEqual(gate.call_impact(copy, {"ids": ["a", "b"]}), {"bulk"})
+        self.assertEqual(gate.call_impact(copy, {"ids": ["a"]}, 1), {"bulk"})
+        self.assertEqual(gate.call_impact("apply_week_template", save), {"bulk"})
+        for tool in (copy, "apply_week_template"):
+            self.assertEqual(gate.MCP_FULL_ALLOWED[tool], {"bulk"})
+        self.assertNotIn("save_week_template", gate.MCP_FULL_ALLOWED)
 
     def test_product_removals_are_deletes_and_the_cleanup_also_bulk(self):
         # #3958: archive, forget and the clean-up remove products; the

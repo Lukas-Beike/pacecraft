@@ -841,6 +841,56 @@ class McpWriteTests(unittest.TestCase):
             after = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
         self.assertEqual(before["n"], after["n"])
 
+    def test_replacing_a_week_template_is_denied_and_bulk_drafts_run_in_their_own_turn(
+        self,
+    ) -> None:
+        # #5004: replace stays in the app; two copied meals and an applied
+        # template are bulk (a turn of their own, undone through the change
+        # history); an apply of more than 30 drafts is refused before any write.
+        scope = _request(["local_nutrition"])
+        diary = server.APP.nutrition.diary_service()
+        first = self.call("save_nutrition_entry", _meal("A"))
+        second = self.call("save_nutrition_entry", _meal("B"))
+        ids = [first["entry"]["id"], second["entry"]["id"]]
+        copied = self.call(
+            "copy_meals_as_drafts",
+            {"ids": ids, "meal_date": "2026-09-08", "_request": scope},
+        )
+        self.assertTrue(copied["ok"], copied)
+        self.assertNotEqual(
+            first["receipt"]["mcp_turn_id"], copied["receipt"]["mcp_turn_id"]
+        )
+        self.assertTrue(copied["receipt"]["undoable"])
+        self.assertEqual(2, len(diary.drafts("2026-09-08")))
+        CoachTurnUndoService(
+            server.database_manager, server.APP.history.undo_service
+        ).undo(copied["receipt"]["mcp_turn_id"])
+        self.assertEqual([], diary.drafts("2026-09-08"))
+        # A day of 31 meals a week ago makes a template of 31 drafts.
+        for number in range(31):
+            diary.log_meal(
+                {
+                    "meal_date": "2026-08-31",
+                    "meal_type": "snack",
+                    "description": f"Synthetic bite {number}",
+                    "kcal": 50,
+                }
+            )
+        saved = self.call("save_week_template", {"kind": "build", "_request": scope})
+        self.assertTrue(saved["ok"], saved)
+        replaced = self.call(
+            "save_week_template",
+            {"kind": "build", "replace": True, "_request": scope},
+        )
+        self.assertEqual("impact_not_confirmed", replaced["gate_reason"])
+        refused = self.call(
+            "apply_week_template",
+            {"kind": "build", "start_date": "2026-09-07", "_request": scope},
+        )
+        self.assertFalse(refused["ok"], refused)
+        self.assertEqual("too_many_drafts", refused["reason"])
+        self.assertEqual([], diary.drafts("2026-09-07"))
+
     def test_a_read_credential_is_denied_every_write(self) -> None:
         for tool in (
             "delete_competition",

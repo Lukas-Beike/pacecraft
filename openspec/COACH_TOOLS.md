@@ -86,7 +86,7 @@ Every dialogue tool marked `_request`* below requires this object:
 
 ### `apply_week_template`
 
-effect `local_write`; gate domain `nutrition`; receipt „Wochenvorlage als Entwürfe geplant“; proposal card „Wochenvorlage planen“; fully tracked by change history.
+effect `local_write`; gate domain `nutrition`; bulk from 1 records; receipt „Wochenvorlage als Entwürfe geplant“; proposal card „Wochenvorlage planen“; fully tracked by change history.
 
 - `kind` (string; one of `"build"`, `"recovery"`, `"taper"`)
 - `start_date` (string; date)
@@ -144,7 +144,7 @@ effect `read`.
 
 ### `copy_meals_as_drafts`
 
-effect `local_write`; gate domain `nutrition`; receipt „Mahlzeiten als Entwurf kopiert“; proposal card „Mahlzeiten als Entwurf kopieren“; fully tracked by change history.
+effect `local_write`; gate domain `nutrition`; bulk from 2 records; records counted from `ids`; receipt „Mahlzeiten als Entwurf kopiert“; proposal card „Mahlzeiten als Entwurf kopieren“; fully tracked by change history.
 
 - `ids` (array of string; ≥1 items; ≤30 items; unique items; each ≥1 chars)
 - `meal_date` (string; date)

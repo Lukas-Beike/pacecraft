@@ -325,6 +325,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Mahlzeiten als Entwurf kopiert",
         action="Mahlzeiten als Entwurf kopieren",
+        # Two or more meals at once are a reviewed bulk (#5004).
+        record_lists=("ids",),
+        bulk_from=2,
         mcp=MCP_FULL,
         requirements=(CA6, "nutrition-diary-and-targets/Copy meals into drafts"),
     ),
@@ -343,6 +346,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         domain=NUTRITION,
         done="Wochenvorlage als Entwürfe geplant",
         action="Wochenvorlage planen",
+        # Plans up to a week of drafts, whatever the arguments: always bulk (#5004).
+        bulk_from=1,
         mcp=MCP_FULL,
         requirements=(CA6, "nutrition-diary-and-targets/Week templates"),
     ),

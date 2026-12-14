@@ -56,6 +56,10 @@ MCP_FULL_ALLOWED: dict[str, frozenset[str]] = {
     "start_provider_refresh": frozenset({REFRESH}),
     # Two or more products at once: one bulk with an undo snapshot (#4595).
     "fill_nutrition_product_gaps": frozenset({BULK}),
+    # Drafts copied or planned from a week template: at most 30 per call, all
+    # undoable (athlete, 2026-12-14, #5004).
+    "copy_meals_as_drafts": frozenset({BULK}),
+    "apply_week_template": frozenset({BULK}),
 }
 # The actions of a multi-action tool a full credential may name (#4595): any
 # other action, a new one included, is denied.
@@ -152,8 +156,9 @@ def _removes_records(tool_name: str, arguments: Mapping[str, Any] | None) -> boo
     if not isinstance(arguments, Mapping):
         return False
     # Replacing a day's entered weight or body fat removes the old value (#3640),
-    # so does replacing a day's skinfold measurement (#3959).
-    if tool_name in {"save_body_entry", "save_skinfolds"}:
+    # so does replacing a day's skinfold measurement (#3959) or a saved week
+    # template (#5004).
+    if tool_name in {"save_body_entry", "save_skinfolds", "save_week_template"}:
         return arguments.get("replace") is True
     # Archiving, forgetting or cleaning up products removes them (#3958).
     if tool_name == "manage_nutrition_products":

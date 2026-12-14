@@ -95,6 +95,19 @@ class WeekTemplateService:
             ],
         }
 
+    def pack(self) -> list[dict[str, Any]]:
+        """The saved templates for the plan pack: kind, label, meals and the
+        average kcal of a day with meals; never the meals themselves."""
+        return [
+            {
+                "kind": item["kind"],
+                "label": item["name"],
+                "meals": item["meals"],
+                "avg_kcal": item["avg_kcal"],
+            }
+            for item in self.read()["templates"]
+        ]
+
     def save(self, payload: Any) -> dict[str, Any]:
         """Keep the eaten meals of yesterday and the 6 days before as the
         template of ``kind``; a template of that type is replaced only with
@@ -133,10 +146,11 @@ class WeekTemplateService:
             "replaced": existed,
         }
 
-    def apply(self, payload: Any) -> dict[str, Any]:
+    def apply(self, payload: Any, limit: int | None = None) -> dict[str, Any]:
         """Plan the template of ``kind`` as drafts from ``start_date`` (default
         today): day 0 on that day, day 1 on the next, and so on. A day outside
-        the draft window or with a draft already is skipped and named."""
+        the draft window or with a draft already is skipped and named. With a
+        ``limit`` a plan of more drafts is refused (400) before any write."""
         if not isinstance(payload, dict):
             raise AppError(400, "Wochenvorlage muss ein Objekt sein.")
         kind = _kind(payload.get("kind"))
@@ -152,9 +166,8 @@ class WeekTemplateService:
                 f"Die Vorlage „{KINDS[kind]}“ gibt es nicht.",
                 reason="week_template_missing",
             )
-        planned: list[str] = []
         skipped: list[dict[str, str]] = []
-        created: list[dict[str, Any]] = []
+        plan: list[tuple[str, list[dict[str, Any]]]] = []
         with self._database_manager.unit_of_work() as db:
             for offset, meals in enumerate(template["days"]):
                 day = start + timedelta(days=offset)
@@ -169,11 +182,21 @@ class WeekTemplateService:
                 ):
                     skipped.append({"date": day.isoformat(), "reason": "drafts_exist"})
                 else:
-                    created += [
-                        self._meals.plan_snapshot(db, meal, day.isoformat())
-                        for meal in meals
-                    ]
-                    planned.append(day.isoformat())
+                    plan.append((day.isoformat(), meals))
+            # Refused before the first draft is written.
+            count = sum(len(meals) for _, meals in plan)
+            if limit is not None and count > limit:
+                raise AppError(
+                    400,
+                    f"Die Vorlage würde {count} Entwürfe anlegen; über MCP sind höchstens {limit} je Aufruf möglich.",
+                    reason="too_many_drafts",
+                )
+            created = [
+                self._meals.plan_snapshot(db, meal, day)
+                for day, meals in plan
+                for meal in meals
+            ]
+        planned = [day for day, _ in plan]
         existing = sum(item["reason"] == "drafts_exist" for item in skipped)
         outside = len(skipped) - existing
         parts = [_plural(len(planned), "Tag geplant", "Tage geplant")]

@@ -48,6 +48,8 @@ def meal_snapshot(entry: Mapping[str, Any]) -> dict[str, Any]:
         "nutrition_basis": entry["nutrition_basis"],
         "estimate_uncertain": entry["estimate_uncertain"],
         **({"volume_ml": entry["volume_ml"]} if entry.get("volume_ml") else {}),
+        # A pot's portion stays one of that pot (#5000).
+        **({"template_id": entry["template_id"]} if entry.get("template_id") else {}),
     }
 
 
@@ -195,13 +197,17 @@ class FrequentMealsService:
             "estimate_uncertain": source["estimate_uncertain"],
         }
         return self._store(
-            db, normalize_nutrition_entry(raw, local_now_factory=self._local_now)
+            db,
+            normalize_nutrition_entry(raw, local_now_factory=self._local_now),
+            source.get("template_id"),
         )
 
-    def _store(self, db: Any, entry: dict[str, Any]) -> dict[str, Any]:
+    def _store(
+        self, db: Any, entry: dict[str, Any], template_id: str | None
+    ) -> dict[str, Any]:
         entry["id"] = uuid.uuid4().hex
         # A copy of a pot's portion stays one of that pot (#5000).
-        entry["template_id"] = source.get("template_id")
+        entry["template_id"] = template_id
         created = self._nutrition_repository.create(db, entry)
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created
@@ -215,12 +221,12 @@ class FrequentMealsService:
         ``day`` at the same clock time; the draft rules of the diary apply."""
         check_draft_day(day, self._local_now().date())
         time = snapshot.get("time")
-        raw = {k: v for k, v in snapshot.items() if k != "time"}
+        raw = {k: v for k, v in snapshot.items() if k not in ("time", "template_id")}
         raw.update(meal_date=day, logged_time_known=bool(time))
         if time:
             raw["logged_at"] = f"{day}T{time}"
         entry = normalize_nutrition_entry(raw, local_now_factory=self._local_now)
-        return self._store(db, {**entry, "planned": True})
+        return self._store(db, {**entry, "planned": True}, snapshot.get("template_id"))
 
     def _copy_as_drafts(self, payload: dict[str, Any], day: str) -> dict[str, Any]:
         ids = payload["ids"]

@@ -13,6 +13,7 @@ from backend.coach.authorization import (
 )
 from backend.errors import AppError
 from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.frequent_meals import MAX_COPY_DRAFTS
 from backend.nutrition.meal_components import entry_components
 from backend.nutrition.meal_library import NutritionMealLibraryService
 
@@ -185,7 +186,8 @@ class CoachAthleteRecordToolService:
             return {"ok": True, "entries": copied["entries"]}
         if name == "save_week_template":
             return {"ok": True, **self._week_templates().save(payload)}
-        applied = self._week_templates().apply(payload)
+        # Over MCP at most 30 drafts per call (athlete, #5004); the app has no cap.
+        applied = self._week_templates().apply(payload, limit=MAX_COPY_DRAFTS)
         # A call that planned no day writes nothing: no change for the turn's undo.
         status = {} if applied["entries"] else {"status": "unchanged"}
         return {"ok": True, **applied, **status}
