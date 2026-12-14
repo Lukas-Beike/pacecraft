@@ -752,9 +752,10 @@ def evening_before(
 
 
 def evening_min_g(weight_kg: float | None) -> int | None:
-    """The dinner's carbohydrate minimum in whole g, the one threshold the
-    pack states and the check compares against (#4999)."""
-    return round(weight_kg * EVENING_G_PER_KG) if weight_kg else None
+    """The dinner's carbohydrate minimum in whole g, rounded up so it never
+    sits below 1.5 g/kg: the one threshold the pack states and the check
+    compares against (#4999)."""
+    return math.ceil(round(weight_kg * EVENING_G_PER_KG, 6)) if weight_kg else None
 
 
 _GOAL_SIGN: Final = {"lose": -1, "hold": 0, "build": 1}

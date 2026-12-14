@@ -839,17 +839,20 @@ class MealPlanServiceTests(unittest.TestCase):
             (50.0, None, None),
             (unweighed["carbs_g"], unweighed["g_per_kg"], unweighed["below"]),
         )
-        # One gram threshold: 70.2 kg gives the pack's 105 g, and 105 g is enough.
-        heavier = mp.MealPlanService(_reads(weight_kg=lambda: 70.2))
 
-        def dinner_at(weight: mp.MealPlanService, grams: float) -> bool | None:
+        # One gram threshold, rounded up so it never sits below 1.5 g/kg:
+        # 70.2 kg (105.3 g) and 71 kg (106.5 g) need 106 g and 107 g.
+        def dinner_at(weight_kg: float, grams: float) -> bool | None:
+            service = mp.MealPlanService(_reads(weight_kg=lambda: weight_kg))
             items = [{"kcal": 1, "carbs_g": grams, "meal_type": "dinner"}]
-            found = weight.check({"date": "2026-12-12", "items": items})
+            found = service.check({"date": "2026-12-12", "items": items})
             return found["evening_carbs"]["below"]
 
-        self.assertEqual((False, True), (
-            dinner_at(heavier, 105), dinner_at(heavier, 104.9)
+        self.assertEqual((False, True, False, True), (
+            dinner_at(70.2, 106), dinner_at(70.2, 105.9),
+            dinner_at(71.0, 107), dinner_at(71.0, 106.5),
         ))  # fmt: skip
+        self.assertEqual(107, mp.evening_min_g(71.0))
         # An untyped item is typed by its time, as saving it would type it.
         timed = service.check(
             {
