@@ -213,7 +213,11 @@ _OFF_PLANT_MILKS: Final = frozenset(
         "en:rice-milks",
     }
 )
-_CALCIUM: Final = re.compile(r"calcium|kalzium", re.IGNORECASE)
+# "ohne Calcium" or "calciumfrei" says the opposite.
+_CALCIUM: Final = re.compile(
+    r"^(?!.*(?:ohne [ck]al[cz]ium|[ck]al[cz]ium-?(?:frei|arm))).*[ck]al[cz]ium",
+    re.IGNORECASE,
+)
 _OFF_FAT_TAGS: Final = frozenset({"en:avocados", "en:olives"})
 # A processed product says nothing about its parts.
 _OFF_PROCESSED: Final = frozenset(
@@ -245,9 +249,12 @@ _OFF_SPECIFIC: Final = {
 # herring, mackerel, sardine and their near kin), never tuna: BLS tuna is lean.
 PORTION_G: Final = {"milk": 250.0, "yoghurt": 150.0, "cheese": 30.0, "oily_fish": 120.0}
 _NO_PORTION: Final = re.compile(
-    r"^(?:sahne|schlagsahne|kaffeesahne|sprühsahne)(?!\w)"
-    r"|^(?:sahneersatz|sauerrahm|kondens|süßmolke|sauermolke)"
-    r"|pulver(?!zusatz)|mascarpone",
+    r"\b(?:sauerrahm|kondens)|pulver(?!zusatz)|mascarpone", re.IGNORECASE
+)
+# Cream and whey as any word of the name ("Bio Schlagsahne", "Saure Sahne"),
+# never an ingredient ("Grießpudding mit Sahne") or a compound ("Sahnejoghurt").
+_CREAM_WORD: Final = re.compile(
+    r"(?<!mit )\b(?:\w*sahne(?:ersatz)?|schmand|\w*molke|cr[eè]me fra[iî]che)\b",
     re.IGNORECASE,
 )
 # The fresh cheeses (cottage, layered, ricotta) are eaten by the spoonful, in
@@ -306,7 +313,7 @@ def carrier(
 
 
 def _dairy_kind(name: str, tags: set[str]) -> str | None:
-    if _NO_PORTION.search(name) or "en:creams" in tags:
+    if _NO_PORTION.search(name) or _CREAM_WORD.search(name) or "en:creams" in tags:
         return None
     if _YOGHURT.search(name) or tags & _OFF_YOGHURT:
         return "yoghurt"

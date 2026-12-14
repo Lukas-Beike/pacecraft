@@ -497,6 +497,28 @@ class CarrierTests(unittest.TestCase):
         self.assertEqual(("dairy", False), fg.food_group(enriched))
         self.assertEqual("milk", self.mark(enriched))
         self.assertIsNone(self.mark(plain))
+        # A name that negates calcium is no fortified drink.
+        for name in ("Hafermilch ohne Calcium", "Sojadrink calciumfrei"):
+            with self.subTest(name=name):
+                self.assertEqual((None, False), fg.food_group({**plain, "name": name}))
+
+    def test_cream_and_whey_give_no_portion_in_any_word_of_the_name(self) -> None:
+        def dairy(name: str) -> dict[str, Any]:
+            return {"id": "own:1", "name": name, "food_group": "dairy"}
+
+        for name, kind in (
+            ("Bio Schlagsahne 32 %", None),
+            ("Saure Sahne 10 %", None),
+            ("Crème fraîche", None),
+            ("Molke natur", None),
+            ("Schmand 24 %", None),
+            # An ingredient or a compound keeps its kind.
+            ("Grießpudding mit Sahne", "milk"),
+            ("Sahnejoghurt Kirsche", "yoghurt"),
+            ("Ricotta, Molkeneiweißkäse", "yoghurt"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(kind, self.mark(dairy(name)))
 
 
 class GramsTests(unittest.TestCase):
