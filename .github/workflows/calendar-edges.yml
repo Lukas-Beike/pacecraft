@@ -95,7 +95,7 @@ jobs:
       - name: Install browser test dependencies
         run: bash .github/scripts/npm_ci_retry.sh
       - name: Pull immutable prepared browser environment
-        run: docker pull "$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
+        run: bash .github/scripts/docker_pull_retry.sh "$(python -c "import json; print(json.load(open('scripts/browser_environment.json'))['image'])")"
       - name: Download CI image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
