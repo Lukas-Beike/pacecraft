@@ -898,6 +898,35 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
             },
         )
     )
+    week_kind = {"type": "string", "enum": ["build", "recovery", "taper"]}
+    COACH_STRUCTURED_TOOLS.extend(
+        [
+            _canonical_coach_tool(
+                "copy_meals_as_drafts",
+                "Copy eaten meals as draft meals of one day (scope local_nutrition), when the athlete asks in this message to plan or copy them. ids are entry ids of eaten meals from read_nutrition (never a draft); meal_date is the target day, today to today + 3. Each copy keeps the meal's time, type, values and basis; a draft counts nowhere until the athlete takes it over.",
+                {
+                    "ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 30,
+                        "uniqueItems": True,
+                        "items": {"type": "string", "minLength": 1},
+                    },
+                    "meal_date": {"type": "string", "format": "date"},
+                },
+            ),
+            _canonical_coach_tool(
+                "save_week_template",
+                "Save the athlete's last 7 eaten days (yesterday and the 6 before; drafts never) as the week template of one type (scope local_nutrition), when the athlete asks in this message: build (Aufbau), recovery (Erholung) or taper (Tapering), one template per type. A saved type is refused with 409 unless replace is true; set it only when the athlete says in this message to replace that template. A template save cannot be undone.",
+                {"kind": week_kind, "replace": {"type": "boolean"}},
+            ),
+            _canonical_coach_tool(
+                "apply_week_template",
+                "Plan a saved week template as draft meals (scope local_nutrition), when the athlete asks in this message: day 1 of the template goes to start_date (today to today + 3, default today), day 2 to the next, each meal at its time and type. Only days from today to today + 3 get drafts, and a day that already holds a draft is left as it is; the result names the days planned and skipped, so tell the athlete which. Check the plan with check_meal_plan.",
+                {"kind": week_kind, "start_date": {"type": "string", "format": "date"}},
+            ),
+        ]
+    )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
     fold = {"type": "number", "minimum": 2, "maximum": 80}
     skinfold_tools = (

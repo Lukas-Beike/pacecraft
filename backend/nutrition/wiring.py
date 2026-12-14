@@ -84,6 +84,8 @@ from backend.nutrition.session_tolerance import (
 from backend.nutrition.shopping_list import KV_KEY as SHOPPING_KEY
 from backend.nutrition.shopping_list import ShoppingListService
 from backend.nutrition.training_calendar import IntervalsCalendar
+from backend.nutrition.week_templates import KV_KEY as WEEK_TEMPLATES_KEY
+from backend.nutrition.week_templates import WeekTemplateService
 from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.open_food_facts import OpenFoodFactsClient
@@ -238,6 +240,8 @@ class NutritionServices:
     meal_plan: Callable[[], MealPlanService]
     # The shopping list of those days' draft meals and its check marks (#4933).
     shopping_list: Callable[[], ShoppingListService]
+    # The week templates: the last 7 eaten days as a skeleton to plan as drafts (#5004).
+    week_templates: Callable[[], WeekTemplateService]
     # The race fuelling plans and the race week read (#4913).
     race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
@@ -695,6 +699,17 @@ def build_nutrition(
             lambda: pot_remainders()["pots"],
         )
 
+    def week_templates() -> WeekTemplateService:
+        state = KeyValueService(ctx.database, ctx.key_values)
+        return WeekTemplateService(
+            ctx.database(),
+            NutritionRepository(utc_now),
+            frequent_meals(),
+            ctx.clock.now,
+            lambda: state.get(WEEK_TEMPLATES_KEY),
+            lambda value: state.set(WEEK_TEMPLATES_KEY, value),
+        )
+
     def meal_plan() -> MealPlanService:
         def entries(
             start: date, end: date, planned: bool = False
@@ -782,6 +797,7 @@ def build_nutrition(
         water_days=_water_days(calendar),
         meal_plan=meal_plan,
         shopping_list=shopping_list,
+        week_templates=week_templates,
         race_plan=lambda: RaceFuellingPlanService(
             ctx.database(), utc_now, lambda: ctx.clock.now().date()
         ),

@@ -776,8 +776,80 @@ class McpWriteTests(unittest.TestCase):
                 )
                 self.assertEqual(decision.reason, reason)
 
+    def test_copied_drafts_undo_with_their_turn_and_a_template_save_has_no_undo(
+        self,
+    ) -> None:
+        # #5004: drafts a copy or a template plans are tracked changes; a template
+        # lives in key/value state outside the change history.
+        eaten = self.call("save_nutrition_entry", _meal())["entry"]["id"]
+        scope = _request(["local_nutrition"])
+        self.clock.value += 4000
+        copied = self.call(
+            "copy_meals_as_drafts",
+            {"ids": [eaten], "meal_date": "2026-09-08", "_request": scope},
+        )
+        self.assertTrue(copied["ok"], copied)
+        self.assertEqual(
+            ["Mahlzeiten als Entwurf kopiert"], copied["receipt"]["labels"]
+        )
+        self.assertTrue(copied["receipt"]["undoable"])
+        turn = copied["receipt"]["mcp_turn_id"]
+        self.assertEqual(
+            1, len(server.APP.nutrition.diary_service().drafts("2026-09-08"))
+        )
+        CoachTurnUndoService(
+            server.database_manager, server.APP.history.undo_service
+        ).undo(turn)
+        self.assertEqual([], server.APP.nutrition.diary_service().drafts("2026-09-08"))
+        self.clock.value += 4000
+        self.service.call(
+            CREDENTIAL,
+            PEER,
+            "save_nutrition_entry",
+            {
+                "payload": {
+                    "meal_date": "2026-08-31",
+                    "meal_type": "dinner",
+                    "description": "Synthetic dinner",
+                    "kcal": 800,
+                },
+                "_request": scope,
+            },
+        )
+        self.clock.value += 4000
+        saved = self.call("save_week_template", {"kind": "taper", "_request": scope})
+        self.assertTrue(saved["ok"], saved)
+        self.assertEqual(["Wochenvorlage gespeichert"], saved["receipt"]["labels"])
+        self.assertFalse(saved["receipt"]["undoable"])
+        self.clock.value += 4000
+        applied = self.call(
+            "apply_week_template",
+            {"kind": "taper", "start_date": "2026-09-08", "_request": scope},
+        )
+        self.assertEqual((["2026-09-08"], []), (applied["planned"], applied["skipped"]))
+        self.assertTrue(applied["receipt"]["undoable"])
+        # Without ids the call is refused: it never copies a day as eaten meals.
+        self.clock.value += 4000
+        with server.database_manager().reader() as db:
+            before = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
+        for arguments in ({"meal_date": "2026-09-07"}, {"ids": ["x"] * 31}):
+            refused = self.call(
+                "copy_meals_as_drafts", {**arguments, "_request": scope}
+            )
+            self.assertFalse(refused["ok"], refused)
+        with server.database_manager().reader() as db:
+            after = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
+        self.assertEqual(before["n"], after["n"])
+
     def test_a_read_credential_is_denied_every_write(self) -> None:
-        for tool in ("delete_competition", "sync_competitions", "update_profile"):
+        for tool in (
+            "delete_competition",
+            "sync_competitions",
+            "update_profile",
+            "copy_meals_as_drafts",
+            "save_week_template",
+            "apply_week_template",
+        ):
             with self.subTest(tool=tool):
                 decision = check_write(tool, full=False, arguments={})
                 self.assertFalse(decision.allowed)

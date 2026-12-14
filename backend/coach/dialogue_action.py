@@ -51,6 +51,10 @@ _NUTRITION_TOOLS = frozenset(
         "set_diary_day_mark",
         # A pot's cook day is nutrition data (#5000).
         "save_pot_cook",
+        # Copied meals and week templates plan drafts (#5004).
+        "copy_meals_as_drafts",
+        "save_week_template",
+        "apply_week_template",
     }
 )
 

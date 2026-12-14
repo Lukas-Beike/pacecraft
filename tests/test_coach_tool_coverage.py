@@ -1924,6 +1924,84 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             )["pot_cook"]["cooked_weight_g"],
         )
 
+    @covers(
+        "copy_meals_as_drafts:success",
+        "save_week_template:success",
+        "apply_week_template:success",
+    )
+    def test_the_coach_copies_a_day_into_drafts_and_plans_a_week_template(self):
+        # #5004: a copy and an applied template are tracked drafts; a saved type
+        # needs replace and the turn of a template save has no whole-turn undo.
+        today = server.ATHLETE_CLOCK.now().date()
+        yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
+        eaten = server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": yesterday.isoformat(),
+                "meal_type": "lunch",
+                "meal_time": "12:30",
+                "description": "Synthetic rice",
+                "kcal": 650,
+            }
+        )
+        copied = self.run_tool(
+            "copy_meals_as_drafts",
+            {
+                "ids": [eaten["id"]],
+                "meal_date": (today + timedelta(days=2)).isoformat(),
+            },
+            ["local_nutrition"],
+            message="Plane gestern übermorgen noch mal.",
+        )
+        (draft,) = copied["entries"]
+        self.assertEqual(
+            (True, "lunch", "T12:30"),
+            (draft["planned"], draft["meal_type"], draft["logged_at"][10:]),
+        )
+        # Day 0 of the week is 7 days ago, yesterday is day 6.
+        server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": (today - timedelta(days=7)).isoformat(),
+                "meal_type": "dinner",
+                "meal_time": "19:00",
+                "description": "Synthetic pasta",
+                "kcal": 800,
+            }
+        )
+        self.run_tool(
+            "save_week_template",
+            {"kind": "build"},
+            ["local_nutrition"],
+            message="Speichere die letzte Woche als Aufbau.",
+        )
+        again = self.mcp(
+            "save_week_template",
+            {
+                "kind": "build",
+                "replace": False,
+                "_request": self.request(["local_nutrition"]),
+            },
+        )
+        self.assertEqual("week_template_exists", again["reason"])
+        applied = self.run_tool(
+            "apply_week_template",
+            {"kind": "build", "start_date": tomorrow.isoformat()},
+            ["local_nutrition"],
+            message="Plane die Aufbauwoche ab morgen.",
+        )
+        self.assertEqual(
+            (
+                [tomorrow.isoformat()],
+                [
+                    {
+                        "date": (tomorrow + timedelta(days=6)).isoformat(),
+                        "reason": "outside_window",
+                    }
+                ],
+                1,
+            ),
+            (applied["planned"], applied["skipped"], len(applied["entries"])),
+        )
+
     @covers("manage_nutrition_products:favorite")
     def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
         # #3958, #4595: Produkte's card and list actions; MCP names only the

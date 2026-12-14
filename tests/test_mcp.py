@@ -68,6 +68,10 @@ _LOCAL_WRITES = {
     "set_diary_day_mark",
     # The cook of one saved pot (#5000).
     "save_pot_cook",
+    # Copied meals and week templates plan drafts (#5004).
+    "copy_meals_as_drafts",
+    "save_week_template",
+    "apply_week_template",
     "save_skinfolds",
     "update_nutrition_entry",
 }

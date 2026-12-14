@@ -641,7 +641,7 @@ h2 {
 .settings-inline-action span { color: var(--subtle); font-size: .72rem; }
 .backup-actions label { flex: 1; }
 .backup-actions input[type="file"] { padding: 8px; font-size: .72rem; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions .icon-button { width: 44px; padding: 0; }
 .confirmation-dialog { max-width: 560px; }
 .confirmation-dialog p { white-space: pre-wrap; max-height: 45vh; overflow: auto; }
@@ -651,8 +651,8 @@ h2 {
 
 .nutrition-add-meal { width: 100%; min-height: 44px; margin-top: 12px; }
 /* "+ Mahlzeit" and "+ Entwurf" share the row, whichever is shown (#4978). */
-.nutrition-add-row { display: flex; gap: 8px; }
-.nutrition-add-row > .nutrition-add-meal { flex: 1; min-width: 0; }
+.nutrition-add-row { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.nutrition-add-row > .nutrition-add-meal { flex: 1 1 7rem; min-width: 0; }
 /* The frequent meals of the diary day: one scrolling row, a tap logs the meal again (#4915). */
 .nutrition-relog { display: flex; gap: 8px; min-width: 0; margin: 12px 0; padding: 0 0 4px; border: 0; overflow-x: auto; scroll-snap-type: x proximity; }
 .nutrition-relog[hidden] { display: none; }
@@ -716,7 +716,7 @@ dialog::backdrop { background: var(--overlay-scrim); backdrop-filter: blur(8px);
 .password-field > input[aria-invalid="true"] { border-color: var(--danger); }
 .password-toggle { min-width: 44px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); color: var(--ink); background: var(--control-bg); font-size: .8rem; font-weight: 700; }
 dialog form { display: grid; gap: 15px; }
-dialog h2 { margin-bottom: 0; }
+dialog h2 { margin-bottom: 0; overflow-wrap: anywhere; }
 dialog p { margin-bottom: 0; color: var(--muted); }
 .error:not(.toast) { min-height: 1.2em; color: var(--danger-ink); font-size: .8rem; }
 .toast { position: fixed; z-index: 10; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); margin-inline: auto; width: fit-content; max-width: min(calc(100vw - 32px), 500px); display: flex; align-items: center; gap: 8px; padding: 11px 16px; transform: translateY(20px); border-radius: 16px; color: var(--on-accent); background: var(--accent); box-shadow: 0 8px 24px var(--toast-shadow); opacity: 0; pointer-events: none; transition: transform .2s ease, opacity .2s ease, background .2s ease, color .2s ease, box-shadow .2s ease, bottom .2s ease; font-size: .8rem; font-weight: 700; overflow-wrap: anywhere; text-align: center; }

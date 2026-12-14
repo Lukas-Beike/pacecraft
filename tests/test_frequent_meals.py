@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import UTC, datetime
 from typing import Any
@@ -13,6 +14,7 @@ from backend import change_history
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
 from backend.nutrition.frequent_meals import FrequentMealsService
+from backend.nutrition.week_templates import KV_KEY, WeekTemplateService
 
 NOW = datetime(2026, 9, 24, 8, 30, tzinfo=UTC)
 
@@ -197,6 +199,315 @@ class FrequentMealsTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
                 self.frequent.relog(payload)
             self.assertEqual(raised.exception.status, status)
+
+    def test_chosen_meals_become_drafts_of_the_target_day_at_their_time_and_type(
+        self,
+    ) -> None:
+        # #5004: the copy keeps the clock time (or its absence) and the meal type; a
+        # draft changes no total, so nothing goes to Intervals.icu.
+        first = self.log("2026-09-22", "Haferflocken", 400, meal_time="07:30")
+        second = self.log(
+            "2026-09-22", "Pasta", 700, meal_type="lunch", meal_time="12:45"
+        )
+        third = self.log(
+            "2026-09-22",
+            "Eis",
+            200,
+            meal_type="snack",
+            logged_time_known=False,
+            estimate_uncertain=True,
+        )
+        with change_history.collect_changes() as changes:
+            result = self.frequent.relog(
+                {
+                    "ids": [second["id"], first["id"], third["id"], first["id"]],
+                    "planned": True,
+                    "meal_date": "2026-09-25",
+                }
+            )
+        self.assertEqual(
+            [
+                (e["description"], e["meal_type"], e["logged_at"], e["kcal"])
+                for e in result["entries"]
+            ],
+            [
+                ("Pasta", "lunch", "2026-09-25T12:45", 700),
+                ("Haferflocken", "breakfast", "2026-09-25T07:30", 400),
+                ("Eis", "snack", "2026-09-25T12:00:00", 200),
+            ],
+        )
+        self.assertEqual(
+            [(e["planned"], e["logged_time_known"]) for e in result["entries"]],
+            [(True, True), (True, True), (True, False)],
+        )
+        self.assertTrue(result["entries"][2]["estimate_uncertain"])
+        self.assertEqual(len(changes), 3)
+        self.assertEqual(self.changed, [])
+        # The sources stay as they were, eaten and on their own day.
+        self.assertFalse(self.diary.get_meal(first["id"])["planned"])
+        self.assertEqual(self.diary.get_meal(first["id"])["meal_date"], "2026-09-22")
+
+    def test_the_draft_copy_refuses_a_draft_source_a_day_outside_the_window_and_writes_nothing(
+        self,
+    ) -> None:
+        eaten = self.log("2026-09-22", "Haferflocken", 400)
+        draft = self.log("2026-09-25", "Plan", 500, planned=True)
+        for payload, status, reason in (
+            ({"ids": [eaten["id"], draft["id"]], "meal_date": "2026-09-26"}, 400, None),
+            ({"ids": [eaten["id"]], "meal_date": "2026-09-26"}, 400, None),
+            ({"ids": [eaten["id"], draft["id"]], "planned": True}, 400, None),
+            ({"ids": [eaten["id"], "nope"], "planned": True}, 404, None),
+            ({"ids": [], "planned": True}, 400, None),
+            ({"ids": None, "planned": True}, 400, None),
+            # At most 30 ids, counted before any write.
+            ({"ids": [eaten["id"]] * 31, "planned": True}, 400, "too_many_meals"),
+            (
+                {"ids": [eaten["id"]], "planned": True, "meal_date": "2026-09-28"},
+                400,
+                "draft_out_of_range",
+            ),
+            (
+                {"ids": [eaten["id"]], "planned": True, "meal_date": "2026-09-23"},
+                400,
+                "draft_out_of_range",
+            ),
+        ):
+            with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
+                self.frequent.relog(payload)
+            self.assertEqual(
+                (raised.exception.status, getattr(raised.exception, "reason", None)),
+                (status, reason),
+            )
+        with self.manager.reader() as db:
+            row = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
+        self.assertEqual(row["n"], 2)
+
+
+class WeekTemplateTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manager = temp_database(self, schema=True)
+        self.diary, _ = build_nutrition_services(
+            self.manager, lambda: NOW.isoformat(), lambda: NOW
+        )
+        repository = NutritionRepository(lambda: NOW.isoformat())
+        self.kv: dict[str, str] = {}
+        self.templates = WeekTemplateService(
+            self.manager,
+            repository,
+            FrequentMealsService(self.manager, repository, lambda: NOW),
+            lambda: NOW,
+            lambda: self.kv.get(KV_KEY),
+            lambda value: self.kv.__setitem__(KV_KEY, value),
+        )
+
+    def log(self, day: str, description: str, kcal: int, **fields: Any) -> None:
+        self.diary.log_meal(
+            {
+                "meal_date": day,
+                "meal_type": fields.pop("meal_type", "breakfast"),
+                "description": description,
+                "kcal": kcal,
+                **fields,
+            }
+        )
+
+    def past_draft(self) -> None:
+        # A draft on a past day (it expires at the day's end) sits in the last 7 days.
+        self.log("2026-09-24", "Entwurf", 333, planned=True)
+        with self.manager.unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_logs SET meal_date = '2026-09-22', "
+                "logged_at = '2026-09-22T12:00:00' WHERE planned = 1"
+            )
+
+    def drafts(self, day: str) -> list[tuple[str, str]]:
+        return [
+            (entry["description"], entry["logged_at"][11:16])
+            for entry in self.diary.drafts(day)
+        ]
+
+    def week(self) -> None:
+        # The week of 17 to 23 September: three days with meals, one of them with two.
+        self.log("2026-09-17", "Haferflocken", 500, meal_time="07:30")
+        self.log("2026-09-17", "Reis", 700, meal_type="lunch", meal_time="12:30")
+        self.log("2026-09-20", "Pasta", 900, meal_type="dinner", meal_time="19:00")
+        self.log("2026-09-23", "Brot", 300)
+        # Never part of it: today, a day older than 7 days, a draft.
+        self.log("2026-09-24", "Heute", 111)
+        self.log("2026-09-16", "Zu alt", 222)
+        self.past_draft()
+
+    def test_a_template_keeps_the_last_seven_eaten_days_by_day_of_the_week(
+        self,
+    ) -> None:
+        self.week()
+        saved = self.templates.save({"kind": "build"})
+        self.assertEqual(
+            saved["template"],
+            {
+                "kind": "build",
+                "name": "Aufbau",
+                "days": 7,
+                "meals": 4,
+                "avg_kcal": 800,
+                "saved_at": NOW.isoformat(),
+            },
+        )
+        days = json.loads(self.kv[KV_KEY])["build"]["days"]
+        self.assertEqual(
+            [[meal["description"] for meal in day] for day in days],
+            [["Haferflocken", "Reis"], [], [], ["Pasta"], [], [], ["Brot"]],
+        )
+        self.assertEqual(days[0][1]["time"], "12:30")
+        self.assertEqual(self.templates.read()["templates"], [saved["template"]])
+
+    def test_a_week_without_meals_or_a_bad_kind_saves_nothing(self) -> None:
+        self.past_draft()
+        for payload, reason in (
+            ({"kind": "build"}, "week_template_empty"),
+            ({"kind": "feast"}, "invalid_week_template"),
+        ):
+            with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
+                self.templates.save(payload)
+            self.assertEqual(raised.exception.reason, reason)
+        self.assertEqual(self.kv, {})
+
+    def test_a_saved_type_is_replaced_only_with_replace(self) -> None:
+        self.week()
+        self.templates.save({"kind": "taper"})
+        self.log("2026-09-21", "Neu", 1000, meal_type="lunch")
+        for payload in ({"kind": "taper"}, {"kind": "taper", "replace": "yes"}):
+            with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
+                self.templates.save(payload)
+            self.assertEqual(
+                (raised.exception.status, raised.exception.reason),
+                (409, "week_template_exists"),
+            )
+        # The refused saves left the first template as it was; another type is free.
+        self.assertEqual(self.templates.read()["templates"][0]["meals"], 4)
+        self.templates.save({"kind": "recovery"})
+        replaced = self.templates.save({"kind": "taper", "replace": True})
+        self.assertEqual(
+            (replaced["replaced"], replaced["template"]["meals"]), (True, 5)
+        )
+        self.assertEqual(
+            [item["name"] for item in self.templates.read()["templates"]],
+            ["Erholung", "Tapering"],
+        )
+
+    def test_applying_plans_each_day_from_the_start_inside_the_window(self) -> None:
+        self.week()
+        self.templates.save({"kind": "build"})
+        # From today: day 0 is 24 September, day 3 is the 27th, day 6 is the 30th.
+        result = self.templates.apply({"kind": "build"})
+        self.assertEqual(result["planned"], ["2026-09-24", "2026-09-27"])
+        self.assertEqual(
+            result["skipped"], [{"date": "2026-09-30", "reason": "outside_window"}]
+        )
+        self.assertEqual(
+            result["message"],
+            "„Aufbau“: 2 Tage geplant, 1 Tag liegt außerhalb des Entwurfszeitraums.",
+        )
+        self.assertEqual(
+            self.drafts("2026-09-24"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
+        )
+        self.assertEqual(self.drafts("2026-09-27"), [("Pasta", "19:00")])
+        self.assertEqual(len(result["entries"]), 3)
+        # The source days stay as they were: six eaten meals, the planned ones are drafts.
+        with self.manager.reader() as db:
+            counts = db.execute(
+                "SELECT planned, COUNT(*) AS n FROM nutrition_logs GROUP BY planned"
+            ).fetchall()
+        self.assertEqual({row["planned"]: row["n"] for row in counts}, {0: 6, 1: 4})
+
+    def test_a_day_with_a_draft_is_left_alone_until_it_is_empty_again(self) -> None:
+        self.week()
+        self.templates.save({"kind": "build"})
+        # From tomorrow: day 0 is the 25th, day 3 the 28th (outside), day 6 the 31st.
+        self.diary.log_meal(
+            {
+                "meal_date": "2026-09-25",
+                "meal_type": "snack",
+                "description": "Eigener Entwurf",
+                "kcal": 150,
+                "planned": True,
+            }
+        )
+        first = self.templates.apply({"kind": "build", "start_date": "2026-09-25"})
+        self.assertEqual(first["planned"], [])
+        self.assertEqual(
+            first["skipped"],
+            [
+                {"date": "2026-09-25", "reason": "drafts_exist"},
+                {"date": "2026-09-28", "reason": "outside_window"},
+                {"date": "2026-10-01", "reason": "outside_window"},
+            ],
+        )
+        self.assertEqual(
+            first["message"],
+            "„Aufbau“: 0 Tage geplant, 1 Tag hatte schon Entwürfe, "
+            "2 Tage liegen außerhalb des Entwurfszeitraums.",
+        )
+        self.assertEqual(first["entries"], [])
+        self.assertEqual(self.drafts("2026-09-25"), [("Eigener Entwurf", "12:00")])
+        # Once the athlete's draft is gone, the same call plans that day.
+        (own,) = self.diary.drafts("2026-09-25")
+        self.diary.delete_meal(own["id"])
+        again = self.templates.apply({"kind": "build", "start_date": "2026-09-25"})
+        self.assertEqual(again["planned"], ["2026-09-25"])
+        self.assertEqual(
+            self.drafts("2026-09-25"), [("Haferflocken", "07:30"), ("Reis", "12:30")]
+        )
+
+    def test_applying_names_a_missing_template_and_a_bad_start(self) -> None:
+        for payload, status in (
+            ({"kind": "taper"}, 404),
+            ({"kind": "feast"}, 400),
+            ({"kind": "taper", "start_date": "morgen"}, 400),
+            ("text", 400),
+        ):
+            with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
+                self.templates.apply(payload)
+            self.assertEqual(raised.exception.status, status)
+
+    def test_a_malformed_kind_or_a_start_outside_the_window_is_refused(self) -> None:
+        self.week()
+        self.templates.save({"kind": "build"})
+        # A list as the kind, and starts before today and after today + 3 (also one
+        # no date arithmetic survives), each refused with 400 before anything is written.
+        for call, payload, reason in (
+            (self.templates.save, {"kind": []}, "invalid_week_template"),
+            (self.templates.apply, {"kind": []}, "invalid_week_template"),
+            (self.templates.apply, {"kind": {}}, "invalid_week_template"),
+            (
+                self.templates.apply,
+                {"kind": "build", "start_date": "9999-12-30"},
+                "draft_out_of_range",
+            ),
+            (
+                self.templates.apply,
+                {"kind": "build", "start_date": "2026-09-23"},
+                "draft_out_of_range",
+            ),
+            (
+                self.templates.apply,
+                {"kind": "build", "start_date": "2026-09-28"},
+                "draft_out_of_range",
+            ),
+        ):
+            with self.subTest(payload=payload), self.assertRaises(AppError) as raised:
+                call(payload)
+            self.assertEqual(
+                (raised.exception.status, raised.exception.reason), (400, reason)
+            )
+        self.assertEqual(self.drafts("2026-09-24"), [])
+        # The last day of the window is a valid start.
+        self.assertEqual(
+            self.templates.apply({"kind": "build", "start_date": "2026-09-27"})[
+                "planned"
+            ],
+            ["2026-09-27"],
+        )
 
 
 if __name__ == "__main__":

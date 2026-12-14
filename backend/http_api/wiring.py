@@ -356,7 +356,7 @@ def _domain_routes(
             nutrition.day_marks,
             nutrition.shopping_list,
         ),
-        NutritionRelogRoutes(nutrition.frequent_meals),
+        NutritionRelogRoutes(nutrition.frequent_meals, nutrition.week_templates),
         PrivacyRestorePostRoutes(
             session_auth_service, ctx.backup.restore_service, MAX_BACKUP_BYTES
         ),
