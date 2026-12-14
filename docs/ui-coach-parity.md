@@ -36,6 +36,7 @@ that added a row conflicted on it (#4092).
 | Profile | Read the profile | Mehr › Profil `GET /api/profile` | `read_profile`, `read_coach_context` | — | both | |
 | Profile | Edit profile fields, time zone, preferred source | Mehr › Profil `PUT /api/profile` | `update_profile` | receipt, undo | both | |
 | Profile | Set the energy goal | Ernährung › Körper "Energieziel" `PUT /api/profile` | `update_profile` (`energy_goal`, `energy_goal_kcal`) | receipt | both | |
+| Profile | Set meals and snacks per day (#5010) | Ernährung › Körper "Mahlzeiten pro Tag" `PUT /api/profile` | `update_profile` (`meals_training`, `snacks_training`, `meals_rest`, `snacks_rest`) | receipt | both | |
 | History | Undo a change | receipt "Rückgängig" `POST /api/change-history/undo`, `POST /api/change-history/undo-turn`, `POST /api/change-history/undo-batch` | `undo_training_change` | bound preview, confirmation; over MCP only an own change or an own tracked MCP turn that created no record | both | |
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |

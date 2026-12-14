@@ -47,6 +47,10 @@ class AthleteProfileTests(unittest.TestCase):
                 "sleep_target_hours": "",
                 "energy_goal": "",
                 "energy_goal_kcal": "",
+                "meals_training": "",
+                "snacks_training": "",
+                "meals_rest": "",
+                "snacks_rest": "",
                 "learned_everyday_checked": "",
                 "preferred_source_body": "",
             },
@@ -184,6 +188,37 @@ class AthleteProfileTests(unittest.TestCase):
             self.assertEqual(raised.exception.status, 400)
         # A stored unknown goal reads as none.
         self.assertEqual("", normalize_profile({"energy_goal": "cut"})["energy_goal"])
+
+    def test_meals_and_snacks_per_day_are_whole_counts_in_range(self):
+        # #5010: meals 1 to 6, snacks 0 to 4 per training and rest day.
+        saved = normalize_profile(
+            {"meals_training": "3", "snacks_training": "02", "snacks_rest": "0"},
+            validate_timezone=True,
+        )
+        self.assertEqual(
+            ("3", "2", "", "0"),
+            tuple(
+                saved[k]
+                for k in (
+                    "meals_training",
+                    "snacks_training",
+                    "meals_rest",
+                    "snacks_rest",
+                )
+            ),
+        )
+        for bad in (
+            {"meals_rest": "0"},
+            {"meals_training": "7"},
+            {"snacks_rest": "5"},
+            {"snacks_training": "2,5"},
+            {"meals_rest": "³"},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(AppError) as raised:
+                normalize_profile(bad, validate_timezone=True)
+            self.assertEqual("invalid_meal_count", raised.exception.reason)
+        # A stored bad count reads as not set.
+        self.assertEqual("", normalize_profile({"meals_rest": "9"})["meals_rest"])
 
     def test_the_learned_everyday_check_is_a_date_only_the_athlete_sets(self):
         # #3577: the date the athlete took the learned everyday term over.

@@ -26,6 +26,61 @@ function energyGoalRow() {
     h("td", null, energyGoalText(state.data?.profile)), h("td", null, bodyEditButton("Energieziel festlegen", openEnergyGoalDialog)));
 }
 
+// Meals and snacks per day for Claude's meal plans (#5010), by day type, under the energy goal.
+const MEAL_COUNT_FIELDS = ["meals_training", "snacks_training", "meals_rest", "snacks_rest"];
+
+function mealCountText(profile) {
+  const snackText = (snacks) => {
+    if (!snacks || snacks === "0") return "";
+    return ` + ${snacks} ${snacks === "1" ? "Snack" : "Snacks"}`;
+  };
+  const day = (label, meals, snacks) => {
+    if (!meals && !snacks) return "";
+    return `${label} ${meals || "–"}${snackText(snacks)}`;
+  };
+  const parts = [day("Training", profile?.meals_training, profile?.snacks_training), day("Ruhe", profile?.meals_rest, profile?.snacks_rest)].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "nicht gesetzt";
+}
+
+function mealCountRow() {
+  return h("tr", { id: "mealCountRow", dataset: { metric: "meal_count" } }, h("th", { scope: "row" }, "Mahlzeiten pro Tag"),
+    h("td", null, mealCountText(state.data?.profile)), h("td", null, bodyEditButton("Mahlzeiten pro Tag festlegen", openMealCountDialog)));
+}
+
+let mealCountDialogBound = false;
+
+function openMealCountDialog() {
+  const form = document.querySelector("#mealCountDialogForm");
+  if (!mealCountDialogBound) {
+    mealCountDialogBound = true;
+    form.addEventListener("submit", (event) => { event.preventDefault(); void saveMealCount(form); });
+    document.querySelector("#mealCountDialogCancel").addEventListener("click", () => document.querySelector("#mealCountDialog").close());
+  }
+  const profile = state.data?.profile || {};
+  for (const name of MEAL_COUNT_FIELDS) form.elements[name].value = profile[name] || "";
+  document.querySelector("#mealCountDialogStatus").textContent = "";
+  setSaving(document.querySelector("#mealCountDialogSave"), false);
+  document.querySelector("#mealCountDialog").showModal();
+}
+
+// A profile patch, saved at once; the change history keeps it.
+async function saveMealCount(form) {
+  const button = document.querySelector("#mealCountDialogSave");
+  setSaving(button, true);
+  try {
+    const patch = Object.fromEntries(MEAL_COUNT_FIELDS.map((name) => [name, form.elements[name].value.trim()]));
+    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify(patch) });
+    if (state.data) state.data.profile = saved;
+    document.querySelector("#mealCountDialog").close();
+    toast("Mahlzeiten pro Tag gespeichert.");
+    const row = document.querySelector("#mealCountRow");
+    if (row) row.replaceWith(mealCountRow());
+  } catch (error) {
+    document.querySelector("#mealCountDialogStatus").textContent = error.message;
+    setSaving(button, false);
+  }
+}
+
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
 function energyGoalStrip(read) {
