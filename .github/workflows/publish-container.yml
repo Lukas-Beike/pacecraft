@@ -445,6 +445,9 @@ jobs:
     if: needs.source.outputs.docs_only != 'true' && needs.source.outputs.reuse_run == ''
     name: Browser checks (${{ matrix.project }}${{ matrix.shards > 1 && format(' {0}/{1}', matrix.shard, matrix.shards) || '' }})
     runs-on: ubuntu-latest
+    # Worst-case pull 15.3 min (3 x 300 s + 2 x 10 s, #5038) + 6 min the longest healthy
+    # shard needs beyond its ~1.5 min pull + margin; healthy shards take 3.4-6.1 min.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -532,7 +535,9 @@ jobs:
     if: needs.source.outputs.docs_only != 'true' && needs.source.outputs.reuse_run == ''
     name: Browser checks (pinned ${{ matrix.weekday }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Worst-case pull 15.3 min (3 x 300 s + 2 x 10 s, #5038) + 5 min the longest healthy
+    # job needs beyond its pull + margin; healthy jobs take 2.3-5.3 min.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
