@@ -1457,13 +1457,16 @@ function openEnergyGoalDialog() {
 async function saveEnergyGoal(patch, button) {
   setSaving(button, true);
   try {
-    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify(patch) });
-    if (state.data) state.data.profile = saved;
-    resetEnergy();
+    const change = await saveProfilePatch(patch);
     document.querySelector("#energyGoalDialog").close();
-    toast(patch.energy_goal ? "Energieziel gespeichert." : "Energieziel entfernt.");
-    renderBodyAnalysis(state.data?.body_history);
-    renderDiaryEnergy();
+    const redraw = () => {
+      resetEnergy();
+      renderBodyAnalysis(state.data?.body_history);
+      renderDiaryEnergy();
+    };
+    redraw();
+    // A receipt with "Rückgängig" like every other write (#5024).
+    showProfileReceipt(patch.energy_goal ? "Energieziel gespeichert." : "Energieziel entfernt.", change, redraw);
   } catch (error) {
     document.querySelector("#energyGoalDialogStatus").textContent = error.message;
     setSaving(button, false);
