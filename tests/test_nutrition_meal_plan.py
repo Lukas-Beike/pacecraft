@@ -121,6 +121,7 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "product": product,
         "template": template_by_id,
         "planned_targets": lambda: None,
+        "profile": dict,
     }
     return mp.PlanReads(**(values | overrides))
 
@@ -516,6 +517,55 @@ class MealPlanServiceTests(unittest.TestCase):
             mp.json.loads(
                 mp.snapshots_with(kept, "d3", date(2026, 12, 13), None, TODAY)
             ),
+        )
+
+    def test_meals_and_snacks_per_day_type_reach_the_pack_and_the_check(self) -> None:
+        # #5010: the ride day is a training day; snacks around it count.
+        wish = {"meals_training": "3", "snacks_training": "2", "meals_rest": "3"}
+        service = mp.MealPlanService(_reads(profile=lambda: wish))
+        days = service.facts()["days"]
+        self.assertEqual(
+            [
+                ("rest", {"meals": 3, "snacks": None}),
+                ("training", {"meals": 3, "snacks": 2}),
+            ],
+            [(d["day_type"], d["meal_count"]) for d in days[:2]],
+        )
+        plan: list[tuple[str | None, str]] = [
+            ("breakfast", "07:00"),
+            ("lunch", "12:30"),
+            ("pre_session", "14:30"),
+            ("during_session", "16:30"),
+            ("dinner", "19:00"),
+        ]
+
+        def check(slots: list[tuple[str | None, str]]) -> dict[str, Any]:
+            items = [
+                {"kcal": 100, "time": clock, **({"meal_type": kind} if kind else {})}
+                for kind, clock in slots
+            ]
+            return service.check({"date": "2026-12-13", "items": items})["meal_count"]
+
+        found = check(plan)
+        self.assertEqual(
+            ({"meals": 3, "snacks": 2}, True, "training"),
+            (found["found"], found["matches"], found["day_type"]),
+        )
+        # Two foods of one meal are one meal; a missing dinner deviates.
+        self.assertTrue(check([*plan, ("breakfast", "07:00")])["matches"])
+        self.assertFalse(check(plan[:-1])["matches"])
+        # An item without a meal type leaves the answer open.
+        open_ = check([*plan, (None, "21:00")])
+        self.assertEqual((1, None), (open_["without_type"], open_["matches"]))
+        # Without a wish the pack carries none and the check only counts.
+        plain = mp.MealPlanService(_reads())
+        self.assertNotIn("meal_count", plain.facts()["days"][1])
+        counted = plain.check(
+            {"date": "2026-12-13", "items": [{"kcal": 1, "meal_type": "lunch"}]}
+        )
+        self.assertEqual(
+            (None, None),
+            (counted["meal_count"]["wanted"], counted["meal_count"]["matches"]),
         )
 
     def test_check_resolves_products_and_a_pot_by_cooked_grams(self) -> None:

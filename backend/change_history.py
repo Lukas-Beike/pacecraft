@@ -124,6 +124,11 @@ PROFILE_FIELDS = {
     "sleep_target_hours",
     "energy_goal",
     "energy_goal_kcal",
+    # Meals and snacks per day type (#5010).
+    "meals_training",
+    "snacks_training",
+    "meals_rest",
+    "snacks_rest",
     "learned_everyday_checked",
     "preferred_source_body",
 }
@@ -498,6 +503,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("energy_goal", "energy_goal_kcal"),
         # #3577: the date the athlete took the learned everyday term over.
         ("learned_everyday_checked",),
+        # #5010: meals and snacks per training and rest day.
+        ("meals_training", "snacks_training", "meals_rest", "snacks_rest"),
     ),
     # #4590: the tags of a planned unit.
     "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),

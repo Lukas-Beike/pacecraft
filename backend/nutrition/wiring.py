@@ -709,6 +709,7 @@ def build_nutrition(
                 planned_targets=lambda: KeyValueService(
                     ctx.database, ctx.key_values
                 ).get(PLAN_TARGETS_KEY),
+                profile=ctx.athlete_profile.get,
             )
         )
 

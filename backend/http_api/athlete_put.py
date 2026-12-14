@@ -249,6 +249,9 @@ class AthletePutRoutes:
         12), `energy_goal` (`lose`,
         `hold`, `build` or empty) with `energy_goal_kcal` (whole kcal per day, 0
         to 1500, required for `lose` and `build`, empty for `hold`),
+        `meals_training`, `meals_rest` (whole meals per day, 1 to 6) and
+        `snacks_training`, `snacks_rest` (0 to 4) for meal plans (#5010; empty
+        is not set),
         `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
         everyday term over, or empty; the Coach cannot set it, #3577) and
         `preferred_source_body` (`garmin` or empty). `weight_kg` and
@@ -263,7 +266,7 @@ class AthletePutRoutes:
         "Unbekanntes Geschlecht; erlaubt: male, female oder leer."; 400 "Das
         Geburtsjahr muss zwischen 1920 und 2010 liegen."; 400 "Die Größe muss
         zwischen 50 und 250 cm liegen.", "Das Schlafziel muss zwischen 4 und 12
-        Stunden liegen.".
+        Stunden liegen."; 400 `invalid_meal_count` for a count outside its range.
         """
         payload = handler.read_json()
         profile = self._profile_service()

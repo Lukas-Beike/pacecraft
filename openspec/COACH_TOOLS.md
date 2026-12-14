@@ -491,8 +491,8 @@ effect `local_write`; gate domain `nutrition`; receipt „Ernährungseintrag kor
 
 effect `local_write`; gate domain `profile`; receipt „Profil aktualisiert“; proposal card „Profil aktualisieren“; fully tracked by change history.
 
-- `changes` (array; ≥0 items; ≤11 items)
-- `changes[].field`* (string; one of `"name"`, `"goals"`, `"height_cm"`, `"sex"`, `"birth_year"`, `"coaching_style"`, `"timezone"`, `"sleep_target_hours"`, `"energy_goal"`, `"energy_goal_kcal"`, `"preferred_source_body"`)
+- `changes` (array; ≥0 items; ≤15 items)
+- `changes[].field`* (string; one of `"name"`, `"goals"`, `"height_cm"`, `"sex"`, `"birth_year"`, `"coaching_style"`, `"timezone"`, `"sleep_target_hours"`, `"energy_goal"`, `"energy_goal_kcal"`, `"meals_training"`, `"snacks_training"`, `"meals_rest"`, `"snacks_rest"`, `"preferred_source_body"`)
 - `changes[].expected_value`* (string; ≤4000 chars)
 - `changes[].value`* (string; ≤4000 chars)
 - `_request`* (the envelope above)

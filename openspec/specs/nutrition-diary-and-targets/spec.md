@@ -498,6 +498,15 @@ The system SHALL read, for today to today + 7, each day's kcal target (priced as
 
 Evidence: `backend/nutrition/meal_plan.py::MealPlanService.facts`; `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: Meals and snacks per day type
+The profile SHALL hold the meals (1 to 6) and snacks (0 to 4) a meal plan has on a training day and on a rest day, set in Körper under "Energieziel" and saved at once (#5010). Each meal plan day SHALL carry its `day_type` (training with a planned Intervals.icu session, else rest) and, when set, its `meal_count`; `check_meal_plan` SHALL count the day's meals and snacks (one per meal type and time; snack, pre_session and during_session are snacks) against it as information only.
+
+#### Scenario: A training day with two snacks
+- **WHEN** a training day wants 3 meals and 2 snacks and the check holds breakfast, lunch, dinner, a pre-session and a during-session item
+- **THEN** `meal_count` finds 3 meals and 2 snacks and `matches` is true; without dinner it is false; with an item without meal type it is null.
+
+Evidence: `backend/athlete/profile.py::MEAL_COUNT_FIELDS`; `backend/nutrition/meal_plan.py::meal_structure`; `tests/test_nutrition_meal_plan.py`; `e2e/energy.spec.js`.
+
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
 

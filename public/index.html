@@ -538,6 +538,15 @@
       <div class="dialog-actions"><button type="button" id="energyGoalDialogRemove" class="secondary-button danger-button" hidden>Entfernen</button><button type="button" id="energyGoalDialogCancel" class="secondary-button">Abbrechen</button><button type="submit" id="energyGoalDialogSave" class="push-button">Speichern</button></div>
     </form>
   </dialog>
+  <dialog id="mealCountDialog" aria-labelledby="mealCountDialogTitle">
+    <form id="mealCountDialogForm" class="confirmation-dialog">
+      <h2 id="mealCountDialogTitle">Mahlzeiten pro Tag</h2>
+      <fieldset class="profile-subsection"><legend>Trainingstag</legend><div class="form-grid"><label>Mahlzeiten<input name="meals_training" type="number" min="1" max="6" step="1" inputmode="numeric"></label><label>Snacks<input name="snacks_training" type="number" min="0" max="4" step="1" inputmode="numeric"></label></div></fieldset>
+      <fieldset class="profile-subsection"><legend>Ruhetag</legend><div class="form-grid"><label>Mahlzeiten<input name="meals_rest" type="number" min="1" max="6" step="1" inputmode="numeric"></label><label>Snacks<input name="snacks_rest" type="number" min="0" max="4" step="1" inputmode="numeric"></label></div></fieldset>
+      <output id="mealCountDialogStatus" class="tab-sync-detail" aria-live="polite"></output>
+      <div class="dialog-actions"><button type="button" id="mealCountDialogCancel" class="secondary-button">Abbrechen</button><button type="submit" id="mealCountDialogSave" class="push-button">Speichern</button></div>
+    </form>
+  </dialog>
   <dialog id="confirmationDialog" aria-labelledby="confirmationDialogTitle" aria-describedby="confirmationDialogMessage">
     <form id="confirmationDialogForm" method="dialog" class="confirmation-dialog">
       <h2 id="confirmationDialogTitle">Aktion bestätigen</h2>

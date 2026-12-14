@@ -869,6 +869,9 @@ textarea,
 .nutrition-plan { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .nutrition-plan > h3 { grid-column: 1 / -1; margin: 4px 0 0; color: var(--muted); font-size: .85rem; font-weight: 650; }
 .nutrition-plan > .nutrition-plan-changed { grid-column: 1 / -1; margin: 0; }
+/* Meals per day (#5010): the two counts side by side, one below the other at large text. */
+#mealCountDialog .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
+#mealCountDialog .dialog-actions { flex-wrap: wrap; }
 .nutrition-plan-tile { display: grid; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; overflow-wrap: anywhere; }
 .nutrition-plan-tile strong { font-size: 1.05rem; }
 .nutrition-plan-tile small { color: var(--muted); }

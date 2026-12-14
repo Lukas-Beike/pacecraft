@@ -51,6 +51,8 @@ FULL_DAYS: Final = 4
 # Each draft's day target when it was saved, in key/value state, so a changed
 # target shows (#4994): more than 5 % kcal or another carbohydrate range.
 PLAN_TARGETS_KEY: Final = "plan_targets"
+# The meal types that count as meals; snacks and session slots are snacks (#5010).
+MAIN_MEAL_TYPES: Final = frozenset({"breakfast", "lunch", "dinner"})
 TARGET_CHANGE_SHARE: Final = 0.05
 USUAL_DAYS: Final = 28
 USUAL_LIMIT: Final = 40
@@ -629,6 +631,51 @@ def _after_check(
     return result
 
 
+def meal_count(
+    profile: Mapping[str, Any], training: bool
+) -> dict[str, int | None] | None:
+    """The meals and snacks the athlete wants on a training or rest day
+    (#5010), each None when not set; None when neither is set."""
+    kind = "training" if training else "rest"
+    found: dict[str, int | None] = {
+        name: int(profile[key]) if str(profile.get(key) or "").isdigit() else None
+        for name, key in (("meals", f"meals_{kind}"), ("snacks", f"snacks_{kind}"))
+    }
+    return None if found == {"meals": None, "snacks": None} else found
+
+
+def meal_structure(
+    entries: Sequence[Mapping[str, Any]],
+    day_type: str,
+    wanted: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """How many meals and snacks a day holds (#5010), information only: one
+    per meal type and time; a snack, before or during a session is a snack.
+    ``matches`` is None without a wish or with an entry of unknown type."""
+    slots = {
+        (str(e.get("meal_type")), e.get("time") or _clock(e))
+        for e in entries
+        if e.get("meal_type") in VALID_MEAL_TYPES
+    }
+    found = {
+        "meals": sum(1 for kind, _ in slots if kind in MAIN_MEAL_TYPES),
+        "snacks": sum(1 for kind, _ in slots if kind not in MAIN_MEAL_TYPES),
+    }
+    untyped = sum(1 for e in entries if e.get("meal_type") not in VALID_MEAL_TYPES)
+    matches = (
+        None
+        if wanted is None or untyped
+        else all(wanted[k] is None or wanted[k] == found[k] for k in found)
+    )
+    return {
+        "day_type": day_type,
+        "wanted": wanted,
+        "found": found,
+        "without_type": untyped,
+        "matches": matches,
+    }
+
+
 def check_day(
     day_facts: Mapping[str, Any],
     proposed: Sequence[Mapping[str, Any]],
@@ -746,6 +793,8 @@ class PlanReads:
     template: Callable[[str], Mapping[str, Any]]
     # The kept targets of the drafts (``PLAN_TARGETS_KEY``, #4994), None without.
     planned_targets: Callable[[], str | None]
+    # The athlete's profile, for the meals and snacks per day (#5010).
+    profile: Callable[[], Mapping[str, Any]]
 
 
 class MealPlanService:
@@ -778,10 +827,15 @@ class MealPlanService:
         sessions: list[dict[str, Any]],
     ) -> dict[str, Any]:
         goal = self._reads.energy_goal()
+        training = bool(sessions)
+        count = meal_count(self._reads.profile(), training)
         return {
             "date": day.isoformat(),
             "targets": day_targets(day, weight, self._reads.training(day), kcal, goal),
             "sessions": sessions,
+            # #5010: a planned session makes a training day.
+            "day_type": "training" if training else "rest",
+            **({"meal_count": count} if count else {}),
         }
 
     def facts(self) -> dict[str, Any]:
@@ -858,6 +912,9 @@ class MealPlanService:
         return {
             **check_day(facts, items, eaten, weight),
             "targets": facts["targets"],
+            "meal_count": meal_structure(
+                [*items, *eaten], facts["day_type"], facts.get("meal_count")
+            ),
         }
 
     def draft_day(self, day: date) -> dict[str, Any] | None:
