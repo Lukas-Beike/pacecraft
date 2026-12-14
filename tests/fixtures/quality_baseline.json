@@ -2,7 +2,7 @@
   "schema": 1,
   "base": "d7b6f9d265f0bab8b2f36ba2f1f80643308e2c52",
   "versions": {
-    "ruff": "0.17.6",
+    "ruff": "0.17.7",
     "mypy": "2.4.1"
   },
   "diagnostics": [
