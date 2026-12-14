@@ -20,6 +20,7 @@ from typing import Any, Final
 
 from backend.errors import AppError
 from backend.nutrition.diary import DRAFT_DAYS_AHEAD
+from backend.nutrition.pot_cooks import pot_shares
 
 KV_KEY: Final = "shopping_checks"
 # Every draft day, today to today + 7 since #4994.
@@ -117,16 +118,19 @@ def _packages(
 def list_items(
     drafts: Sequence[Mapping[str, Any]],
     products: Mapping[str, Mapping[str, Any]],
+    shares: Mapping[str, float] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The rows of ``drafts`` with a product, and those without, each with the
     number of drafts it stands in; rows sorted by name. A draft with estimated
-    amounts (an eating-out placeholder, #5003) buys nothing."""
+    amounts (an eating-out placeholder, #5003) buys nothing; one a remaining
+    pot covers only its ``shares`` part (#5000)."""
     rows: dict[str, dict[str, Any]] = {}
     for draft in drafts:
-        if draft.get("estimate_uncertain"):
+        share = (shares or {}).get(str(draft.get("id")), 1.0)
+        if draft.get("estimate_uncertain") or share <= 0:
             continue
         for part in _parts(draft):
-            row = _row(rows, part, products)
+            row = _row(rows, part, products, share)
             if row is not None:
                 row["meals"].add(draft.get("id"))
     items, text = [], []
@@ -144,9 +148,10 @@ def _row(
     rows: dict[str, dict[str, Any]],
     part: Mapping[str, Any],
     products: Mapping[str, Mapping[str, Any]],
+    share: float = 1.0,
 ) -> dict[str, Any] | None:
-    """The row ``part`` belongs to, made when it is new, its amount added; None
-    for a text part without a name."""
+    """The row ``part`` belongs to, made when it is new, its amount (times
+    ``share``) added; None for a text part without a name."""
     if part["kind"] == "text":
         if not part["name"]:
             return None
@@ -168,7 +173,7 @@ def _row(
             "product": live,
         },
     )
-    row["amount"] += part["amount"]
+    row["amount"] += part["amount"] * share
     return row
 
 
@@ -196,12 +201,15 @@ class ShoppingListService:
         products: Callable[[Sequence[str]], Mapping[str, Mapping[str, Any]]],
         read_state: Callable[[], str | None],
         write_state: Callable[[str], None],
+        pots: Callable[[], Sequence[Mapping[str, Any]]] = tuple,
     ) -> None:
         self._today = today
         self._drafts = drafts
         self._products = products
         self._read_state = read_state
         self._write_state = write_state
+        # The cooked pots with a remainder (#5000), which cover their drafts.
+        self._pots = pots
 
     def _marks(self) -> dict[str, float]:
         try:
@@ -214,10 +222,13 @@ class ShoppingListService:
             else {}
         )
 
-    def _rows(self) -> tuple[date, date, list[dict[str, Any]], list[dict[str, Any]]]:
+    def _rows(
+        self,
+    ) -> tuple[date, date, list[dict[str, Any]], list[dict[str, Any]], list[Any]]:
         first = self._today()
         last = first + timedelta(days=HORIZON_DAYS)
         drafts = self._drafts(first, last)
+        shares, used = pot_shares(drafts, self._pots()) if drafts else ({}, [])
         ids = sorted(
             {
                 part["id"]
@@ -226,8 +237,8 @@ class ShoppingListService:
                 if part["kind"] == "product"
             }
         )
-        items, text = list_items(drafts, self._products(ids) if ids else {})
-        return first, last, items, text
+        items, text = list_items(drafts, self._products(ids) if ids else {}, shares)
+        return first, last, items, text, used
 
     @staticmethod
     def _worth(row: Mapping[str, Any]) -> float:
@@ -238,7 +249,7 @@ class ShoppingListService:
         return float(row["amount"])
 
     def read(self) -> dict[str, Any]:
-        first, last, items, text = self._rows()
+        first, last, items, text, used = self._rows()
         marks = self._marks()
         for row in (*items, *text):
             row["checked"] = marks.get(row["key"]) == self._worth(row)
@@ -248,6 +259,8 @@ class ShoppingListService:
             "end": last.isoformat(),
             "items": items,
             "without_product": text,
+            # The grams of each cooked pot that its drafts take instead of buying.
+            "from_pots": used,
             "open": sum(not row["checked"] for row in (*items, *text)),
         }
 
@@ -257,7 +270,7 @@ class ShoppingListService:
             raise AppError(
                 400, "key und checked sind erforderlich.", reason="invalid_shopping"
             )
-        _, _, items, text = self._rows()
+        _, _, items, text, _ = self._rows()
         rows = {row["key"]: row for row in (*items, *text)}
         if key not in rows:
             raise AppError(404, UNKNOWN_ITEM, reason="unknown_shopping_item")

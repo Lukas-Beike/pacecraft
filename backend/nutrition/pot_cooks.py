@@ -167,6 +167,39 @@ def read_pot_remainders(
     return {"pots": pots, "note": NOTE}
 
 
+def pot_shares(
+    drafts: Sequence[Mapping[str, Any]], pots: Sequence[Mapping[str, Any]]
+) -> tuple[dict[str, float], list[dict[str, Any]]]:
+    """What of each draft of a listed pot is still to buy, by draft id (0 when
+    the pot's remainder covers it, 1 when nothing does), and the grams each pot
+    covers (#5000). The drafts take the remainder in date and time order; a
+    draft whose grams cannot be read is bought whole."""
+    left = {str(pot["template_id"]): float(pot["remaining_g"]) for pot in pots}
+    by_name = {str(pot["name"]).casefold(): str(pot["template_id"]) for pot in pots}
+    weights = {str(p["template_id"]): float(p["cooked_weight_g"]) for p in pots}
+    shares: dict[str, float] = {}
+    covered = dict.fromkeys(left, 0.0)
+    for draft in sorted(
+        drafts, key=lambda d: (str(d.get("meal_date")), str(d.get("logged_at")))
+    ):
+        pot_id = draft.get("template_id") or by_name.get(_stem(draft))
+        if pot_id not in left:
+            continue
+        grams = _grams(draft, weights[pot_id])
+        if not grams:
+            continue
+        taken = min(grams, left[pot_id])
+        left[pot_id] -= taken
+        covered[pot_id] += taken
+        shares[str(draft.get("id"))] = 1 - taken / grams
+    used = [
+        {"name": pot["name"], "covered_g": round(covered[str(pot["template_id"])], 1)}
+        for pot in pots
+        if covered[str(pot["template_id"])] > 0
+    ]
+    return shares, used
+
+
 class PotCookService:
     """Store the cook of a saved pot with its change history; undo restores it."""
 
