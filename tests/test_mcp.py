@@ -68,6 +68,10 @@ _LOCAL_WRITES = {
     "set_diary_day_mark",
     # The cook of one saved pot (#5000).
     "save_pot_cook",
+    # Copied meals and week templates plan drafts (#5004).
+    "copy_meals_as_drafts",
+    "save_week_template",
+    "apply_week_template",
     "save_skinfolds",
     "update_nutrition_entry",
 }
@@ -525,7 +529,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "20"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "22"})
         # No orphaned follow-up of a dropped sentence, no empty rule number
         # (Gitar on #4411).
         core = mcp_surface.coaching_text("coach")

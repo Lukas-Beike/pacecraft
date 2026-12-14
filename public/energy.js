@@ -96,7 +96,8 @@ function energyGoalStrip(read) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  const aim = ["Ziel heute", formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
+  // Today the target runs to now; "Tag mit Plan" names the whole day's (#5032).
+  const aim = [read.day_partial ? "Ziel bis jetzt" : "Ziel heute", formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
   const reason = energyReasonText(goal);
   const label = reason ? h("span", "energy-goal-label", h("span", null, "Offene Kalorien"), h("small", null, reason)) : h("span", null, "Offene Kalorien");
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.

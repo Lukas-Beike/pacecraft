@@ -257,13 +257,13 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   assert.equal(strip.children[1].max, "1900");
   assert.equal(strip.children[1].value, "1200");
   // Exactly two short items: what was eaten and today's target with the goal's wording.
-  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 · Defizit 500"]);
+  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 · Defizit 500"]);
   // Above the goal, a surplus goal and hold, which names no deficit or surplus.
   const over = energyGoalStrip({ day_partial: false, rows: [], goal: { ...goal, goal: "build", goal_kcal: 300, source: "device", target_kcal: 2700, eaten_kcal: 2900, remaining_kcal: -200 } });
   assert.equal(textOf(over.children[0]), "Offene Kalorien200 kcal über Ziel");
   assert.deepEqual(over.children[2].children.map(textOf), ["gegessen 2900", "Ziel heute 2700 · Überschuss 300"]);
   const hold = energyGoalStrip({ ...read, goal: { ...goal, goal: "hold", goal_kcal: 0, target_kcal: 2400, remaining_kcal: 1200 } });
-  assert.deepEqual(hold.children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 2400"]);
+  assert.deepEqual(hold.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 2400"]);
   assert.equal(energyGoalStrip({ ...read, goal: { ...goal, source: null, total_kcal: null, target_kcal: null, remaining_kcal: null } }).dataset.energyGoal, "pending");
   // No goal: the button opens the goal dialog over the diary (#3930).
   const none = energyGoalStrip({ ...read, goal: null });

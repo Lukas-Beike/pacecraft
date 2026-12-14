@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-157 keys and 14 key patterns; `<value>` stands for a value the code computes.
+158 keys and 14 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -190,6 +190,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `weather_full_resync_running` | - | backend/db/migrations.py:_v36_rows | no | - | - |
 | `weather_full_resync_status` | - | backend/db/migrations.py:_v36_rows | no | - | - |
 | `weather_sync_days` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
+| `week_templates` | backend/nutrition/wiring.py:build_nutrition.week_templates | - | yes | - | - |
 | `workout_library_archive_purged` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 
 - every key is deleted by `backend/privacy.py:PrivacyDeleteService.delete`

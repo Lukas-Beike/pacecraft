@@ -125,6 +125,7 @@ texts.
 | `public/diagnostics.js` `deleteDiagnostics` | Diagnose löschen? | Alle gespeicherten Diagnosedaten werden gelöscht. | Löschen |
 | `public/nutrition-meal-edit.js` `saveNutritionMealEdit` | Mahlzeit löschen? | (computed) `` `Die Mahlzeit „${item.description}“ wird gelöscht, weil keine Zutat übrig ist.` `` | Löschen |
 | `public/nutrition-race.js` `deleteNutritionRacePlan` | Verpflegungsplan löschen? | (computed) `` `Der Verpflegungsplan für ${plan.race_name} wird gelöscht.` `` | Löschen |
+| `public/nutrition-templates.js` `openNutritionWeekTemplates` | (computed) `` `Vorlage „${kind.name}“ ersetzen?` `` | Sie wird durch die letzten 7 Tage ersetzt. | Ersetzen |
 | `public/nutrition.js` `deleteNutritionProduct` | Datenbankeintrag entfernen? | (computed) `` `Der Eintrag „${product.name}“ wird aus der Datenbank entfernt. Eigene Produkte bleiben erhalten.` `` | Entfernen |
 | `public/provider-connections.js` `clearProviderCredential` | (computed) `` `${label} entfernen?` `` | Danach gilt wieder der Wert aus der Server-Einstellung, falls dort einer gesetzt ist. | Entfernen |
 | `public/provider-connections.js` `disconnectGarmin` | Garmin trennen? | Die in der App gespeicherten Garmin-Tokens werden gelöscht. Bereits geladene Daten bleiben erhalten. | Trennen |

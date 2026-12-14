@@ -55,7 +55,7 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   const card = page.locator("#nutritionEnergy [data-energy]");
   await expect(card.locator(".energy-goal > p")).toHaveText("Offene Kalorien1.020 kcal");
   await expect(card.locator(".energy-goal progress")).toHaveAttribute("max", "2420");
-  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel heute 2.420 · Defizit 300"]);
+  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel bis jetzt 2.420 · Defizit 300"]);
   await expect(card.locator(".energy-usage h3")).toHaveText("Verbrauch heute (Stand jetzt)");
   await expect(card.locator(".energy-split [data-part]")).toHaveCount(5);
   await expect(card.locator(".energy-parts li")).toHaveText([
@@ -594,7 +594,7 @@ test("@responsive the energy goal is set from the diary and priced there", async
       await expect(strip).toHaveText("Noch kein Tagesverbrauch für dein Ziel");
     } else {
       await expect(strip.locator("p")).toContainText("Offene Kalorien");
-      await expect(strip.locator("li").last()).toHaveText(/^Ziel heute [\d.]+ · Defizit 500$/);
+      await expect(strip.locator("li").last()).toHaveText(/^Ziel bis jetzt [\d.]+ · Defizit 500$/);
       await expect(strip.locator("progress")).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();

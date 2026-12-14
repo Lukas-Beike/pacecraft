@@ -748,12 +748,18 @@ function syncNutritionDateName() {
 
 // Draft meals reach from today this many days ahead, as the server's draft window (#4994).
 const NUTRITION_DRAFT_DAYS = 7;
+// The diary day shown, for the "Tag kopieren" sheet (#5004).
+let nutritionShownDay = null;
 
-// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" for today to today + 7 (#4978); a day of null shows neither.
-function setNutritionAddButtons(day) {
+// "+ Mahlzeit" up to today (#4304) and "+ Entwurf" with "Wochenvorlagen" for today to today + 7 (#4978, #5004);
+// "Tag kopieren" on a past day with eaten meals. A day of null shows none.
+function setNutritionAddButtons(day, eaten = false) {
   const today = todayIso();
+  const draftDay = day !== null && day >= today && day <= addDateKey(today, NUTRITION_DRAFT_DAYS);
   document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
-  document.querySelector("#nutritionAddDraft").hidden = day === null || day < today || day > addDateKey(today, NUTRITION_DRAFT_DAYS);
+  document.querySelector("#nutritionAddDraft").hidden = !draftDay;
+  document.querySelector("#nutritionWeekTemplates").hidden = !draftDay;
+  document.querySelector("#nutritionCopyDay").hidden = day === null || day >= today || !eaten;
   if (day === null) document.querySelector("#nutritionShopping").hidden = true;
 }
 
@@ -774,7 +780,8 @@ function renderNutritionDay(day) {
   const drafts = Array.isArray(day.drafts) ? day.drafts : [];
   empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
-  setNutritionAddButtons(day.date);
+  nutritionShownDay = day;
+  setNutritionAddButtons(day.date, Boolean(day.entry_count));
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();
@@ -785,7 +792,8 @@ function renderNutritionDay(day) {
   void renderNutritionShopping(day.date);
   // Draft meals of a meal plan count in no total (#4932): one line under the totals.
   if (drafts.length) {
-    const planned = drafts.reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
+    // Today's drafts past their time without "Gegessen" count nowhere (#5032).
+    const planned = drafts.filter((item) => !item.missed).reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
     totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
     if (day.plan) totals.append(nutritionPlanTiles(day.plan));
   }
@@ -796,20 +804,23 @@ function renderNutritionDay(day) {
 }
 
 // "Tag mit Plan" (#4978): what the day holds and plans (eaten + drafts) against its targets, as the MCP tool
-// check_meal_plan answers for the same day; each tile says in words where the value stands.
+// check_meal_plan answers for the same day. The targets are the whole day's ("Offene Kalorien" keeps "bis
+// jetzt"), and each tile names the distance, "noch 400 kcal" or "1.777 kcal darüber" (#5032).
 function nutritionPlanTiles(plan) {
   const grams = (value) => (value === null || value === undefined ? null : `${AppFormat.number(value, { digits: 0 })} g`);
   const against = (key) => plan.against_targets?.[key] || {};
   // A single target (kcal, the athlete's protein): within 5 % counts as reached.
   const single = (check, format) => {
-    if (check.value === null || check.value === undefined || !check.target) return [format(check.value), check.target ? `Ziel ${format(check.target)}` : "kein Ziel", "nicht bekannt"];
-    const gap = (check.value - check.target) / check.target;
-    const where = Math.abs(gap) <= 0.05 ? "erreicht" : { true: "unter dem Ziel", false: "über dem Ziel" }[gap < 0];
-    return [format(check.value), `Ziel ${format(check.target)}`, where];
+    if (check.value === null || check.value === undefined || !check.target) return [format(check.value), check.target ? `Ziel ganzer Tag ${format(check.target)}` : "kein Ziel", "nicht bekannt"];
+    const gap = check.value - check.target;
+    let where = "erreicht";
+    if (Math.abs(gap) > 0.05 * check.target) where = gap < 0 ? `noch ${format(-gap)}` : `${format(gap)} darüber`;
+    return [format(check.value), `Ziel ganzer Tag ${format(check.target)}`, where];
   };
   const range = (check) => {
-    const target = Array.isArray(check.target) ? `Ziel ${check.target[0]}–${check.target[1]} g` : "kein Ziel";
-    return [grams(check.value), target, { below: "darunter", within: "im Bereich", above: "darüber" }[check.status] || "nicht bekannt"];
+    const target = Array.isArray(check.target) ? `Ziel ganzer Tag ${check.target[0]}–${check.target[1]} g` : "kein Ziel";
+    const where = { below: `noch ${grams(check.by)}`, within: "im Bereich", above: `${grams(check.by)} darüber` }[check.status] || "nicht bekannt";
+    return [grams(check.value), target, where];
   };
   const kcal = (value) => (value === null || value === undefined ? "–" : `${AppFormat.number(value, { digits: 0 })} kcal`);
   const rows = [
@@ -839,7 +850,9 @@ function nutritionPlanChangedText({ planned_with: before = {}, now = {}, fields 
 function nutritionDraftCard(item) {
   const card = nutritionCard(item, false);
   card.classList.add("nutrition-draft");
-  card.querySelector("h3").append(" ", createStatusChip("Entwurf"));
+  // A draft of today past its time, not taken over: greyed, counted nowhere, gone at the day's end (#5032).
+  if (item.missed) card.classList.add("nutrition-draft-missed");
+  card.querySelector("h3").append(" ", createStatusChip(item.missed ? "nicht übernommen" : "Entwurf"));
   if (item.meal_date <= todayIso()) {
     const eaten = h("button", { type: "button", className: "push-button" }, "Gegessen");
     eaten.addEventListener("click", () => void confirmNutritionDraft(item, eaten));

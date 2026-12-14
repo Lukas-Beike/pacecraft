@@ -1073,7 +1073,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         # #4932: today to today + 7 (#4994), yesterday's meal among the usual ones.
         today = server.ATHLETE_CLOCK.now().date()
         diary = server.APP.nutrition.diary_service()
-        diary.log_meal(
+        eaten = diary.log_meal(
             {
                 "meal_date": (today - timedelta(days=1)).isoformat(),
                 "meal_type": "lunch",
@@ -1090,8 +1090,14 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
         self.assertEqual({"date", "kcal", "carbs_g"}, set(kept[draft["id"]]))
         self.assertEqual(last, kept[draft["id"]]["date"])
+        # #5004: a saved week template shows as its summary, never its meals.
+        server.APP.nutrition.week_templates().save({"kind": "recovery"})
         pack = http_wiring._context_packs(server.APP).build({"task": "plan"})
         facts = pack["facts"]
+        self.assertEqual(
+            [{"kind": "recovery", "label": "Erholung", "meals": 1, "avg_kcal": 650}],
+            facts["week_templates"],
+        )
         self.assertEqual(
             [(today + timedelta(days=n)).isoformat() for n in range(8)],
             [day["date"] for day in facts["days"]],
@@ -1101,6 +1107,22 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertEqual(
             ["durable_profile", "nutrition_products"], sorted(facts["context"])
         )
+        # #5004: drafts made by a copy and by a week template keep the day's target
+        # as the diary's own drafts do, so a later change of it shows.
+        copied = server.APP.nutrition.frequent_meals().relog(
+            {
+                "ids": [eaten["id"]],
+                "planned": True,
+                "meal_date": (today + timedelta(days=2)).isoformat(),
+            }
+        )["entries"]
+        planned = server.APP.nutrition.week_templates().apply({"kind": "recovery"})
+        with server.database_manager().reader() as db:
+            kept = json.loads(server.APP.key_values.get(db, "plan_targets") or "{}")
+        made = [*copied, *planned["entries"]]
+        self.assertEqual(2, len(made))
+        for draft in made:
+            self.assertEqual(draft["meal_date"], kept[draft["id"]]["date"])
 
     def test_the_shopping_pack_totals_the_drafts_of_the_next_days(self):
         # #4933: two drafts of one saved product, tomorrow's included; an eaten
@@ -1922,6 +1944,85 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             server.NUTRITION_SERVICES.pot_cook().save(
                 {"id": pot["id"], "cooked_weight_g": 2350}
             )["pot_cook"]["cooked_weight_g"],
+        )
+
+    @covers(
+        "copy_meals_as_drafts:success",
+        "save_week_template:success",
+        "apply_week_template:success",
+    )
+    def test_the_coach_copies_a_day_into_drafts_and_plans_a_week_template(self):
+        # #5004: a copy and an applied template are tracked drafts; a saved type
+        # needs replace and the turn of a template save has no whole-turn undo.
+        today = server.ATHLETE_CLOCK.now().date()
+        yesterday = today - timedelta(days=1)
+        eaten = server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": yesterday.isoformat(),
+                "meal_type": "lunch",
+                "meal_time": "12:30",
+                "description": "Synthetic rice",
+                "kcal": 650,
+            }
+        )
+        copied = self.run_tool(
+            "copy_meals_as_drafts",
+            {
+                "ids": [eaten["id"]],
+                "meal_date": (today + timedelta(days=2)).isoformat(),
+            },
+            ["local_nutrition"],
+            message="Plane gestern übermorgen noch mal.",
+        )
+        (draft,) = copied["entries"]
+        self.assertEqual(
+            (True, "lunch", "T12:30"),
+            (draft["planned"], draft["meal_type"], draft["logged_at"][10:]),
+        )
+        # Day 0 of the week is 7 days ago, yesterday is day 6.
+        server.APP.nutrition.diary_service().log_meal(
+            {
+                "meal_date": (today - timedelta(days=7)).isoformat(),
+                "meal_type": "dinner",
+                "meal_time": "19:00",
+                "description": "Synthetic pasta",
+                "kcal": 800,
+            }
+        )
+        self.run_tool(
+            "save_week_template",
+            {"kind": "build"},
+            ["local_nutrition"],
+            message="Speichere die letzte Woche als Aufbau.",
+        )
+        again = self.mcp(
+            "save_week_template",
+            {
+                "kind": "build",
+                "replace": False,
+                "_request": self.request(["local_nutrition"]),
+            },
+        )
+        self.assertEqual("week_template_exists", again["reason"])
+        applied = self.run_tool(
+            "apply_week_template",
+            {"kind": "build", "start_date": (today + timedelta(days=3)).isoformat()},
+            ["local_nutrition"],
+            message="Plane die Aufbauwoche ab in drei Tagen.",
+        )
+        # Day 0 is in the window of today + 7, day 6 (today + 9) is not.
+        self.assertEqual(
+            (
+                [(today + timedelta(days=3)).isoformat()],
+                [
+                    {
+                        "date": (today + timedelta(days=9)).isoformat(),
+                        "reason": "outside_window",
+                    }
+                ],
+                1,
+            ),
+            (applied["planned"], applied["skipped"], len(applied["entries"])),
         )
 
     @covers("manage_nutrition_products:favorite")

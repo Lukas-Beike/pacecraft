@@ -42,6 +42,12 @@ class NutritionPlaybookTests(unittest.TestCase):
             "target_changed",
             "meal_count",
             "proven_before_long",
+            # #4993: the balance by food groups, habits and variety.
+            "groups.week floors",
+            "never reached",
+            "fat_sources",
+            "recent",
+            "variety.repeated",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, planning)

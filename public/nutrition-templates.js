@@ -120,7 +120,8 @@ async function nutritionTemplateSend(ui, path, body, done, pressed = ui.form.que
   }
   ui.dialog.close();
   if (result.outboxEntry) { nutritionTemplateStatus().textContent = `${result.outboxEntry.label} wartet, noch nicht gesendet.`; return; }
-  await nutritionTemplateChanged(done, result.change, result);
+  // `done` may be built from the answer; a copy answers a list of changes (#5004).
+  await nutritionTemplateChanged(typeof done === "function" ? done(result) : done, result.changes || result.change, result);
 }
 
 // The outbox label of a saved or composed meal: its name and, when chosen, its meal type.
@@ -590,6 +591,83 @@ async function relogNutritionMeal(button, payload, name) {
     if (!isSessionEndedError(error)) status.textContent = `${name} konnte nicht eingetragen werden: ${error.message}`;
   }
 }
+
+// "Tag kopieren" (#5004): the eaten meals of a past day, chosen, become drafts of a day from today to today + 7,
+// each at its time and meal type. A draft is never queued offline, so this sends at once.
+const nutritionChip = (type, name, value, label, checked) =>
+  h("label", "chip", h("input", { type, name, value, checked }), h("span", null, label));
+
+// "Heute" or "Mo. 14.".
+function nutritionDraftDayLabel(day) {
+  if (day === todayIso()) return "Heute";
+  const parts = new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "numeric", timeZone: "UTC" }).formatToParts(new Date(`${day}T12:00:00Z`));
+  const part = (type) => parts.find((item) => item.type === type).value;
+  return `${part("weekday")} ${part("day")}.`;
+}
+
+const nutritionDraftDays = () => Array.from({ length: NUTRITION_DRAFT_DAYS + 1 }, (_, count) => addDateKey(todayIso(), count));
+
+function openNutritionCopyDay() {
+  const entries = nutritionShownDay?.entries || [];
+  if (!entries.length) return;
+  const target = h("fieldset", "chip-field", h("legend", null, "Nach"), h("div", "chip-group", nutritionDraftDays().map((day, index) =>
+    nutritionChip("radio", "to", day, nutritionDraftDayLabel(day), index === 1))));
+  const meals = h("fieldset", "chip-field", h("legend", null, "Mahlzeiten"), h("div", "chip-group", entries.map((entry) => {
+    const time = entry.logged_time_known ? `${String(entry.logged_at).slice(11, 16)} ` : "";
+    return nutritionChip("checkbox", "meal", entry.id, `${time}${entry.description.split(" · ")[0]}`, true);
+  })));
+  const copy = h("button", { type: "button", className: "push-button" }, "Kopieren");
+  const ui = nutritionTemplateDialog("Tag als Entwurf kopieren", [target, meals], copy);
+  ui.form.addEventListener("submit", (event) => event.preventDefault());
+  copy.addEventListener("click", () => {
+    const ids = [...ui.form.querySelectorAll("input[name=meal]:checked")].map((input) => input.value);
+    if (!ids.length) { ui.status.textContent = "Wähle mindestens eine Mahlzeit."; return; }
+    const to = ui.form.querySelector("input[name=to]:checked").value;
+    void nutritionTemplateSend(ui, "/api/nutrition/entry/relog", { ids, planned: true, meal_date: to },
+      `${ids.length} ${ids.length === 1 ? "Mahlzeit" : "Mahlzeiten"} als Entwurf für ${nutritionDraftDayLabel(to)} kopiert.`, copy);
+  });
+  showAccessibleDialog(ui.dialog);
+}
+
+// "Wochenvorlagen" (#5004): the last 7 eaten days kept per week type, planned as drafts from today or tomorrow.
+// A saved type is replaced only after the question; the server refuses without `replace`.
+const NUTRITION_WEEK_TEMPLATES = "/api/nutrition/week-templates";
+
+async function openNutritionWeekTemplates() {
+  let found;
+  try { found = await api(NUTRITION_WEEK_TEMPLATES); } catch (error) {
+    if (!isSessionEndedError(error)) nutritionTemplateStatus().textContent = `Wochenvorlagen konnten nicht geladen werden: ${error.message}`;
+    return;
+  }
+  const saved = new Set(found.templates.map((template) => template.kind));
+  const rows = found.templates.map((template) => {
+    const plan = (label, start) => {
+      const button = h("button", { type: "button", className: "secondary-button" }, label);
+      button.addEventListener("click", () => void nutritionTemplateSend(ui, `${NUTRITION_WEEK_TEMPLATES}/apply`, { kind: template.kind, start_date: start }, (result) => result.message, button));
+      return button;
+    };
+    const average = template.avg_kcal === null ? "" : ` · Ø ${AppFormat.number(template.avg_kcal, { digits: 0 })} kcal`;
+    return h("li", "edit-row", h("strong", null, template.name),
+      h("small", null, `${template.days} Tage · ${template.meals} Mahlzeiten${average}`),
+      h("div", "edit-controls", plan("Ab heute planen", todayIso()), plan("Ab morgen planen", addDateKey(todayIso(), 1))));
+  });
+  const kinds = h("fieldset", "chip-field", h("legend", null, "Letzte 7 Tage speichern als"), h("div", "chip-group", found.kinds.map((item) =>
+    nutritionChip("radio", "kind", item.kind, item.name, false))));
+  const save = h("button", { type: "button", className: "push-button" }, "Speichern");
+  const ui = nutritionTemplateDialog("Wochenvorlagen", [...(rows.length ? [h("ul", "edit-list", rows)] : []), kinds], save);
+  ui.form.addEventListener("submit", (event) => event.preventDefault());
+  save.addEventListener("click", async () => {
+    const chosen = ui.form.querySelector("input[name=kind]:checked");
+    if (!chosen) { ui.status.textContent = "Wähle einen Typ."; return; }
+    const kind = found.kinds.find((item) => item.kind === chosen.value);
+    if (saved.has(kind.kind) && !await requestConfirmation("Sie wird durch die letzten 7 Tage ersetzt.", { title: `Vorlage „${kind.name}“ ersetzen?`, confirmLabel: "Ersetzen" })) return;
+    void nutritionTemplateSend(ui, NUTRITION_WEEK_TEMPLATES, { kind: kind.kind, replace: saved.has(kind.kind) }, `Vorlage „${kind.name}“ gespeichert.`, save);
+  });
+  showAccessibleDialog(ui.dialog);
+}
+
+document.querySelector("#nutritionCopyDay")?.addEventListener("click", openNutritionCopyDay);
+document.querySelector("#nutritionWeekTemplates")?.addEventListener("click", () => void openNutritionWeekTemplates());
 
 // "Einkaufsliste (n)" under the diary day (#4933): the products of the draft meals of today to the day chosen
 // under "Bis" (#5002) with their totals, a sheet with a check per row. The last list is kept on the device, so

@@ -105,6 +105,9 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/templates/from-entry` | Session + CSRF | after access | Keep a logged meal as a saved meal. |
 | POST | `/api/nutrition/templates/log` | Session + CSRF | after access | Log a saved meal on a day, for a number of portions or cooked grams. |
 | GET | `/api/nutrition/week` | Session | no | Nutrition week summary of the closed days before today. |
+| GET | `/api/nutrition/week-templates` | Session | no | The saved week templates (#5004). |
+| POST | `/api/nutrition/week-templates` | Session + CSRF | after access | Save the eaten meals of the last 7 days as the template of a week type. |
+| POST | `/api/nutrition/week-templates/apply` | Session + CSRF | after access | Plan a week template as draft meals. |
 | POST | `/api/nutrition/yazio/check` | Session + CSRF | after access | Explicitly check Yazio authentication; the result is kept in memory. |
 | GET | `/api/nutrition/yazio/status` | Session | no | Last local Yazio authentication check, without contacting Yazio. |
 | GET | `/api/privacy/backup` | Session | no | Download the encrypted database backup. |
@@ -877,14 +880,22 @@ copies one entry, or `{"from_date": string, "meal_type": string,
 and estimate flag are the stored ones; a meal of today without a named time
 takes its type's default time, as `POST /api/nutrition/entry`. A repeated
 `Idempotency-Key` header (UUID) answers the stored result and writes nothing;
-the same key on another path answers 409.
+the same key on another path answers 409. `{"ids": [string], "planned": true,
+"meal_date": string}` copies the chosen eaten entries of any day as draft meals
+(#5004) of `meal_date`, each at its time and meal type, with the stored values
+and nutrient basis; the draft rules of `POST /api/nutrition/entry` apply
+(today to today + 7). A draft is no source, and nothing is sent to
+Intervals.icu.
 
 Response: 200 `{"ok": true, "entries", "changes", "remote"}`; `changes` are the
 undo references of the new entries, in order.
 
 Errors: 404 "Mahlzeit nicht gefunden."; 404 "An diesem Tag gibt es keine
 Mahlzeit dieser Art."; 400 for a bad date or meal type as in
-`GET /api/nutrition/frequent`.
+`GET /api/nutrition/frequent`; 400 "ids (eine Liste) und planned true sind
+erforderlich."; 400 "Nur erfasste Mahlzeiten lassen sich als Entwurf
+kopieren."; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
+sieben Tagen.".
 
 ### `POST /api/nutrition/entry/session`
 
@@ -1407,6 +1418,54 @@ period's likely logging mistakes, newest first.
 
 Errors: 400 "Ungültiger Zeitraum." for a non-integer `days`; 400 "Zeitraum muss
 7, 28, 91, 182 oder 365 Tage umfassen." for another number.
+
+### `GET /api/nutrition/week-templates`
+
+Request: no query, no body.
+
+Response: 200 `{"ok": true, "kinds", "templates"}`. `kinds` are the three week
+types, each `kind` (`build`, `recovery` or `taper`) and `name` ("Aufbau",
+"Erholung", "Tapering"). `templates` are the saved ones, at most one per type:
+`kind`, `name`, `days` (7), `meals`, `avg_kcal` (per day with meals) and
+`saved_at`.
+
+Errors: none beyond the session check.
+
+### `POST /api/nutrition/week-templates`
+
+Request: JSON body `{"kind": string, "replace": boolean}`. `kind` is `build`,
+`recovery` or `taper`. The template holds yesterday and the 6 days before, day
+0 the oldest: each eaten meal with its values, nutrient basis, meal type and
+time; a draft is never kept. A template of that type is replaced only with
+`replace` true.
+
+Response: 200 `{"ok": true, "template", "replaced"}`, `template` as in
+`GET /api/nutrition/week-templates`.
+
+Errors: 400 "Ungültige Wochenvorlage. Erlaubt sind: build, recovery, taper.";
+400 `week_template_empty` "In den letzten 7 Tagen sind keine Mahlzeiten
+erfasst."; 409 `week_template_exists` "Die Vorlage „Aufbau“ gibt es schon;
+Ersetzen braucht die Bestätigung.".
+
+### `POST /api/nutrition/week-templates/apply`
+
+Request: JSON body `{"kind": string, "start_date": string, "days": [int]}`;
+`start_date` (`YYYY-MM-DD`) defaults to today and lies from today to today + 7.
+Day 1 of the template goes to `start_date`, day 2 to the next, and so on, each
+meal at its time and type; `days` (1 to 7, default all) plans only those days.
+Only a day from today to today + 7 gets drafts, and only a day without a
+draft: a day that has one is left as it is, and a template day without meals
+plans nothing.
+
+Response: 200 `{"ok": true, "entries", "changes", "planned", "skipped",
+"message"}`. `planned` lists the days planned; `skipped` lists `{"date",
+"reason"}` with `drafts_exist` or `outside_window`; `message` names both in
+words; `changes` are the undo references of the new drafts.
+
+Errors: 400 for a bad `kind` as in `POST /api/nutrition/week-templates`; 400
+for a bad date; 400 `invalid_days` for a bad `days`; 400 `draft_out_of_range` for a start outside today to today +
+7; 404 `week_template_missing` "Die Vorlage „Aufbau“ gibt es
+nicht.".
 
 ### `POST /api/nutrition/yazio/check`
 

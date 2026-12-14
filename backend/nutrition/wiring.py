@@ -84,6 +84,8 @@ from backend.nutrition.session_tolerance import (
 from backend.nutrition.shopping_list import KV_KEY as SHOPPING_KEY
 from backend.nutrition.shopping_list import ShoppingListService
 from backend.nutrition.training_calendar import IntervalsCalendar
+from backend.nutrition.week_templates import KV_KEY as WEEK_TEMPLATES_KEY
+from backend.nutrition.week_templates import WeekTemplateService
 from backend.nutrition.weekly_review import availability_weeks
 from backend.performance.daily_health import read_daily_health_by_date
 from backend.providers.open_food_facts import OpenFoodFactsClient
@@ -238,6 +240,8 @@ class NutritionServices:
     meal_plan: Callable[[], MealPlanService]
     # The shopping list of those days' draft meals and its check marks (#4933).
     shopping_list: Callable[[], ShoppingListService]
+    # The week templates: the last 7 eaten days as a skeleton to plan as drafts (#5004).
+    week_templates: Callable[[], WeekTemplateService]
     # The race fuelling plans and the race week read (#4913).
     race_plan: Callable[[], RaceFuellingPlanService]
     race_week: Callable[[], dict[str, Any]]
@@ -252,6 +256,19 @@ class NutritionServices:
 
 # A read of energy inputs ending on the date it names.
 type InputsRead = Callable[[], tuple[date, EnergyInputs | None]]
+
+
+def _once_per_day(read: Callable[[date], Any]) -> Callable[[date], Any]:
+    """``read`` with each day's answer kept for the life of the returned
+    function, e.g. one copy of many drafts (#5004)."""
+    known: dict[date, Any] = {}
+
+    def once(day: date) -> Any:
+        if day not in known:
+            known[day] = read(day)
+        return known[day]
+
+    return once
 
 
 def _history_inputs(
@@ -420,24 +437,33 @@ def build_nutrition(
             on_draft=keep_plan_target,
         )
 
-    def keep_plan_target(db: Any, draft: Mapping[str, Any]) -> None:
+    def keep_plan_target(
+        db: Any,
+        draft: Mapping[str, Any],
+        day_target: Callable[[date], Any] = lambda day: meal_plan().day_target(day),
+    ) -> None:
         # Inside the draft's transaction: a refused save keeps nothing (#4994).
         day = date.fromisoformat(str(draft["meal_date"]))
         kept = snapshots_with(
             ctx.key_values.get(db, PLAN_TARGETS_KEY),
             str(draft["id"]),
             day,
-            meal_plan().day_target(day),
+            day_target(day),
             ctx.clock.now().date(),
         )
         ctx.key_values.set(db, PLAN_TARGETS_KEY, kept)
 
     def frequent_meals() -> FrequentMealsService:
+        # One copy or template apply reads each day's target once (Fable, #5004).
         return FrequentMealsService(
             ctx.database(),
             NutritionRepository(utc_now),
             ctx.clock.now,
             intervals_push().changed,
+            on_draft=partial(
+                keep_plan_target,
+                day_target=_once_per_day(lambda day: meal_plan().day_target(day)),
+            ),
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -695,6 +721,17 @@ def build_nutrition(
             lambda: pot_remainders()["pots"],
         )
 
+    def week_templates() -> WeekTemplateService:
+        state = KeyValueService(ctx.database, ctx.key_values)
+        return WeekTemplateService(
+            ctx.database(),
+            NutritionRepository(utc_now),
+            frequent_meals(),
+            ctx.clock.now,
+            lambda: state.get(WEEK_TEMPLATES_KEY),
+            lambda value: state.set(WEEK_TEMPLATES_KEY, value),
+        )
+
     def meal_plan() -> MealPlanService:
         def entries(
             start: date, end: date, planned: bool = False
@@ -708,6 +745,7 @@ def build_nutrition(
         return MealPlanService(
             PlanReads(
                 today=today,
+                now=ctx.clock.now,
                 weight_kg=partial(_current_weight_kg, ctx, calendar),
                 energy_goal=lambda: ctx.athlete_profile.get().get("energy_goal"),
                 workouts=calendar.workouts,
@@ -726,6 +764,9 @@ def build_nutrition(
                     ctx.database, ctx.key_values
                 ).get(PLAN_TARGETS_KEY),
                 profile=ctx.athlete_profile.get,
+                food_hints=lambda ids: (
+                    meal_library_service().product_catalog.group_hints(ids)
+                ),
             )
         )
 
@@ -779,6 +820,7 @@ def build_nutrition(
         water_days=_water_days(calendar),
         meal_plan=meal_plan,
         shopping_list=shopping_list,
+        week_templates=week_templates,
         race_plan=lambda: RaceFuellingPlanService(
             ctx.database(), utc_now, lambda: ctx.clock.now().date()
         ),

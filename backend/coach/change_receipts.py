@@ -36,6 +36,10 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "set_diary_day_mark",
         # The cook of a saved pot (#5000).
         "save_pot_cook",
+        # The drafts a copy or a template plans (#5004). A template save is
+        # not in the change history, so its turn has no whole-turn undo.
+        "copy_meals_as_drafts",
+        "apply_week_template",
     }
 )
 

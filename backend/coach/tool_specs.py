@@ -320,6 +320,38 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         requirements=(CA6, "nutrition-diary-and-targets/Pot remainders"),
     ),
     ToolSpec(
+        "copy_meals_as_drafts",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Mahlzeiten als Entwurf kopiert",
+        action="Mahlzeiten als Entwurf kopieren",
+        # Two or more meals at once are a reviewed bulk (#5004).
+        record_lists=("ids",),
+        bulk_from=2,
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Copy meals into drafts"),
+    ),
+    ToolSpec(
+        "save_week_template",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Wochenvorlage gespeichert",
+        action="Wochenvorlage speichern",
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Week templates"),
+    ),
+    ToolSpec(
+        "apply_week_template",
+        ATHLETE_RECORDS,
+        domain=NUTRITION,
+        done="Wochenvorlage als Entwürfe geplant",
+        action="Wochenvorlage planen",
+        # Plans up to a week of drafts, whatever the arguments: always bulk (#5004).
+        bulk_from=1,
+        mcp=MCP_FULL,
+        requirements=(CA6, "nutrition-diary-and-targets/Week templates"),
+    ),
+    ToolSpec(
         "save_skinfolds",
         ATHLETE_RECORDS,
         domain=BODY,

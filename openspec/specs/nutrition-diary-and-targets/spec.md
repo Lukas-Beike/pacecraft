@@ -507,6 +507,15 @@ The profile SHALL hold the meals (1 to 6) and snacks (0 to 4) a meal plan has on
 
 Evidence: `backend/athlete/profile.py::MEAL_COUNT_FIELDS`; `backend/nutrition/meal_plan.py::meal_structure`; `tests/test_nutrition_meal_plan.py`; `e2e/energy.spec.js`.
 
+### Requirement: Today's past drafts
+For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; "Offene Kalorien" names "Ziel bis jetzt".
+
+#### Scenario: Logged by hand instead of taken over
+- **WHEN** at 12:00 today a meal of 2,000 kcal was logged by hand and the drafts of 08:00 (700 kcal) and 19:00 (900 kcal) stand
+- **THEN** the plan sums 2,000 + 900 kcal and the 08:00 draft is greyed "nicht übernommen".
+
+Evidence: `backend/nutrition/meal_plan.py::past_draft`; `tests/test_nutrition_meal_plan.py`; `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
 
@@ -519,6 +528,23 @@ The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to
 - **THEN** tomorrow carries `target_changed` with both targets, and none once the target is back within 5 %; a refused draft save keeps no target.
 
 Evidence: `backend/nutrition/meal_plan.py::target_changed`; `tests/test_nutrition_meal_plan.py`; `tests/test_nutrition.py`.
+
+### Requirement: Balanced meal plans by food groups and habits
+The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were eaten in and mark one eaten in a single week `recent`. They SHALL report the food groups of the week ahead and the last 7 days against the DGE 2024 weekly floors, the fat sources, and lunches and dinners on more than 3 planned days (#4993). A floor SHALL read `reached` from known grams only; meals of unknown group or grams are counted, never fulfilled.
+
+#### Scenario: A spike is no habit
+- **WHEN** wheat rolls were eaten six times on 2 days of one week and oats once a week for 3 weeks
+- **THEN** the oats rank first and the rolls are `recent`.
+
+#### Scenario: Unknown is never reached
+- **WHEN** the week holds 3800 g of vegetables and a 900 kcal draft without a food
+- **THEN** the floor of 3850 g is `open` and `unknown` counts the draft; with 3900 g it is `reached` and the draft stays unknown.
+
+#### Scenario: A repeated dinner
+- **WHEN** a saved meal is planned as dinner on 4 days
+- **THEN** `variety` lists it, unless the saved meal is a pot (has a cooked weight).
+
+Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.
@@ -602,6 +628,44 @@ The system SHALL let the athlete record that a saved pot (a saved meal with `coo
 - **THEN** the pack no longer lists the pot and the dialog reads "Kein Kochtag eingetragen.".
 
 Evidence: `backend/nutrition/pot_cooks.py`; `tests/test_nutrition_pot_cooks.py`, `tests/nutrition-meal-compose.test.cjs`, `e2e/saved-meals.spec.js`.
+
+### Requirement: Copy meals into drafts
+The system SHALL copy chosen eaten meals of any day as draft meals of one day from today to today + 7 (#5004): `POST /api/nutrition/entry/relog` with `ids`, `planned` true and `meal_date`, and the Schreibend MCP tool `copy_meals_as_drafts`. Each draft keeps the meal's clock time (or its unknown time), type, values and nutrient basis; a draft is never a source and nothing is sent to Intervals.icu. The diary's "Tag kopieren" sheet offers it for a past day.
+
+#### Scenario: A planned copy
+- **WHEN** a copy or an applied week template plans a draft
+- **THEN** the draft keeps its day's target like every saved draft (#4994), so a later change of the target shows.
+
+#### Scenario: Refused copy
+- **WHEN** an id is unknown, names a draft, more than 30 ids come, or the target day lies outside today to today + 7
+- **THEN** it is refused with 404, 400, 400 `too_many_meals` or 400 `draft_out_of_range` and no draft is written.
+
+Evidence: `backend/nutrition/frequent_meals.py::FrequentMealsService.relog`; `tests/test_frequent_meals.py`, `tests/test_coach_tool_coverage.py`, `e2e/nutrition-drafts.spec.js`.
+
+### Requirement: Week templates
+The system SHALL keep at most one week template per type `build`, `recovery` and `taper` (#5004), made from the eaten meals of yesterday and the 6 days before (never a draft) and stored in key/value state. The app (`/api/nutrition/week-templates`, "Wochenvorlagen") and the Schreibend MCP tools `save_week_template` and `apply_week_template` save and plan one; a template save has no undo.
+
+#### Scenario: A saved type
+- **WHEN** a save names a type that already has a template and does not say `replace` true
+- **THEN** it is refused with 409 `week_template_exists` and the template stays as it was.
+
+#### Scenario: Replacing over MCP
+- **WHEN** an MCP save says `replace` true
+- **THEN** the write gate denies it with `impact_not_confirmed`; replacing stays in the app, after its question.
+
+#### Scenario: Applying a template
+- **WHEN** a template is applied from a start day
+- **THEN** day 0 is planned on that day, day 1 on the next and so on as drafts, only for days from today to today + 7, and the answer names the days planned and skipped.
+
+#### Scenario: A large plan over MCP
+- **WHEN** an MCP apply would create more than 30 drafts
+- **THEN** it is refused with 400 `too_many_drafts` before any draft is written, and the week is planned in parts with `days` (template days 1 to 7); the app has no cap.
+
+#### Scenario: A day with a draft
+- **WHEN** a template is applied and a day of it already holds a draft
+- **THEN** that day is skipped with `drafts_exist` and its drafts stay as they were; once they are deleted, the same call plans it.
+
+Evidence: `backend/nutrition/week_templates.py`; `tests/test_frequent_meals.py`, `tests/test_coach_tool_coverage.py`, `e2e/nutrition-drafts.spec.js`.
 
 ### Requirement: The check of a proposed meal day
 The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 7 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.

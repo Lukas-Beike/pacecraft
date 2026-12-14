@@ -466,7 +466,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "check_meal_plan",
-            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict). Reads only, stores nothing.",
+            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict). groups sums the day's food groups in g (proposed and eaten) with the meals whose group or grams are unknown; an item's group is null when mixed or unknown. Reads only, stores nothing.",
             {
                 "date": {
                     "type": "string",
@@ -897,6 +897,45 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                 },
             },
         )
+    )
+    week_kind = {"type": "string", "enum": ["build", "recovery", "taper"]}
+    COACH_STRUCTURED_TOOLS.extend(
+        [
+            _canonical_coach_tool(
+                "copy_meals_as_drafts",
+                "Copy eaten meals as draft meals of one day (scope local_nutrition), when the athlete asks in this message to plan or copy them. ids are entry ids of eaten meals from read_nutrition (never a draft); at most 30 ids; meal_date is the target day, today to today + 7. Each copy keeps the meal's time, type, values and basis; a draft counts nowhere until the athlete takes it over.",
+                {
+                    "ids": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 30,
+                        "uniqueItems": True,
+                        "items": {"type": "string", "minLength": 1},
+                    },
+                    "meal_date": {"type": "string", "format": "date"},
+                },
+            ),
+            _canonical_coach_tool(
+                "save_week_template",
+                "Save the athlete's last 7 eaten days (yesterday and the 6 before; drafts never) as the week template of one type (scope local_nutrition), when the athlete asks in this message: build (Aufbau), recovery (Erholung) or taper (Tapering), one template per type. A type that already has a template is refused with 409, and replace true is refused over MCP: replacing stays in the app. A template save cannot be undone.",
+                {"kind": week_kind, "replace": {"type": "boolean"}},
+            ),
+            _canonical_coach_tool(
+                "apply_week_template",
+                "Plan a saved week template as draft meals (scope local_nutrition), when the athlete asks in this message: day 1 of the template goes to start_date (today to today + 7, default today), day 2 to the next, each meal at its time and type. Only days from today to today + 7 get drafts, a day that already holds a draft is left as it is, and a plan of more than 30 drafts is refused: plan part of the week with days (template days 1 to 7, default all) in several calls; the result names the days planned and skipped, so tell the athlete which. Check the plan with check_meal_plan.",
+                {
+                    "kind": week_kind,
+                    "start_date": {"type": "string", "format": "date"},
+                    "days": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 7,
+                        "uniqueItems": True,
+                        "items": {"type": "integer", "minimum": 1, "maximum": 7},
+                    },
+                },
+            ),
+        ]
     )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
     fold = {"type": "number", "minimum": 2, "maximum": 80}
