@@ -7,42 +7,6 @@
   },
   "diagnostics": [
     {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "1254ae6a1908d8deba2afa1ab0aa9b9ffb29076ae5b3df2ced462536a5edbae3"
-    },
-    {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "2fcd82d254b8f3aa9a05aa01491169bd0055b863bc052b2d2cccdc472117c0fd"
-    },
-    {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "54ccb8fbcf79d1cbc0642155677bee49b476c416ec9ed4ed7c5a21ac9d24891f"
-    },
-    {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "5a5d7eb517878d68d2e2d5a7d36372132d071871ff3bf3b2c5482580c39a1923"
-    },
-    {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "b1cbc925ba39147833b221147348a0b93984aa2cbcb4387f8429d3b8490258df"
-    },
-    {
-      "tool": "ruff",
-      "path": "backend/providers/http.py",
-      "code": "ARG002",
-      "message_sha256": "cfed1ce6cb88690545a2c34112a459a839e93173e675cda840de36202c2e51b1"
-    },
-    {
       "tool": "cognitive",
       "path": "scripts/run_browser_tests.py",
       "code": "S1192",
