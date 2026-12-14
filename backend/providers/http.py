@@ -33,12 +33,12 @@ from backend.errors import (
 class _RejectProviderRedirects(HTTPRedirectHandler):
     def redirect_request(
         self,
-        req: Request,
-        fp: Any,
-        code: int,
-        msg: str,
-        headers: Any,
-        newurl: str,
+        _req: Request,
+        _fp: Any,
+        _code: int,
+        _msg: str,
+        _headers: Any,
+        _newurl: str,
     ) -> None:
         return None
 
