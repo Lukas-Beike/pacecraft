@@ -243,11 +243,13 @@ test("@responsive a pot is cooked today, names its rest and the rest drops with 
   const card = section.locator("article", { hasText: "Rest-Topf Fixture" });
   const dialog = page.locator("#nutritionTemplateDialog");
   const line = dialog.locator("p.tab-sync-detail").first();
-  const rest = (left, planned = "") => new RegExp(`^Rest ${left} g von 2\\.400 g${planned} · haltbar bis \\p{L}{2}\\. \\d{2}\\.\\d{2}\\.$`, "u");
+  const rest = (left, planned = "") => new RegExp(`^Rest ${left} g von 2\\.300 g${planned} · haltbar bis \\p{L}{2}\\. \\d{2}\\.\\d{2}\\.$`, "u");
 
   await card.getByRole("button", { name: "Eintragen" }).click();
   await expect(line).toHaveText("Kein Kochtag eingetragen.");
   await expect(dialog.getByLabel("Gekocht (g)")).toHaveValue("2400");
+  // This cook weighed less than the saved pot.
+  await dialog.getByLabel("Gekocht (g)").fill("2300");
   const cooked = page.waitForResponse((response) => response.url().endsWith("/api/nutrition/pot-cook") && response.request().method() === "POST");
   await dialog.getByRole("button", { name: "Heute gekocht" }).click();
   const change = (await (await cooked).json()).change;
@@ -256,8 +258,15 @@ test("@responsive a pot is cooked today, names its rest and the rest drops with 
   await expect(page.locator("#nutritionProductStatus").getByRole("button", { name: "Rückgängig" })).toBeVisible();
 
   await card.getByRole("button", { name: "Eintragen" }).click();
-  await expect(line).toHaveText(rest("2\\.400"));
+  await expect(line).toHaveText(rest("2\\.300"));
   await dialog.getByLabel("Menge (g)").fill("350");
+  await dialog.getByRole("button", { name: "Eintragen" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
+  // A chip is a share of this cook's weight: a quarter of 2300 g, not of the saved 2400 g.
+  await card.getByRole("button", { name: "Eintragen" }).click();
+  await expect(line).toHaveText(rest("1\\.950"));
+  await dialog.locator(".chip", { hasText: "¼" }).click();
   await dialog.getByRole("button", { name: "Eintragen" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator("#nutritionProductStatus")).toContainText("Mahlzeit eingetragen.");
@@ -265,7 +274,7 @@ test("@responsive a pot is cooked today, names its rest and the rest drops with 
   // A draft of the pot is planned apart and does not lower the rest.
   await page.evaluate((id) => api("/api/nutrition/templates/log", { method: "POST", body: JSON.stringify({ id, cooked_g: 450, planned: true }) }), pot);
   await card.getByRole("button", { name: "Eintragen" }).click();
-  await expect(line).toHaveText(rest("2\\.050", " · verplant 450 g"));
+  await expect(line).toHaveText(rest("1\\.375", " · verplant 450 g"));
 
   // The line and the row keep their text inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {

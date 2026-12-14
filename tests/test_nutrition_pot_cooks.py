@@ -83,14 +83,17 @@ class PotCookTests(unittest.TestCase):
     def next_day(self, days: int = 1) -> None:
         self.now += timedelta(days=days)
 
-    def undo(self, write: Any) -> Any:
-        """Undo the changes ``write`` records, as the history's undo does."""
+    def undo(self, write: Any, between: Any = None) -> Any:
+        """Undo the changes ``write`` records, as the history's undo does, after
+        ``between`` ran unrecorded."""
         records: dict[str, Any] = {
             "pot_cook": self.service,
             "nutrition_entry": self.diary,
         }
         with change_history.collect_changes() as changes:
             result = write()
+        if between is not None:
+            between()
         unused: Any = None
         undo = HistoryUndoService(
             self.manager,
@@ -196,14 +199,42 @@ class PotCookTests(unittest.TestCase):
         with self.manager.reader() as db:
             value, projection = self.service.current(db, self.pot["id"])
         self.assertEqual(
-            {
-                "name": "Chili sin Carne",
-                "cooked_on": "2026-12-15",
-                "cooked_weight_g": 2000.0,
-            },
+            {"cooked_on": "2026-12-15", "cooked_weight_g": 2000.0},
             projection,
         )
         self.assertEqual(projection, value)
+
+    def test_undo_of_a_cook_holds_after_its_saved_meal_is_renamed_or_deleted(
+        self,
+    ) -> None:
+        # The history keeps the day and the weight only: the meal's name is not hashed.
+        def rename(name: str) -> Any:
+            return lambda: self.library.save_template(
+                {"id": self.pot["id"], "name": name}
+            )
+
+        # A first cook, a cook replacing one, then the saved meal renamed or
+        # deleted before the undo.
+        self.undo(lambda: self.cook(2000), rename("Dal"))
+        self.assertEqual({}, self.stored())
+        self.cook(2100)
+        self.next_day()
+        self.undo(lambda: self.cook(2000), rename("Dal 2"))
+        self.assertEqual(
+            ("2026-12-14", 2100.0),
+            (self.stored()["cooked_on"], self.stored()["cooked_weight_g"]),
+        )
+        self.undo(
+            lambda: self.cook(1900),
+            lambda: self.library.delete_template(self.pot["id"]),
+        )
+        self.assertEqual(2100.0, self.stored()["cooked_weight_g"])
+
+    def test_an_undone_first_cook_goes_after_its_saved_meal_is_deleted(self) -> None:
+        self.undo(
+            lambda: self.cook(), lambda: self.library.delete_template(self.pot["id"])
+        )
+        self.assertEqual({}, self.stored())
 
     def test_the_cook_route_saves_with_csrf_and_names_the_change(self) -> None:
         routes = NutritionPostRoutes(Mock(), Mock(), pot_cook=lambda: self.service)
@@ -428,6 +459,14 @@ class PotCookTests(unittest.TestCase):
         # A saved meal that is no pot any more is not listed either.
         self.library.save_template({"id": self.pot["id"], "cooked_weight_g": None})
         self.now = COOK_DAY + timedelta(days=1)
+        self.assertEqual([], self.pots())
+
+    def test_a_pot_with_under_a_gram_left_is_gone(self) -> None:
+        # 0.2 g left would read "Rest 0 g"; 1 g is still listed.
+        self.cook(1000)
+        self.diary.log_template(self.pot["id"], cooked_g=999)
+        self.assertEqual(1.0, self.only()["remaining_g"])
+        self.diary.log_template(self.pot["id"], cooked_g=0.8)
         self.assertEqual([], self.pots())
 
     def test_the_pots_are_listed_by_their_use_by_day(self) -> None:

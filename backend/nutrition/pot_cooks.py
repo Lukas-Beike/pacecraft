@@ -42,13 +42,16 @@ def _refuse(detail: str) -> AppError:
 
 
 def _view(
-    cook: Mapping[str, Any] | None, template: Mapping[str, Any] | None
+    cook: Mapping[str, Any] | None, template: Mapping[str, Any] | None = None
 ) -> dict[str, Any] | None:
-    """The cook as change history keeps it, the saved meal's name naming its line."""
+    """The cook, with the saved meal's name when its meal is given. Change
+    history keeps the day and the weight only: the name is the meal's own and can
+    change or go without an undo of the cook going stale."""
     if cook is None:
         return None
+    named = {} if template is None else {"name": template.get("name")}
     return {
-        "name": None if template is None else template.get("name"),
+        **named,
         "cooked_on": cook["cooked_on"],
         "cooked_weight_g": cook["cooked_weight_g"],
     }
@@ -114,7 +117,8 @@ def _pot(
     planned_g, _, unread_drafts = _of_pot(drafts, pot_id, name, weight)
     unknown = unread + unread_drafts
     remaining = weight - eaten_g
-    if remaining <= 0:
+    # Under one gram is gone: the line would read "Rest 0 g".
+    if round(remaining) < 1:
         return None
     return {
         "name": name,
@@ -218,15 +222,15 @@ class PotCookService:
                 ENTITY_TYPE,
                 pot_id,
                 "update" if before else "create",
-                _view(before, template),
-                _view(stored, template),
+                _view(before),
+                _view(stored),
             )
         return {"pot_cook": _view(stored, template), "changed": True}
 
     def current(
         self, db: Any, entity_id: str
     ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        value = _view(pot_cook_store.get(db, entity_id), self._template(db, entity_id))
+        value = _view(pot_cook_store.get(db, entity_id))
         return value, change_history.audit_projection(ENTITY_TYPE, value)
 
     def restore_in_transaction(
@@ -251,4 +255,4 @@ class PotCookService:
                 "updated_at": self._utc_now(),
             },
         )
-        return _view(stored, self._template(db, entity_id))
+        return _view(stored)

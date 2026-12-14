@@ -119,8 +119,8 @@ RELEASED_AUDIT_FIELDS = {
     "session_tolerance": frozenset(["date", "mark", "symptoms"]),
     # #4922: the athlete's mark of one diary day.
     "diary_day_mark": frozenset(["date", "mark"]),
-    # #5000: the cook of one saved pot, named by its saved meal.
-    "pot_cook": frozenset(["cooked_on", "cooked_weight_g", "name"]),
+    # #5000: the cook of one saved pot.
+    "pot_cook": frozenset(["cooked_on", "cooked_weight_g"]),
     "metric_export": frozenset(
         [
             "body_fat",

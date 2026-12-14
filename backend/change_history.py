@@ -431,8 +431,7 @@ def audit_projection_fields(entity_type: str) -> set[str]:
         # The session's local day names the line; it is read, never restored.
         "session_tolerance": {"mark", "symptoms", "date"},
         "diary_day_mark": {"mark", "date"},
-        # The saved meal's name names the line; it is read, never restored.
-        "pot_cook": {"name", "cooked_on", "cooked_weight_g"},
+        "pot_cook": {"cooked_on", "cooked_weight_g"},
         METRIC_EXPORT_ENTITY: set(METRIC_EXPORT_FIELDS),
     }
     try:

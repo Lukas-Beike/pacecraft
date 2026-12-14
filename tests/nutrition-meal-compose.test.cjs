@@ -95,11 +95,16 @@ test("the batch log dialog asks for grams, fills them from a chip and sends cook
   press(radios[0]);
   type("463");
   assert.equal(radios[0].checked, true);
+  // #5000: a chosen chip is sent as its share, so the server takes it of this cook's own weight.
+  form.fire("submit");
   type("");
   assert.equal(textOf(live), "");
   type("350");
   form.fire("submit");
-  assert.deepEqual(sent, [["/api/nutrition/templates/log", { id: "t1", cooked_g: 350, meal_date: "2026-12-12" }]]);
+  assert.deepEqual(sent, [
+    ["/api/nutrition/templates/log", { id: "t1", portions: 0.25, meal_date: "2026-12-12" }],
+    ["/api/nutrition/templates/log", { id: "t1", cooked_g: 350, meal_date: "2026-12-12" }],
+  ]);
 });
 
 // #5000: under a pot's title, what is left of its cook and "Heute gekocht".

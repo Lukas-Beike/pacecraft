@@ -149,7 +149,12 @@ function nutritionPotLogFields(template) {
       ? [h("strong", null, `${Math.round((template.kcal * amount) / pot)} kcal`), ` · KH ${scaled(template.carbs_g)} g · Protein ${scaled(template.protein_g)} g · Fett ${scaled(template.fat_g)} g`]
       : []));
   };
-  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
+  // The share of a chosen chip, else null: the server takes that share of the cook's own weight (#5000).
+  const share = () => {
+    const index = radios.findIndex((radio) => radio.checked && Number(radio.value) === Number(grams.value));
+    return index < 0 ? null : NUTRITION_POT_SHARES[index][1];
+  };
+  return { fields: [h("label", null, "Menge (g)", grams), chips, live], show, share };
 }
 
 // "Do. 17.12." for an ISO day (#5000).
@@ -198,7 +203,10 @@ function openNutritionTemplateLog(template, mealType = "", draft = false) {
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const size = pot ? { cooked_g: Number(ui.form.elements.cooked_g.value) } : { portions: Number(ui.form.elements.portions.value) };
+    // A chosen share of the pot goes as that share; typed grams as grams.
+    const chip = pot ? amount.share() : null;
+    let size = { portions: chip ?? Number(ui.form.elements.portions?.value) };
+    if (pot && chip == null) size = { cooked_g: Number(ui.form.elements.cooked_g.value) };
     const fields = nutritionTemplateMealFields(ui.form);
     void nutritionTemplateSend(ui, "/api/nutrition/templates/log", { id: template.id, ...size, ...fields, ...(draft ? { planned: true } : {}) }, draft ? "Entwurf geplant." : "Mahlzeit eingetragen.", undefined, draft ? null : nutritionQueuedMeal("meal-saved", template.name, fields.meal_type));
   });
