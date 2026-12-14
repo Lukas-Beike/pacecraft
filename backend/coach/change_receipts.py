@@ -34,6 +34,8 @@ _FULLY_TRACKED_TOOLS = frozenset(
         "save_session_tolerance",
         # The athlete's mark of one diary day (#4922).
         "set_diary_day_mark",
+        # The cook of a saved pot (#5000).
+        "save_pot_cook",
     }
 )
 

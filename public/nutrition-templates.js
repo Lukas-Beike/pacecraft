@@ -152,13 +152,49 @@ function nutritionPotLogFields(template) {
   return { fields: [h("label", null, "Menge (g)", grams), chips, live], show };
 }
 
+// "Do. 17.12." for an ISO day (#5000).
+function nutritionPotDay(day) {
+  const weekday = new Intl.DateTimeFormat("de-DE", { weekday: "short", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`)).replace(".", "");
+  return `${weekday}. ${day.slice(8, 10)}.${day.slice(5, 7)}.`;
+}
+
+// The line of a pot's cook (#5000): what is left of it, what is planned, the last day it keeps; the server
+// lists no pot without a cook, with nothing left or past that day.
+function nutritionPotLine(pot) {
+  if (!pot) return "Kein Kochtag eingetragen.";
+  const grams = (value) => `${AppFormat.number(value, { digits: 0 })} g`;
+  return [`Rest ${grams(pot.remaining_g)} von ${grams(pot.cooked_weight_g)}`, pot.planned_g > 0 ? `verplant ${grams(pot.planned_g)}` : "", `haltbar bis ${nutritionPotDay(pot.use_by)}`].filter(Boolean).join(" · ");
+}
+
+// Under a pot's title: the remainder line and "Gekocht (g)" with "Heute gekocht", which stores today as the cook
+// day and shows its receipt (#5000). The line fills when the read returns.
+function nutritionPotCookFields(template, dialog) {
+  const line = h("p", "tab-sync-detail");
+  const weight = h("input", { name: "pot_cooked_g", type: "number", min: 0.01, max: 50000, step: "any", inputMode: "decimal", value: template.cooked_weight_g });
+  const cooked = h("button", { type: "button", className: "secondary-button" }, "Heute gekocht");
+  const send = () => {
+    const grams = Number(weight.value);
+    const ui = dialog();
+    if (!(weight.value !== "" && grams > 0 && grams <= 50000)) { ui.status.textContent = "Das gekochte Gewicht liegt über 0 und höchstens bei 50.000 g."; return; }
+    void nutritionTemplateSend(ui, "/api/nutrition/pot-cook", { id: template.id, cooked_weight_g: grams }, "Topf als gekocht eingetragen.", cooked);
+  };
+  cooked.addEventListener("click", send);
+  // Enter in this field cooks; the log form's submit is the amount's.
+  weight.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); send(); } });
+  void api(`/api/nutrition/pot-cook?id=${encodeURIComponent(template.id)}`).then(({ pot }) => line.replaceChildren(nutritionPotLine(pot)), () => {});
+  return [line, h("div", "edit-controls", h("label", null, "Gekocht (g)", weight), cooked)];
+}
+
 function openNutritionTemplateLog(template, mealType = "", draft = false) {
   const pot = Boolean(template.cooked_weight_g);
   const amount = pot
     ? nutritionPotLogFields(template)
     : { fields: [h("label", null, "Portionen", h("input", { name: "portions", type: "number", min: 0.01, max: 20, step: "any", required: true, value: 1, inputMode: "decimal" }))] };
   const save = h("button", { type: "submit" }, draft ? "Als Entwurf eintragen" : "Eintragen");
-  const ui = nutritionTemplateDialog(template.name, [...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
+  // A pot's cook comes under the title, before the amount; its button sends through the dialog built below.
+  let ui;
+  const cook = pot ? nutritionPotCookFields(template, () => ui) : [];
+  ui = nutritionTemplateDialog(template.name, [...cook, ...amount.fields, ...nutritionTemplateDayFields(nutritionSelectedDay(), mealType)], save);
   if (pot) ui.form.addEventListener("input", amount.show);
   ui.form.addEventListener("submit", (event) => {
     event.preventDefault();

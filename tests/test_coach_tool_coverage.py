@@ -1889,6 +1889,41 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         )
         self.assertEqual((None, True), (cleared["mark"], cleared["ok"]))
 
+    @covers("save_pot_cook:success")
+    def test_the_coach_records_that_a_saved_pot_was_cooked_with_its_scope(self):
+        # #5000: one cook per saved pot, a tracked local write under local_nutrition.
+        library = server.NUTRITION_SERVICES.meal_library_service()
+        pot = library.save_template(
+            {
+                "name": "Chili sin Carne",
+                "description": "Bohnen",
+                "kcal": 2880,
+                "cooked_weight_g": 2400,
+            }
+        )
+        message = "Ich habe heute den Chili-Topf gekocht, 2350 g."
+        saved = self.run_tool(
+            "save_pot_cook",
+            {"id": pot["id"], "cooked_weight_g": 2350},
+            ["local_nutrition"],
+            message=message,
+        )
+        self.assertEqual(
+            ("Chili sin Carne", 2350.0, None),
+            (
+                saved["pot_cook"]["name"],
+                saved["pot_cook"]["cooked_weight_g"],
+                saved.get("status"),
+            ),
+        )
+        # The cook is stored for today.
+        self.assertEqual(
+            2350.0,
+            server.NUTRITION_SERVICES.pot_cook().save(
+                {"id": pot["id"], "cooked_weight_g": 2350}
+            )["pot_cook"]["cooked_weight_g"],
+        )
+
     @covers("manage_nutrition_products:favorite")
     def test_mcp_marks_favorites_and_leaves_the_other_product_actions_to_the_app(self):
         # #3958, #4595: Produkte's card and list actions; MCP names only the

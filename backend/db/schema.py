@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 40
+CURRENT_SCHEMA_VERSION = 41
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -273,6 +273,19 @@ DIARY_DAY_MARKS_DDL = """
         updated_at TEXT NOT NULL
     )"""
 
+# Schema version 41: the day a saved pot (a saved meal with ``cooked_weight_g``)
+# was cooked and the weighed cooked weight of that cook, one row per saved meal
+# (#5000); ``nutrition_logs.template_id`` names the pot a new entry was logged
+# from (NULL for every entry before v41 and for meals not logged from a pot).
+POT_COOKS_DDL = """
+    CREATE TABLE pot_cooks (
+        template_id TEXT PRIMARY KEY CHECK (length(template_id) BETWEEN 1 AND 64),
+        cooked_on TEXT NOT NULL CHECK (cooked_on IS date(cooked_on)),
+        cooked_weight_g REAL NOT NULL CHECK (typeof(cooked_weight_g) IN ('integer', 'real') AND cooked_weight_g > 0 AND cooked_weight_g <= 50000),
+        updated_at TEXT NOT NULL
+    );
+    ALTER TABLE nutrition_logs ADD COLUMN template_id TEXT CHECK (template_id IS NULL OR length(template_id) BETWEEN 1 AND 64)"""
+
 
 def execute_ddl(db: Any, ddl: str) -> None:
     """Run DDL statement by statement inside the caller's transaction.
@@ -423,6 +436,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, SESSION_TOLERANCE_DDL)
     execute_ddl(db, DIARY_DAY_MARKS_DDL)
     execute_ddl(db, PLANNED_ENTRIES_DDL)
+    execute_ddl(db, POT_COOKS_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

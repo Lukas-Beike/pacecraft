@@ -49,6 +49,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V37,
     SHAPE_SCHEMA_V38,
     SHAPE_SCHEMA_V39,
+    SHAPE_SCHEMA_V40,
     released_shape,
     signature_digest,
 )
@@ -1225,12 +1226,29 @@ def populated_v39_database(db) -> None:
     db.commit()
 
 
+def populated_v40_database(db) -> None:
+    """A v40 database as release 3.0.14 left it: a draft and an eaten meal."""
+    populated_v39_database(db)
+    migrations._planned_entries(db)
+    db.execute("PRAGMA user_version = 40")
+    db.execute(
+        "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, "
+        "description, kcal, source, nutrition_basis, sync_state, created_at, "
+        "updated_at, planned) VALUES ('v40-draft', '2026-10-17', "
+        "'2026-10-17T19:00:00', 'dinner', 'Chili · 350 g von 2400 g: Topf', 410, "
+        "'manual', '{}', 'local', ?, ?, 1)",
+        (STAMP, STAMP),
+    )
+    db.commit()
+
+
 # The tables of v37 (#4913), of v38 with the gut tolerance (#4925) and of the
 # live schema, with the diary day marks of v39 (#4922); v40 adds only a column
-# to nutrition_logs (#4932).
+# to nutrition_logs (#4932), v41 the pot cooks (#5000).
 V37_TABLES = tuple(sorted((*V36_TABLES, "race_fuelling_plans")))
 V38_TABLES = tuple(sorted((*V37_TABLES, "session_tolerance")))
 V39_TABLES = tuple(sorted((*V38_TABLES, "diary_day_marks")))
+V41_TABLES = tuple(sorted((*V39_TABLES, "pot_cooks")))
 
 
 def assert_training_retired(case, db, before: dict) -> None:
@@ -1253,7 +1271,7 @@ def assert_training_retired(case, db, before: dict) -> None:
                 "AND name NOT LIKE 'sqlite_%'"
             )
         ),
-        list(V39_TABLES),
+        list(V41_TABLES),
     )
     for table in V36_UNCHANGED_TABLES:
         case.assertEqual(
@@ -1321,11 +1339,11 @@ def assert_training_retired(case, db, before: dict) -> None:
     # Every diary entry keeps every value but its session link.
     names = [row[1] for row in rows("PRAGMA table_info(nutrition_logs)")]
     position = names.index("session_id")
-    # Every entry is eaten (planned 0, schema v40, #4932).
+    # Every entry is eaten (planned 0, schema v40, #4932) and links no pot (#5000).
     case.assertEqual(
         sorted(rows("SELECT * FROM nutrition_logs")),
         sorted(
-            (*row[:position], None, *row[position + 1 :], 0)
+            (*row[:position], None, *row[position + 1 :], 0, None)
             for row in before["nutrition_logs"]
         ),
     )
@@ -1462,7 +1480,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertTrue(database_schema_is_current(db))
         # The baseline's chat message goes with its table (#4404), its session,
         # streams and laps with the training tables (#4866).
-        self.assertEqual(self.user_tables(db, retired=True), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db, retired=True), list(V41_TABLES))
         # Every diary row of the baseline, value for value, without volume or
         # session (#3234).
         self.assertEqual(
@@ -1477,6 +1495,17 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             ],
             [(*row, None, None) for row in BASELINE_DIARY],
         )
+        # Every entry is eaten and links no pot (#4932, #5000); no cook is stored.
+        self.assertEqual(
+            [
+                tuple(row)
+                for row in db.execute(
+                    "SELECT DISTINCT planned, template_id FROM nutrition_logs"
+                )
+            ],
+            [(0, None)],
+        )
+        self.assertEqual(db.execute("SELECT count(*) FROM pot_cooks").fetchone()[0], 0)
         # Every product keeps its row and has no portion or package yet (#3452).
         sizes = product_sizes(db)
         self.assertGreater(len(sizes), 0)
@@ -2386,7 +2415,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertEqual(
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
-        self.assertEqual(self.user_tables(db), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM race_fuelling_plans").fetchone()[0], 0
@@ -2426,7 +2455,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertEqual(
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
-        self.assertEqual(self.user_tables(db), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM session_tolerance").fetchone()[0], 0
@@ -2495,7 +2524,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertEqual(
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
-        self.assertEqual(self.user_tables(db), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             db.execute("SELECT count(*) FROM diary_day_marks").fetchone()[0], 0
@@ -2512,9 +2541,11 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             38,
             (
                 "CREATE TABLE diary_day_marks",
-                # The v40 step runs in the same upgrade (#4932).
+                # The v40 and v41 steps run in the same upgrade (#4932, #5000).
                 "ALTER TABLE nutrition_logs ADD COLUMN planned",
                 "CREATE INDEX idx_nutrition_logs_planned",
+                "CREATE TABLE pot_cooks",
+                "ALTER TABLE nutrition_logs ADD COLUMN template_id",
             ),
         )
 
@@ -2562,7 +2593,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         self.assertEqual(
             db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
         )
-        self.assertEqual(self.user_tables(db), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
         self.assertEqual(self.table_rows(db, tables, columns), before)
         self.assertEqual(
             [
@@ -2585,8 +2616,95 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             (
                 "ALTER TABLE nutrition_logs ADD COLUMN planned",
                 "CREATE INDEX idx_nutrition_logs_planned",
+                # The v41 step runs in the same upgrade (#5000).
+                "CREATE TABLE pot_cooks",
+                "ALTER TABLE nutrition_logs ADD COLUMN template_id",
             ),
         )
+
+    def test_frozen_v40_shape_is_v39_after_its_planned_step(self):
+        db = self.connect()
+        populated_v40_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V40
+        )
+
+    def test_populated_v40_diary_keeps_every_row_without_a_pot_link(self):
+        # #5000: v41 adds the pot link and the empty cook table; every stored
+        # entry, the draft included, keeps every value and links no pot.
+        db = self.connect()
+        populated_v40_database(db)
+        tables = self.user_tables(db)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
+        entries = db.execute("SELECT count(*) FROM nutrition_logs").fetchone()[0]
+        self.assertGreater(entries, 1)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
+        self.assertEqual(self.table_rows(db, tables, columns), before)
+        self.assertEqual(
+            [
+                tuple(row)
+                for row in db.execute(
+                    "SELECT DISTINCT planned, template_id FROM nutrition_logs "
+                    "ORDER BY planned"
+                )
+            ],
+            [(0, None), (1, None)],
+        )
+        self.assertEqual(db.execute("SELECT count(*) FROM pot_cooks").fetchone()[0], 0)
+        self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        # A same-build restart changes nothing.
+        after = list(db.iterdump())
+        migrate_schema(db)
+        self.assertEqual(list(db.iterdump()), after)
+
+    def test_pot_cook_step_failing_leaves_v40_unchanged(self):
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v40_database,
+            40,
+            (
+                "CREATE TABLE pot_cooks",
+                "ALTER TABLE nutrition_logs ADD COLUMN template_id",
+            ),
+        )
+
+    def test_pot_cook_table_and_pot_link_check_their_values(self):
+        db = self.connect()
+        populated_v40_database(db)
+        migrate_schema(db)
+        insert = (
+            "INSERT INTO pot_cooks(template_id, cooked_on, cooked_weight_g, updated_at) "
+            "VALUES (?, ?, ?, ?)"
+        )
+        db.execute(insert, ("t-1", "2026-10-17", 2400, STAMP))
+        db.execute(insert, ("t-2", "2026-10-17", 50000, STAMP))
+        for row in (
+            ("t-1", "2026-10-17", 2400, STAMP),
+            ("", "2026-10-17", 2400, STAMP),
+            ("x" * 65, "2026-10-17", 2400, STAMP),
+            ("t-3", "2026-02-30", 2400, STAMP),
+            ("t-3", "17.10.2026", 2400, STAMP),
+            ("t-3", "2026-10-17", 0, STAMP),
+            ("t-3", "2026-10-17", 50001, STAMP),
+            ("t-3", "2026-10-17", "viel", STAMP),
+            ("t-3", "2026-10-17", None, STAMP),
+        ):
+            with self.subTest(row=row), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(insert, row)
+        link = "UPDATE nutrition_logs SET template_id = ? WHERE id = 'v39-meal'"
+        for value in ("t-1", None):
+            db.execute(link, (value,))
+        for value in ("", "x" * 65):
+            with self.subTest(link=value), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(link, (value,))
 
     def test_planned_column_takes_only_zero_or_one(self):
         db = self.connect()
@@ -2743,7 +2861,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         migrate_schema(db)
         db.commit()
         self.assertTrue(database_schema_is_current(db))
-        self.assertEqual(self.user_tables(db, retired=True), list(V39_TABLES))
+        self.assertEqual(self.user_tables(db, retired=True), list(V41_TABLES))
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_populated_v28_database_gains_an_empty_location_with_every_row(self):
@@ -2831,6 +2949,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v37_database,
             populated_v38_database,
             populated_v39_database,
+            populated_v40_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)

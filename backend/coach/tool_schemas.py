@@ -884,6 +884,20 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
             },
         )
     )
+    COACH_STRUCTURED_TOOLS.append(
+        _canonical_coach_tool(
+            "save_pot_cook",
+            "Store that a saved pot (a saved meal with cooked_weight_g) was cooked today (scope local_nutrition); only when the athlete says so in this message. It replaces the pot's earlier cook and sets today as the cook day; the plan pack's pot_remainders then counts the cooked grams eaten since. id is the saved meal's id from the plan pack's saved meals; cooked_weight_g is the weight of this cook as weighed (default: the saved meal's own). Never deletes.",
+            {
+                "id": {"type": "string", "minLength": 1, "maxLength": 64},
+                "cooked_weight_g": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "maximum": 50000,
+                },
+            },
+        )
+    )
     # Körper's 3-site skinfolds, with the dialog's sites and limits (#3959).
     fold = {"type": "number", "minimum": 2, "maximum": 80}
     skinfold_tools = (

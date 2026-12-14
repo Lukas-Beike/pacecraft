@@ -586,6 +586,23 @@ The system SHALL let the athlete mark a diary day `complete` or `exclude` for th
 
 Evidence: `backend/nutrition/diary_day_marks.py`, `backend/nutrition/energy_balance.py::day_reason`; `tests/test_nutrition_day_marks.py`, `tests/test_energy_balance.py`.
 
+### Requirement: Pot remainders
+The system SHALL let the athlete record that a saved pot (a saved meal with `cooked_weight_g`) was cooked today with the weighed cooked weight (schema v41, #5000); the app (`POST /api/nutrition/pot-cook`, "Heute gekocht") and the Schreibend MCP credential (`save_pot_cook`) store it with receipt and undo, a new cook replacing the earlier one. The plan pack lists the pots cooked in the last 3 days with their remainder.
+
+#### Scenario: The remainder
+- **WHEN** a pot is listed
+- **THEN** `remaining_g` is the cooked weight minus the cooked grams of the pot eaten since the cook day; an entry logged from the pot carries its id, an earlier entry is matched by the saved meal's name before " · " and counted in `name_derived_g`, and an entry whose grams cannot be read is counted in `unknown_entries`; its draft meals are `planned_g`, never subtracted; `use_by` is the cook day + 3 days; the note says it holds only when every portion is logged.
+
+#### Scenario: A portion is eaten
+- **WHEN** a pot of 2400 g was cooked today and 350 g of it and a quarter of it are logged
+- **THEN** its remainder is 2400 − 350 − 600 g, a later cook resets it, and entries before the cook day count nowhere.
+
+#### Scenario: A pot is gone
+- **WHEN** the remainder reaches 0 or the day is after `use_by`
+- **THEN** the pack no longer lists the pot and the dialog reads "Kein Kochtag eingetragen.".
+
+Evidence: `backend/nutrition/pot_cooks.py`; `tests/test_nutrition_pot_cooks.py`, `tests/nutrition-meal-compose.test.cjs`, `e2e/saved-meals.spec.js`.
+
 ### Requirement: The check of a proposed meal day
 The MCP read tool `check_meal_plan` SHALL return the exact sums of a proposed day of today to today + 7 (saved products, saved meals or stated values), with what the day already holds, against the day's targets and session windows (#4932); it reads only local records and stores nothing.
 

@@ -170,6 +170,8 @@ class FrequentMealsService:
         }
         entry = normalize_nutrition_entry(raw, local_now_factory=self._local_now)
         entry["id"] = uuid.uuid4().hex
+        # A copy of a pot's portion stays one of that pot (#5000).
+        entry["template_id"] = source.get("template_id")
         created = self._nutrition_repository.create(db, entry)
         change_history.record_change(
             db, ENTITY_TYPE, str(created["id"]), "create", None, created

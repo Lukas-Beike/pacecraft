@@ -176,13 +176,14 @@ class UncertainMealFlagTests(unittest.TestCase):
         assert current is not None
         self.assertIs(current["estimate_uncertain"], False)
         # A row from before the flag also predates the v32 volume and session
-        # the chosen-link mark (#4912) and the draft mark (#4932).
+        # the chosen-link mark (#4912), the draft mark (#4932) and the pot link (#5000).
         later = {
             "estimate_uncertain",
             "volume_ml",
             "session_id",
             "session_chosen",
             "planned",
+            "template_id",
         }
         legacy = {k: v for k, v in current.items() if k not in later}
         self.assertIn(

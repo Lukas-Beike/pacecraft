@@ -66,6 +66,8 @@ _LOCAL_WRITES = {
     "save_session_tolerance",
     # The athlete's mark of one diary day (#4922).
     "set_diary_day_mark",
+    # The cook of one saved pot (#5000).
+    "save_pot_cook",
     "save_skinfolds",
     "update_nutrition_entry",
 }

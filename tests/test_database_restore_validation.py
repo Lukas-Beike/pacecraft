@@ -38,6 +38,8 @@ RELEASED_STEPS = (
     migrations._session_tolerance,
     # v39, before the draft meal column of #4932.
     migrations._diary_day_marks,
+    # v40, before the pot cooks of #5000.
+    migrations._planned_entries,
 )
 
 
@@ -199,8 +201,9 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
         # v37 is production's since 3.0.9, before the gut tolerance of #4925.
         # v38 is the release before the diary day marks of #4922.
         # v39 is the release before the draft meals of #4932.
+        # v40 is production's since 3.0.14, before the pot cooks of #5000.
         for version in (
-            26, 28, 31, 32, 33, 34, 35, 36, 37, 38, 39, CURRENT_SCHEMA_VERSION
+            26, 28, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, CURRENT_SCHEMA_VERSION
         ):  # fmt: skip
             with self.subTest(version=version):
                 self.assert_backup_upgrades(version)
@@ -240,7 +243,7 @@ class DatabaseRestoreValidationTests(unittest.TestCase):
                     "'weight', 72.5, 'kg', 'athlete_entered', 'manual', NULL, "
                     "'2026-10-15', 'Lokal', 1, 'now', 'now')"
                 )
-                if version in (31, 32, 33, 34, 35, 36, 37, 38, 39):
+                if version in (31, 32, 33, 34, 35, 36, 37, 38, 39, 40):
                     for step in RELEASED_STEPS[: version - 26]:
                         step(connection)
                     connection.execute(f"PRAGMA user_version = {version}")

@@ -1082,7 +1082,7 @@ NUTRITION_MACRO_FIELDS = ("carbs_g", "protein_g", "fat_g")
 _NUTRITION_ENTRY_COLUMNS = (
     "id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, "
     "fat_g, source, nutrition_basis, sync_state, created_at, updated_at, "
-    "logged_time_known, volume_ml, session_id, planned"
+    "logged_time_known, volume_ml, session_id, planned, template_id"
 )
 
 
@@ -1176,8 +1176,8 @@ class NutritionRepository:
         now = self._now()
         entry_id = str(entry["id"])
         db.execute(
-            "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, fat_g, source, nutrition_basis, sync_state, created_at, updated_at, logged_time_known, volume_ml, session_id, planned) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO nutrition_logs(id, meal_date, logged_at, meal_type, description, kcal, carbs_g, protein_g, fat_g, source, nutrition_basis, sync_state, created_at, updated_at, logged_time_known, volume_ml, session_id, planned, template_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 entry_id,
                 entry["meal_date"],
@@ -1197,6 +1197,7 @@ class NutritionRepository:
                 entry.get("volume_ml"),
                 entry.get("session_id"),
                 1 if entry.get("planned") is True else 0,
+                entry.get("template_id"),
             ),
         )
         return self.get(db, entry_id) or entry
@@ -1216,7 +1217,7 @@ class NutritionRepository:
         if not existing:
             return None
         cursor = db.execute(
-            "UPDATE nutrition_logs SET meal_date=?, logged_at=?, meal_type=?, description=?, kcal=?, carbs_g=?, protein_g=?, fat_g=?, source=?, nutrition_basis=?, sync_state=?, logged_time_known=?, volume_ml=?, session_id=?, planned=?, updated_at=? "
+            "UPDATE nutrition_logs SET meal_date=?, logged_at=?, meal_type=?, description=?, kcal=?, carbs_g=?, protein_g=?, fat_g=?, source=?, nutrition_basis=?, sync_state=?, logged_time_known=?, volume_ml=?, session_id=?, planned=?, template_id=?, updated_at=? "
             "WHERE id=?",
             (
                 entry["meal_date"],
@@ -1235,6 +1236,8 @@ class NutritionRepository:
                 entry.get("session_id"),
                 # An update keeps a draft a draft unless it names the state.
                 1 if entry.get("planned", existing["planned"]) is True else 0,
+                # An edit keeps the pot an entry was logged from (#5000).
+                entry.get("template_id", existing["template_id"]),
                 now,
                 entry_id,
             ),

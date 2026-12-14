@@ -41,6 +41,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V37,
     SHAPE_SCHEMA_V38,
     SHAPE_SCHEMA_V39,
+    SHAPE_SCHEMA_V40,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1085,6 +1086,24 @@ def _planned_entries(db: Any) -> None:
     execute_ddl(db, _V40_PLANNED_ENTRIES_DDL)
 
 
+# Frozen copy of the v41 pot cook table and the pot link of a diary entry (#5000);
+# the live DDL may change later.
+_V41_POT_COOKS_DDL: Final = """
+    CREATE TABLE pot_cooks (
+        template_id TEXT PRIMARY KEY CHECK (length(template_id) BETWEEN 1 AND 64),
+        cooked_on TEXT NOT NULL CHECK (cooked_on IS date(cooked_on)),
+        cooked_weight_g REAL NOT NULL CHECK (typeof(cooked_weight_g) IN ('integer', 'real') AND cooked_weight_g > 0 AND cooked_weight_g <= 50000),
+        updated_at TEXT NOT NULL
+    );
+    ALTER TABLE nutrition_logs ADD COLUMN template_id TEXT CHECK (template_id IS NULL OR length(template_id) BETWEEN 1 AND 64)"""
+
+
+def _pot_cooks(db: Any) -> None:
+    """Schema v41: an empty table for the cooks of saved pots and the pot link of
+    a diary entry (#5000); every stored entry keeps every value, its link NULL."""
+    execute_ddl(db, _V41_POT_COOKS_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1100,5 +1119,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V36: (SHAPE_SCHEMA_V37, _race_fuelling_plans),
     SHAPE_SCHEMA_V37: (SHAPE_SCHEMA_V38, _session_tolerance),
     SHAPE_SCHEMA_V38: (SHAPE_SCHEMA_V39, _diary_day_marks),
-    SHAPE_SCHEMA_V39: (SHAPE_CURRENT, _planned_entries),
+    SHAPE_SCHEMA_V39: (SHAPE_SCHEMA_V40, _planned_entries),
+    SHAPE_SCHEMA_V40: (SHAPE_CURRENT, _pot_cooks),
 }
