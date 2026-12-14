@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from backend import change_history
 from backend.athlete.profile import ProfileService
 from backend.errors import NOT_FOUND_ERROR, AppError
 from backend.http_api.route_table import Access, Route, RouteRequest
@@ -259,7 +260,9 @@ class AthletePutRoutes:
         (#3640): Körper enters them (`/api/body/weight`, `/api/body/body-fat`,
         skinfolds); a sent value is ignored and the stored one stays as data.
 
-        Response: 200 with the saved profile (every field as a string).
+        Response: 200 with the saved profile (every field as a string) and
+        `change`, the undo reference of the save (`id`, `entity_type`, `action`,
+        `after_hash`, #5024), null when nothing changed.
 
         Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
         "Unbekannte bevorzugte Quelle; erlaubt: garmin oder leer."; 400
@@ -271,8 +274,11 @@ class AthletePutRoutes:
         payload = handler.read_json()
         profile = self._profile_service()
         with (
+            change_history.collect_changes() as changes,
             profile.mutation_coordinator,
             self._database_manager().unit_of_work(),
         ):
             result = profile.patch(payload)
-        handler.send_json(200, result)
+        # The undo reference of the save, so a Körper dialog can offer
+        # "Rückgängig" (#5024); none when nothing changed.
+        handler.send_json(200, {**result, "change": changes[0] if changes else None})

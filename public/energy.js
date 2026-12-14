@@ -63,18 +63,50 @@ function openMealCountDialog() {
   document.querySelector("#mealCountDialog").showModal();
 }
 
-// A profile patch, saved at once; the change history keeps it.
+// A Körper dialog's profile save (#5024): the saved profile without its receipt, and the toast with
+// "Rückgängig", which takes the save back through the change history and draws the profile again.
+async function saveProfilePatch(patch) {
+  const { change, ...saved } = await api("/api/profile", { method: "PUT", body: JSON.stringify(patch) });
+  if (state.data) state.data.profile = saved;
+  return change;
+}
+
+function showProfileReceipt(message, change, redraw) {
+  toast(message);
+  if (!change?.id) return;
+  const undo = h("button", { type: "button", className: "message-undo" }, "Rückgängig");
+  undo.addEventListener("click", async () => {
+    setSaving(undo, true);
+    try {
+      await api("/api/change-history/undo", { method: "POST", body: JSON.stringify({ change_id: change.id, expected_current_hash: change.after_hash }) });
+      const { profile } = await api("/api/profile");
+      if (state.data) state.data.profile = profile;
+      redraw();
+      toast("Zurückgenommen.");
+    } catch (error) {
+      setSaving(undo, false);
+      toast(error.message, true);
+    }
+  });
+  document.querySelector("#toast")?.append(undo);
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(hideToast, 10000);
+}
+
+function redrawMealCountRow() {
+  const row = document.querySelector("#mealCountRow");
+  if (row) row.replaceWith(mealCountRow());
+}
+
 async function saveMealCount(form) {
   const button = document.querySelector("#mealCountDialogSave");
   setSaving(button, true);
   try {
     const patch = Object.fromEntries(MEAL_COUNT_FIELDS.map((name) => [name, form.elements[name].value.trim()]));
-    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify(patch) });
-    if (state.data) state.data.profile = saved;
+    const change = await saveProfilePatch(patch);
     document.querySelector("#mealCountDialog").close();
-    toast("Mahlzeiten pro Tag gespeichert.");
-    const row = document.querySelector("#mealCountRow");
-    if (row) row.replaceWith(mealCountRow());
+    redrawMealCountRow();
+    showProfileReceipt("Mahlzeiten pro Tag gespeichert.", change, redrawMealCountRow);
   } catch (error) {
     document.querySelector("#mealCountDialogStatus").textContent = error.message;
     setSaving(button, false);
@@ -338,8 +370,7 @@ function energyLearnedLine(read) {
 async function saveLearnedCheck(day, button) {
   setSaving(button, true);
   try {
-    const saved = await api("/api/profile", { method: "PUT", body: JSON.stringify({ learned_everyday_checked: day }) });
-    if (state.data) state.data.profile = saved;
+    await saveProfilePatch({ learned_everyday_checked: day });
     resetEnergy();
     renderDiaryEnergy();
     toast(day ? "Übriger Alltag übernommen." : "Übriger Alltag zurückgenommen.");

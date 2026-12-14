@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, Mock, call
 
 from support import dispatch_route
 
+from backend import change_history
 from backend.errors import AppError
 from backend.http_api.athlete_put import AthletePutRoutes
 
@@ -37,6 +38,28 @@ class AthletePutRoutesTests(unittest.TestCase):
         )
         unit_of_work.__exit__.assert_called_once()
 
+    def test_a_profile_save_answers_its_undo_reference(self) -> None:
+        # #5024: the Körper dialogs show the save's receipt with "Rückgängig".
+        reference = {"id": "c1", "entity_type": "profile", "action": "update"}
+
+        def patch(_value: dict[str, str]) -> dict[str, str]:
+            collected = change_history._collected_changes.get()
+            assert collected is not None
+            collected.append(reference)
+            return {"name": "Example"}
+
+        self.handler.read_json.return_value = {"name": "Example"}
+        self.profile.patch.side_effect = patch
+        dispatch_route(self.routes, self.handler, "/api/profile", method="PUT")
+        self.assertEqual(
+            {"name": "Example", "change": reference},
+            self.handler.send_json.call_args.args[1],
+        )
+        # Nothing changed: no reference.
+        self.profile.patch.side_effect = lambda _value: {"name": "Example"}
+        dispatch_route(self.routes, self.handler, "/api/profile", method="PUT")
+        self.assertIsNone(self.handler.send_json.call_args.args[1]["change"])
+
     def test_athlete_context_route_is_gone(self) -> None:
         self.assertFalse(
             dispatch_route(
@@ -60,7 +83,8 @@ class AthletePutRoutesTests(unittest.TestCase):
         self.profile_factory.assert_called_once_with()
         self.profile.patch.assert_called_once_with(payload)
         self.handler.read_json.assert_called_once_with()
-        self.handler.send_json.assert_called_once_with(200, result)
+        # A mocked patch records no change, so the receipt is empty (#5024).
+        self.handler.send_json.assert_called_once_with(200, {**result, "change": None})
 
     def test_body_routes_exist_only_with_their_services(self) -> None:
         for path, method in (
