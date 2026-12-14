@@ -1939,7 +1939,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         # #5004: a copy and an applied template are tracked drafts; a saved type
         # needs replace and the turn of a template save has no whole-turn undo.
         today = server.ATHLETE_CLOCK.now().date()
-        yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
+        yesterday = today - timedelta(days=1)
         eaten = server.APP.nutrition.diary_service().log_meal(
             {
                 "meal_date": yesterday.isoformat(),
