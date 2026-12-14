@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -128,6 +128,8 @@ def _reads(**overrides: Any) -> mp.PlanReads:
 
     values: dict[str, Any] = {
         "today": lambda: TODAY,
+        # Late evening: no draft of the test days is past yet (#5032).
+        "now": lambda: datetime(2026, 12, 12, 23, 59, tzinfo=UTC),
         "weight_kg": lambda: 70.0,
         "energy_goal": lambda: "lose",
         "workouts": lambda day: [RIDE] if day.isoformat() == RIDE["date"] else [],
@@ -714,6 +716,47 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(526, result["total"]["kcal"])
         self.assertIsNone(result["total"]["fat_g"])
         self.assertEqual(2700, result["targets"]["kcal"])
+
+    def test_todays_past_drafts_count_nowhere_and_are_named_missed(self) -> None:
+        # #5032: at 12:00 today the 08:00 draft was not taken over (the meal was
+        # logged by hand); only the 19:00 and the untimed draft still count.
+        today = TODAY.isoformat()
+        drafts = [
+            _entry(today, "08:00", id="past", kcal=700),
+            _entry(today, "19:00", id="ahead", kcal=900),
+            _entry(today, "10:00", id="untimed", kcal=100, logged_time_known=False),
+        ]
+        service = mp.MealPlanService(
+            _reads(
+                drafts=lambda start, end: drafts,
+                now=lambda: datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
+            )
+        )
+        found = service.draft_day(TODAY)
+        assert found is not None
+        self.assertEqual(1000, found["proposed"]["kcal"])
+        self.assertEqual(["past"], found["missed"])
+        day = service.facts()["days"][0]
+        self.assertEqual(
+            ["ahead", "untimed"], [d["id"] for d in day["drafts"]["entries"]]
+        )
+        self.assertEqual(1000, day["drafts"]["kcal"])
+        self.assertEqual(["past"], [d["id"] for d in day["missed_drafts"]])
+        # Before 08:00 every draft still counts, and none is missed.
+        early = mp.MealPlanService(
+            _reads(
+                drafts=lambda start, end: drafts,
+                now=lambda: datetime(2026, 12, 12, 7, 59, tzinfo=UTC),
+            )
+        ).draft_day(TODAY)
+        assert early is not None
+        self.assertEqual((1700, []), (early["proposed"]["kcal"], early["missed"]))
+        self.assertTrue(
+            mp.past_draft(drafts[0], datetime(2026, 12, 12, 8, 1, tzinfo=UTC))
+        )
+        self.assertFalse(
+            mp.past_draft(drafts[2], datetime(2026, 12, 12, 23, 0, tzinfo=UTC))
+        )
 
     def test_a_draft_day_is_checked_exactly_like_the_same_proposal(self) -> None:
         # #4978: the diary's line and check_meal_plan give one answer.

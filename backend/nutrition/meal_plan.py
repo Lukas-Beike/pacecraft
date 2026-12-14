@@ -598,6 +598,19 @@ def _sums(items: Iterable[Mapping[str, Any]]) -> dict[str, float | None]:
     }
 
 
+def past_draft(entry: Mapping[str, Any], now: datetime) -> bool:
+    """Whether a draft of today was not taken over by its time (athlete,
+    2026-12-14, #5032): it counts nowhere and the diary greys it as "nicht
+    übernommen" until it expires at the day's end. A draft without a time is
+    still ahead, and so is every draft of a later day."""
+    clock = _clock(entry)
+    return (
+        clock is not None
+        and str(entry.get("meal_date")) == now.date().isoformat()
+        and clock < now.strftime("%H:%M")
+    )
+
+
 def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]:
     """A day's draft meals (#4932) with their sums, outside every total."""
     found = [d for d in drafts if d.get("meal_date") == day.isoformat()]
@@ -982,6 +995,9 @@ class PlanReads:
     """The reads the meal plan facts need; each opens its own transaction."""
 
     today: Callable[[], date]
+    # The athlete's local time now: today's drafts whose time has passed and
+    # that were not taken over count nowhere (#5032).
+    now: Callable[[], datetime]
     weight_kg: Callable[[], float | None]
     energy_goal: Callable[[], str | None]
     # The planned workouts of a day (the Intervals.icu window's rows).
@@ -1060,7 +1076,11 @@ class MealPlanService:
         history = self._reads.entries(
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
         )
-        drafts = self._reads.drafts(today, days[-1])
+        now = self._reads.now()
+        # Today's drafts past their time count nowhere (#5032); they are named.
+        every = self._reads.drafts(today, days[-1])
+        missed = [d for d in every if past_draft(d, now)]
+        drafts = [d for d in every if not past_draft(d, now)]
         planned = self._reads.planned_targets()
         hints = self._reads.food_hints(
             food_groups.food_ids([*eaten, *history, *drafts])
@@ -1082,6 +1102,11 @@ class MealPlanService:
                         else {}
                     ),
                     "drafts": _drafts_of(own, day),
+                    **(
+                        {"missed_drafts": _drafts_of(missed, day)["entries"]}
+                        if day == today and missed
+                        else {}
+                    ),
                     "groups": food_groups.group_report(meals[day], hints),
                     **({"target_changed": changed} if changed else {}),
                 }
@@ -1157,9 +1182,12 @@ class MealPlanService:
         today + 7 or without drafts."""
         if day not in self._days():
             return None
-        drafts = self._reads.drafts(day, day)
-        if not drafts:
+        every = self._reads.drafts(day, day)
+        if not every:
             return None
+        # Today's drafts past their time count nowhere (#5032).
+        now = self._reads.now()
+        drafts = [d for d in every if not past_draft(d, now)]
         items = [
             {**d, "at": d.get("logged_at") if d.get("logged_time_known") else None}
             for d in drafts
@@ -1168,7 +1196,11 @@ class MealPlanService:
         changed = target_changed(
             drafts, self._reads.planned_targets(), checked["targets"]
         )
-        return {**checked, **({"target_changed": changed} if changed else {})}
+        return {
+            **checked,
+            "missed": [str(d.get("id")) for d in every if past_draft(d, now)],
+            **({"target_changed": changed} if changed else {}),
+        }
 
     def day_target(self, day: date) -> dict[str, Any] | None:
         """``day``'s kcal target and carbohydrate range now, kept with a saved

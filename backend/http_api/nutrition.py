@@ -15,7 +15,7 @@ from backend.nutrition.diary_day_marks import DiaryDayMarkService
 from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_library import NutritionMealLibraryService
-from backend.nutrition.meal_plan import MealPlanService
+from backend.nutrition.meal_plan import MealPlanService, past_draft
 from backend.nutrition.models import validate_iso_date
 from backend.nutrition.pot_cooks import PotCookService
 from backend.nutrition.race_plan import RaceFuellingPlanService
@@ -72,8 +72,13 @@ class NutritionGetRoutes:
     def _day_summary(self, date_param: str) -> dict[str, Any]:
         diary = self._diary_service()
         summary = diary.sync_status.get_day_summary(date_param)
-        # The day's draft meals, outside every total (#4932).
-        summary["drafts"] = diary.drafts(str(summary["date"]))
+        # The day's draft meals, outside every total (#4932); today's past their
+        # time are `missed` and count nowhere, not even in the plan (#5032).
+        now = self._local_now()
+        summary["drafts"] = [
+            {**draft, "missed": past_draft(draft, now)}
+            for draft in diary.drafts(str(summary["date"]))
+        ]
         summary["plan"] = self._plan_of(summary)
         if self._macro_context is None:
             return summary

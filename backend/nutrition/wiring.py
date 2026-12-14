@@ -745,6 +745,7 @@ def build_nutrition(
         return MealPlanService(
             PlanReads(
                 today=today,
+                now=ctx.clock.now,
                 weight_kg=partial(_current_weight_kg, ctx, calendar),
                 energy_goal=lambda: ctx.athlete_profile.get().get("energy_goal"),
                 workouts=calendar.workouts,
