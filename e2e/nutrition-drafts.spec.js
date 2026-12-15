@@ -76,6 +76,9 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
           fat_g: { value: 100, target: [60, 90], status: "above", by: 10 },
         },
         protein_target: { value: 140, target: 140, difference: 0 },
+        // #4997: energy availability and the planned deficit stand in the same grid, six tiles.
+        energy_availability: { kcal_per_kg_ffm: 38, training_kcal_estimate: 600, status: "below_45" },
+        planned_deficit: { kcal: 300, protected: false },
       },
     } });
   });
@@ -86,11 +89,17 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(missed).toContainText("nicht übernommen");
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 900 kcal");
   const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
-  await expect(tiles).toHaveCount(4);
+  await expect(tiles).toHaveCount(6);
   await expect(tiles.nth(0)).toContainText("Ziel ganzer Tag 3.758 kcal · noch 858 kcal");
   await expect(tiles.nth(1)).toContainText("Ziel ganzer Tag 420–700 g · noch 120 g");
   await expect(tiles.nth(2)).toContainText("Ziel ganzer Tag 140 g · erreicht");
   await expect(tiles.nth(3)).toContainText("Ziel ganzer Tag 60–90 g · 10 g darüber");
+  await expect(tiles.nth(4)).toContainText("Energieverfügbarkeit");
+  await expect(tiles.nth(4)).toContainText("38 kcal/kg");
+  await expect(tiles.nth(4)).toContainText("geplant · unter 45 · Training geschätzt");
+  await expect(tiles.nth(5)).toContainText("Defizit geplant");
+  await expect(tiles.nth(5)).toContainText("300 kcal");
+  await expect(tiles.nth(5)).toContainText("kein geschützter Tag");
   // The tiles keep their words inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
@@ -285,9 +294,14 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   const card = page.locator(".nutrition-card.nutrition-draft", { hasText: "Entwurf Skyr" });
   await expect(card).toContainText("Entwurf");
   await expect(card).toContainText("180 kcal");
-  // The plan of the day: four tiles, each with its target and a word.
+  // The plan of the day: four tiles, each with its target and a word; the seeded data (body fat, a priced
+  // session) adds the energy availability tile (#4997), a "lose" goal the deficit tile.
   const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
-  await expect(tiles).toHaveCount(4);
+  // The same day read through the API says which of the two extra tiles the server's plan carries.
+  const { plan } = await page.evaluate(() => api(`/api/nutrition/day?date=${addDateKey(todayIso(), 1)}`));
+  await expect(tiles).toHaveCount(4 + (plan.energy_availability ? 1 : 0) + (plan.planned_deficit ? 1 : 0));
+  await expect(tiles.filter({ hasText: "Energieverfügbarkeit" })).toHaveCount(plan.energy_availability ? 1 : 0);
+  await expect(tiles.filter({ hasText: "Defizit geplant" })).toHaveCount(plan.planned_deficit ? 1 : 0);
   await expect(tiles.first()).toContainText("Energie");
   await expect(tiles.nth(1)).toContainText("Kohlenhydrate");
   // The week's food groups come from the real read (#4993): five floors, and the new product's draft says "neu".

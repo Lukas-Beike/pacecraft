@@ -293,6 +293,21 @@ def _expected_today(
     )
 
 
+def _training_kcal(
+    rows: Sequence[Mapping[str, Any]],
+    outlined: str | None,
+    planned_kcal: float | None,
+    today: bool,
+) -> float | None:
+    """A day's training energy for the meal plan's energy availability (#4997):
+    the planned units' net kcal, None when one is unpriced; today's at least the
+    sport counted so far, as the day's expected total takes it."""
+    if planned_kcal is None or not today:
+        return planned_kcal
+    row = next((r for r in rows if r["source"] == outlined), None)
+    return max(planned_kcal, ((row or {}).get("split") or {}).get("sport_kcal") or 0)
+
+
 def _comparison(
     errors: Mapping[str, Sequence[float | None]], windows: Sequence[EnergyWindow]
 ) -> tuple[dict[str, float], str | None, dict[str, Any]]:
@@ -899,7 +914,8 @@ def energy_view(
                             day_window.end,
                             n > 0,
                         ),
-                        "deficit_kcal": _day_deficit(
+                        "training_kcal": _training_kcal(rows, outlined, kcal, n == 0),
+                        **_day_deficit(
                             goal,
                             ceiling,
                             day_window.end + timedelta(days=n),
@@ -1352,13 +1368,15 @@ def _day_deficit(
     day: date,
     protected: Mapping[date, Mapping[str, Any]] | None,
     gap: float | None,
-) -> int | None:
-    """The goal "lose"'s deficit of ``day`` from its week's schedule, else None."""
+) -> dict[str, Any]:
+    """The goal "lose"'s deficit of ``day`` from its week's schedule with its
+    protection and reason (#4997), else a deficit of None."""
     week = _week_schedule(profile, ceiling, day, protected, gap)
     found = (week or {}).get("days") or ()
-    return next(
-        (d["deficit_kcal"] for d in found if d["date"] == day.isoformat()), None
-    )
+    row = next((d for d in found if d["date"] == day.isoformat()), None)
+    if row is None:
+        return {"deficit_kcal": None}
+    return {key: row[key] for key in ("deficit_kcal", "protected", "reason")}
 
 
 def _energy_goal(

@@ -700,8 +700,11 @@ holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
 `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
 `target`, `status` below, within, above or unknown), `protein_target` and
 `targets`, as the MCP tool `check_meal_plan` returns them for the same day,
-and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
-since the day's drafts were saved (#4994).
+`energy_availability` (`kcal_per_kg_ffm`, `training_kcal_estimate`, `status`
+below_30, below_45 or null) when the fat-free mass and the day's training
+estimate are known, `planned_deficit` (`kcal`, `protected` where true,
+`reason`) with the goal "lose" (#4997), and `target_changed` (`planned_with`, `now`,
+`fields`) when the target moved since the day's drafts were saved (#4994).
 
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
 an invalid `date`.
