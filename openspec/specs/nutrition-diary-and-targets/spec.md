@@ -507,6 +507,15 @@ The profile SHALL hold the meals (1 to 6) and snacks (0 to 4) a meal plan has on
 
 Evidence: `backend/athlete/profile.py::MEAL_COUNT_FIELDS`; `backend/nutrition/meal_plan.py::meal_structure`; `tests/test_nutrition_meal_plan.py`; `e2e/energy.spec.js`.
 
+### Requirement: A day's fibre in the meal plan
+Each meal plan day and `check_meal_plan` SHALL give the day's fibre from known values with the count of entries without fibre (#4998): a floor of 30 g (DGE), reached only from known grams; on a race day and the day before no floor and a note above 15 g; on a day with a session of 90 minutes or more a note above 25 g. The bundled BLS carries total fibre.
+
+#### Scenario: The evening before a race
+- **WHEN** the day before a race holds 18 g of known fibre
+- **THEN** it has no floor and its note reads above 15 g.
+
+Evidence: `backend/nutrition/meal_plan.py::fibre_check`; `tests/test_nutrition_meal_plan.py`; `tools/extract_bls.py`.
+
 ### Requirement: Today's past drafts
 For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; "Offene Kalorien" names "Ziel bis jetzt".
 
@@ -515,6 +524,15 @@ For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only 
 - **THEN** the plan sums 2,000 + 900 kcal and the 08:00 draft is greyed "nicht übernommen".
 
 Evidence: `backend/nutrition/meal_plan.py::past_draft`; `tests/test_nutrition_meal_plan.py`; `e2e/nutrition-drafts.spec.js`.
+
+### Requirement: Carbohydrates the evening before a long or hard session
+A meal plan day whose next day has a planned session of at least 90 minutes or at least 85 % intensity SHALL carry `evening_before` with its reason (long or hard) and 1.5 g/kg carbohydrate in g (athlete, 2026-12-15, #4999). `check_meal_plan` SHALL then report `evening_carbs`: the dinner items' carbohydrate against 1.5 g/kg as a note, unknown without carbohydrate or weight. The day's carbohydrate range SHALL stay unchanged.
+
+#### Scenario: A long ride tomorrow
+- **WHEN** tomorrow holds a 2 h ride and a 70 kg athlete's dinner has 80 g carbohydrate
+- **THEN** today carries `evening_before` with 105 g, and the check reports 1.14 g/kg with `below` true; a 45 min easy ride tomorrow marks nothing.
+
+Evidence: `backend/nutrition/meal_plan.py::evening_before`, `backend/nutrition/meal_plan.py::evening_carbs`; `tests/test_nutrition_meal_plan.py`.
 
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
@@ -545,6 +563,62 @@ The meal plan facts SHALL rank usual meals and foods by the ISO weeks they were 
 - **THEN** `variety` lists it, unless the saved meal is a pot (has a cooked weight).
 
 Evidence: `backend/nutrition/food_groups.py`; `backend/nutrition/meal_plan.py::usual_meals`, `backend/nutrition/meal_plan.py::group_windows`, `backend/nutrition/meal_plan.py::variety`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
+
+### Requirement: Dairy, oily fish and iron carriers per week
+The plan pack's `groups.week` and `groups.last_7_days` SHALL carry `carriers` (#5005): dairy (milk, products, calcium-fortified plant drinks) in portions against 14, oily fish against 1, and the grams of the iron carriers (meat, legumes, whole grain, leafy vegetables) without a target. A target SHALL read `reached` from known portions only; each day's `groups`, also in `check_meal_plan`, SHALL carry the day's known portions. No blood value and no mg SHALL be named.
+
+#### Scenario: Unknown is never a portion
+- **WHEN** the week holds 3250 ml of milk (13 portions of 250 g) and a draft without a food
+- **THEN** dairy is `open` at 13.0 of 14 and `unknown` counts the draft; with 3500 ml it is `reached`.
+
+Evidence: `backend/nutrition/food_groups.py::carrier`, `backend/nutrition/meal_plan.py::group_window`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
+
+### Requirement: Plan versus actual counters for the Coach
+The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change history of the last 56 days without a schema: per product, database food or saved meal how often its drafts were planned, eaten, changed, expired or removed, with `window_days` and `since`. An item whose drafts expired or were removed three times in the last 28 days and that was not eaten since the oldest of them SHALL rank behind the habits in `usual_meals` and `usual_foods`. The app SHALL show nothing of it.
+
+#### Scenario: Planned and never eaten
+- **WHEN** a product's drafts expired three times in four weeks and none was eaten
+- **THEN** it carries `planned_not_eaten` 3 and ranks behind the habits; once a draft of it is eaten, or the product is logged directly on or after the oldest lost draft's day, the mark is gone.
+
+Evidence: `backend/nutrition/meal_plan.py::plan_counters`, `backend/nutrition/meal_plan.py::plan_vs_actual`, `backend/change_history.py::entity_changes`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition.py`.
+
+### Requirement: Favourites, exclusions and new foods in meal plans
+The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list, a usual meal with only excluded components included (#4993). `check_meal_plan` SHALL resolve a `food_id` item from stored data without network or write and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
+
+#### Scenario: Not suggested
+- **WHEN** a starred product is marked "nicht vorschlagen"
+- **THEN** it leaves `favorites`, `usual_meals`, `usual_foods` and `saved_meals` and is named in `not_suggested`; clearing the flag brings it back.
+
+#### Scenario: A stored food is checked offline
+- **WHEN** a day holds a `food_id` of an Open Food Facts food stored 200 days ago
+- **THEN** the check uses the stored values and calls no database; an unstored id answers 404.
+
+#### Scenario: A new food
+- **WHEN** a draft holds a product no confirmed meal used
+- **THEN** it names the product in `new_foods` and counts once in `new_dishes_planned`; after a confirmed meal used the product, neither shows it.
+
+#### Scenario: Referenced and own values
+- **WHEN** a day holds 50 g of a database oat food by `food_id` and an item with stated numbers
+- **THEN** the first has the database's 174 kcal and `values` `referenced`, the second `own`.
+
+Evidence: `backend/nutrition/meal_plan.py::favorites`, `backend/nutrition/meal_plan.py::new_foods`; `backend/nutrition/catalog.py::set_not_suggest`, `backend/nutrition/meal_library.py::set_template_flag`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition_history.py`.
+
+### Requirement: Food groups, favourites and new dishes in the app
+The diary SHALL list the weekly food-group floors of the plan week below "Tag mit Plan" from its own read after the day is drawn, never from the day's read, and leave the list out when that read fails (#4993). A draft with a never-eaten food SHALL carry the chip "neu". Product and saved-meal cards SHALL toggle the star and "Nicht vorschlagen", and an own product SHALL take a "Lebensmittelgruppe".
+
+#### Scenario: Floors below the tiles
+- **WHEN** a day with drafts is drawn
+- **THEN** `GET /api/nutrition/plan/groups` is read for it and each floor shows "<known> von <floor> g" with a bar capped at the floor; a failing read leaves no list and no message.
+
+#### Scenario: Excluded in the list
+- **WHEN** the athlete presses ⊘ on a product card
+- **THEN** the card shows "nicht vorschlagen" and the receipt offers "Rückgängig".
+
+#### Scenario: A draft becomes a saved meal
+- **WHEN** the athlete presses "Als Mahlzeit speichern" on a draft
+- **THEN** the composer opens with the draft's name, foods and amounts; saving is the usual template save.
+
+Evidence: `public/nutrition.js::nutritionGroupList`, `public/nutrition.js::nutritionFlagButton`, `public/nutrition-templates.js::openNutritionComposeFromDraft`; `backend/nutrition/meal_plan.py::draft_groups`, `backend/nutrition/catalog.py::_manual_group`; `tests/nutrition-history.test.cjs`, `tests/nutrition-lookup-status.test.cjs`, `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`, `e2e/nutrition.spec.js`.
 
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.

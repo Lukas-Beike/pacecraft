@@ -801,6 +801,60 @@ function renderNutritionDay(day) {
   const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
   cards.sort(([a], [b]) => String(a.logged_at).localeCompare(String(b.logged_at)));
   document.querySelector("#nutritionEntries").replaceChildren(...cards.map(([, card]) => card));
+  // The week's food groups and the new dishes come after the day is drawn, from their own read (#4993, #4732).
+  if (drafts.length && day.plan) void renderNutritionPlanGroups(day);
+}
+
+// The weekly floors of "Tag mit Plan" (#4993), one row per floor: what the plan week (today to today + 6, eaten
+// and planned) holds of it by the known grams, against the floor, with a bar capped at the floor. A floor not yet
+// reached says how many meals are unknown, as the known grams alone may fall short. No verdict, no score.
+const NUTRITION_PLAN_FLOORS = [["vegetables_fruit", "Obst und Gemüse"], ["nuts_seeds", "Nüsse und Samen"], ["plant_oil", "Pflanzenöl"], ["legumes", "Hülsenfrüchte"], ["fish", "Fisch"]];
+
+function nutritionGroupList({ floors, fat_sources: fat, unknown } = {}) {
+  const noun = (count) => (count === 1 ? "Eintrag" : "Einträge");
+  const rows = NUTRITION_PLAN_FLOORS.filter(([key]) => floors?.[key]).map(([key, label]) => {
+    const { known_g: known, floor_g: floor } = floors[key];
+    const share = Math.min(100, Math.max(0, (known / floor) * 100));
+    const bar = h("i");
+    bar.style.width = `${share}%`;
+    const entries = unknown?.entries ?? 0;
+    const note = known < floor && entries > 0 ? h("small", null, `${entries} ${noun(entries)} unbekannt`) : null;
+    return h("li", "grp-row", h("span", null, label), h("strong", null, `${AppFormat.number(known, { digits: 0 })} von ${AppFormat.number(floor, { digits: 0 })} g`),
+      h("div", { className: "grp-bar", "aria-hidden": "true" }, bar), note);
+  });
+  if (!rows.length) return [];
+  // Information beside the floors, without a bar.
+  const share = fat?.share_of_fat_pct == null ? "" : ` · ${fat.share_of_fat_pct} % des Fetts`;
+  const source = fat?.g > 0 ? [h("p", "grp-fat", `Fettquellen ${AppFormat.number(fat.g, { digits: 0 })} g${share}`)] : [];
+  return [h("h3", null, "Lebensmittelgruppen"), h("ul", "grp-list", ...rows), ...source];
+}
+
+// "neu" on a draft whose foods no confirmed meal ever used (#4993); the foods are in its accessible label.
+function nutritionNewChip(names) {
+  const chip = createStatusChip("neu");
+  chip.setAttribute("role", "img");
+  chip.setAttribute("aria-label", `neu: ${names.join(", ")}`);
+  return chip;
+}
+
+let nutritionPlanGroupReads = 0;
+
+async function renderNutritionPlanGroups(day) {
+  const read = ++nutritionPlanGroupReads;
+  const generation = state.sessionGeneration;
+  let found;
+  try {
+    found = await api(`/api/nutrition/plan/groups?date=${encodeURIComponent(day.date)}`);
+  } catch {
+    return;
+  }
+  // A newer read, another day or a new session replaces this answer; a failed or offline read leaves the day as drawn.
+  if (read !== nutritionPlanGroupReads || generation !== state.sessionGeneration || nutritionShownDay !== day) return;
+  document.querySelector("#nutritionTotals .nutrition-plan")?.append(...nutritionGroupList(found));
+  for (const card of document.querySelectorAll("#nutritionEntries .nutrition-draft")) {
+    const names = found.new_foods?.[card.dataset.entryId];
+    if (names?.length) card.querySelector("h3").append(" ", nutritionNewChip(names));
+  }
 }
 
 // "Tag mit Plan" (#4978): what the day holds and plans (eaten + drafts) against its targets, as the MCP tool
@@ -853,11 +907,18 @@ function nutritionDraftCard(item) {
   // A draft of today past its time, not taken over: greyed, counted nowhere, gone at the day's end (#5032).
   if (item.missed) card.classList.add("nutrition-draft-missed");
   card.querySelector("h3").append(" ", createStatusChip(item.missed ? "nicht übernommen" : "Entwurf"));
+  card.dataset.entryId = item.id;
+  const actions = h("div", "nutrition-draft-actions");
   if (item.meal_date <= todayIso()) {
     const eaten = h("button", { type: "button", className: "push-button" }, "Gegessen");
     eaten.addEventListener("click", () => void confirmNutritionDraft(item, eaten));
-    card.append(h("div", "nutrition-draft-actions", eaten));
+    actions.append(eaten);
   }
+  // The draft's foods and amounts open the composer of a saved meal (#4993); saving it is the usual save.
+  const keep = h("button", { type: "button", className: "secondary-button" }, "Als Mahlzeit speichern");
+  keep.addEventListener("click", () => void openNutritionComposeFromDraft(item, keep));
+  actions.append(keep);
+  card.append(actions);
   return card;
 }
 
@@ -1095,6 +1156,7 @@ function lockNutritionDatabaseFields(form) {
   form.dataset.database = "true";
   for (const name of ["name", "brand", "barcode", "basis_amount", "basis_unit"]) form.elements[name].disabled = true;
   form.querySelector("[data-product-caffeine]").hidden = true;
+  form.querySelector("[data-product-group]").hidden = true;
   // Portion and package sizes stay the athlete's to edit (#4440).
   syncNutritionProductSizes(form);
   // The values come from the database, not from a label photo.
@@ -1114,6 +1176,11 @@ function populateNutritionProductFields(form, product) {
     if (key === "caffeine_mg") field.dataset.productCaffeine = "";
     grid.append(field);
   }
+  // The athlete's own tag; without one the group comes from the food's database code (#4993).
+  const options = [h("option", { value: "" }, "automatisch"), ...Object.entries(NUTRITION_FOOD_GROUPS).map(([key, label]) => h("option", { value: key, selected: key === product.food_group }, label))];
+  const group = h("label", null, "Lebensmittelgruppe", h("select", { name: "food_group" }, options));
+  group.dataset.productGroup = "";
+  grid.append(group);
 }
 
 function setNutritionProductBasis(form, product) {
@@ -1171,6 +1238,7 @@ function nutritionProductPayload(form) {
   const payload = { ...data, source, provenance: { ...(provenance && typeof provenance === "object" ? provenance : {}), kind: source, confirmed: true } };
   try { payload.warnings = JSON.parse(data.warnings || "[]"); } catch { payload.warnings = []; }
   for (const key of [...numbers, "basis_amount", "confidence", "caffeine_mg"]) payload[key] = data[key] === "" ? null : Number(data[key]);
+  payload.food_group = data.food_group || null;
   return { ...payload, ...nutritionProductSizesPayload(data, data.basis_unit) };
 }
 
@@ -1187,6 +1255,12 @@ function nutritionProductSizesPayload(data, unit) {
 
 const NUTRITION_FIELD_NAMES = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Eiweiß", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz" };
 const NUTRITION_PRODUCT_SECTIONS = [["favorites", "Favoriten"], ["all", "Alle Produkte"]];
+// The food groups of backend/nutrition/food_groups.py (GROUPS) by their German names, as the product form and the
+// cards show them; tests/nutrition-lookup-status.test.cjs keeps both lists equal (#4993).
+const NUTRITION_FOOD_GROUPS = {
+  vegetables: "Gemüse", fruit: "Obst", juice: "Saft", legumes: "Hülsenfrüchte", nuts_seeds: "Nüsse und Samen", plant_oil: "Pflanzenöl", plant_spread: "Pflanzliches Streichfett", butter: "Butter",
+  whole_grain: "Vollkorn", grain: "Getreide", potatoes: "Kartoffeln", dairy: "Milch", fish: "Fisch", meat: "Fleisch", sausage: "Wurst", egg: "Ei",
+};
 // Both sections start collapsed whenever the page is opened (#2267).
 const nutritionProductSectionsOpen = { favorites: false, all: false };
 
@@ -1474,20 +1548,70 @@ function appendNutritionProductActions(card, product, local) {
   }
 }
 
-function nutritionFavoriteButton(product) {
-  const favorite = Boolean(product.favorite);
-  const button = h("button", { type: "button", className: "nutrition-favorite", "aria-pressed": String(favorite), "aria-label": `${favorite ? "Favorit entfernen" : "Als Favorit markieren"}: ${product.name}` }, favorite ? "★" : "☆");
+// The star ("favorite") and the ⊘ ("not_suggest", #4993) of a product or saved meal card: a toggle that shows its
+// state, writes through `write(next)` and hands a failure to `fail`. It redraws in place, so a search hit's star
+// stays where it is after the write stored the food.
+function nutritionFlagButton(flag, item, write, fail) {
+  const star = flag === "favorite";
+  let on = Boolean(item[flag]);
+  const button = h("button", { type: "button", className: star ? "nutrition-favorite" : "nutrition-favorite nutrition-not-suggest" });
+  const draw = () => {
+    let label = `Nicht vorschlagen: ${item.name}`;
+    let glyph = "⊘";
+    if (star) {
+      label = `${on ? "Favorit entfernen" : "Als Favorit markieren"}: ${item.name}`;
+      glyph = on ? "★" : "☆";
+    }
+    button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("aria-label", label);
+    button.textContent = glyph;
+  };
+  draw();
   button.addEventListener("click", async () => {
     setSaving(button, true, "");
     try {
-      await api("/api/nutrition/products/favorite", { method: "POST", body: JSON.stringify({ id: product.id, favorite: !favorite }) });
-      await reloadNutritionProducts({ refresh: true });
+      await write(!on);
+      on = !on;
     } catch (error) {
-      showNutritionProductError("Favorit konnte nicht geändert werden", error);
-      setSaving(button, false);
+      fail(error);
     }
+    setSaving(button, false);
+    draw();
   });
   return button;
+}
+
+// A stored product's star; a search hit that is not stored yet passes its database id, which the server stores first.
+function nutritionFavoriteButton(product, id = product.id) {
+  return nutritionFlagButton("favorite", product, async (favorite) => {
+    await api("/api/nutrition/products/favorite", { method: "POST", body: JSON.stringify({ id, favorite }) });
+    await reloadNutritionProducts({ refresh: true });
+  }, (error) => showNutritionProductError("Favorit konnte nicht geändert werden", error));
+}
+
+function nutritionNotSuggestButton(product) {
+  return nutritionFlagButton("not_suggest", product, async (value) => {
+    const { change } = await api("/api/nutrition/products/not-suggest", { method: "POST", body: JSON.stringify({ id: product.id, not_suggest: value }) });
+    const reload = () => reloadNutritionProducts({ refresh: true });
+    await reload();
+    showNutritionReceipt(document.querySelector("#nutritionProductStatus"), `„${product.name}“ wird ${value ? "nicht " : "wieder "}vorgeschlagen.`, change, reload);
+  }, (error) => showNutritionProductError("Markierung konnte nicht geändert werden", error));
+}
+
+// The chips of a card: the food group by its German name, "nicht vorschlagen" while set (#4993).
+function nutritionGroupChip(group) {
+  const label = NUTRITION_FOOD_GROUPS[group];
+  if (!label) return null;
+  const chip = createStatusChip(label);
+  chip.classList.add("grp-chip");
+  return chip;
+}
+
+function nutritionNotSuggestChip(item) {
+  if (!item.not_suggest) return null;
+  const chip = createStatusChip("nicht vorschlagen");
+  chip.classList.add("warning", "nosug-chip");
+  return chip;
 }
 
 function nutritionProductSection(key, title, products, searching) {
@@ -1527,6 +1651,13 @@ function nutritionLastUseText(product, day = null) {
   return created ? `nie genutzt · angelegt ${nutritionShortDay(created, today)}` : "nie genutzt";
 }
 
+// A stored product: star and ⊘. A search hit that is not stored yet: the star only, by its database id (#4993).
+function nutritionProductMarkButtons(product, local) {
+  if (local && product.id && product.local !== false) return [nutritionFavoriteButton(product), nutritionNotSuggestButton(product)];
+  const hit = [product.id, product.external_id].find((id) => NUTRITION_FOOD_ID.test(String(id)));
+  return !local && hit ? [nutritionFavoriteButton(product, hit)] : [];
+}
+
 function nutritionProductCard(product, local) {
   const kcalLabel = product.kcal == null ? "kcal unbekannt" : `${product.kcal} kcal`;
   const missing = nutritionMissingFields(product);
@@ -1534,9 +1665,11 @@ function nutritionProductCard(product, local) {
     h("div", "nutrition-product-head",
       h("h3", null, [product.brand, product.name].filter(Boolean).join(" · ") || "Unbenanntes Produkt"),
       nutritionUsageCount(product),
-      local && product.id && product.local !== false ? nutritionFavoriteButton(product) : null),
+      ...nutritionProductMarkButtons(product, local)),
     h("p", null, `${kcalLabel} · Kohlenhydrate ${nutritionNumber(product.carbs_g, "g")} g · Protein ${nutritionNumber(product.protein_g, "g")} g · Fett ${nutritionNumber(product.fat_g, "g")} g`),
     h("div", "nutrition-product-marks",
+      nutritionNotSuggestChip(product),
+      nutritionGroupChip(product.group),
       h("span", "nutrition-origin", nutritionOriginText(product)),
       nutritionLastUseText(product) ? h("span", "nutrition-last-use", nutritionLastUseText(product)) : null,
       missing.length ? nutritionIncompleteMark(`Unvollständig, es fehlen: ${missing.join(", ")}`, `⚠ fehlt: ${missing.join(", ")}`) : null,

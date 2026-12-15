@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from functools import partial
 from typing import Any, Protocol
 
+from backend import change_history
 from backend.app.context import AppContext
 from backend.athlete.body_records import (
     RESTING_LOOKBACK_DAYS,
@@ -34,7 +35,7 @@ from backend.db.repositories import (
 from backend.errors import AppError
 from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
-from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.diary import ENTITY_TYPE, NutritionDiaryService
 from backend.nutrition.diary_day_marks import DiaryDayMarkService
 from backend.nutrition.energy_balance import EnergyInputs, day_status, history_start
 from backend.nutrition.energy_inputs import (
@@ -302,6 +303,14 @@ def _water_days(
         return loading_water_days(races, start, end)
 
     return days
+
+
+def _race_days(
+    ctx: AppContext, calendar: PlannedCalendar, start: date, end: date
+) -> Collection[date]:
+    """The race days of ``start`` to ``end`` for the meal plan (#4998)."""
+    with ctx.database().reader() as db:
+        return calendar.competition_days(db, start, end)
 
 
 def _current_weight_kg(ctx: AppContext, calendar: PlannedCalendar) -> float | None:
@@ -741,6 +750,22 @@ def build_nutrition(
                     db, start.isoformat(), end.isoformat(), planned=planned
                 )
 
+        def used_foods() -> set[str]:
+            with ctx.database().reader() as db:
+                return products.used_ids(db, NutritionRepository.product_usage(db))
+
+        def used_among(ids: Iterable[str]) -> set[str]:
+            with ctx.database().reader() as db:
+                return products.used_among(db, ids)
+
+        def marked_foods() -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return products.marked(db)
+
+        def plan_history(since: str) -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return change_history.entity_changes(db, ENTITY_TYPE, since)
+
         today = ctx.clock.now().date
         return MealPlanService(
             PlanReads(
@@ -763,9 +788,21 @@ def build_nutrition(
                 planned_targets=lambda: KeyValueService(
                     ctx.database, ctx.key_values
                 ).get(PLAN_TARGETS_KEY),
+                race_days=partial(_race_days, ctx, calendar),
                 profile=ctx.athlete_profile.get,
                 food_hints=lambda ids: (
                     meal_library_service().product_catalog.group_hints(ids)
+                ),
+                used_foods=used_foods,
+                used_among=used_among,
+                marked=marked_foods,
+                history=plan_history,
+                food=lambda food_id, amount, unit: (
+                    # A read tool: no fetch, no write (#4993).
+                    meal_library_service().food_database.calculate(
+                        [{"food_id": food_id, "amount": amount, "unit": unit}],
+                        offline=True,
+                    )
                 ),
             )
         )

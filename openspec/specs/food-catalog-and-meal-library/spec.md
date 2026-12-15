@@ -704,7 +704,7 @@ Detailed contract: the stripped separators are `,.()/-!?:;+&`; a short word also
 Evidence: `backend/db/repositories.py::_term_clauses`, `backend/db/repositories.py::NutritionProductRepository.list`, `backend/db/repositories.py::NutritionProductRepository.list_all`, `backend/nutrition/catalog.py::ProductCatalogService.list_products`, `backend/nutrition/food_database.py::matches_all_terms`; `tests/test_nutrition_products.py::test_short_search_words_must_start_a_word`, `tests/test_nutrition_products.py::test_search_ignores_separators_around_words`, `tests/test_nutrition_products.py::test_text_search_treats_wildcards_literally_and_blank_queries_match_nothing`.
 
 ### Requirement: Bundled BLS dataset and ranking
-The system SHALL ship the BLS 4.0 derivative as a local data file with, per food, code, name, per-100-g kcal, carbohydrate, protein and fat and the origin of each value, and SHALL expose each as food id `bls:<code>` with basis 100 g. A text search SHALL return at most 8 foods ranked by how many query words match and how well, and SHALL say when only partial matches exist.
+The system SHALL ship the BLS 4.0 derivative as a local data file with, per food, code, name, per-100-g kcal, carbohydrate, protein, fat and total fibre (#4998) and the origin of each value, and SHALL expose each as food id `bls:<code>` with basis 100 g. A text search SHALL return at most 8 foods ranked by how many query words match and how well, and SHALL say when only partial matches exist.
 
 #### Scenario: Whole word before inner match
 - **WHEN** the query is "Reis"

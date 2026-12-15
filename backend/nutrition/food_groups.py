@@ -8,10 +8,12 @@ categories; otherwise it is unknown (None), never guessed as fulfilled.
 ``OTHER`` is a known food that belongs to no counted group (sauces, sweets,
 dishes). Healthy fats have no fatty-acid data here, so the proxy is the group
 mark ``fat_source``: nuts and seeds, plant oil and spread, fish, avocado, olives.
+The calcium and iron carriers (#5005) are marks beside the group too: ``carrier``.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
@@ -116,6 +118,9 @@ _BLS_EXCEPTIONS: Final = tuple(
         (("H1",), r"Kokos", OTHER, False),
         (("H2",), r"Kastanie", OTHER, False),
         (("H8",), r"tofu|tempeh", "legumes", False),
+        # Plant drinks and yoghurt alternatives fortified with calcium stand in
+        # for dairy (DGE 2024); vitamins alone do not.
+        (("H8", "C6"), r"(?:drink|joghurtalternative).*calcium", "dairy", False),
         (("H8",), r"^Erdnussbutter", "nuts_seeds", False),
         (("H9",), r"^Hummus", "legumes", False),
         (("Q1",), r"^Palm", OTHER, False),
@@ -196,6 +201,23 @@ _OFF_GROUPS: Final = {
     "en:meats": "meat",
     "en:sausages": "sausage",
 }
+# Plant milks count as dairy only when the name says calcium (the stored
+# categories carry no fortification); other plant milks stay unknown.
+_OFF_PLANT_MILKS: Final = frozenset(
+    {
+        "en:plant-based-milk-alternatives",
+        "en:plant-milks",
+        "en:soy-milks",
+        "en:oat-milks",
+        "en:almond-milks",
+        "en:rice-milks",
+    }
+)
+# "ohne Calcium" or "calciumfrei" says the opposite.
+_CALCIUM: Final = re.compile(
+    r"^(?!.*(?:ohne [ck]al[cz]ium|[ck]al[cz]ium-?(?:frei|arm))).*[ck]al[cz]ium",
+    re.IGNORECASE,
+)
 _OFF_FAT_TAGS: Final = frozenset({"en:avocados", "en:olives"})
 # A processed product says nothing about its parts.
 _OFF_PROCESSED: Final = frozenset(
@@ -218,6 +240,86 @@ _OFF_SPECIFIC: Final = {
 }
 
 
+# Carriers (#5005), marks beside the group like the fat source. Dairy counts in
+# portions by its kind, with the DGE 2024 examples (dge.de, checked 2026-12-15):
+# milk or a fortified plant drink 250 g, yoghurt, quark or kefir 150 g, cheese
+# 30 g. A dairy food of no clear kind counts as milk, the largest portion, so it
+# never gives too many; cream and milk powder give none. Oily fish counts in
+# 120 g portions, by the named list below (DGE "fettreicher Seefisch": salmon,
+# herring, mackerel, sardine and their near kin), never tuna: BLS tuna is lean.
+PORTION_G: Final = {"milk": 250.0, "yoghurt": 150.0, "cheese": 30.0, "oily_fish": 120.0}
+_NO_PORTION: Final = re.compile(
+    r"\b(?:sauerrahm|kondens)|pulver(?!zusatz)|mascarpone", re.IGNORECASE
+)
+# Cream and whey as any word of the name ("Bio Schlagsahne", "Saure Sahne"),
+# never an ingredient ("Grießpudding mit Sahne") or a compound ("Sahnejoghurt").
+_CREAM_WORD: Final = re.compile(
+    r"(?<!mit )\b(?:\w*sahne(?:ersatz)?|schmand|\w*molke|cr[eè]me fra[iî]che)\b",
+    re.IGNORECASE,
+)
+# The fresh cheeses (cottage, layered, ricotta) are eaten by the spoonful, in
+# the yoghurt portion; the 30 g cheese portion is a slice.
+_YOGHURT: Final = re.compile(
+    r"quark|joghurt|yogh?urt|^skyr|kefir|dickmilch|sauermilch(?!käse)|ayran"
+    r"|körniger frischkäse|hüttenkäse|cottage|schichtkäse|ricotta",
+    re.IGNORECASE,
+)
+_CHEESE: Final = re.compile(
+    r"käse|cheese|Fett i\. Tr\.|mozzarella|feta|parmesan", re.IGNORECASE
+)
+_OFF_YOGHURT: Final = frozenset({"en:yogurts", "en:quarks", "en:skyrs", "en:kefirs"})
+_OILY_FISH: Final = re.compile(
+    r"(?:(?<!see)lachs|hering|(?<!schild)makrele|sardine|sprotte|bückling|matjes"
+    r"|rollmops|salmon|herring|mackerel)(?!\w*(?:rogen|roe|ersatz))",
+    re.IGNORECASE,
+)
+_OFF_OILY_FISH: Final = frozenset(
+    {
+        "en:salmons",
+        "en:smoked-salmons",
+        "en:atlantic-salmons",
+        "en:herrings",
+        "en:smoked-herrings",
+        "en:mackerels",
+        "en:smoked-mackerels",
+        "en:sardines",
+    }
+)
+# Green leafy vegetables (iron): the BLS leaf and salad subgroups G1 and G2
+# without stalk celery and parsley, and the OFF tags of leaves.
+_NOT_LEAFY: Final = re.compile(r"Bleichsellerie|Petersilie", re.IGNORECASE)
+_OFF_LEAFY: Final = frozenset(
+    {"en:leaf-vegetables", "en:lettuces", "en:spinachs", "en:spinaches"}
+)
+DAIRY_KINDS: Final = ("milk", "yoghurt", "cheese")
+
+
+def carrier(
+    food: Mapping[str, Any], group: str | None, hint: Mapping[str, Any] | None = None
+) -> str | None:
+    """The carrier a food of ``group`` counts as, else None: a dairy kind
+    (``DAIRY_KINDS``), ``oily_fish`` or ``leafy`` (a green leafy vegetable, an
+    iron carrier). Iron's other carriers are the groups meat, legumes and whole
+    grain themselves."""
+    merged = {**food, **(hint or {})}
+    name, tags = str(merged.get("name") or ""), _tags(merged.get("categories"))
+    if group == "dairy":
+        return _dairy_kind(name, tags)
+    if group == "fish" and (_OILY_FISH.search(name) or tags & _OFF_OILY_FISH):
+        return "oily_fish"
+    code = str(merged.get("id") or "")
+    leaf = code.startswith(("bls:G1", "bls:G2")) and not _NOT_LEAFY.search(name)
+    return "leafy" if group == "vegetables" and (leaf or tags & _OFF_LEAFY) else None
+
+
+def _dairy_kind(name: str, tags: set[str]) -> str | None:
+    if _NO_PORTION.search(name) or _CREAM_WORD.search(name) or "en:creams" in tags:
+        return None
+    if _YOGHURT.search(name) or tags & _OFF_YOGHURT:
+        return "yoghurt"
+    return "cheese" if _CHEESE.search(name) or "en:cheeses" in tags else "milk"
+
+
 def _bls_group(code: str, name: str) -> tuple[str | None, bool]:
     for prefixes, pattern, named, fat in _BLS_EXCEPTIONS:
         if code.startswith(prefixes) and pattern.search(name):
@@ -232,10 +334,16 @@ def _bls_group(code: str, name: str) -> tuple[str | None, bool]:
     return group, group in FAT_SOURCE_GROUPS
 
 
-def _off_group(categories: Any) -> tuple[str | None, bool]:
-    tags = {t for t in categories if isinstance(t, str)} if categories else set()
+def _tags(categories: Any) -> set[str]:
+    return {t for t in categories if isinstance(t, str)} if categories else set()
+
+
+def _off_group(categories: Any, name: str) -> tuple[str | None, bool]:
+    tags = _tags(categories)
     if tags & _OFF_PROCESSED:
         return None, False
+    if tags & _OFF_PLANT_MILKS:
+        return ("dairy", False) if _CALCIUM.search(name) else (None, False)
     found = {_OFF_GROUPS[t] for t in tags if t in _OFF_GROUPS}
     found -= {
         general for specific, general in _OFF_SPECIFIC.items() if specific in found
@@ -259,7 +367,7 @@ def food_group(
     food_id = str(merged.get("id") or "")
     if food_id.startswith("bls:"):
         return _bls_group(food_id[4:], str(merged.get("name") or ""))
-    return _off_group(merged.get("categories"))
+    return _off_group(merged.get("categories"), str(merged.get("name") or ""))
 
 
 def _food(component: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -327,9 +435,10 @@ def item_group(
 
 def _parts(
     entry: Mapping[str, Any], hints: Mapping[str, Mapping[str, Any]]
-) -> list[tuple[str | None, bool, float | None, float | None]]:
+) -> list[tuple[str | None, bool, float | None, float | None, str | None]]:
     """Each component of ``entry`` as its group, whether it is a fat source, its
-    grams in that group (None unknown, or none for OTHER) and its fat, scaled."""
+    grams in that group (None unknown, or none for OTHER), its fat, scaled, and
+    its carrier."""
     scale = _number(entry.get("scale")) or 1.0
     parts = []
     for component in entry_components(dict(entry)):
@@ -338,12 +447,14 @@ def _parts(
         if group is not None and group != OTHER:
             known = component_grams(component, group)
         fat = component.get("fat_g")
+        food = _food(component)
         parts.append(
             (
                 group,
                 source,
                 None if known is None else known * scale,
                 fat * scale if isinstance(fat, (int, float)) else None,
+                carrier(food, group, hints.get(str(food.get("id")))) if food else None,
             )
         )
     return parts
@@ -359,25 +470,39 @@ def group_report(
     ``unknown`` counts the entries with a component whose group or grams are
     unknown, and their kcal: a floor reads reached from the known grams only.
     ``fat_from_sources_pct`` is the share of the known fat that comes from the
-    fat-source groups.
+    fat-source groups. ``carriers`` (#5005) are the known dairy and oily-fish
+    portions and the grams of leafy vegetables, left out when zero.
     """
     meals = [(entry, _parts(entry, hints)) for entry in entries]
     parts = [part for _, one in meals for part in one]
     grams: defaultdict[str, float] = defaultdict(float)
-    for group, _, known, _ in parts:
+    by_carrier: defaultdict[str, float] = defaultdict(float)
+    for group, _, known, _, mark in parts:
         if group is not None and known is not None:
             grams[group] += known
-    fat = sum(f for *_, f in parts if f is not None)
-    source_fat = sum(f for _, s, _, f in parts if s and f is not None)
+            if mark:
+                by_carrier[mark] += known
+    fat = sum(p[3] for p in parts if p[3] is not None)
+    source_fat = sum(p[3] for p in parts if p[1] and p[3] is not None)
     # A component with no group, or with a group but no grams, is unknown.
     unknown = [
         entry
         for entry, one in meals
-        if any(g is None or (g != OTHER and k is None) for g, _, k, _ in one)
+        if any(g is None or (g != OTHER and k is None) for g, _, k, *_ in one)
     ]
+    # Portions are cut down to a tenth, never rounded up: a target reads
+    # reached only when the portions really are there (114 g of oily fish are
+    # 0.9, not 1.0). The tiny addend only absorbs float error.
+    carried = {
+        "dairy_portions": sum(by_carrier[k] / PORTION_G[k] for k in DAIRY_KINDS),
+        "oily_fish_portions": by_carrier["oily_fish"] / PORTION_G["oily_fish"],
+    }
+    carried = {k: math.floor(v * 10 + 1e-6) / 10 for k, v in carried.items()}
+    carried["leafy_vegetables_g"] = round(by_carrier["leafy"], 1)
     return {
         "grams": {name: round(value, 1) for name, value in sorted(grams.items())},
-        "fat_sources_g": round(sum(k for _, s, k, _ in parts if s and k), 1),
+        "carriers": {k: v for k, v in carried.items() if v},
+        "fat_sources_g": round(sum(p[2] for p in parts if p[1] and p[2]), 1),
         "fat_from_sources_pct": round(source_fat / fat * 100) if fat > 0 else None,
         "unknown": {
             "entries": len(unknown),

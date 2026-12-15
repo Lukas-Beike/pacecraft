@@ -466,7 +466,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "check_meal_plan",
-            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict). groups sums the day's food groups in g (proposed and eaten) with the meals whose group or grams are unknown; an item's group is null when mixed or unknown. Reads only, stores nothing.",
+            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict); fibre gives the day's known grams, entries without fibre and its 30 g floor or race-day note; evening_carbs (only the evening before a long or hard session) sums the dinner items' carbohydrate in g and g/kg against 1.5 g/kg (a note, no verdict). groups sums the day's food groups in g (proposed and eaten) with the meals whose group or grams are unknown; an item's group is null when mixed or unknown. Reads only, stores nothing.",
             {
                 "date": {
                     "type": "string",
@@ -476,7 +476,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 30,
-                    "description": "Each item names product_id with amount and unit (g, ml, portion, package), template_id with portions or cooked_g, or its own name and kcal, carbs_g, protein_g, fat_g; time HH:MM places it against the sessions (required for pre_session and during_session; an item without one counts in untimed_items and leaves a window's check unknown, never short).",
+                    "description": "Each item names product_id with amount and unit (g, ml, portion, package), template_id with portions or cooked_g, food_id (from lookup_food, which stores its hits; the check never fetches: an unstored id answers 404) with amount and unit (the food's basis unit, g or ml), or its own name and kcal, carbs_g, protein_g, fat_g (an estimate); each result item says values referenced (stored values) or own (stated numbers); time HH:MM places it against the sessions (required for pre_session and during_session; an item without one counts in untimed_items and leaves a window's check unknown, never short).",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -489,6 +489,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                                 "enum": ["g", "ml", "portion", "package"],
                             },
                             "template_id": {"type": "string"},
+                            "food_id": {"type": "string"},
                             "portions": {"type": "number", "exclusiveMinimum": 0},
                             "cooked_g": {"type": "number", "exclusiveMinimum": 0},
                             "name": {"type": "string", "maxLength": 120},

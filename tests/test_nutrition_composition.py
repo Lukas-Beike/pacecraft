@@ -15,6 +15,7 @@ from support import dispatch_route, temp_database
 from backend.backup.database import DatabaseBackupConfig, DatabaseBackupService
 from backend.errors import AppError
 from backend.http_api.nutrition import NutritionPostRoutes
+from backend.http_api.route_table import Access
 
 
 class NutritionCompositionTests(unittest.TestCase):
@@ -738,6 +739,80 @@ class NutritionCompositionTests(unittest.TestCase):
         # The logged entry keeps its values after the saved meal is gone.
         self.assertEqual(self.service.get_meal(logged["entry"]["id"])["kcal"], 1400)
         self.assertEqual(self.library.list_templates(), [])
+
+    def test_the_star_and_not_suggest_routes_answer_with_the_record_and_undo_reference(
+        self,
+    ):
+        # #4993: app-only flags, each a change; session and CSRF like every write.
+        routes = NutritionPostRoutes(
+            diary_service=lambda: self.service,
+            meal_library_service=lambda: self.library,
+        ).routes()
+        paths = (
+            "/api/nutrition/products/not-suggest",
+            "/api/nutrition/templates/favorite",
+            "/api/nutrition/templates/not-suggest",
+        )
+        for path in paths:
+            self.assertEqual(
+                [("POST", Access.SESSION_CSRF)],
+                [(r.method, r.access) for r in routes if r.path == path],
+            )
+        template = self.library.save_template(
+            {
+                "name": "Pasta",
+                "description": "Pasta",
+                "meal_type": "dinner",
+                "kcal": 700,
+            }
+        )
+        product = self.library.product_catalog.save_product(
+            {
+                "name": "Synthetic oats",
+                "basis_amount": 100,
+                "basis_unit": "g",
+                "kcal": 370,
+            }
+        )
+        for path, key, flag in (
+            (paths[1], "template", "favorite"),
+            (paths[2], "template", "not_suggest"),
+        ):
+            _, marked = self._post(path, {"id": template["id"], "value": True})
+            self.assertIs(marked[key][flag], True)
+            self.assertEqual("nutrition_template", marked["change"]["entity_type"])
+            _, cleared = self._post(path, {"id": template["id"], "value": False})
+            self.assertNotIn(flag, cleared[key])
+            for body, status in (
+                ({"id": "missing", "value": True}, 404),
+                ({"id": template["id"], "value": "yes"}, 400),
+                ({"id": template["id"]}, 400),
+            ):
+                with self.assertRaises(AppError) as raised:
+                    self._post(path, body)
+                self.assertEqual(status, raised.exception.status)
+        _, marked = self._post(paths[0], {"id": product["id"], "not_suggest": True})
+        self.assertIs(marked["product"]["not_suggest"], True)
+        self.assertEqual("nutrition_product", marked["change"]["entity_type"])
+        # Nothing changed, no undo reference.
+        _, same = self._post(paths[0], {"id": product["id"], "not_suggest": True})
+        self.assertNotIn("change", same)
+        _, listed = self._post(paths[0], {"id": product["id"], "not_suggest": False})
+        self.assertNotIn("not_suggest", listed["product"])
+        for body, status in (
+            ({"id": "missing", "not_suggest": True}, 404),
+            ({"id": product["id"], "not_suggest": 1}, 400),
+        ):
+            with self.assertRaises(AppError) as raised:
+                self._post(paths[0], body)
+            self.assertEqual(status, raised.exception.status)
+        # A star on an unknown database food answers 404 and stores nothing.
+        with self.assertRaises(AppError) as unknown:
+            self._post(
+                "/api/nutrition/products/favorite",
+                {"id": "bls:X999999", "favorite": True},
+            )
+        self.assertEqual(404, unknown.exception.status)
 
     def test_a_session_slot_meal_is_saved_as_a_snack_and_a_composed_one_keeps_its_basis(
         self,

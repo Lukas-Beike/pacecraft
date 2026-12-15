@@ -68,6 +68,8 @@ class NutritionProductHttpContractTests(unittest.TestCase):
     def test_get_products_scope_all_merges_own_products_and_stored_foods(self):
         catalog = self.meal_library.product_catalog
         catalog.list_all_products.return_value = [{"id": "off:1"}, {"id": "product-1"}]
+        # #4993: this list alone carries the food groups of its products.
+        catalog.with_groups.side_effect = lambda found: found
         # #4923: only audit=1 asks for the audit findings.
         for path, term, audit in (
             ("/api/nutrition/products?scope=all", None, False),
@@ -84,6 +86,9 @@ class NutritionProductHttpContractTests(unittest.TestCase):
                     )
                 )
                 catalog.list_all_products.assert_called_with(term, audit=audit)
+                catalog.with_groups.assert_called_with(
+                    [{"id": "off:1"}, {"id": "product-1"}]
+                )
                 self.handler.send_json.assert_called_once_with(
                     200,
                     {"ok": True, "products": [{"id": "off:1"}, {"id": "product-1"}]},
@@ -338,8 +343,9 @@ class NutritionProductHttpContractTests(unittest.TestCase):
                 method="POST",
             )
         )
+        # Only the app's route stores a search hit first (#4993).
         self.meal_library.product_catalog.set_favorite.assert_called_once_with(
-            "product-1", True
+            "product-1", True, keep_search_hit=True
         )
         self.handler.send_json.assert_called_once_with(
             200, {"ok": True, "product": {"id": "product-1", "favorite": 1}}

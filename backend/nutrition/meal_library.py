@@ -26,6 +26,8 @@ from backend.nutrition.models import (
 SAVED_MEAL_NOT_FOUND = "Gespeicherte Mahlzeit nicht gefunden."
 TEMPLATE_ENTITY_TYPE = "nutrition_template"
 MAX_COOKED_WEIGHT_G = 50000
+# A saved meal's star and "nicht vorschlagen" (#4993): present only while set.
+TEMPLATE_FLAGS = ("favorite", "not_suggest")
 
 
 def validate_component_payload(payload: dict[str, Any]) -> None:
@@ -301,6 +303,10 @@ class NutritionMealLibraryService:
         )
         if cooked_weight is not None:
             template["cooked_weight_g"] = cooked_weight
+        # The star and "nicht vorschlagen" are set only by their own routes.
+        template.update(
+            (flag, True) for flag in TEMPLATE_FLAGS if (existing or {}).get(flag)
+        )
         template.update(
             id=template_id or uuid.uuid4().hex, name=name, updated_at=self._utc_now()
         )
@@ -372,6 +378,34 @@ class NutritionMealLibraryService:
             )
         return template
 
+    def set_template_flag(
+        self, template_id: str, flag: str, value: Any
+    ) -> dict[str, Any]:
+        """Set or clear a saved meal's star or "nicht vorschlagen" (#4993); a
+        change is in the history and can be undone."""
+        if flag not in TEMPLATE_FLAGS or not isinstance(value, bool):
+            raise AppError(400, f"{flag} muss true oder false sein.")
+        with self._database_manager.unit_of_work() as db:
+            existing = self._templates.get(db, str(template_id or "").strip())
+            if not existing:
+                raise AppError(404, SAVED_MEAL_NOT_FOUND)
+            template = {key: v for key, v in existing.items() if key != flag}
+            if value:
+                template[flag] = True
+            if template == existing:
+                return template
+            template["updated_at"] = self._utc_now()
+            self._templates.save(db, template)
+            change_history.record_change(
+                db,
+                TEMPLATE_ENTITY_TYPE,
+                template["id"],
+                "update",
+                _audited(existing),
+                _audited(template),
+            )
+            return template
+
     def delete_template(self, template_id: str) -> dict[str, Any]:
         with self._database_manager.unit_of_work() as db:
             existing = self._templates.get(db, template_id)
@@ -423,6 +457,9 @@ class NutritionMealLibraryService:
         }
         if template["cooked_weight_g"] is None:
             del template["cooked_weight_g"]
+        for flag in TEMPLATE_FLAGS:
+            if template[flag] is not True:
+                del template[flag]
         self._validate_template_name(db, template["name"], entity_id, current)
         self._templates.save(db, template)
         return template

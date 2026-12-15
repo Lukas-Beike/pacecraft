@@ -75,6 +75,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
 | GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
+| GET | `/api/nutrition/plan/groups` | Session | no | The food groups of the plan week and the new foods of a day's drafts (#4993). The diary asks for it after it drew a day with drafts, so the day's own read (`GET /api/nutrition/day`) stays without the week's group read. Its cost is one read of the week's meals and hints plus one lookup of the foods of that day's drafts in the meal log, bounded by their number: only the meals that name those foods are parsed, not the whole diary's usage. |
 | GET | `/api/nutrition/pot-cook` | Session | no | What is left of one cooked saved pot, for its log dialog (#5000). |
 | POST | `/api/nutrition/pot-cook` | Session + CSRF | after access | Store that a saved pot was cooked today, replacing its earlier cook (#5000). |
 | GET | `/api/nutrition/products` | Session | no | Product search, barcode lookup or food database entries. |
@@ -87,6 +88,7 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/products/database/refresh` | Session + CSRF | after access | Re-check one food database entry or own product online now; gaps fill. |
 | POST | `/api/nutrition/products/favorite` | Session + CSRF | after access | Mark or unmark a product as favorite. |
 | POST | `/api/nutrition/products/lookup` | Session + CSRF | after access | Look a product up by barcode, or search own products or the food databases. |
+| POST | `/api/nutrition/products/not-suggest` | Session + CSRF | after access | Set or clear "nicht vorschlagen" of a product or stored database food: meal plans never propose it (#4993). |
 | GET | `/api/nutrition/products/refresh-all` | Session | no | The progress of the current or last run re-checking every product. |
 | POST | `/api/nutrition/products/refresh-all` | Session + CSRF | after access | Re-check every product in the background; gaps fill, known values stay. |
 | GET | `/api/nutrition/products/reprice` | Session | no | The past meals a correction of one product would change (#4926). |
@@ -102,8 +104,10 @@ handler's docstring. Regenerate it with
 | GET | `/api/nutrition/templates` | Session | no | The saved meals, each for one portion. |
 | POST | `/api/nutrition/templates` | Session + CSRF | after access | Create or change a saved meal, with the server's nutrient values. |
 | POST | `/api/nutrition/templates/delete` | Session + CSRF | after access | Delete a saved meal; logged diary entries stay as they are. |
+| POST | `/api/nutrition/templates/favorite` | Session + CSRF | after access | Mark or unmark a saved meal as favorite (#4993). |
 | POST | `/api/nutrition/templates/from-entry` | Session + CSRF | after access | Keep a logged meal as a saved meal. |
 | POST | `/api/nutrition/templates/log` | Session + CSRF | after access | Log a saved meal on a day, for a number of portions or cooked grams. |
+| POST | `/api/nutrition/templates/not-suggest` | Session + CSRF | after access | Set or clear "nicht vorschlagen" of a saved meal: meal plans never propose it (#4993). |
 | GET | `/api/nutrition/week` | Session | no | Nutrition week summary of the closed days before today. |
 | GET | `/api/nutrition/week-templates` | Session | no | The saved week templates (#5004). |
 | POST | `/api/nutrition/week-templates` | Session + CSRF | after access | Save the eaten meals of the last 7 days as the template of a week type. |
@@ -925,6 +929,25 @@ meals of this type it has (at most 20).
 Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
 snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
 
+### `GET /api/nutrition/plan/groups`
+
+Request: query `date` (`YYYY-MM-DD`, default today), the day whose drafts
+are named.
+
+Response: 200 `{"ok": true, "from", "to", "floors", "fat_sources",
+"unknown", "new_foods"}`. `from` to `to` is today to today + 6: its eaten
+and planned meals (today's drafts past their time left out). `floors` has
+one row per weekly floor (`vegetables_fruit`, `nuts_seeds`, `plant_oil`,
+`legumes`, `fish`) with `floor_g`, `known_g` and `status` (`reached` or
+`open`); `fat_sources` has `g` and `share_of_fat_pct` (`null` unknown);
+`unknown` has `entries` and `kcal` of the meals whose group or grams are
+unknown, so a floor reads from its known grams only. `new_foods` maps the
+id of each draft of `date` that holds a food no confirmed meal ever used to
+the names of those foods. Reads only.
+
+Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
+an invalid `date`.
+
 ### `GET /api/nutrition/pot-cook`
 
 Request: query `id`, the saved meal's id.
@@ -974,7 +997,10 @@ first, then the food databases. Otherwise the active own products matching `q`,
 favorites first, at most 50.
 
 Response: 200. `source=database`: `{"ok": true, "foods"}`, each food with
-`missing_fields`. `scope=all` and the plain list: `{"ok": true, "products"}`.
+`missing_fields`. `scope=all` and the plain list: `{"ok": true, "products"}`;
+an own product has `food_group` while the athlete set one (#4993), and each
+product of `scope=all` has `group` when its food group is known (that tag,
+else the BLS code's or stored categories').
 Barcode: `{"ok": true, "foods", "product", "local", "source"}` with `source`
 `local`, `yazio` or `open_food_facts`, plus a `notice` for a database hit.
 
@@ -988,7 +1014,10 @@ characters), `brand` (cut to 120), `barcode` (8, 12, 13 or 14 digits, else
 dropped), `basis_amount` (above 0 up to 10000) and `basis_unit` (`g`, `ml`,
 `portion`), both required, `kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`,
 `fiber_g`, `salt_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
-per basis, empty is unknown), `confidence` (clamped to 0
+per basis, empty is unknown), `food_group` (an own product's food group: one of
+`vegetables`, `fruit`, `juice`, `legumes`, `nuts_seeds`, `plant_oil`,
+`plant_spread`, `butter`, `whole_grain`, `grain`, `potatoes`, `dairy`, `fish`,
+`meat`, `sausage`, `egg`; empty is automatic, #4993), `confidence` (clamped to 0
 to 1), `source` (`packaging_label` default, `manual`, `open_food_facts`,
 `yazio`, `bls`, `fddb_export`), `source_url` (cut to 500), `external_id` (cut to
 200), `id` (saves over that product) and `status` (`active` or `archived`).
@@ -1000,7 +1029,7 @@ the undo reference.
 
 Errors: 400 `confirmation_required` "Das Produkt muss ausdrücklich bestätigt
 werden."; 400 `invalid_food_extraction` "Ein Produktname ist erforderlich.",
-"Ungültiger Wert für {field}.", "Ungültige Bezugsmenge.", "Bezugsmenge muss
+"Ungültiger Wert für {field}." (also an unknown `food_group`), "Ungültige Bezugsmenge.", "Bezugsmenge muss
 zwischen 0 und 10000 liegen." or "Bezugsmenge und Einheit sind erforderlich.";
 400 "Ungültige Produktquelle."; 409 `nutrition_product_barcode_conflict` "Diese
 EAN ist bereits einem lokalen Produkt zugeordnet."
@@ -1086,12 +1115,15 @@ werden."
 
 ### `POST /api/nutrition/products/favorite`
 
-Request: JSON body `{"id": string, "favorite": boolean}`.
+Request: JSON body `{"id": string, "favorite": boolean}`; `id` may also be
+the id of a database food a search returned (`bls:...`, `off:...`,
+`yazio:...`) that is not stored yet: it is stored first, then marked.
 
 Response: 200 `{"ok": true, "product"}` with the updated product.
 
 Errors: 400 "favorite muss true oder false sein."; 404
-`nutrition_product_not_found` "Produkt nicht gefunden."
+`nutrition_product_not_found` "Produkt nicht gefunden."; 404
+`food_not_found` "Lebensmittel nicht gefunden." for an unknown database id.
 
 ### `POST /api/nutrition/products/lookup`
 
@@ -1109,12 +1141,24 @@ the first hit or `null`. The `source` key exists only on own-product answers
 `local: false`, `failed_sources` (the sources `open_food_facts`, `bls`, `yazio`
 that failed; the others' hits stay), `failed_reasons` (their error reasons by
 source) and `hints`, the notices for the status line (partial BLS hits, Yazio
-login or version problem).
+login or version problem); each online hit has `group` when its food group is
+known (#4993).
 
 Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
 and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
 enthalten." for a longer online query; 400 "online muss true oder false sein."
 for another `online` value.
+
+### `POST /api/nutrition/products/not-suggest`
+
+Request: JSON body `{"id": string, "not_suggest": boolean}`.
+
+Response: 200 `{"ok": true, "product", "change"}`; `product.not_suggest` is
+true while set and absent otherwise; `change` is the undo reference
+and absent when nothing changed.
+
+Errors: 400 "not_suggest muss true oder false sein."; 404
+`nutrition_product_not_found` "Produkt nicht gefunden."
 
 ### `GET /api/nutrition/products/refresh-all`
 
@@ -1326,7 +1370,8 @@ Request: no query, no body.
 Response: 200 `{"templates"}`; each template has `id`, `name`,
 `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
 `source`, `nutrition_basis` and `updated_at`; a batch meal also has
-`cooked_weight_g`, and its values are the whole pot's.
+`cooked_weight_g`, and its values are the whole pot's; `favorite` and
+`not_suggest` are true while set and absent otherwise (#4993).
 
 Errors: none beyond the common ones.
 
@@ -1361,6 +1406,17 @@ Response: 200 `{"ok": true, "deleted_id", "change"}`.
 
 Errors: 409 "Das Löschen muss bestätigt werden." without `confirmed: true`;
 404 "Gespeicherte Mahlzeit nicht gefunden.".
+
+### `POST /api/nutrition/templates/favorite`
+
+Request: JSON body `{"id": string, "value": boolean}`.
+
+Response: 200 `{"ok": true, "template", "change"}`; `template.favorite` is
+true while set and absent otherwise; `change` is the undo reference
+and absent when nothing changed.
+
+Errors: 400 "favorite muss true oder false sein."; 404 "Gespeicherte
+Mahlzeit nicht gefunden."
 
 ### `POST /api/nutrition/templates/from-entry`
 
@@ -1397,6 +1453,17 @@ sein."; 400 for `cooked_g` with `portions`, for `cooked_g` on a meal without
 `cooked_weight_g`, and for `cooked_g` that is not above 0 or above 20 times
 the cooked weight; the date, time and type errors of `POST
 /api/nutrition/entry`.
+
+### `POST /api/nutrition/templates/not-suggest`
+
+Request: JSON body `{"id": string, "value": boolean}`.
+
+Response: 200 `{"ok": true, "template", "change"}`; `template.not_suggest`
+is true while set and absent otherwise; `change` is the undo
+reference and absent when nothing changed.
+
+Errors: 400 "not_suggest muss true oder false sein."; 404 "Gespeicherte
+Mahlzeit nicht gefunden."
 
 ### `GET /api/nutrition/week`
 
@@ -1599,7 +1666,10 @@ everyday term over, or empty; the Coach cannot set it, #3577) and
 (#3640): Körper enters them (`/api/body/weight`, `/api/body/body-fat`,
 skinfolds); a sent value is ignored and the stored one stays as data.
 
-Response: 200 with the saved profile (every field as a string).
+Response: 200 with the saved profile (every field as a string) and
+`change`, the undo reference of the save (`id`, `entity_type`, `action`,
+`after_hash`, and `detail` when the change has facts to show; #5024),
+null when nothing changed.
 
 Errors: 400 "Die Zeitzone muss eine gültige IANA-Zeitzone sein."; 400
 "Unbekannte bevorzugte Quelle; erlaubt: garmin oder leer."; 400

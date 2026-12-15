@@ -11,14 +11,19 @@ const BLS = { id: "bls:M123456", name: "Gouda, 48 % F. i. Tr.", source: "Max Rub
 test("@responsive Produkte suchen offers Online suchen, asks only by tap and saves a hit through the form", async ({ page }) => {
   const asked = [];
   const saved = [];
+  const starred = [];
   await page.route("**/api/nutrition/products**", async (route) => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     if (request.method() === "GET") return route.fulfill({ json: { ok: true, products: searchParams.get("q") === "Gouda" ? [OWN] : [] } });
     const body = request.postDataJSON();
+    if (pathname.endsWith("/favorite")) {
+      starred.push(body);
+      return route.fulfill({ json: { ok: true, product: { ...OWN, id: body.id, favorite: 1 } } });
+    }
     if (pathname.endsWith("/lookup")) {
       asked.push(body);
-      return route.fulfill({ json: { ok: true, foods: [OFF, BLS], local: false, failed_sources: ["yazio"], failed_reasons: { yazio: "food_database_unavailable" }, hints: [] } });
+      return route.fulfill({ json: { ok: true, foods: [OFF, { ...BLS, group: "dairy" }], local: false, failed_sources: ["yazio"], failed_reasons: { yazio: "food_database_unavailable" }, hints: [] } });
     }
     saved.push(body);
     return route.fulfill({ json: { ok: true, product: { ...OWN, ...body, id: "own-new", basis_unit: null } } });
@@ -40,6 +45,19 @@ test("@responsive Produkte suchen offers Online suchen, asks only by tap and sav
   const hit = online.locator(".nutrition-product-card", { hasText: "Gouda, 48 % F. i. Tr." });
   await expect(hit.locator(".nutrition-origin")).toHaveText("BLS 4.0");
   await expect(online.locator(".nutrition-product-card", { hasText: "Gouda jung" }).locator(".nutrition-origin")).toHaveText("Open Food Facts");
+
+  // A hit names its food group where one is known, and its star stores the food and marks it by its database id
+  // (#4993); the card stays and shows the star set. The ⊘ is for stored products.
+  await expect(hit.locator(".grp-chip")).toHaveText("Milch");
+  await expect(online.locator(".nutrition-product-card", { hasText: "Gouda jung" }).locator(".grp-chip")).toHaveCount(0);
+  await hit.getByRole("button", { name: /Als Favorit markieren/ }).click();
+  await expect(hit.getByRole("button", { name: /Favorit entfernen: / })).toHaveAttribute("aria-pressed", "true");
+  expect(starred).toEqual([{ id: "bls:M123456", favorite: true }]);
+  await expect(hit.getByRole("button", { name: /Nicht vorschlagen/ })).toHaveCount(0);
+  const star = await hit.getByRole("button", { name: /Favorit entfernen: / }).boundingBox();
+  expect(Math.min(star.width, star.height)).toBeGreaterThanOrEqual(44);
+  await online.locator(".nutrition-product-card", { hasText: "Gouda jung" }).getByRole("button", { name: /Als Favorit markieren/ }).click();
+  expect(starred.at(-1)).toEqual({ id: "off:4006381333931", favorite: true });
 
   // "Lokal speichern" opens the form and saves only there.
   await hit.getByRole("button", { name: "Lokal speichern" }).click();

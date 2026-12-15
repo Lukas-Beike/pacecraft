@@ -859,7 +859,16 @@ textarea,
 /* A draft meal of a meal plan counts nowhere until "Gegessen" (#4932). */
 .nutrition-card.nutrition-draft { border-style: dashed; background: var(--transparent); box-shadow: none; }
 .nutrition-draft > p { color: var(--muted); }
-.nutrition-draft-actions { margin-top: 10px; }
+.nutrition-draft-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+/* The weekly food-group floors of "Tag mit Plan" (#4993): a row per floor with the known fill as a bar. */
+.grp-list { grid-column: 1 / -1; display: grid; margin: 0; padding: 4px 12px; list-style: none; border: 1px solid var(--line-strong); border-radius: 12px; }
+.grp-row { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.grp-row:last-child { border-bottom: 0; }
+.grp-row strong { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.grp-row small { flex: 1 1 100%; color: var(--muted); }
+.grp-bar { flex: 1 1 100%; height: 6px; border-radius: 3px; background: var(--surface-raised); overflow: hidden; }
+.grp-bar > i { display: block; height: 100%; background: var(--accent); }
+.nutrition-plan > .grp-fat { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .85rem; }
 .nutrition-card.nutrition-draft-missed { opacity: .6; }
 /* The shopping list sheet (#4933): one row per product with a check; checked rows sink, struck through. */
 .shop-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
@@ -1045,6 +1054,9 @@ textarea,
 #nutritionCleanupList ul { max-height: 40vh; margin: 8px 0 0; padding-left: 18px; overflow-y: auto; }
 #nutritionCleanupList small { color: var(--muted); }
 .nutrition-favorite { flex: none; min-width: 44px; min-height: 44px; margin: -8px 0 0; padding: 0; border: 0; background: none; color: var(--accent); font-size: 1.4rem; line-height: 1; cursor: pointer; }
+/* ⊘ "nicht vorschlagen" beside the star (#4993): muted until set. */
+.nutrition-not-suggest { color: var(--muted); font-size: 1.3rem; }
+.nutrition-not-suggest[aria-pressed="true"] { color: var(--accent); }
 .nutrition-product-section > summary { min-height: 44px; display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink); font-weight: 650; list-style: none; }
 .nutrition-product-section > summary::-webkit-details-marker { display: none; }
 .nutrition-product-section > .nutrition-list { margin: 0 0 18px; }

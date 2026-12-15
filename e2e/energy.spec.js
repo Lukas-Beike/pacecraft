@@ -588,6 +588,9 @@ test("@responsive the energy goal is set from the diary and priced there", async
     await dialog.getByRole("button", { name: "Speichern" }).click();
     await expect(dialog).toBeHidden();
     await expect(page.locator("#energyGoalRow")).toContainText("Abnehmen, 500 kcal/Tag");
+    // #5024: the save shows its receipt with "Rückgängig".
+    await expect(page.locator("#toast")).toContainText("Energieziel gespeichert.");
+    await expect(page.locator("#toast").getByRole("button", { name: "Rückgängig" })).toBeVisible();
     const read = await (await energy).json();
     expect(read.goal).toMatchObject({ goal: "lose", goal_kcal: 500 });
     if (read.goal.remaining_kcal == null) {
@@ -636,6 +639,13 @@ test("@responsive meals per day are set under the energy goal", async ({ page })
     await expect(row).toContainText("Training 3 + 2 Snacks · Ruhe 3 + 1 Snack");
     const saved = (await page.evaluate(() => api("/api/profile"))).profile;
     expect([saved.meals_training, saved.snacks_training, saved.meals_rest, saved.snacks_rest]).toEqual(["3", "2", "3", "1"]);
+    // #5024: the save's receipt takes it back.
+    await expect(page.locator("#toast")).toContainText("Mahlzeiten pro Tag gespeichert.");
+    await page.locator("#toast").getByRole("button", { name: "Rückgängig" }).click();
+    await expect(page.locator("#toast")).toContainText("Zurückgenommen.");
+    await expect(row).toContainText("nicht gesetzt");
+    const undone = (await page.evaluate(() => api("/api/profile"))).profile;
+    expect([undone.meals_training, undone.snacks_training, undone.meals_rest, undone.snacks_rest]).toEqual(["", "", "", ""]);
   } finally {
     // The fixture keeps no counts for the other scenarios.
     await page.evaluate(() => api("/api/profile", { method: "PUT", body: JSON.stringify({ meals_training: "", snacks_training: "", meals_rest: "", snacks_rest: "" }) }));

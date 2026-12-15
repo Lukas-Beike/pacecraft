@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import threading
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
 
+from backend import change_history
 from backend.athlete.clock import AthleteLocalClock
 from backend.db.repositories import KeyValueRepository, NutritionRepository
 from backend.errors import AppError
@@ -17,6 +18,7 @@ from backend.nutrition import (
     normalize_nutrition_entry,
     validate_iso_date,
 )
+from backend.nutrition.meal_plan import plan_counters
 
 
 class NutritionModelTests(unittest.TestCase):
@@ -1049,6 +1051,82 @@ class NutritionRepositoryAndServiceTests(unittest.TestCase):
                 )
             ]
         self.assertIn((draft["id"], "delete"), actions)
+
+    def test_plan_counters_follow_drafts_through_the_diary(self) -> None:
+        # #5006: five drafts of one product and one of a saved meal end as
+        # eaten, changed, removed, expired and open; each is counted once.
+        skyr = self.library.product_catalog.save_product(
+            {"name": "Skyr", "basis_amount": 100, "basis_unit": "g", "kcal": 60}
+        )
+        chili = self.library.save_template(
+            {
+                "name": "Chili",
+                "description": "Topf",
+                "kcal": 800,
+                "carbs_g": 80,
+                "protein_g": 40,
+                "fat_g": 20,
+                "source": "coach",
+            }
+        )
+        # The history stamps wall time while this service's clock is fixed: the
+        # stamps tick one second from the morning of the plan's day.
+        wall = {"now": datetime(2026, 9, 24, 8, 0, tzinfo=UTC)}
+
+        def tick(zone: Any = None) -> datetime:
+            wall["now"] += timedelta(seconds=1)
+            return wall["now"]
+
+        stub = Mock(wraps=datetime)
+        stub.now.side_effect = tick
+
+        def plan(day: str = "2026-09-24") -> str:
+            return str(
+                self.service.log_meal(
+                    {
+                        "meal_date": day,
+                        "meal_type": "dinner",
+                        "product_id": skyr["id"],
+                        "amount": 200,
+                        "unit": "g",
+                        "planned": True,
+                    }
+                )["id"]
+            )
+
+        with patch("backend.change_history.datetime", stub):
+            self.service.confirm_draft(plan())
+            edited = plan()
+            self.service.correct_meal(edited, {"kcal": 150})
+            self.service.confirm_draft(edited)
+            self.service.delete_meal(plan())
+            plan()
+            plan("2026-09-26")
+            self.service.log_template(
+                chili["id"], 1, meal_date="2026-09-24", planned=True
+            )
+            # The next morning yesterday's drafts expire.
+            wall["now"] = datetime(2026, 9, 25, 7, 0, tzinfo=UTC)
+            self.service._local_now = lambda: wall["now"]
+            self.assertEqual(2, self.service.expire_drafts())
+        with self.manager.reader() as db:
+            rows = change_history.entity_changes(db, "nutrition_entry", "2026-09-01")
+        found = plan_counters(
+            rows, self.library.list_templates(), datetime(2026, 9, 25, 12, tzinfo=UTC)
+        )
+        self.assertEqual(
+            {
+                ("product_id", skyr["id"]): {
+                    "planned": 5,
+                    "eaten": 1,
+                    "changed": 1,
+                    "removed": 1,
+                    "expired": 1,
+                },
+                ("template_id", chili["id"]): {"planned": 1, "expired": 1},
+            },
+            {key: dict(row["all"]) for key, row in found.items()},
+        )
 
     def test_range_summary_and_unsynced_dates(self) -> None:
         self.service.log_meal(

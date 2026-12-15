@@ -12,7 +12,9 @@ from backend import change_history
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import (
     CAFFEINE_KEY,
+    FOOD_GROUP_KEY,
     MANUAL_ORIGIN,
+    NOT_SUGGEST_KEY,
     NUTRIENT_COLUMNS,
     PRODUCT_SIZE_FIELDS,
     FoodDatabaseEntryRepository,
@@ -28,6 +30,7 @@ from backend.nutrition.food_database import (
     rank_products,
     without_fillers,
 )
+from backend.nutrition.food_groups import GROUPS, food_group
 from backend.nutrition.food_mirror import FOOD_ENTITY_TYPE, food_history_value
 from backend.nutrition.models import nutrition_number, stored_size_amount
 from backend.nutrition.photo import (
@@ -38,6 +41,8 @@ from backend.nutrition.photo import (
 from backend.nutrition.product_audit import annotate, off_drift
 
 PRODUCT_NOT_FOUND = "Produkt nicht gefunden."
+# The ids a food search returns: a database food, not an own product (#4993).
+DATABASE_FOOD_ID = re.compile(r"(?:bls|off|yazio):")
 FOOD_NOT_FOUND = "Datenbankeintrag nicht gefunden."
 NOTHING_FILLED_NOTICE = "Keine leeren Felder konnten gefüllt werden."
 PRODUCT_ENTITY_TYPE = "nutrition_product"
@@ -175,6 +180,24 @@ class ProductCatalogService:
                 )
             ]
         return annotate(found, everything, self._off_drift_found()) if audit else found
+
+    def with_groups(self, foods: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """``foods`` (products or database hits), each with its ``group`` (a
+        ``GROUPS`` name) when known: the athlete's tag, else the group of its BLS
+        code or stored categories (#4993). One batched hint read, so only the
+        Produkte list and the online search ask for it."""
+        hints = self.group_hints(str(f["id"]) for f in foods if f.get("id"))
+        found = []
+        for food in foods:
+            group, _ = food_group(food, hints.get(str(food.get("id"))))
+            found.append({**food, "group": group} if group in GROUPS else food)
+        return found
+
+    def _grouped(self, answer: dict[str, Any]) -> dict[str, Any]:
+        """A lookup ``answer`` whose ``foods`` carry their ``group``, and its
+        ``product`` the first of them."""
+        foods = self.with_groups(answer.get("foods") or [])
+        return {**answer, "foods": foods, "product": foods[0] if foods else None}
 
     def list_audited_products(self, limit: int = 50) -> list[dict[str, Any]]:
         """The products with audit findings, the most used first (#4923)."""
@@ -454,10 +477,20 @@ class ProductCatalogService:
                 )
         return None
 
-    def set_favorite(self, product_id: str, favorite: Any) -> dict[str, Any]:
+    def set_favorite(
+        self, product_id: str, favorite: Any, *, keep_search_hit: bool = False
+    ) -> dict[str, Any]:
+        """Mark or unmark a stored product. ``keep_search_hit`` (the app's route
+        only, never a write tool) first stores a database food a search returned
+        that is not stored yet (#4993); an unknown id keeps its refusal."""
         if not isinstance(favorite, bool):
             raise AppError(400, "favorite muss true oder false sein.")
         product_id = str(product_id or "").strip()
+        if keep_search_hit and favorite and DATABASE_FOOD_ID.match(product_id):
+            with self._database_manager.reader() as db:
+                stored = self._products.get_any(db, product_id)
+            if stored is None:
+                self.food_database.keep(product_id)
         with self._database_manager.unit_of_work() as db:
             if not self._products.set_favorite(db, product_id, favorite):
                 raise AppError(
@@ -465,6 +498,38 @@ class ProductCatalogService:
                 )
             product = self._products.get_any(db, product_id)
         return product or {"id": product_id, "favorite": int(favorite)}
+
+    def set_not_suggest(self, product_id: str, value: Any) -> dict[str, Any]:
+        """Set or clear "nicht vorschlagen" of an own product or a stored
+        database food (#4993); the change is in the history."""
+        if not isinstance(value, bool):
+            raise AppError(400, "not_suggest muss true oder false sein.")
+        product_id = str(product_id or "").strip()
+        with self._database_manager.unit_of_work() as db:
+            product = self._products.get_any(db, product_id)
+            if product is None:
+                raise AppError(
+                    404, PRODUCT_NOT_FOUND, reason="nutrition_product_not_found"
+                )
+            if product.get(NOT_SUGGEST_KEY, False) is value:
+                return product
+            food = self._foods.get(db, product_id)
+            self._products.set_not_suggest(db, product_id, value)
+            after = self._products.get_any(db, product_id) or product
+            if food is None:
+                change_history.record_change(
+                    db, PRODUCT_ENTITY_TYPE, product_id, "update", product, after
+                )
+            else:
+                change_history.record_change(
+                    db,
+                    FOOD_ENTITY_TYPE,
+                    product_id,
+                    "update",
+                    food_history_value(food),
+                    food_history_value(self._foods.get(db, product_id) or food),
+                )
+            return after
 
     def refresh_product(self, product: dict[str, Any]) -> dict[str, Any]:
         """Re-check an own product by its EAN; fill only its empty fields.
@@ -541,7 +606,7 @@ class ProductCatalogService:
             raise AppError(400, "Suchbegriff muss mindestens 2 Zeichen enthalten.")
         if online:
             result = self.food_database.search_online(query)
-            return {**result, "product": (result["foods"] or [None])[0], "local": False}
+            return {**self._grouped(result), "local": False}
         # The products naming every word answer; the older search stays the
         # floor for a partial word ("Hafer") or a typo (#4465).
         ranked = self.ranked_products(query)
@@ -663,6 +728,7 @@ class ProductCatalogService:
             **candidate,
             **product_sizes(payload, candidate["basis_unit"], strict=True),
             CAFFEINE_KEY: _caffeine(payload.get(CAFFEINE_KEY)),
+            FOOD_GROUP_KEY: _manual_group(payload.get(FOOD_GROUP_KEY)),
             "id": str(payload.get("id") or uuid.uuid4().hex),
             "source": source,
             "provenance": {
@@ -737,7 +803,26 @@ class ProductCatalogService:
                     "Diese EAN ist bereits einem lokalen Produkt zugeordnet.",
                     reason="nutrition_product_barcode_conflict",
                 )
-        return self._products.save(db, restored)
+        saved = self._products.save(db, restored)
+        # "Nicht vorschlagen" lives in ``details``, which a save leaves alone.
+        self._products.set_not_suggest(
+            db, entity_id, merged.get(NOT_SUGGEST_KEY) is True
+        )
+        return self._products.get(db, entity_id) or saved
+
+
+def _manual_group(value: Any) -> str | None:
+    """The athlete's food group of an own product (#4993): one of ``GROUPS``, or
+    None for the automatic one."""
+    if value in (None, ""):
+        return None
+    if value not in GROUPS:
+        raise AppError(
+            400,
+            f"Ungültiger Wert für {FOOD_GROUP_KEY}.",
+            reason="invalid_food_extraction",
+        )
+    return str(value)
 
 
 def _caffeine(value: Any) -> float | None:

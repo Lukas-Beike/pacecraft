@@ -786,6 +786,96 @@ class WorkflowSourceTests(unittest.TestCase):
                     self.assertEqual(set(lines), {"ci --ignore-scripts"})
             self.assertIn("failed after 3 attempts", done.stdout)
 
+    def test_browser_image_pulls_run_through_the_bounded_retry(self):
+        # A stalled or reset registry pull failed three PRs' browser checks (#5038).
+        root = Path(__file__).resolve().parents[1]
+        pulls = 0
+        for path in sorted((root / ".github/workflows").glob("*.yml")):
+            workflow = path.read_text(encoding="utf-8")
+            with self.subTest(workflow=path.name):
+                # Anywhere in a run value: `- run:`, after `&&`, `;` or `$(`.
+                self.assertNotRegex(workflow, r"\bdocker pull\b")
+                pulls += workflow.count("bash .github/scripts/docker_pull_retry.sh")
+        # The browser shards, the pinned weekdays and the calendar edge days.
+        self.assertEqual(pulls, 3)
+
+    def test_browser_jobs_have_a_timeout_that_fits_the_worst_case_pull(self):
+        # 3 attempts of 300 s and 2 pauses of 10 s end a pull by 15.3 min, so a job
+        # needs that plus its healthy run (2.3-6.1 min measured) to fail by its own
+        # timeout and never earlier, and no job may hang for hours (#5038).
+        root = Path(__file__).resolve().parents[1]
+        container = (root / ".github/workflows/publish-container.yml").read_text(
+            encoding="utf-8"
+        )
+        edges = (root / ".github/workflows/calendar-edges.yml").read_text(
+            encoding="utf-8"
+        )
+        jobs = {
+            "shards": _job(container, "e2e", "e2e_weekdays"),
+            "weekdays": _job(container, "e2e_weekdays", "browser"),
+            "edges": _job(edges, "edges", "report"),
+        }
+        for name, job in jobs.items():
+            with self.subTest(job=name):
+                limit = re.search(
+                    r"\n    timeout-minutes: (\d+)\n", job.split("steps:", 1)[0]
+                )
+                self.assertIsNotNone(limit)
+                self.assertGreaterEqual(int(limit.group(1)), 15.3 + 5)
+
+    @unittest.skipUnless(BASH, "bash is not available")
+    def test_docker_pull_retry_passes_on_a_later_attempt_and_fails_after_the_last(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder, "calls").as_posix()
+            fake = Path(folder, "docker")
+            fake.write_text(
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{calls}"\n'
+                f'[ "$(wc -l < "{calls}")" -gt "$FAKE_FAILURES" ]\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            for failures, code, runs in ((1, 0, 2), (5, 1, 3)):
+                with self.subTest(failures=failures):
+                    Path(calls).write_text("", encoding="utf-8")
+                    done = subprocess.run(
+                        [str(BASH), ".github/scripts/docker_pull_retry.sh", "image@sha256:0"],
+                        cwd=root,
+                        env={**os.environ, "DOCKER": fake.as_posix(),
+                             "DOCKER_PULL_DELAY_S": "0", "FAKE_FAILURES": str(failures)},
+                        capture_output=True, text=True, check=False,
+                    )  # fmt: skip
+                    lines = Path(calls).read_text(encoding="utf-8").splitlines()
+                    self.assertEqual((done.returncode, len(lines)), (code, runs))
+                    self.assertEqual(set(lines), {"pull image@sha256:0"})
+            self.assertIn("failed after 3 attempts", done.stdout)
+
+    @unittest.skipUnless(BASH, "bash is not available")
+    def test_docker_pull_retry_ends_a_stalled_attempt_at_its_timeout(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            calls = Path(folder, "calls").as_posix()
+            fake = Path(folder, "docker")
+            fake.write_text(
+                f'#!/usr/bin/env bash\necho x >> "{calls}"\nexec sleep 30\n',
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            Path(calls).write_text("", encoding="utf-8")
+            done = subprocess.run(
+                [str(BASH), ".github/scripts/docker_pull_retry.sh", "image@sha256:0"],
+                cwd=root,
+                env={**os.environ, "DOCKER": fake.as_posix(), "DOCKER_PULL_DELAY_S": "0",
+                     "DOCKER_PULL_ATTEMPTS": "2", "DOCKER_PULL_TIMEOUT_S": "1"},
+                capture_output=True, text=True, check=False, timeout=20,
+            )  # fmt: skip
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual(
+                len(Path(calls).read_text(encoding="utf-8").splitlines()), 2
+            )
+            self.assertIn("failed after 2 attempts", done.stdout)
+
     def test_openspec_update_runs_pinned_cli_before_any_write_token(self):
         workflow = (
             Path(__file__).resolve().parents[1]

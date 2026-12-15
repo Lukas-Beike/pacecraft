@@ -245,10 +245,14 @@ NUTRITION_TEMPLATE_FIELDS = (
     "source",
     "nutrition_basis",
     "cooked_weight_g",
+    # #4993: the star and "nicht vorschlagen"; present only while set.
+    "favorite",
+    "not_suggest",
 )
 # A saved food product; the update time is not tracked, so a save without a change
 # records nothing. The favorite flag is a display preference and stays out, so
 # toggling it neither enters the history nor blocks undo of an earlier change.
+# "Nicht vorschlagen" (#4993) is in it, present only while set.
 NUTRITION_PRODUCT_FIELDS = (
     "id",
     "barcode",
@@ -274,6 +278,9 @@ NUTRITION_PRODUCT_FIELDS = (
     "package_amount",
     "package_unit",
     "caffeine_mg",
+    "not_suggest",
+    # #4993: the manual food group, present only while set.
+    "food_group",
 )
 # A stored database food: its nutrient values, sizes and the basis they count on. Only
 # a gap fill and the athlete's edit record it; a refetch replaces the values and
@@ -295,6 +302,8 @@ FOOD_DATABASE_ENTRY_FIELDS = (
     "portion_unit",
     "package_amount",
     "package_unit",
+    # #4993: "nicht vorschlagen", present only while set.
+    "not_suggest",
 )
 # One daily check-in; its entity id is the check-in date. The day status, the
 # tag answers and the complaints live beside the row and are present only once set.
@@ -522,6 +531,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("filled_fields",),
         # #4440: a stored food's own portion and package size.
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
+        # #4993: "nicht vorschlagen".
+        ("not_suggest",),
     ),
     # #3100: the uncertain-meal flag; schema v32 (#3234): volume and session.
     # #4912: whether the session link was chosen rather than read from the time.
@@ -539,6 +550,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     "nutrition_product": (
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
         ("caffeine_mg",),
+        ("not_suggest",),
+        ("food_group",),
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.
@@ -550,7 +563,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "first_threshold": (("estimate",),),
     # #4916: the cooked weight of a batch meal's whole pot.
-    "nutrition_template": (("cooked_weight_g",),),
+    # #4993: the star and "nicht vorschlagen" of a saved meal.
+    "nutrition_template": (("cooked_weight_g",), ("favorite", "not_suggest")),
 }
 
 
@@ -565,8 +579,12 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 # Added fields whose value belongs to an older state of the record (a caffeine
 # counts per basis): once set, a row recorded without them no longer matches,
 # so its undo goes stale instead of leaving the value on another basis (#4930).
+# The flags of #4993 are present only while set: a row recorded before one was
+# set no longer matches, so undoing an older create never deletes a flagged item.
 _AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
-    "nutrition_product": frozenset({"caffeine_mg"}),
+    "nutrition_product": frozenset({"caffeine_mg", "not_suggest", "food_group"}),
+    "nutrition_template": frozenset({"favorite", "not_suggest"}),
+    "food_database_entry": frozenset({"not_suggest"}),
 }
 
 
@@ -736,6 +754,33 @@ def field_values(
         if isinstance(changed, dict) and isinstance(changed.get(field), dict):
             values.append((str(row["created_at"]), changed[field].get("after")))
     return values
+
+
+def entity_changes(db: Any, entity_type: str, since: str) -> list[dict[str, Any]]:
+    """The kept change rows of ``entity_type`` since ``since`` (an ISO time),
+    oldest first, each with its entity id, action, time and changed ``fields``
+    (field to before/after; a row without a readable diff has none). One query,
+    bounded by the cap of the history (#2134)."""
+    rows = db.execute(
+        "SELECT entity_id, action, created_at, diff FROM change_history "
+        "WHERE entity_type = ? AND created_at >= ? ORDER BY created_at LIMIT ?",
+        (entity_type, since, MAX_ROWS),
+    ).fetchall()
+    found = []
+    for row in rows:
+        try:
+            fields = json.loads(row["diff"]).get("fields")
+        except ValueError, AttributeError, TypeError:
+            fields = None
+        found.append(
+            {
+                "entity_id": str(row["entity_id"]),
+                "action": row["action"],
+                "created_at": str(row["created_at"]),
+                "fields": fields if isinstance(fields, dict) else {},
+            }
+        )
+    return found
 
 
 def public_view(row: dict[str, Any]) -> dict[str, Any]:

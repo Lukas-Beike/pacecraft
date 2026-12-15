@@ -1,4 +1,4 @@
-"""Extract the four nutrition fields from the official BLS 4.0 download.
+"""Extract energy, the three macros and fibre from the official BLS 4.0 download.
 
 Usage: python tools/extract_bls.py <BLS_4_0_2025_DE.zip>
 No network access or third-party spreadsheet library is needed.
@@ -36,6 +36,8 @@ def _validate_header(cells: dict[str, str]) -> None:
         "M": "PROT625 ",
         "P": "FAT ",
         "S": "CHO ",
+        # Total dietary fibre, for the meal plan's fibre check (#4998).
+        "V": "FIBT ",
     }
     if any(
         not cells.get(column, "").startswith(prefix)
@@ -54,6 +56,7 @@ def _nutrition_fields(
         ("protein_g", "M", "N"),
         ("fat_g", "P", "Q"),
         ("carbs_g", "S", "T"),
+        ("fiber_g", "V", "W"),
     ):
         value = cells.get(column, "-")
         nutrients[key] = (

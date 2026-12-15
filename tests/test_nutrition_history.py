@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 import unittest
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from nutrition_service_support import build_nutrition_services
@@ -329,6 +330,76 @@ class NutritionTemplateHistoryTests(NutritionHistoryCase):
         )
         self.undo(changes)
         self.assertNotIn("cooked_weight_g", self.library.get_template(plain["id"]))
+
+    def test_the_star_and_not_suggest_are_changes_that_undo_takes_back(self) -> None:
+        saved = self.library.save_template(TEMPLATE)
+
+        def flagged(flag: str, value: bool) -> tuple[Any, list[dict[str, str]]]:
+            return self.collected(
+                lambda: self.library.set_template_flag(saved["id"], flag, value)
+            )
+
+        for flag in ("favorite", "not_suggest"):
+            with self.subTest(flag=flag):
+                marked, changes = flagged(flag, True)
+                self.assertIs(marked[flag], True)
+                self.assertIs(self.library.get_template(saved["id"])[flag], True)
+                # The same value again records nothing; an edit keeps the flag.
+                _, again = flagged(flag, True)
+                self.assertEqual(again, [])
+                self.library.save_template({"id": saved["id"], "kcal": 410})
+                self.assertIs(self.library.get_template(saved["id"])[flag], True)
+                with self.assertRaises(AppError) as stale:
+                    self.undo(changes)
+                self.assertEqual(stale.exception.status, 409)
+                self.library.save_template({"id": saved["id"], "kcal": 400})
+                # Unset: absent again, one change, and its undo sets it back.
+                _, unset = flagged(flag, False)
+                self.assertNotIn(flag, self.library.get_template(saved["id"]))
+                self.undo(unset)
+                self.assertIs(self.library.get_template(saved["id"])[flag], True)
+                self.library.set_template_flag(saved["id"], flag, False)
+        self.assertEqual(
+            {action for _, action in self.history_rows()},
+            {"create", "update", "undo"},
+        )
+        # A flag set and undone straight away leaves the meal as saved.
+        _, changes = flagged("favorite", True)
+        self.undo(changes)
+        self.assertEqual(self.library.get_template(saved["id"]), saved)
+
+    def test_an_older_change_no_longer_undoes_once_the_meal_is_flagged(self) -> None:
+        # #4993: a row recorded before a flag was set must not delete a
+        # since-flagged saved meal, and matches again once the flag is cleared.
+        for flag in ("favorite", "not_suggest"):
+            with self.subTest(flag=flag):
+                saved, created = self.collected(
+                    partial(
+                        self.library.save_template,
+                        {**TEMPLATE, "name": f"Porridge {flag}"},
+                    )
+                )
+                self.library.set_template_flag(saved["id"], flag, True)
+                with self.assertRaises(AppError) as stale:
+                    self.undo(created)
+                self.assertEqual(stale.exception.status, 409)
+                self.assertIs(self.library.get_template(saved["id"])[flag], True)
+                self.library.set_template_flag(saved["id"], flag, False)
+                self.undo(created)
+                with self.assertRaises(AppError):
+                    self.library.get_template(saved["id"])
+
+    def test_a_flag_needs_a_known_meal_and_a_boolean(self) -> None:
+        saved = self.library.save_template(TEMPLATE)
+        for template_id, flag, value, status in (
+            ("missing", "favorite", True, 404),
+            (saved["id"], "favorite", "true", 400),
+            (saved["id"], "not_suggest", None, 400),
+            (saved["id"], "kcal", True, 400),
+        ):
+            with self.subTest(flag=flag, value=value), self.assertRaises(AppError) as e:
+                self.library.set_template_flag(template_id, flag, value)
+            self.assertEqual(e.exception.status, status)
 
     def test_a_stale_undo_is_refused_after_a_later_cooked_weight(self) -> None:
         saved, created = self.collected(lambda: self.library.save_template(TEMPLATE))

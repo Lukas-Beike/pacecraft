@@ -12,6 +12,13 @@ The windows reuse the existing rules for the session list's long sessions
 (Thomas, Erdman and Burke 2016, the source of the day ranges in
 ``macro_ranges``) and the staged grams per hour during it. The day ranges are
 ``macro_ranges``'s, its fat range taken from the day's kcal target.
+
+The evening before a long (at least 90 minutes) or hard key session (at least
+85 % intensity, ``training_calendar.is_key_workout``) the day's pack entry names
+it (``evening_before``) and the check reports the carbohydrate of the day's
+``dinner`` items, proposed and eaten, against 1.5 g/kg as a note (athlete,
+2026-12-15, #4999; derived from Thomas, Erdman and Burke 2016). The day's
+carbohydrate range stays as it is.
 """
 
 from __future__ import annotations
@@ -19,9 +26,9 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from statistics import median
 from typing import Any, Final
 
@@ -41,14 +48,17 @@ from backend.nutrition.models import (
     MAX_MACRO_G,
     SESSION_MEAL_TYPES,
     VALID_MEAL_TYPES,
+    meal_type_from_hour,
 )
 from backend.nutrition.session_fuelling import (
     LONG_SESSION_S,
     POSITION_STAND,
     carbohydrate_per_hour,
 )
+from backend.nutrition.training_calendar import is_key_workout
 
 HORIZON_DAYS: Final = DRAFT_DAYS_AHEAD + 1
+ONE_DAY: Final = timedelta(days=1)
 # The days planned in full; the rest is a skeleton (#4994).
 FULL_DAYS: Final = 4
 # Each draft's day target when it was saved, in key/value state, so a changed
@@ -58,9 +68,22 @@ PLAN_TARGETS_KEY: Final = "plan_targets"
 MAIN_MEAL_TYPES: Final = frozenset({"breakfast", "lunch", "dinner"})
 TARGET_CHANGE_SHARE: Final = 0.05
 USUAL_DAYS: Final = 28
-USUAL_LIMIT: Final = 40
-# Beside 40 usual meals and a week of drafts the pack stays within its budget.
+# Beside 30 usual meals, 20 usual foods, the favourites, the exclusions and a
+# week of drafts the pack stays within its budget (#4993).
+USUAL_LIMIT: Final = 30
 USUAL_FOODS_LIMIT: Final = 20
+# Plan versus actual (#5006), from the change history, capped at 1000 rows
+# (#2134): its last 8 weeks, the 6 most planned items, and an item planned this
+# often in the last 28 days and never eaten ranks behind the habits. A change of
+# these fields is a change of the dish, not of its time or day.
+PLAN_HISTORY_DAYS: Final = 56
+PLAN_ITEMS_LIMIT: Final = 6
+NOT_EATEN_MIN: Final = 3
+PLAN_OUTCOMES: Final = ("planned", "eaten", "changed", "expired", "removed")
+DISH_FIELDS: Final = frozenset(
+    ("nutrition_basis", "description", "volume_ml")
+    + ("kcal", "carbs_g", "protein_g", "fat_g")
+)
 # A food eaten in this many ISO weeks is a habit; in one week only it is recent.
 HABIT_WEEKS: Final = 2
 # Main meals other than breakfast repeat on at most this many planned days,
@@ -79,6 +102,10 @@ WEEKLY_FLOORS: Final = {
     "legumes": (("legumes",), 125),
     "fish": (("fish",), 120),
 }
+# The weekly portions of the DGE 2024 (#5005): 2 a day of dairy (milk and
+# products, fortified plant drinks) and one of oily fish. Iron carriers have no
+# target and are only counted.
+WEEKLY_CARRIERS: Final = {"dairy": 14, "oily_fish": 1}
 MAX_ITEMS: Final = 30
 # Before a long session: 1 to 4 g/kg, 1 to 4 hours ahead.
 PRE_HOURS: Final = (1, 4)
@@ -98,8 +125,29 @@ PRE_FIT_MIN_CARBS_PCT: Final = 50
 PRE_FIT_MAX_FAT_PCT: Final = 25
 PRE_FIT_MAX_PROTEIN_PCT: Final = 25
 PRE_FIT_MAX_FIBRE_G: Final = 8
+# A day's fibre (athlete, 2026-12-14, #4998): at least 30 g (the DGE's
+# Richtwert for adults, confirmed 2022); on a race day and the day before no
+# floor and a note above 15 g (low-residue practice before races, de Oliveira,
+# Burini and Jeukendrup 2014), else a note above 25 g on a day with a session of
+# 90 minutes or more.
+FIBRE_FLOOR_G: Final = 30
+FIBRE_RACE_NOTE_G: Final = 15
+FIBRE_LONG_NOTE_G: Final = 25
+# Per plan week: at most this many new dishes, dinner on easy days only (#4993).
+NEW_DISHES_BUDGET: Final = 2
+# The starred products and saved meals, and the excluded ones, the pack names.
+FAVORITES_LIMIT: Final = 15
+NOT_SUGGESTED_LIMIT: Final = 30
+# The evening before a long or hard session: the evening meal is the day's
+# dinner, with at least this many g/kg of carbohydrate (athlete, 2026-12-15).
+EVENING_MEAL_TYPE: Final = "dinner"
+EVENING_G_PER_KG: Final = 1.5
+# Their names are cut to this: the id names the item.
+NAME_CHARS: Final = 60
+# The ids an item may reference; a database food comes from ``lookup_food``.
+_REFERENCES: Final = ("product_id", "template_id", "food_id")
 _ITEM_KEYS: Final = frozenset(
-    {"time", "meal_type", "product_id", "amount", "unit", "template_id"}
+    {"time", "meal_type", "product_id", "amount", "unit", "template_id", "food_id"}
     | {"portions", "cooked_g", "name", "fiber_g", *MACROS}
 )
 
@@ -143,6 +191,35 @@ def fibre_g(entry: Mapping[str, Any]) -> float | None:
         return basis_value(basis, "fiber_g")
     except AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError:
         return None
+
+
+def fibre_check(
+    entries: Sequence[Mapping[str, Any]], race_near: bool, long_day: bool
+) -> dict[str, Any]:
+    """A day's fibre against its floor and note (#4998), information only.
+    The sum holds the known values; an entry without fibre is counted, never
+    taken as 0, so the floor reads reached from known grams only and the note
+    is unknown (None) while unknown entries could still pass it."""
+    values = [e.get("fiber_g") if "fiber_g" in e else fibre_g(e) for e in entries]
+    known = sum(float(v) for v in values if isinstance(v, (int, float)))
+    unknown = sum(1 for v in values if not isinstance(v, (int, float)))
+    found: dict[str, Any] = {"known_g": round(known, 1), "unknown_entries": unknown}
+    # Only what applies, as the plan pack's budget is tight.
+    note: int | None
+    if race_near:
+        note = FIBRE_RACE_NOTE_G
+    else:
+        found["floor_g"] = FIBRE_FLOOR_G
+        found["status"] = "reached" if known >= FIBRE_FLOOR_G else "open"
+        note = FIBRE_LONG_NOTE_G if long_day else None
+    if note is not None:
+        found["note_above_g"] = note
+        # Unknown entries could still pass the note; above only when known ones do.
+        if known > note:
+            found["above"] = True
+        elif not unknown:
+            found["above"] = False
+    return found
 
 
 def energy_shares(values: Mapping[str, Any]) -> dict[str, int | None]:
@@ -238,21 +315,51 @@ def _habit(days: Sequence[Any]) -> dict[str, Any]:
     }
 
 
+def excluded_parts(
+    entry: Mapping[str, Any], excluded: Collection[str]
+) -> tuple[bool, list[str]]:
+    """Whether every component of ``entry`` is a food in ``excluded`` ("nicht
+    vorschlagen", #4993), and the names of the excluded ones: a meal of some
+    excluded parts stays marked, one of only excluded parts drops out."""
+    if not excluded:
+        return False, []
+    components = entry_components(dict(entry))
+    names = [
+        str(c.get("name") or "")
+        for c in components
+        if (ids := basis_product_ids(c.get("nutrition_basis")))
+        and ids.issubset(excluded)
+    ]
+    return bool(components) and len(names) == len(components), [n for n in names if n]
+
+
 def usual_meals(
-    entries: Sequence[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
+    entries: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    excluded: Collection[str] = (),
+    not_eaten: Mapping[tuple[str, str], tuple[int, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The meals of ``entries`` grouped, the habits first: the most ISO weeks
     they were eaten in, then days, then count (a meal eaten in one week only
-    is ``recent`` and ranks after every habit). Each carries how often, the
+    is ``recent`` and ranks after every habit, so does one in ``not_eaten``,
+    #5006). Each carries how often, the
     usual meal type and time, and the median amount (a product's) and
-    nutrients of one serving."""
+    nutrients of one serving. A product or saved meal whose id is in
+    ``excluded`` ("nicht vorschlagen", #4993) has no row, nor has a meal whose
+    components are all excluded; a meal with some excluded components stays and
+    names them as ``not_suggested_parts``."""
     names = template_ids(templates)
     groups: dict[tuple[str, str], list[Mapping[str, Any]]] = defaultdict(list)
     refs: dict[tuple[str, str], dict[str, Any]] = {}
+    skipped: dict[tuple[str, str], set[str]] = defaultdict(set)
     for entry in entries:
         key, ref = meal_key(entry, names)
+        dropped, parts = excluded_parts(entry, excluded)
+        if dropped or (key[0] != "text" and key[1] in excluded):
+            continue
         groups[key].append(entry)
         refs.setdefault(key, ref)
+        skipped[key].update(parts)
     found = []
     for key, items in groups.items():
         slots = Counter(str(e.get("meal_type")) for e in items)
@@ -268,6 +375,11 @@ def usual_meals(
                 **refs[key],
                 **({"amount": _median(amounts)} if key[0] == "product" else {}),
                 **({"entry_id": newest.get("id")} if key[0] == "text" else {}),
+                **(
+                    {"not_suggested_parts": sorted(skipped[key])}
+                    if skipped[key]
+                    else {}
+                ),
                 "count": len(items),
                 **_habit([e.get("meal_date") for e in items]),
                 "meal_type": slots.most_common(1)[0][0],
@@ -277,28 +389,71 @@ def usual_meals(
                 "fiber_g": _median(map(fibre_g, items)),
             }
         )
+        last = max(str(e.get("meal_date")) for e in items)
+        found[-1].update(_not_eaten(found[-1], not_eaten, last))
         shares = energy_shares(found[-1])
         found[-1]["energy_shares_pct"] = shares
         found[-1]["pre_session"] = pre_session_fit(shares, found[-1]["fiber_g"])
-    found.sort(key=lambda m: (-m["weeks"], -m["days"], -m["count"], str(m["name"])))
+    found.sort(key=_rank)
     return found[:USUAL_LIMIT]
+
+
+def _not_eaten(
+    row: Mapping[str, Any],
+    counts: Mapping[tuple[str, str], tuple[int, str]] | None,
+    last_eaten: str,
+) -> dict[str, int]:
+    """``planned_not_eaten`` of a usual row whose product, database food or saved
+    meal was planned often and never eaten (#5006): its entries eaten on
+    ``last_eaten`` and before are all older than its oldest lost draft's day
+    (an item logged directly meanwhile was eaten); empty otherwise."""
+    for kind in ("product_id", "food_id", "template_id"):
+        found = (counts or {}).get((kind, str(row.get(kind))))
+        if found and last_eaten < found[1]:
+            return {"planned_not_eaten": found[0]}
+    return {}
+
+
+def _rank(row: Mapping[str, Any]) -> tuple[Any, ...]:
+    """The order of a usual row: habits first; a row planned but never eaten
+    ranks like one eaten in a single week."""
+    weeks = min(row["weeks"], 1) if "planned_not_eaten" in row else row["weeks"]
+    return (-weeks, -row["days"], -row["count"], str(row["name"]))
+
+
+def _per_100(parts: Sequence[Mapping[str, Any]]) -> dict[str, float | None]:
+    """The median kcal, carbohydrate, protein and fat per 100 g or ml of the
+    components in g or ml; None where none is known."""
+    return {
+        name: _median(
+            p[name] / p["amount"] * 100
+            for p in parts
+            if isinstance(p.get(name), (int, float))
+            and isinstance(p.get("amount"), (int, float))
+            and p["amount"] > 0
+            and p.get("unit") in ("g", "ml")
+        )
+        for name in MACROS
+    }
 
 
 def usual_foods(
     entries: Sequence[Mapping[str, Any]],
     hints: Mapping[str, Mapping[str, Any]],
+    excluded: Collection[str] = (),
+    not_eaten: Mapping[tuple[str, str], tuple[int, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """The foods (saved products and database foods) the meals of ``entries``
     were made of, from their components (#4993), in the order of
-    ``usual_meals``: how many days and ISO weeks, the median amount and unit,
+    ``usual_meals`` (``not_eaten`` as there): how many days and ISO weeks, the median amount and unit,
     the food group (None unknown) and kcal, carbohydrate, protein and fat per
     100 g or ml where known. A component without a food (an estimate, manual
-    values) has no row."""
+    values) has no row, nor has a food in ``excluded`` ("nicht vorschlagen")."""
     found: dict[str, dict[str, Any]] = {}
     for entry in sorted(entries, key=lambda e: str(e.get("logged_at"))):
         for component in entry_components(dict(entry)):
             ids = basis_product_ids(component.get("nutrition_basis"))
-            if len(ids) != 1:
+            if len(ids) != 1 or not ids.isdisjoint(excluded):
                 continue
             row = found.setdefault(next(iter(ids)), {"days": [], "parts": []})
             # The newest meal names the food and gives its group.
@@ -309,17 +464,7 @@ def usual_foods(
     for food_id, row in found.items():
         parts = row["parts"]
         units = {p.get("unit") for p in parts}
-        per_100 = {
-            name: _median(
-                p[name] / p["amount"] * 100
-                for p in parts
-                if isinstance(p.get(name), (int, float))
-                and isinstance(p.get("amount"), (int, float))
-                and p["amount"] > 0
-                and p.get("unit") in ("g", "ml")
-            )
-            for name in MACROS
-        }
+        per_100 = _per_100(parts)
         rows.append(
             {
                 ("food_id" if row["kind"] == "database" else "product_id"): food_id,
@@ -334,8 +479,283 @@ def usual_foods(
                 "per_100": per_100,
             }
         )
-    rows.sort(key=lambda r: (-r["weeks"], -r["days"], -r["count"], r["name"]))
+        rows[-1].update(_not_eaten(rows[-1], not_eaten, max(map(str, row["days"]))))
+    rows.sort(key=_rank)
     return rows[:USUAL_FOODS_LIMIT]
+
+
+def _draft_items(
+    snapshot: Mapping[str, Any], names: Mapping[str, str]
+) -> dict[tuple[str, str], str]:
+    """What a draft's stored snapshot stands for, as ``usual_foods`` and
+    ``usual_meals`` key it: each product or database food among its components
+    and the product or saved meal ``meal_key`` names, by (id kind, id)."""
+    entry = dict(snapshot)
+    found: dict[tuple[str, str], str] = {}
+    for component in entry_components(entry):
+        ids = basis_product_ids(component.get("nutrition_basis"))
+        if len(ids) == 1:
+            kind = "food_id" if component.get("kind") == "database" else "product_id"
+            found[(kind, next(iter(ids)))] = str(component.get("name") or "")
+    key, ref = meal_key(entry, names)
+    if own := {"product": "product_id", "template": "template_id"}.get(key[0]):
+        found.setdefault((own, key[1]), str(ref["name"]))
+    return found
+
+
+def _drafts(
+    rows: Sequence[Mapping[str, Any]], names: Mapping[str, str], zone: Any
+) -> list[dict[str, Any]]:
+    """Each draft meal in the change history ``rows`` (``entity_changes`` of
+    ``nutrition_entry``, oldest first) with how it ended (#5006). Created with
+    ``planned`` true; the update that sets ``planned`` false is the confirmation,
+    "changed" when a field of the dish moved before or with it, else "eaten"; a
+    delete is "expired" when it came on a day after the draft's own day (the
+    nightly expiry), else "removed", with the day it was planned for as ``day``.
+    An undo that sets ``planned`` true again (an undone confirmation or delete)
+    reopens the draft; one that removes it (an undone creation) drops it. A draft
+    whose creation left the capped history counts nowhere."""
+    found: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        draft = found.get(row["entity_id"])
+        fields = row["fields"]
+        if row["action"] == "create" and _side(fields, "planned", "after") is True:
+            snapshot = {name: _side(fields, name, "after") for name in fields}
+            found[row["entity_id"]] = {
+                "items": _draft_items(snapshot, names),
+                "at": row["created_at"],
+                "changed": False,
+                "outcome": None,
+            }
+        elif draft and row["action"] == "undo":
+            _undo(draft, fields)
+        elif draft and draft["outcome"] is None:
+            _end(draft, row, zone)
+    return [d for d in found.values() if d["outcome"] != "undone"]
+
+
+def _side(fields: Mapping[str, Any], name: str, side: str) -> Any:
+    """The ``before`` or ``after`` value a change row's ``fields`` give ``name``;
+    None when it did not change."""
+    value = fields.get(name)
+    return value.get(side) if isinstance(value, dict) else None
+
+
+def _undo(draft: dict[str, Any], fields: Mapping[str, Any]) -> None:
+    """An undo row (``undo_service`` records the state before and after it)
+    reopens ``draft`` when it sets ``planned`` true, and drops it when it takes
+    a planned entry away."""
+    if _side(fields, "planned", "after") is True:
+        draft["outcome"] = None
+    elif _side(fields, "planned", "before") is True:
+        draft["outcome"] = "undone"
+
+
+def _end(draft: dict[str, Any], row: Mapping[str, Any], zone: Any) -> None:
+    """Let the change ``row`` of an open ``draft`` end it, or mark it changed."""
+    fields = row["fields"]
+    if row["action"] == "update":
+        draft["changed"] |= not DISH_FIELDS.isdisjoint(fields)
+        if _side(fields, "planned", "after") is False:
+            draft["outcome"] = "changed" if draft["changed"] else "eaten"
+    elif row["action"] == "delete":
+        day = _side(fields, "meal_date", "before")
+        try:
+            local = datetime.fromisoformat(row["created_at"]).astimezone(zone).date()
+        except ValueError:
+            local = None
+        late = bool(day) and local is not None and str(day) < str(local)
+        draft["outcome"] = "expired" if late else "removed"
+        draft["day"] = str(day or row["created_at"][:10])
+
+
+def plan_counters(
+    rows: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    now: datetime,
+    excluded: Collection[str] = (),
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Per product, database food and saved meal (by id kind and id) how often
+    it was planned as a draft and how each draft ended, over the history
+    ``rows`` and again over the last ``USUAL_DAYS`` (``recent``); a draft still
+    open has no end. A food or meal in ``excluded`` has no row (#5006)."""
+    since = (now.astimezone(UTC) - timedelta(days=USUAL_DAYS)).isoformat()
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for draft in _drafts(rows, template_ids(templates), now.tzinfo):
+        for key, name in draft["items"].items():
+            if key[1] not in excluded:
+                row = found.setdefault(
+                    key,
+                    {"name": name, "all": Counter(), "recent": Counter(), "lost": None},
+                )
+                row["name"] = name or row["name"]
+                _count(row, draft, draft["at"] >= since)
+    return found
+
+
+def _count(row: dict[str, Any], draft: Mapping[str, Any], recent: bool) -> None:
+    """Add ``draft`` and its end to an item's counters, those of the last
+    ``USUAL_DAYS`` too when ``recent``; ``lost`` keeps the day of its oldest
+    recent draft that expired or was removed."""
+    outcome = draft["outcome"]
+    counted = ["planned", *([outcome] if outcome else [])]
+    for scope in ("all", "recent") if recent else ("all",):
+        row[scope].update(counted)
+    if recent and outcome in ("expired", "removed"):
+        row["lost"] = min(row["lost"] or draft["day"], draft["day"])
+
+
+def planned_not_eaten(
+    counters: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> dict[tuple[str, str], tuple[int, str]]:
+    """The items with ``NOT_EATEN_MIN`` or more drafts expired or removed in the
+    last ``USUAL_DAYS`` and none eaten as planned or changed, with that count and
+    the day the oldest of them was planned for: the usual rows mark them only
+    when nothing was eaten from that day on, as an item logged directly was
+    eaten. A draft still ahead counts nowhere."""
+    return {
+        key: (lost, str(row["lost"]))
+        for key, row in counters.items()
+        if (lost := row["recent"]["expired"] + row["recent"]["removed"])
+        >= NOT_EATEN_MIN
+        and not row["recent"]["eaten"] + row["recent"]["changed"]
+    }
+
+
+def plan_vs_actual(
+    counters: Mapping[tuple[str, str], Mapping[str, Any]],
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """The counters of the ``PLAN_ITEMS_LIMIT`` items with the most drafts lost
+    (expired or removed), then planned, for Claude only (#5006): the history
+    window, ``since`` the day of its oldest row read (the history is capped,
+    #2134), and per item the planned count with the non-zero ``eaten`` (as
+    planned), ``changed`` (eaten after a change of the dish), ``expired`` and
+    ``removed`` counts over that window."""
+    ranked = sorted(
+        counters.items(),
+        key=lambda kv: (
+            -kv[1]["all"]["expired"] - kv[1]["all"]["removed"],
+            -kv[1]["all"]["planned"],
+            kv[1]["name"],
+        ),
+    )
+    return {
+        "window_days": PLAN_HISTORY_DAYS,
+        **({"since": str(rows[0]["created_at"])[:10]} if rows else {}),
+        "items": [
+            {
+                "name": str(row["name"])[:NAME_CHARS],
+                key[0]: key[1],
+                **{
+                    name: row["all"][name] for name in PLAN_OUTCOMES if row["all"][name]
+                },
+            }
+            for key, row in ranked[:PLAN_ITEMS_LIMIT]
+        ],
+    }
+
+
+def _food_key(food: Mapping[str, Any]) -> str:
+    """``product_id`` for an own product, ``food_id`` for a stored database food."""
+    return "product_id" if food.get("origin", "own") == "own" else "food_id"
+
+
+def not_suggested(
+    products: Sequence[Mapping[str, Any]], templates: Sequence[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """The products, database foods and saved meals the athlete marked "nicht
+    vorschlagen" (#4993): a plan never proposes them. The pack lists the first
+    ``NOT_SUGGESTED_LIMIT`` and counts the rest."""
+    return [
+        *(
+            {_food_key(p): p["id"], "name": str(p["name"])[:NAME_CHARS]}
+            for p in products
+            if p.get("not_suggest")
+        ),
+        *(
+            {"template_id": t["id"], "name": str(t.get("name"))[:NAME_CHARS]}
+            for t in templates
+            if t.get("not_suggest") and t.get("id")
+        ),
+    ]
+
+
+def favorites(
+    products: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    hints: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """The starred saved meals, then products and database foods (#4993), those
+    marked "nicht vorschlagen" left out: the id, name and food group (None
+    unknown) with the nutrients known (a saved meal's per portion, a pot's
+    whole values; a product's per 100 g or ml, with its ``unit``, or per
+    portion)."""
+    rows = [
+        {
+            "template_id": t["id"],
+            "name": str(t.get("name"))[:NAME_CHARS],
+            "group": food_groups.item_group(t, hints),
+            "per_portion": {name: t.get(name) for name in MACROS},
+            **(
+                {"cooked_weight_g": t["cooked_weight_g"]}
+                if t.get("cooked_weight_g")
+                else {}
+            ),
+        }
+        for t in templates
+        if t.get("favorite") and not t.get("not_suggest") and t.get("id")
+    ]
+    rows.extend(
+        _favorite_food(p)
+        for p in products
+        if p.get("favorite") and not p.get("not_suggest")
+    )
+    return rows[:FAVORITES_LIMIT]
+
+
+def _favorite_food(product: Mapping[str, Any]) -> dict[str, Any]:
+    """A starred product or database food: its nutrients per 100 g or ml (with
+    the ``unit``), or per portion for a portion basis; None where unknown."""
+    unit, amount = product.get("basis_unit"), product.get("basis_amount")
+    per_100 = unit in ("g", "ml")
+    per = 100 if per_100 else 1
+    nutrients = {}
+    for name in MACROS:
+        value = product.get(name)
+        nutrients[name] = (
+            None if not amount or value is None else round(value * per / amount, 1)
+        )
+    return {
+        _food_key(product): product["id"],
+        "name": str(product["name"])[:NAME_CHARS],
+        "group": food_groups.food_group(product)[0],
+        **({"unit": unit} if per_100 else {}),
+        ("per_100" if per_100 else "per_portion"): nutrients,
+    }
+
+
+def new_foods(entry: Mapping[str, Any], used: Collection[str]) -> list[str]:
+    """The names of the saved products and database foods in the components of
+    ``entry`` that no confirmed meal ever used (#4993): the athlete has not
+    tried them yet."""
+    found = {
+        str(component.get("name") or "")
+        for component in entry_components(dict(entry))
+        if not basis_product_ids(component.get("nutrition_basis")) <= set(used)
+    }
+    return sorted(found - {""})
+
+
+def new_dishes_planned(
+    drafts: Sequence[Mapping[str, Any]],
+    templates: Sequence[Mapping[str, Any]],
+    used: Collection[str],
+) -> int:
+    """How many distinct draft meals hold a food never eaten (#4993): one dish
+    planned on several days counts once."""
+    names = template_ids(templates)
+    return len({meal_key(d, names)[0] for d in drafts if new_foods(d, used)})
 
 
 def variety(
@@ -372,7 +792,9 @@ def group_window(
     (#4993). A floor reads ``reached`` from the known grams only; ``unknown``
     counts the meals whose group or grams are unknown, so ``open`` may only be
     short of knowledge. The grain, meat, sausage, egg and juice are information
-    without a verdict; the whole-grain share is that of ``grain_entries``."""
+    without a verdict; the whole-grain share is that of ``grain_entries``. The
+    ``carriers`` read the same way: dairy and oily-fish portions against their
+    weekly targets (#5005), the iron carriers' grams counted without a target."""
     report = food_groups.group_report(entries, hints)
     grams = report["grams"]
 
@@ -389,8 +811,30 @@ def group_window(
     }
     grain = food_groups.group_report(grain_entries, hints)["grams"]
     whole, refined = grain.get("whole_grain", 0.0), grain.get("grain", 0.0)
+    carried = report["carriers"]
+    known = {
+        "dairy": carried.get("dairy_portions", 0.0),
+        "oily_fish": carried.get("oily_fish_portions", 0.0),
+    }
+    iron = {
+        "meat": total("meat"),
+        "legumes": total("legumes"),
+        "whole_grain": total("whole_grain"),
+        "leafy": carried.get("leafy_vegetables_g", 0.0),
+    }
     return {
         "floors": floors,
+        "carriers": {
+            **{
+                name: {
+                    "target_portions": target,
+                    "known_portions": known[name],
+                    "status": "reached" if known[name] >= target else "open",
+                }
+                for name, target in WEEKLY_CARRIERS.items()
+            },
+            "iron_g": {name: grams for name, grams in iron.items() if grams},
+        },
         "information": {
             "grain_g": total("whole_grain", "grain"),
             "whole_grain_share_pct": round(whole / (whole + refined) * 100)
@@ -532,6 +976,29 @@ def add_after_windows(
         session["after"] = after
 
 
+def evening_before(
+    tomorrow: Sequence[Mapping[str, Any]], weight_kg: float | None
+) -> dict[str, Any] | None:
+    """Why the next day has a long (at least ``LONG_SESSION_S``) or hard key
+    session, ``long`` first, with the dinner's carbohydrate minimum in g (None
+    without a weight); None when it has neither (#4999). The session itself is
+    in the next day's ``sessions``; the pack stays within its budget."""
+    if any((s.get("duration_s") or 0) >= LONG_SESSION_S for s in tomorrow):
+        reason = "long"
+    elif any(is_key_workout(s) for s in tomorrow):
+        reason = "hard"
+    else:
+        return None
+    return {"reason": reason, "carbs_g_min": evening_min_g(weight_kg)}
+
+
+def evening_min_g(weight_kg: float | None) -> int | None:
+    """The dinner's carbohydrate minimum in whole g, rounded up so it never
+    sits below 1.5 g/kg: the one threshold the pack states and the check
+    compares against (#4999)."""
+    return math.ceil(round(weight_kg * EVENING_G_PER_KG, 6)) if weight_kg else None
+
+
 _GOAL_SIGN: Final = {"lose": -1, "hold": 0, "build": 1}
 
 
@@ -611,8 +1078,41 @@ def past_draft(entry: Mapping[str, Any], now: datetime) -> bool:
     )
 
 
-def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]:
-    """A day's draft meals (#4932) with their sums, outside every total."""
+def _meal_type_of(item: Mapping[str, Any]) -> str | None:
+    if item.get("meal_type"):
+        return str(item["meal_type"])
+    moment = _moment(item)
+    return None if moment is None else meal_type_from_hour(moment.hour)
+
+
+def evening_carbs(
+    items: Iterable[Mapping[str, Any]], weight_kg: float | None
+) -> dict[str, Any]:
+    """The carbohydrate of the ``dinner`` items (the only evening meal that
+    counts; an untyped item is typed by its time, as saving it would) in g and
+    g/kg against the gram minimum of ``evening_before``, no verdict; unknown
+    carbohydrate or weight, or an item of unknown meal and time while the
+    dinner is below, leaves the rest None (#4999)."""
+    kinds = [(i, _meal_type_of(i)) for i in items]
+    carbs = _sums(i for i, kind in kinds if kind == EVENING_MEAL_TYPE)["carbs_g"]
+    minimum = evening_min_g(weight_kg)
+    below = None if carbs is None or minimum is None else carbs < minimum
+    return {
+        "carbs_g": carbs,
+        "g_per_kg": None
+        if carbs is None or not weight_kg
+        else round(carbs / weight_kg, 2),
+        "min_g_per_kg": EVENING_G_PER_KG,
+        "below": None if below and any(not kind for _, kind in kinds) else below,
+    }
+
+
+def _drafts_of(
+    drafts: Sequence[Mapping[str, Any]], day: date, used: Collection[str]
+) -> dict[str, Any]:
+    """A day's draft meals (#4932) with their sums, outside every total; a
+    draft with foods no confirmed meal ever used names them as ``new_foods``
+    (#4993)."""
     found = [d for d in drafts if d.get("meal_date") == day.isoformat()]
     return {
         "entries": [
@@ -620,8 +1120,11 @@ def _drafts_of(drafts: Sequence[Mapping[str, Any]], day: date) -> dict[str, Any]
                 "id": d.get("id"),
                 "time": _clock(d),
                 "meal_type": d.get("meal_type"),
-                "description": d.get("description"),
+                # Cut like the pack's other names: a week of drafts and each
+                # day's fibre check share the budget (#4998).
+                "description": str(d.get("description") or "")[:NAME_CHARS],
                 **{name: d.get(name) for name in MACROS},
+                **({"new_foods": new} if (new := new_foods(d, used)) else {}),
             }
             for d in found
         ],
@@ -904,7 +1407,8 @@ def check_day(
     weight_kg: float | None,
 ) -> dict[str, Any]:
     """Exact sums of a proposed day with what is already eaten, against the
-    day's targets and each planned session's windows."""
+    day's targets and each planned session's windows; the evening meal's
+    carbohydrate when a long or hard session follows (``evening_before``)."""
     timed = [
         *(i for i in proposed if i.get("at")),
         *({"at": e.get("logged_at"), **e} for e in eaten if _clock(e)),
@@ -930,6 +1434,11 @@ def check_day(
         "protein_target": _against(total["protein_g"], targets.get("protein_target_g")),
         "untimed_items": untimed,
         "sessions": sessions,
+        **(
+            {"evening_carbs": evening_carbs([*proposed, *eaten], weight_kg)}
+            if day_facts.get("evening_before")
+            else {}
+        ),
     }
 
 
@@ -969,11 +1478,11 @@ def proposed_items(value: Any) -> list[dict[str, Any]]:
 def _checked_item(item: Any) -> dict[str, Any]:
     if not isinstance(item, dict) or set(item) - _ITEM_KEYS:
         raise AppError(400, "Ungültiger Planeintrag.", reason="invalid_meal_plan")
-    refs = [k for k in ("product_id", "template_id") if item.get(k)]
+    refs = [k for k in _REFERENCES if item.get(k)]
     if len(refs) > 1 or (not refs and not isinstance(item.get("kcal"), (int, float))):
         raise AppError(
             400,
-            "Ein Planeintrag nennt product_id, template_id oder eigene Werte.",
+            "Ein Planeintrag nennt product_id, template_id, food_id oder eigene Werte.",
             reason="invalid_meal_plan",
         )
     if item.get("meal_type") not in (None, *VALID_MEAL_TYPES):
@@ -988,6 +1497,18 @@ def _checked_item(item: Any) -> dict[str, Any]:
             reason="invalid_meal_plan",
         )
     return item
+
+
+def _stated_values(
+    item: Mapping[str, Any],
+) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    """The values an item states itself (an estimate), its name and its meal."""
+    values = {
+        name: None if item.get(name) is None else _number(item[name], name)
+        for name in (*MACROS, "fiber_g")
+    }
+    name = str(item.get("name") or "")[:120]
+    return values, name, {"description": name, **values}
 
 
 @dataclass(frozen=True)
@@ -1017,11 +1538,28 @@ class PlanReads:
     template: Callable[[str], Mapping[str, Any]]
     # The kept targets of the drafts (``PLAN_TARGETS_KEY``, #4994), None without.
     planned_targets: Callable[[], str | None]
+    # The race days (A, B and C) of the days start to end, for the fibre note
+    # on a race day and the day before (#4998).
+    race_days: Callable[[date, date], Collection[date]]
     # The athlete's profile, for the meals and snacks per day (#5010).
     profile: Callable[[], Mapping[str, Any]]
     # The current manual food group and categories of stored products by id
     # (``group_hints``, #4993): a meal's frozen snapshot may predate them.
     food_hints: Callable[[Iterable[str]], Mapping[str, Mapping[str, Any]]]
+    # The ids of the products and database foods a confirmed meal used
+    # (``NutritionRepository.product_usage``; a draft is no use), for ``new_foods``.
+    used_foods: Callable[[], Collection[str]]
+    # Those of the given ids a confirmed meal used, bounded by their number
+    # (``NutritionProductRepository.used_among``), for the diary's lazy read.
+    used_among: Callable[[Iterable[str]], Collection[str]]
+    # The active products and stored database foods with a star or "nicht
+    # vorschlagen" (``NutritionProductRepository.marked``, #4993).
+    marked: Callable[[], Sequence[Mapping[str, Any]]]
+    # A database food's nutrients for an amount (``FoodDatabaseService.calculate``).
+    food: Callable[[str, Any, str], Mapping[str, Any]]
+    # The change history rows of the diary entries since an ISO time, oldest
+    # first (``change_history.entity_changes``, #5006): one bounded read.
+    history: Callable[[str], Sequence[Mapping[str, Any]]]
 
 
 class MealPlanService:
@@ -1038,13 +1576,27 @@ class MealPlanService:
         self, days: Sequence[date], weight: float | None
     ) -> dict[date, list[dict[str, Any]]]:
         """The planned sessions of ``days`` with their windows; the day after
-        is read too, for a recovery before its first session."""
+        is read too, for a recovery before its first session and the evening
+        before it (#4999), and returned with them."""
         found = {
             day: [session_windows(day, w, weight) for w in self._reads.workouts(day)]
             for day in [*days, days[-1] + timedelta(days=1)]
         }
         add_after_windows([s for rows in found.values() for s in rows], weight)
-        return {day: found[day] for day in days}
+        return found
+
+    def _fibre(
+        self,
+        day: date,
+        sessions: Sequence[Mapping[str, Any]],
+        entries: Sequence[Mapping[str, Any]],
+        races: Collection[date],
+    ) -> dict[str, Any]:
+        """``day``'s fibre check: a race day or the day before, or a day with a
+        session of 90 minutes or more (#4998)."""
+        race_near = day in races or day + timedelta(days=1) in races
+        long_day = any((s.get("duration_s") or 0) >= LONG_SESSION_S for s in sessions)
+        return fibre_check(entries, race_near, long_day)
 
     def _day(
         self,
@@ -1052,9 +1604,11 @@ class MealPlanService:
         weight: float | None,
         kcal: Mapping[str, Any],
         sessions: list[dict[str, Any]],
+        tomorrow: Sequence[Mapping[str, Any]] = (),
     ) -> dict[str, Any]:
         goal = self._reads.energy_goal()
         training = bool(sessions)
+        evening = evening_before(tomorrow, weight)
         count = meal_count(self._reads.profile(), training)
         return {
             "date": day.isoformat(),
@@ -1063,6 +1617,7 @@ class MealPlanService:
             # #5010: a planned session makes a training day.
             "day_type": "training" if training else "rest",
             **({"meal_count": count} if count else {}),
+            **({"evening_before": evening} if evening else {}),
         }
 
     def facts(self) -> dict[str, Any]:
@@ -1072,23 +1627,42 @@ class MealPlanService:
         sessions = self._sessions(days, weight)
         kcal = kcal_targets(self._reads.energy_view(), days)
         templates = list(self._reads.templates())
+        marked = list(self._reads.marked())
+        # "Nicht vorschlagen" leaves the usual lists and the favourites (#4993).
+        excluded = {p["id"] for p in marked if p.get("not_suggest")} | {
+            str(t["id"]) for t in templates if t.get("not_suggest") and t.get("id")
+        }
+        offered = [t for t in templates if not t.get("not_suggest")]
+        blocked = not_suggested(marked, templates)
         eaten = list(self._reads.entries(today, today))
         history = self._reads.entries(
             today - timedelta(days=USUAL_DAYS), today - timedelta(days=1)
         )
         now = self._reads.now()
+        # Plan versus actual: one bounded read of the history (#5006).
+        changes = self._reads.history(
+            (now.astimezone(UTC) - timedelta(days=PLAN_HISTORY_DAYS)).isoformat()
+        )
+        counters = plan_counters(changes, templates, now, excluded)
+        lost = planned_not_eaten(counters)
         # Today's drafts past their time count nowhere (#5032); they are named.
         every = self._reads.drafts(today, days[-1])
         missed = [d for d in every if past_draft(d, now)]
         drafts = [d for d in every if not past_draft(d, now)]
         planned = self._reads.planned_targets()
+        used = self._reads.used_foods()
         hints = self._reads.food_hints(
-            food_groups.food_ids([*eaten, *history, *drafts])
+            food_groups.food_ids(
+                [*eaten, *history, *drafts, *(t for t in offered if t.get("favorite"))]
+            )
         )
         found = []
         meals: dict[date, list[Mapping[str, Any]]] = {}
+        races = set(self._reads.race_days(today, days[-1] + timedelta(days=1)))
         for n, day in enumerate(days):
-            facts = self._day(day, weight, kcal[day], sessions[day])
+            facts = self._day(
+                day, weight, kcal[day], sessions[day], sessions[day + ONE_DAY]
+            )
             own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
             changed = target_changed(own, planned, facts["targets"])
             meals[day] = [*(eaten if day == today else ()), *own]
@@ -1101,13 +1675,14 @@ class MealPlanService:
                         if day == today
                         else {}
                     ),
-                    "drafts": _drafts_of(own, day),
+                    "drafts": _drafts_of(own, day, used),
                     **(
-                        {"missed_drafts": _drafts_of(missed, day)["entries"]}
+                        {"missed_drafts": _drafts_of(missed, day, used)["entries"]}
                         if day == today and missed
                         else {}
                     ),
                     "groups": food_groups.group_report(meals[day], hints),
+                    "fibre": self._fibre(day, sessions[day], meals[day], races),
                     **({"target_changed": changed} if changed else {}),
                 }
             )
@@ -1117,15 +1692,25 @@ class MealPlanService:
             "days": found,
             "groups": group_windows(days, found, meals, history, hints),
             "variety": variety(drafts, templates),
-            "usual_meals": usual_meals(history, templates),
-            "usual_foods": usual_foods(history, hints),
+            "new_dishes_planned": new_dishes_planned(drafts, templates, used),
+            "new_dishes_budget": NEW_DISHES_BUDGET,
+            "favorites": favorites(marked, offered, hints),
+            "not_suggested": blocked[:NOT_SUGGESTED_LIMIT],
+            **(
+                {"not_suggested_more": len(blocked) - NOT_SUGGESTED_LIMIT}
+                if len(blocked) > NOT_SUGGESTED_LIMIT
+                else {}
+            ),
+            "usual_meals": usual_meals(history, templates, excluded, lost),
+            "usual_foods": usual_foods(history, hints, excluded, lost),
+            "plan_vs_actual": plan_vs_actual(counters, changes),
             "saved_meals": [
                 {
                     key: t.get(key)
                     for key in ("id", "name", "meal_type", *MACROS, "cooked_weight_g")
                     if t.get(key) is not None
                 }
-                for t in templates
+                for t in offered
             ],
         }
 
@@ -1161,13 +1746,20 @@ class MealPlanService:
         which the diary's day read leaves out to stay cheap (#4993)."""
         weight = self._reads.weight_kg()
         kcal = kcal_targets(self._reads.energy_view(), self._days())[day]
-        facts = self._day(day, weight, kcal, self._sessions([day], weight)[day])
+        sessions = self._sessions([day], weight)
+        facts = self._day(day, weight, kcal, sessions[day], sessions[day + ONE_DAY])
         eaten = self._reads.entries(day, day)
         checked = {
             **check_day(facts, items, eaten, weight),
             "targets": facts["targets"],
             "meal_count": meal_structure(
                 [*items, *eaten], facts["day_type"], facts.get("meal_count")
+            ),
+            "fibre": self._fibre(
+                day,
+                facts["sessions"],
+                [*items, *eaten],
+                self._reads.race_days(day, day + timedelta(days=1)),
             ),
         }
         if proposed is not None:
@@ -1202,6 +1794,34 @@ class MealPlanService:
             **({"target_changed": changed} if changed else {}),
         }
 
+    def draft_groups(self, day: date) -> dict[str, Any]:
+        """The food groups of the plan week and the never-eaten foods of ``day``'s
+        drafts, for the diary's lazy read (#4993): the day's own read stays without
+        the week's group read (#4732). The week and its numbers are those of the
+        pack's ``groups.week`` (today's eaten meals and the drafts of today to
+        today + 6, past ones of today left out), from one batched hint read."""
+        days = self._days()
+        now = self._reads.now()
+        drafts = [
+            d for d in self._reads.drafts(days[0], days[-1]) if not past_draft(d, now)
+        ]
+        eaten = list(self._reads.entries(days[0], days[0]))
+        week = [d for d in drafts if str(d.get("meal_date")) <= days[6].isoformat()]
+        hints = self._reads.food_hints(food_groups.food_ids([*eaten, *week]))
+        window = group_window([*eaten, *week], [], hints)
+        own = [d for d in drafts if d.get("meal_date") == day.isoformat()]
+        # Only the day's own foods are looked up, not the whole diary's usage.
+        used = self._reads.used_among(food_groups.food_ids(own)) if own else ()
+        fresh = {str(d["id"]): new_foods(d, used) for d in own}
+        return {
+            "from": days[0].isoformat(),
+            "to": days[6].isoformat(),
+            **{key: window[key] for key in ("floors", "fat_sources", "unknown")},
+            "new_foods": {
+                draft_id: names for draft_id, names in fresh.items() if names
+            },
+        }
+
     def day_target(self, day: date) -> dict[str, Any] | None:
         """``day``'s kcal target and carbohydrate range now, kept with a saved
         draft (#4994); None outside today to today + 7 or when it cannot be
@@ -1217,48 +1837,58 @@ class MealPlanService:
             return None
         return day_target(facts["targets"])
 
+    def _stored_food(
+        self, item: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        """A saved product's nutrients for the item's amount, or a database
+        food's exact values (``food_id``): the values, the name and the meal."""
+        food = bool(item.get("food_id"))
+        found = (self._reads.food if food else self._reads.product)(
+            str(item["food_id" if food else "product_id"]),
+            item.get("amount"),
+            str(item.get("unit") or ""),
+        )
+        values = {name: found.get(name) for name in MACROS}
+        values["fiber_g"] = fibre_g(found)
+        basis = found.get("nutrition_basis") or {}
+        named = basis["ingredients"][0] if food else found.get("product")
+        meal = {"nutrition_basis": basis, **{n: values[n] for n in MACROS}}
+        return values, str((named or {}).get("name") or ""), meal
+
+    def _saved_meal(
+        self, item: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        """A saved meal's nutrients for the item's portions or a pot's cooked
+        grams, as log_nutrition_template scales them."""
+        found = self._reads.template(str(item["template_id"]))
+        portions, cooked = item.get("portions"), item.get("cooked_g")
+        amount, grams = _requested_amount(portions, cooked)
+        factor, _ = _logged_amount(dict(found), amount, portions, grams)
+        values = {name: _scaled(found.get(name), factor) for name in MACROS}
+        # A saved meal's basis is the snapshot its stored values stand for.
+        values["fiber_g"] = _scaled(fibre_g(found), factor)
+        # The saved meal's components, scaled like its values.
+        meal = {
+            "nutrition_basis": found.get("nutrition_basis"),
+            **{name: found.get(name) for name in MACROS},
+            "scale": factor,
+        }
+        return values, str(found.get("name") or ""), meal
+
     def _resolved(
         self, day: date, item: Mapping[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """One item with its nutrients from the saved product or meal, or its
-        own values, and the meal (``entry_components`` reads it) its food
-        groups are summed from; an item with own values and no food is unknown."""
-        meal: dict[str, Any]
-        if item.get("product_id"):
-            found = self._reads.product(
-                str(item["product_id"]), item.get("amount"), str(item.get("unit") or "")
-            )
-            product = found.get("product") or {}
-            values = {name: found.get(name) for name in MACROS}
-            values["fiber_g"] = fibre_g(found)
-            name = str(product.get("name") or "")
-            meal = {
-                "nutrition_basis": found.get("nutrition_basis"),
-                **{name: values[name] for name in MACROS},
-            }
+        """One item with its nutrients from the saved product or meal, from a
+        database food's exact values, or its own values (``values`` says
+        ``referenced`` or ``own``), and the meal (``entry_components`` reads
+        it) its food groups are summed from; an item with own values and no
+        food is unknown."""
+        if item.get("product_id") or item.get("food_id"):
+            values, name, meal = self._stored_food(item)
         elif item.get("template_id"):
-            found = self._reads.template(str(item["template_id"]))
-            portions, cooked = item.get("portions"), item.get("cooked_g")
-            # As log_nutrition_template scales it: portions, or a pot's cooked grams.
-            amount, grams = _requested_amount(portions, cooked)
-            factor, _ = _logged_amount(dict(found), amount, portions, grams)
-            values = {name: _scaled(found.get(name), factor) for name in MACROS}
-            # A saved meal's basis is the snapshot its stored values stand for.
-            values["fiber_g"] = _scaled(fibre_g(found), factor)
-            name = str(found.get("name") or "")
-            # The saved meal's components, scaled like its values.
-            meal = {
-                "nutrition_basis": found.get("nutrition_basis"),
-                **{name: found.get(name) for name in MACROS},
-                "scale": factor,
-            }
+            values, name, meal = self._saved_meal(item)
         else:
-            values = {
-                name: None if item.get(name) is None else _number(item[name], name)
-                for name in (*MACROS, "fiber_g")
-            }
-            name = str(item.get("name") or "")[:120]
-            meal = {"description": name, **values}
+            values, name, meal = _stated_values(item)
         moment = _at(day, item.get("time")) if item.get("time") else None
         ids = food_groups.food_ids([meal])
         hints = self._reads.food_hints(ids) if ids else {}
@@ -1267,7 +1897,10 @@ class MealPlanService:
             "meal_type": item.get("meal_type"),
             "time": item.get("time"),
             "at": None if moment is None else _iso(moment),
-            **{k: item[k] for k in ("product_id", "template_id") if item.get(k)},
+            **{k: item[k] for k in _REFERENCES if item.get(k)},
+            # A stored value of a product, saved meal or database food, or
+            # the numbers the item states itself (an estimate).
+            "values": "referenced" if any(item.get(k) for k in _REFERENCES) else "own",
             **values,
             "energy_shares_pct": energy_shares(values),
             # The one group of its components; None when mixed or unknown.

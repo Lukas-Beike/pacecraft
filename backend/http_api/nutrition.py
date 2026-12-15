@@ -28,6 +28,7 @@ TEMPLATES_PATH = "/api/nutrition/templates"
 DAY_MARK_PATH = "/api/nutrition/day-mark"
 SHOPPING_PATH = "/api/nutrition/shopping"
 POT_COOK_PATH = "/api/nutrition/pot-cook"
+PLAN_GROUPS_PATH = "/api/nutrition/plan/groups"
 REFRESH_ALL_PATH = f"{NUTRITION_PRODUCTS_PATH}/refresh-all"
 CLEANUP_PATH = f"{NUTRITION_PRODUCTS_PATH}/cleanup"
 REPRICE_PATH = f"{NUTRITION_PRODUCTS_PATH}/reprice"
@@ -130,12 +131,12 @@ class NutritionGetRoutes:
         if query.get("source", [None])[0] == "database":
             return {"ok": True, "foods": meal_library.list_database_foods(term)}
         if query.get("scope", [None])[0] == "all":
-            return {
-                "ok": True,
-                "products": meal_library.product_catalog.list_all_products(
-                    term, audit=query.get("audit", [None])[0] == "1"
-                ),
-            }
+            catalog = meal_library.product_catalog
+            listed = catalog.list_all_products(
+                term, audit=query.get("audit", [None])[0] == "1"
+            )
+            # The food group chip is this list's only (#4993).
+            return {"ok": True, "products": catalog.with_groups(listed)}
         if barcode:
             return meal_library.product_catalog.lookup_product({"barcode": barcode})
         return {
@@ -201,6 +202,10 @@ class NutritionGetRoutes:
             routes.append(
                 Route("GET", "/api/nutrition/race-week", Access.SESSION, self._race)
             )
+        if self._meal_plan is not None:
+            routes.append(
+                Route("GET", PLAN_GROUPS_PATH, Access.SESSION, self._plan_groups)
+            )
         if self._shopping is not None:
             routes.append(
                 Route("GET", SHOPPING_PATH, Access.SESSION, self._shopping_list)
@@ -235,6 +240,39 @@ class NutritionGetRoutes:
             200,
             {"ok": True, "pot": next(iter(found["pots"]), None), "note": found["note"]},
         )
+
+    def _plan_groups(self, handler: Any, request: RouteRequest) -> None:
+        """The food groups of the plan week and the new foods of a day's drafts (#4993).
+        The diary asks for it after it drew a day with drafts, so the day's own read
+        (`GET /api/nutrition/day`) stays without the week's group read. Its cost is
+        one read of the week's meals and hints plus one lookup of the foods of that
+        day's drafts in the meal log, bounded by their number: only the meals that
+        name those foods are parsed, not the whole diary's usage.
+
+        Request: query `date` (`YYYY-MM-DD`, default today), the day whose drafts
+        are named.
+
+        Response: 200 `{"ok": true, "from", "to", "floors", "fat_sources",
+        "unknown", "new_foods"}`. `from` to `to` is today to today + 6: its eaten
+        and planned meals (today's drafts past their time left out). `floors` has
+        one row per weekly floor (`vegetables_fruit`, `nuts_seeds`, `plant_oil`,
+        `legumes`, `fish`) with `floor_g`, `known_g` and `status` (`reached` or
+        `open`); `fat_sources` has `g` and `share_of_fat_pct` (`null` unknown);
+        `unknown` has `entries` and `kcal` of the meals whose group or grams are
+        unknown, so a floor reads from its known grams only. `new_foods` maps the
+        id of each draft of `date` that holds a food no confirmed meal ever used to
+        the names of those foods. Reads only.
+
+        Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
+        an invalid `date`.
+        """
+        day = validate_iso_date(
+            request.query.get("date", [None])[0] or self._local_now().date().isoformat()
+        )
+        if self._meal_plan is None:
+            return
+        found = self._meal_plan().draft_groups(date.fromisoformat(day))
+        handler.send_json(200, {"ok": True, **found})
 
     def _shopping_list(self, handler: Any, request: RouteRequest) -> None:
         """The shopping list of the draft meals of today to a chosen day (#4933, #5002).
@@ -390,7 +428,10 @@ class NutritionGetRoutes:
         favorites first, at most 50.
 
         Response: 200. `source=database`: `{"ok": true, "foods"}`, each food with
-        `missing_fields`. `scope=all` and the plain list: `{"ok": true, "products"}`.
+        `missing_fields`. `scope=all` and the plain list: `{"ok": true, "products"}`;
+        an own product has `food_group` while the athlete set one (#4993), and each
+        product of `scope=all` has `group` when its food group is known (that tag,
+        else the BLS code's or stored categories').
         Barcode: `{"ok": true, "foods", "product", "local", "source"}` with `source`
         `local`, `yazio` or `open_food_facts`, plus a `notice` for a database hit.
 
@@ -483,11 +524,17 @@ class NutritionPostRoutes:
                     (TEMPLATES_PATH, self._save_template),
                     (f"{TEMPLATES_PATH}/from-entry", self._template_from_entry),
                     (f"{TEMPLATES_PATH}/delete", self._delete_template),
+                    (f"{TEMPLATES_PATH}/favorite", self._favorite_template),
+                    (f"{TEMPLATES_PATH}/not-suggest", self._not_suggest_template),
                     (f"{TEMPLATES_PATH}/log", self._log_template),
                     (NUTRITION_PRODUCTS_PATH, self._save_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/lookup", self._lookup_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/archive", self._archive_product),
                     (f"{NUTRITION_PRODUCTS_PATH}/favorite", self._favorite_product),
+                    (
+                        f"{NUTRITION_PRODUCTS_PATH}/not-suggest",
+                        self._not_suggest_product,
+                    ),
                     (
                         f"{NUTRITION_PRODUCTS_PATH}/database/delete",
                         self._forget_database_food,
@@ -843,7 +890,8 @@ class NutritionPostRoutes:
         Response: 200 `{"templates"}`; each template has `id`, `name`,
         `description`, `meal_type`, `kcal`, `carbs_g`, `protein_g`, `fat_g`,
         `source`, `nutrition_basis` and `updated_at`; a batch meal also has
-        `cooked_weight_g`, and its values are the whole pot's.
+        `cooked_weight_g`, and its values are the whole pot's; `favorite` and
+        `not_suggest` are true while set and absent otherwise (#4993).
 
         Errors: none beyond the common ones.
         """
@@ -931,6 +979,50 @@ class NutritionPostRoutes:
             str(payload.get("id") or "")
         )
         handler.send_json(200, {"ok": True, **result})
+
+    def _favorite_template(self, handler: Any, _request: RouteRequest) -> None:
+        """Mark or unmark a saved meal as favorite (#4993).
+
+        Request: JSON body `{"id": string, "value": boolean}`.
+
+        Response: 200 `{"ok": true, "template", "change"}`; `template.favorite` is
+        true while set and absent otherwise; `change` is the undo reference
+        and absent when nothing changed.
+
+        Errors: 400 "favorite muss true oder false sein."; 404 "Gespeicherte
+        Mahlzeit nicht gefunden."
+        """
+        self._flag_template(handler, "favorite")
+
+    def _not_suggest_template(self, handler: Any, _request: RouteRequest) -> None:
+        """Set or clear "nicht vorschlagen" of a saved meal: meal plans never
+        propose it (#4993).
+
+        Request: JSON body `{"id": string, "value": boolean}`.
+
+        Response: 200 `{"ok": true, "template", "change"}`; `template.not_suggest`
+        is true while set and absent otherwise; `change` is the undo
+        reference and absent when nothing changed.
+
+        Errors: 400 "not_suggest muss true oder false sein."; 404 "Gespeicherte
+        Mahlzeit nicht gefunden."
+        """
+        self._flag_template(handler, "not_suggest")
+
+    def _flag_template(self, handler: Any, flag: str) -> None:
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            template = self._meal_library_service().set_template_flag(
+                str(payload.get("id") or ""), flag, payload.get("value")
+            )
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "template": template,
+                **_change(changes, "nutrition_template"),
+            },
+        )
 
     def _log_template(self, handler: Any, _request: RouteRequest) -> None:
         """Log a saved meal on a day, for a number of portions or cooked grams.
@@ -1236,7 +1328,10 @@ class NutritionPostRoutes:
         dropped), `basis_amount` (above 0 up to 10000) and `basis_unit` (`g`, `ml`,
         `portion`), both required, `kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`,
         `fiber_g`, `salt_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
-        per basis, empty is unknown), `confidence` (clamped to 0
+        per basis, empty is unknown), `food_group` (an own product's food group: one of
+        `vegetables`, `fruit`, `juice`, `legumes`, `nuts_seeds`, `plant_oil`,
+        `plant_spread`, `butter`, `whole_grain`, `grain`, `potatoes`, `dairy`, `fish`,
+        `meat`, `sausage`, `egg`; empty is automatic, #4993), `confidence` (clamped to 0
         to 1), `source` (`packaging_label` default, `manual`, `open_food_facts`,
         `yazio`, `bls`, `fddb_export`), `source_url` (cut to 500), `external_id` (cut to
         200), `id` (saves over that product) and `status` (`active` or `archived`).
@@ -1248,7 +1343,7 @@ class NutritionPostRoutes:
 
         Errors: 400 `confirmation_required` "Das Produkt muss ausdrücklich bestätigt
         werden."; 400 `invalid_food_extraction` "Ein Produktname ist erforderlich.",
-        "Ungültiger Wert für {field}.", "Ungültige Bezugsmenge.", "Bezugsmenge muss
+        "Ungültiger Wert für {field}." (also an unknown `food_group`), "Ungültige Bezugsmenge.", "Bezugsmenge muss
         zwischen 0 und 10000 liegen." or "Bezugsmenge und Einheit sind erforderlich.";
         400 "Ungültige Produktquelle."; 409 `nutrition_product_barcode_conflict` "Diese
         EAN ist bereits einem lokalen Produkt zugeordnet."
@@ -1285,7 +1380,8 @@ class NutritionPostRoutes:
         `local: false`, `failed_sources` (the sources `open_food_facts`, `bls`, `yazio`
         that failed; the others' hits stay), `failed_reasons` (their error reasons by
         source) and `hints`, the notices for the status line (partial BLS hits, Yazio
-        login or version problem).
+        login or version problem); each online hit has `group` when its food group is
+        known (#4993).
 
         Errors: 400 "Suchbegriff muss mindestens 2 Zeichen enthalten." without a barcode
         and a query of fewer than 2 characters; 400 "Suchbegriff muss 2 bis 120 Zeichen
@@ -1357,18 +1453,53 @@ class NutritionPostRoutes:
     def _favorite_product(self, handler: Any, _request: RouteRequest) -> None:
         """Mark or unmark a product as favorite.
 
-        Request: JSON body `{"id": string, "favorite": boolean}`.
+        Request: JSON body `{"id": string, "favorite": boolean}`; `id` may also be
+        the id of a database food a search returned (`bls:...`, `off:...`,
+        `yazio:...`) that is not stored yet: it is stored first, then marked.
 
         Response: 200 `{"ok": true, "product"}` with the updated product.
 
         Errors: 400 "favorite muss true oder false sein."; 404
-        `nutrition_product_not_found` "Produkt nicht gefunden."
+        `nutrition_product_not_found` "Produkt nicht gefunden."; 404
+        `food_not_found` "Lebensmittel nicht gefunden." for an unknown database id.
         """
         payload = _read_object(handler)
         product = self._meal_library_service().product_catalog.set_favorite(
-            str(payload.get("id") or ""), payload.get("favorite")
+            str(payload.get("id") or ""),
+            payload.get("favorite"),
+            keep_search_hit=True,
         )
         handler.send_json(200, {"ok": True, "product": product})
+
+    def _not_suggest_product(self, handler: Any, _request: RouteRequest) -> None:
+        """Set or clear "nicht vorschlagen" of a product or stored database food:
+        meal plans never propose it (#4993).
+
+        Request: JSON body `{"id": string, "not_suggest": boolean}`.
+
+        Response: 200 `{"ok": true, "product", "change"}`; `product.not_suggest` is
+        true while set and absent otherwise; `change` is the undo reference
+        and absent when nothing changed.
+
+        Errors: 400 "not_suggest muss true oder false sein."; 404
+        `nutrition_product_not_found` "Produkt nicht gefunden."
+        """
+        payload = _read_object(handler)
+        with change_history.collect_changes() as changes:
+            product = self._meal_library_service().product_catalog.set_not_suggest(
+                str(payload.get("id") or ""), payload.get("not_suggest")
+            )
+        handler.send_json(
+            200,
+            {
+                "ok": True,
+                "product": product,
+                **(
+                    _change(changes, PRODUCT_ENTITY)
+                    or _change(changes, FOOD_ENTITY_TYPE)
+                ),
+            },
+        )
 
     def _archive_product(self, handler: Any, _request: RouteRequest) -> None:
         """Archive a product.

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { extractFunctions, fakeDocument, textOf } = require("./frontend-harness.cjs");
+const { extractFunctions, FakeElement, fakeDocument, textOf } = require("./frontend-harness.cjs");
 
 
 const WEEK = ["nutritionWeekStart", "nutritionChartDays", "nutritionChartRows", "nutritionRunLabel", "nutritionEmptyRunRow", "nutritionWeekValue"];
@@ -478,5 +478,80 @@ test("a Verlauf day marked by hand carries its own chip, an uncounted day 'zähl
   assert.equal(chip({ day_status: null }), null);
   // A week's row has no mark of its own.
   assert.equal(chip({ end_date: "2026-12-06", day_status: { counted: false, reason: "marked_exclude" } }), null);
+});
+
+// #4993: "Tag mit Plan" lists the weekly food-group floors below its tiles, from the lazy plan/groups read.
+const PLAN_GROUPS = {
+  floors: {
+    vegetables_fruit: { floor_g: 3850, known_g: 1250, status: "open" },
+    nuts_seeds: { floor_g: 175, known_g: 0, status: "open" },
+    plant_oil: { floor_g: 70, known_g: 90, status: "reached" },
+    legumes: { floor_g: 125, known_g: 125, status: "reached" },
+    fish: { floor_g: 120, known_g: 60, status: "open" },
+  },
+  fat_sources: { g: 130, share_of_fat_pct: 62 },
+  unknown: { entries: 2, kcal: 800 },
+};
+const groupContext = (extra = {}) => extractFunctions("nutrition.js", ["NUTRITION_PLAN_FLOORS", "nutritionGroupList", "nutritionNewChip", "nutritionPlanGroupReads", "renderNutritionPlanGroups"], {
+  document: fakeDocument(), AppFormat: require("../public/format.js"), createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }), ...extra,
+});
+
+test("the plan's food-group list has a row per floor with its known grams, a bar capped at the floor and the unknown meals (#4993)", () => {
+  const [heading, list, fat] = groupContext().nutritionGroupList(PLAN_GROUPS);
+  assert.equal(textOf(heading), "Lebensmittelgruppen");
+  const rows = list.children;
+  assert.deepEqual(rows.map((row) => textOf(row.children[0])), ["Obst und Gemüse", "Nüsse und Samen", "Pflanzenöl", "Hülsenfrüchte", "Fisch"]);
+  assert.deepEqual(rows.map((row) => textOf(row.children[1])), ["1.250 von 3.850 g", "0 von 175 g", "90 von 70 g", "125 von 125 g", "60 von 120 g"]);
+  // 1250 / 3850 = 32.5 %, nothing known is 0 %, more than the floor and exactly the floor both fill the bar, 60 / 120 = 50 %.
+  assert.deepEqual(rows.map((row) => Number(row.children[2].children[0].style.width.replace("%", "")).toFixed(1)), ["32.5", "0.0", "100.0", "100.0", "50.0"]);
+  assert.equal(rows[0].children[2].attributes["aria-hidden"], "true");
+  // The unknown meals are named only where a floor is not reached.
+  assert.deepEqual(rows.map((row) => (row.children[3] ? textOf(row.children[3]) : null)), ["2 Einträge unbekannt", "2 Einträge unbekannt", null, null, "2 Einträge unbekannt"]);
+  assert.equal(textOf(fat), "Fettquellen 130 g · 62 % des Fetts");
+  assert.equal(fat.children.length, 1, "the fat sources are information without a bar");
+  const one = groupContext().nutritionGroupList({ ...PLAN_GROUPS, unknown: { entries: 1, kcal: 100 }, fat_sources: { g: 20, share_of_fat_pct: null } });
+  assert.equal(textOf(one[1].children[0].children[3]), "1 Eintrag unbekannt");
+  assert.equal(textOf(one[2]), "Fettquellen 20 g");
+  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, unknown: { entries: 0, kcal: 0 } })[1].children[0].children.length, 3);
+});
+
+test("the plan's food-group list is left out without floors (#4993)", () => {
+  const { nutritionGroupList } = groupContext();
+  assert.equal(nutritionGroupList().length, 0);
+  assert.equal(nutritionGroupList({ floors: {}, unknown: { entries: 3 } }).length, 0);
+});
+
+test("the neu chip names the new foods in its accessible label (#4993)", () => {
+  const chip = groupContext().nutritionNewChip(["Quark", "Linsen"]);
+  assert.equal(textOf(chip), "neu");
+  assert.equal(chip.attributes["aria-label"], "neu: Quark, Linsen");
+  assert.equal(chip.attributes.role, "img");
+});
+
+test("the day's plan groups come from one lazy read after the day is drawn and a failure leaves them out (#4993)", async () => {
+  const day = { date: "2026-12-13", drafts: [{ id: "d1" }], plan: {} };
+  const plan = new FakeElement("section");
+  const cards = [{ dataset: { entryId: "d1" }, querySelector: () => title }, { dataset: { entryId: "d2" }, querySelector: () => { throw new Error("no new foods"); } }];
+  const title = new FakeElement("h3");
+  const reads = [];
+  const run = async (answer, shown = day) => {
+    const ctx = groupContext({
+      state: { sessionGeneration: 1 }, nutritionShownDay: shown,
+      document: { ...fakeDocument(), querySelector: () => plan, querySelectorAll: () => cards },
+      api: async (path) => { reads.push(path); return answer(); },
+    });
+    await ctx.renderNutritionPlanGroups(day);
+  };
+  await run(async () => { throw new Error("offline"); });
+  assert.equal(plan.children.length, 0);
+  assert.equal(title.children.length, 0);
+  await run(async () => ({ ...PLAN_GROUPS, new_foods: { d1: ["Quark"] } }));
+  assert.deepEqual(reads, ["/api/nutrition/plan/groups?date=2026-12-13", "/api/nutrition/plan/groups?date=2026-12-13"]);
+  assert.equal(textOf(plan.children[0]), "Lebensmittelgruppen");
+  assert.match(textOf(title), /neu/);
+  // Another day drawn meanwhile: the answer is dropped.
+  const before = plan.children.length;
+  await run(async () => PLAN_GROUPS, { date: "2026-12-14" });
+  assert.equal(plan.children.length, before);
 });
 
