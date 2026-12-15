@@ -118,6 +118,23 @@ function createStatusChip(label, status = "") {
   return chip;
 }
 
+// A collapsible block of the diary (#5069): closed until the athlete opens it, and open or closed again on the
+// next visit, per block, on this device. The hint on the right keeps its key value visible while it is closed.
+const DIARY_FOLD_STORE = "diaryFolds";
+
+function diaryFolds() {
+  try { return JSON.parse(localStorage.getItem(DIARY_FOLD_STORE) || "{}"); } catch { return {}; }
+}
+
+function diaryFold(key, title, hint, ...content) {
+  const summary = h("summary", null, h("span", null, title), hint ? h("small", null, hint) : null);
+  const fold = h("details", { className: "analysis-chart-card diary-fold", dataset: { fold: key }, open: diaryFolds()[key] === true }, summary, ...content);
+  fold.addEventListener("toggle", () => {
+    try { localStorage.setItem(DIARY_FOLD_STORE, JSON.stringify({ ...diaryFolds(), [key]: fold.open })); } catch { /* storage may be blocked */ }
+  });
+  return fold;
+}
+
 function createEmptyState(title, description, action = null) {
   const root = document.createElement("div");
   root.className = "empty-state";

@@ -248,8 +248,11 @@ test("@responsive the diary audit marks uncounted days and lists anomalies", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.locator('[data-nutrition-segment="diary"]').click();
   const card = page.locator('[data-day-status="below_rest_share"]');
-  await expect(card.locator("h3")).toHaveText("Zählt für dein Modell");
-  await expect(card.locator(".status-chip")).toHaveText("nein");
+  // The block is closed with its answer in the title row (#5069); opened it gives the reason and the choice.
+  await expect(card.locator("summary span")).toHaveText("Zählt für dein Modell");
+  await expect(card.locator("summary small")).toHaveText("nein");
+  await expect(card.locator("p")).toBeHidden();
+  await card.locator("summary").click();
   await expect(card.locator("p")).toHaveText("Unter 1.422 kcal (70 % von Ruhe + Verdauung)");
   // The choice under it: Automatisch is pressed; "Nicht werten" saves at once and the card says so (#4922).
   const choice = card.getByRole("group", { name: "Wertung des Tages" });
@@ -258,7 +261,7 @@ test("@responsive the diary audit marks uncounted days and lists anomalies", asy
   await choice.getByRole("button", { name: "Nicht werten" }).click();
   const excluded = page.locator('[data-day-status="marked_exclude"]');
   await expect(excluded.locator("p")).toHaveText("Von dir als nicht gewertet markiert");
-  await expect(excluded.locator(".status-chip")).toHaveText("nein");
+  await expect(excluded.locator("summary small")).toHaveText("nein");
   await expect(excluded.getByRole("button", { name: "Nicht werten" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#nutritionStatus")).toContainText("Als nicht gewertet markiert.");
   expect(putBodies).toEqual([{ date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), mark: "exclude" }]);

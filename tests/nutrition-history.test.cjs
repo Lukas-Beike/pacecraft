@@ -428,9 +428,9 @@ test("the diary card offers Automatisch, Vollständig and Nicht werten and saves
   const receipts = [];
   let resets = 0;
   let failure = null;
-  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document });
+  const { h, diaryFold } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode", "DIARY_FOLD_STORE", "diaryFolds", "diaryFold"], { document });
   const energy = extractFunctions("energy.js", ["ENERGY_DAY_MARKS", "energyDayMarkChoice", "energyDayStatusCard"], {
-    h, formatWhole: String, energyDay: () => "2026-12-05", todayIso: () => "2026-12-06", saveDiaryDayMark: (...args) => calls.push(["save", ...args.slice(0, 2)]),
+    h, diaryFold, formatWhole: String, energyDay: () => "2026-12-05", todayIso: () => "2026-12-06", saveDiaryDayMark: (...args) => calls.push(["save", ...args.slice(0, 2)]),
   });
   const ctx = extractFunctions("nutrition.js", ["DIARY_DAY_MARK_RECEIPTS", "saveDiaryDayMark"], {
     document, resetEnergy: () => { resets += 1; }, loadNutrition: async (options) => { loads.push(options); },
@@ -493,12 +493,12 @@ const PLAN_GROUPS = {
   unknown: { entries: 2, kcal: 800 },
 };
 const groupContext = (extra = {}) => extractFunctions("nutrition.js", ["NUTRITION_PLAN_FLOORS", "nutritionGroupList", "nutritionNewChip", "nutritionPlanGroupReads", "renderNutritionPlanGroups"], {
-  document: fakeDocument(), AppFormat: require("../public/format.js"), createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }), ...extra,
+  document: fakeDocument(), AppFormat: require("../public/format.js"), createStatusChip: (label) => Object.assign(new FakeElement("span"), { className: "status-chip", children: [label] }),
+  diaryFold: (key, title, hint, ...content) => Object.assign(new FakeElement("details"), { dataset: { fold: key }, children: [title, ...content] }), ...extra,
 });
 
 test("the plan's food-group list has a row per floor with its known grams, a bar capped at the floor and the unknown meals (#4993)", () => {
-  const [heading, list, fat] = groupContext().nutritionGroupList(PLAN_GROUPS);
-  assert.equal(textOf(heading), "Lebensmittelgruppen");
+  const [list, fat] = groupContext().nutritionGroupList(PLAN_GROUPS);
   const rows = list.children;
   assert.deepEqual(rows.map((row) => textOf(row.children[0])), ["Obst und Gemüse", "Nüsse und Samen", "Pflanzenöl", "Hülsenfrüchte", "Fisch"]);
   assert.deepEqual(rows.map((row) => textOf(row.children[1])), ["1.250 von 3.850 g", "0 von 175 g", "90 von 70 g", "125 von 125 g", "60 von 120 g"]);
@@ -510,9 +510,9 @@ test("the plan's food-group list has a row per floor with its known grams, a bar
   assert.equal(textOf(fat), "Fettquellen 130 g · 62 % des Fetts");
   assert.equal(fat.children.length, 1, "the fat sources are information without a bar");
   const one = groupContext().nutritionGroupList({ ...PLAN_GROUPS, unknown: { entries: 1, kcal: 100 }, fat_sources: { g: 20, share_of_fat_pct: null } });
-  assert.equal(textOf(one[1].children[0].children[3]), "1 Eintrag unbekannt");
-  assert.equal(textOf(one[2]), "Fettquellen 20 g");
-  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, unknown: { entries: 0, kcal: 0 } })[1].children[0].children.length, 3);
+  assert.equal(textOf(one[0].children[0].children[3]), "1 Eintrag unbekannt");
+  assert.equal(textOf(one[1]), "Fettquellen 20 g");
+  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, unknown: { entries: 0, kcal: 0 } })[0].children[0].children.length, 3);
 });
 
 test("the plan's food-group list is left out without floors (#4993)", () => {
@@ -524,15 +524,15 @@ test("the plan's food-group list is left out without floors (#4993)", () => {
 // #5045: the saturated fat of the labels that state it, its own grey line after the fat sources.
 test("the plan's food-group list names the saturated fat share, the unknown entries and no energy share (#5045)", () => {
   const saturated = { g: 142.4, known_fat_g: 486.2, share_of_known_fat_pct: 29, share_of_energy_pct: 12, entries_without: 3 };
-  const [, , , line] = groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated });
+  const [, , line] = groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated });
   assert.equal(line.className, "grp-fat");
   assert.equal(textOf(line), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 3 Einträge ohne Angabe");
-  const text = (found) => textOf(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: found })[3]);
+  const text = (found) => textOf(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: found })[2]);
   assert.equal(text({ ...saturated, entries_without: 1 }), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 1 Eintrag ohne Angabe");
   assert.equal(text({ ...saturated, entries_without: 0 }), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g)");
   // Without any known fat, or without the read's field, the line is left out.
-  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: { ...saturated, known_fat_g: 0, g: 0, share_of_known_fat_pct: null } }).length, 3);
-  assert.equal(groupContext().nutritionGroupList(PLAN_GROUPS).length, 3);
+  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: { ...saturated, known_fat_g: 0, g: 0, share_of_known_fat_pct: null } }).length, 2);
+  assert.equal(groupContext().nutritionGroupList(PLAN_GROUPS).length, 2);
 });
 
 test("the day line ends with Gesättigte Fettsäuren, unknown as nicht erfasst and a partial sum labelled once (#5045)", () => {
@@ -576,7 +576,9 @@ test("the day's plan groups come from one lazy read after the day is drawn and a
   assert.equal(title.children.length, 0);
   await run(async () => ({ ...PLAN_GROUPS, new_foods: { d1: ["Quark"] } }));
   assert.deepEqual(reads, ["/api/nutrition/plan/groups?date=2026-12-13", "/api/nutrition/plan/groups?date=2026-12-13"]);
-  assert.equal(textOf(plan.children[0]), "Lebensmittelgruppen");
+  // The groups stand in one closed block above the meals (#5069).
+  assert.equal(plan.children[0].dataset.fold, "groups");
+  assert.equal(plan.children[0].children[0], "Lebensmittelgruppen");
   assert.match(textOf(title), /neu/);
   // Another day drawn meanwhile: the answer is dropped.
   const before = plan.children.length;
