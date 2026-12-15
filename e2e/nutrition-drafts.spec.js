@@ -90,7 +90,7 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(missed).toContainText("Müsli laut Plan");
   await expect(missed).toContainText("nicht übernommen");
   await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 900 kcal");
-  const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
+  const tiles = page.locator("#nutritionPlan .nutrition-plan-tile");
   await expect(tiles).toHaveCount(6);
   await expect(tiles.nth(0)).toContainText("Ziel ganzer Tag 3.758 kcal · noch 858 kcal");
   await expect(tiles.nth(1)).toContainText("Ziel ganzer Tag 420–700 g · noch 120 g");
@@ -102,12 +102,12 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(tiles.nth(5)).toContainText("Defizit geplant");
   await expect(tiles.nth(5)).toContainText("300 kcal");
   await expect(tiles.nth(5)).toContainText("kein geschützter Tag");
-  await expect(page.locator("#nutritionTotals .nutrition-plan-evening")).toHaveText("Abend vor Schwellenlauf mit sehr langem Namen im Kalender: Abendessen ≥ 107 g KH · geplant 84 g");
+  await expect(page.locator("#nutritionPlan .nutrition-plan-evening")).toHaveText("Abend vor Schwellenlauf mit sehr langem Namen im Kalender: Abendessen ≥ 107 g KH · geplant 84 g");
   // The tiles keep their words inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const width = document.documentElement.clientWidth;
-    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *, #nutritionEntries .nutrition-draft-missed *")]
+    const found = [...document.querySelectorAll("#nutritionPlan .nutrition-plan, #nutritionPlan .nutrition-plan *, #nutritionGroups, #nutritionGroups *, #nutritionEntries .nutrition-draft-missed *")]
       .filter((element) => element.getClientRects().length && !(element instanceof SVGElement))
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
@@ -146,9 +146,9 @@ test("@responsive a delayed group read of today is dropped once tomorrow is show
     return route.fulfill({ json: groups(2222) });
   });
   await page.goto("/#nutrition/diary");
-  await expect(page.locator("#nutritionTotals .nutrition-plan-tile")).toHaveCount(4);
+  await expect(page.locator("#nutritionPlan .nutrition-plan-tile")).toHaveCount(4);
   await page.locator("#nutritionNext").click();
-  const list = page.locator("#nutritionTotals .grp-list");
+  const list = page.locator("#nutritionGroups .grp-list");
   await expect(list).toContainText("2.222 von 3.850 g");
   releaseToday();
   // Today's answer arrives after the switch and is dropped: tomorrow keeps its one list.
@@ -200,8 +200,13 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   });
   await page.goto("/#nutrition/diary");
   const today = await page.evaluate(() => todayIso());
-  const list = page.locator("#nutritionTotals .grp-list");
-  await expect(page.locator("#nutritionTotals").getByRole("heading", { name: "Lebensmittelgruppen" })).toBeVisible();
+  const list = page.locator("#nutritionGroups .grp-list");
+  // The block stands closed above the meals until it is opened (#5069).
+  const groups = page.locator("#nutritionGroups details");
+  await expect(groups.locator("summary")).toHaveText("Lebensmittelgruppen");
+  await expect(list).toBeHidden();
+  await groups.locator("summary").click();
+  await expect(list).toBeVisible();
   const rows = list.locator(".grp-row");
   await expect(rows).toHaveCount(5);
   await expect(rows.locator("span")).toHaveText(["Obst und Gemüse", "Nüsse und Samen", "Pflanzenöl", "Hülsenfrüchte", "Fisch"]);
@@ -212,7 +217,7 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   await expect(rows.nth(0)).toContainText("2 Einträge unbekannt");
   await expect(rows.nth(2)).not.toContainText("unbekannt");
   // The saturated fat of the labels that state it follows as its own grey line, without a share of energy (#5045).
-  await expect(page.locator("#nutritionTotals .grp-fat")).toHaveText(["Fettquellen 130 g · 62 % des Fetts", "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 3 Einträge ohne Angabe"]);
+  await expect(page.locator("#nutritionGroups .grp-fat")).toHaveText(["Fettquellen 130 g · 62 % des Fetts", "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 3 Einträge ohne Angabe"]);
   // No verdict colours or words: the rows carry numbers only.
   await expect(list).not.toContainText(/zu wenig|fehlt|erreicht|Ziel/);
   // Each draw of the day asks once, for that day.
@@ -228,7 +233,7 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const width = document.documentElement.clientWidth;
-    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *, #nutritionEntries .nutrition-draft, #nutritionEntries .nutrition-draft *")]
+    const found = [...document.querySelectorAll("#nutritionPlan .nutrition-plan, #nutritionPlan .nutrition-plan *, #nutritionGroups, #nutritionGroups *, #nutritionEntries .nutrition-draft, #nutritionEntries .nutrition-draft *")]
       .filter((element) => element.getClientRects().length && !(element instanceof SVGElement))
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
@@ -264,9 +269,9 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   // The baseline right before the click, so the read counted after it is the one the click asked for.
   const reads = groupReads.length;
   await page.locator("#nutritionToday").click();
-  await expect(page.locator("#nutritionTotals .nutrition-plan-tile")).toHaveCount(4);
+  await expect(page.locator("#nutritionPlan .nutrition-plan-tile")).toHaveCount(4);
   await expect.poll(() => groupReads.length).toBeGreaterThan(reads);
-  await expect(page.locator("#nutritionTotals .grp-list")).toHaveCount(0);
+  await expect(page.locator("#nutritionGroups .grp-list")).toHaveCount(0);
   await expect(page.locator("#nutritionStatus")).toHaveText("");
 });
 
@@ -301,18 +306,18 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   await expect(card).toContainText("180 kcal");
   // The plan of the day: four tiles, each with its target and a word; the seeded data (body fat, a priced
   // session) adds the energy availability tile (#4997), a "lose" goal the deficit tile.
-  const tiles = page.locator("#nutritionTotals .nutrition-plan-tile");
+  const tiles = page.locator("#nutritionPlan .nutrition-plan-tile");
   // The same day read through the API says which of the two extra tiles the server's plan carries.
   const { plan } = await page.evaluate(() => api(`/api/nutrition/day?date=${addDateKey(todayIso(), 1)}`));
   await expect(tiles).toHaveCount(4 + (plan.energy_availability ? 1 : 0) + (plan.planned_deficit ? 1 : 0));
   await expect(tiles.filter({ hasText: "Energieverfügbarkeit" })).toHaveCount(plan.energy_availability ? 1 : 0);
   await expect(tiles.filter({ hasText: "Defizit geplant" })).toHaveCount(plan.planned_deficit ? 1 : 0);
   // The evening line only the evening before a long or hard session (#5060).
-  await expect(page.locator("#nutritionTotals .nutrition-plan-evening")).toHaveCount(plan.evening_carbs ? 1 : 0);
+  await expect(page.locator("#nutritionPlan .nutrition-plan-evening")).toHaveCount(plan.evening_carbs ? 1 : 0);
   await expect(tiles.first()).toContainText("Energie");
   await expect(tiles.nth(1)).toContainText("Kohlenhydrate");
   // The week's food groups come from the real read (#4993): five floors, and the new product's draft says "neu".
-  const floors = page.locator("#nutritionTotals .grp-row");
+  const floors = page.locator("#nutritionGroups .grp-row");
   await expect(floors).toHaveCount(5);
   await expect(floors.first()).toContainText("unbekannt");
   await expect(card.getByRole("img", { name: "neu: Entwurf Skyr" })).toBeVisible();
@@ -320,7 +325,7 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const width = document.documentElement.clientWidth;
-    const found = [...document.querySelectorAll("#nutritionTotals .nutrition-plan, #nutritionTotals .nutrition-plan *")]
+    const found = [...document.querySelectorAll("#nutritionPlan .nutrition-plan, #nutritionPlan .nutrition-plan *, #nutritionGroups, #nutritionGroups *")]
       .filter((element) => element.getClientRects().length)
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
@@ -676,4 +681,74 @@ test("@responsive Wochenvorlagen save a week, ask before replacing it and plan i
   // Eight days ahead plans nothing, so the button is gone there.
   for (let step = 1; step <= 8; step += 1) await page.locator("#nutritionNext").click();
   await expect(open).toBeHidden();
+});
+
+// #5069: "Offene Kalorien" takes the plan back in a second row while drafts are ahead today; "Tag mit Plan" stands
+// under it, the food groups come closed above the meals, and each closed block stays as the athlete left it.
+test("@responsive Offene Kalorien add the row mit Plan, Tag mit Plan stands under them and the blocks keep their state", async ({ page }) => {
+  let value = 2580;
+  let drafts = true;
+  await page.route("**/api/nutrition/day**", async (route) => {
+    const day = new URL(route.request().url()).searchParams.get("date") || await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
+    const eaten = meal(day, "e1", "07:30", "Haferflocken", 1400, false);
+    const ahead = { ...meal(day, "d1", "23:30", "Nudeln laut Plan", value - 1400, true), missed: false };
+    return route.fulfill({ json: {
+      ok: true, date: day, entry_count: 1, entries: [eaten], drafts: drafts ? [ahead] : [],
+      total_kcal: 1400, total_carbs_g: 50, total_protein_g: 20, total_fat_g: 10,
+      plan: drafts ? {
+        against_targets: { kcal: { value, target: 3400 }, carbs_g: { value: 300, target: [320, 480], status: "below", by: 20 }, fat_g: { value: 80, target: [60, 90], status: "within" } },
+        protein_target: { value: 130, target: 140 }, eaten: { kcal: 1400 }, proposed: { kcal: value - 1400 },
+      } : null,
+    } });
+  });
+  await page.route("**/api/nutrition/plan/groups**", (route) => route.fulfill({ json: {
+    ok: true, from: "2026-12-12", to: "2026-12-18", floors: { fish: { floor_g: 120, known_g: 60, status: "open" } },
+    unknown: { entries: 0, kcal: 0 }, new_foods: {},
+  } }));
+  await page.route("**/api/body/energy*", async (route) => {
+    try {
+      const response = await route.fetch();
+      const data = await response.json();
+      await route.fulfill({ response, json: { ...data, day_partial: true, goal: { goal: "lose", goal_kcal: 300, effective_kcal: 300, source: "cunningham", total_kcal: 2720, target_kcal: 2420, eaten_kcal: 1400, remaining_kcal: 1020 } } });
+    } catch (error) {
+      if (!/Response has been disposed|Target page, context or browser has been closed/.test(String(error))) throw error;
+    }
+  });
+  await page.goto("/#nutrition/diary");
+  const rows = page.locator("#nutritionEnergy .energy-goal > p");
+  await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan820 kcal"]);
+  const ahead = page.locator("#nutritionEnergy [data-energy-plan]");
+  await expect(ahead.locator("progress")).toHaveAttribute("max", "3400");
+  await expect(ahead.locator("progress")).toHaveAttribute("value", "2580");
+  await expect(ahead.locator("li")).toHaveText(["gegessen 1.400 + geplant 1.180", "Ziel ganzer Tag 3.400"]);
+  // The order: totals, Offene Kalorien, Tag mit Plan, the closed blocks, the food groups, the meals.
+  const order = await page.evaluate(() => ["#nutritionTotals", "#nutritionEnergy", "#nutritionPlan", "#nutritionEnergyMore", "#nutritionGroups", "#nutritionEntries"].map((selector) => Math.round(document.querySelector(selector).getBoundingClientRect().top)));
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  await expect(page.locator("#nutritionPlan .nutrition-plan-tile").first()).toContainText("Energie");
+  // The blocks start closed, each with its key value or title only; an opened one stays open on the next visit.
+  const folds = page.locator("details.diary-fold");
+  await expect(folds.first()).toBeAttached();
+  expect(await folds.evaluateAll((nodes) => nodes.length > 1 && nodes.every((node) => !node.open))).toBe(true);
+  const groups = page.locator("#nutritionGroups details");
+  // The state is written when the block's toggle event fires, which comes after the click returns.
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("diaryFolds") || "{}").groups);
+  await groups.locator("summary").click();
+  await expect.poll(saved).toBe(true);
+  await page.reload();
+  await expect(page.locator("#nutritionGroups details")).toHaveJSProperty("open", true);
+  await expect(page.locator("#nutritionEnergyMore details").first()).toHaveJSProperty("open", false);
+  await page.locator("#nutritionGroups summary").click();
+  await expect.poll(saved).toBe(false);
+  await page.reload();
+  await expect(page.locator("#nutritionGroups details")).toHaveJSProperty("open", false);
+  // The row follows the plan: a changed total moves it, no draft ahead takes it away with the plan.
+  value = 3000;
+  await page.evaluate(() => loadNutrition({ preserve: true }));
+  await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan400 kcal"]);
+  drafts = false;
+  await page.evaluate(() => loadNutrition({ preserve: true }));
+  await expect(page.locator("#nutritionEnergy [data-energy-plan]")).toHaveCount(0);
+  await expect(rows).toHaveText(["Offene Kalorien1.020 kcal"]);
+  await expect(page.locator("#nutritionPlan .nutrition-plan")).toHaveCount(0);
+  await expect(page.locator("#nutritionGroups details")).toHaveCount(0);
 });

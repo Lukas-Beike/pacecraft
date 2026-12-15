@@ -265,6 +265,19 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   const hold = energyGoalStrip({ ...read, goal: { ...goal, goal: "hold", goal_kcal: 0, target_kcal: 2400, remaining_kcal: 1200 } });
   assert.deepEqual(hold.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 2400"]);
   assert.equal(energyGoalStrip({ ...read, goal: { ...goal, source: null, total_kcal: null, target_kcal: null, remaining_kcal: null } }).dataset.energyGoal, "pending");
+  // #5069: with drafts a second row, "mit Plan": the whole day's target less eaten and planned, its own bar.
+  const both = energyGoalStrip(read, { value: 2580, target: 3400, eaten: 1400, planned: 1180 });
+  assert.equal(both.className, "energy-goals");
+  const [now, ahead] = both.children;
+  assert.equal(textOf(now.children[0]), "Offene Kalorien bis jetzt700 kcal");
+  assert.equal(textOf(ahead.children[0]), "Offene Kalorien mit Plan820 kcal");
+  assert.deepEqual([ahead.children[1].max, ahead.children[1].value], ["3400", "2580"]);
+  assert.deepEqual(ahead.children[2].children.map(textOf), ["gegessen 1400 + geplant 1180", "Ziel ganzer Tag 3400"]);
+  // Over the whole day's target it says so; a changed plan value moves the row and its bar.
+  const planOver = energyGoalStrip(read, { value: 3500, target: 3400, eaten: 1400, planned: 2100 }).children[1];
+  assert.equal(textOf(planOver.children[0]), "Offene Kalorien mit Plan100 kcal über Ziel");
+  assert.equal(planOver.children[1].value, "3400");
+  assert.equal(textOf(energyGoalStrip(read, null).children[0]), "Offene Kalorien700 kcal", "without drafts one row, as before");
   // No goal: the button opens the goal dialog over the diary (#3930).
   const none = energyGoalStrip({ ...read, goal: null });
   assert.equal(textOf(none), "Ziel festlegen");
@@ -297,10 +310,10 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
 });
 
 test("the week strip shows a bar per day with the cap mark, protected days in words and the capped sum (#4580)", () => {
-  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const { h, diaryFold } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode", "DIARY_FOLD_STORE", "diaryFolds", "diaryFold"], { document: fakeDocument() });
   const AppFormat = require("../public/format.js");
   const { energyWeekCard, energyWeekSummary } = extractFunctions(["body-charts.js", "energy.js"], ["ANALYSIS_PERIODS", "analysisPeriod", "verlaufPeriod", "verlaufHead", "deficitDay", "energyProtectionText", "ENERGY_WEEKDAYS", "energyWeekSummary", "energyWeekRow", "energyWeekCard"], {
-    h, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
+    h, diaryFold, formatWhole: (v) => AppFormat.number(Math.round(v), { digits: 0 }),
   });
   const days = [
     { date: "2026-11-30", deficit_kcal: 750, protected: false, reason: { kind: "balance" }, below_30: false },
@@ -315,9 +328,10 @@ test("the week strip shows a bar per day with the cap mark, protected days in wo
   assert.equal(energyWeekSummary(week, 500), "2.395 statt 3.500 · Ø 342 pro Tag");
   assert.equal(energyWeekSummary({ ...week, capped: false, days: days.slice(0, 2) }, 500), "1.270 · Ø 342 pro Tag");
   const card = energyWeekCard({ goal: { goal: "lose", goal_kcal: 500, week } });
-  assert.equal(textOf(card.children[0]), "Defizit der Woche30.11.–06.12.");
-  assert.equal(card.children[1].className, "energy-week-sum is-capped");
-  const rows = card.children[2].children;
+  // Closed it names the capped sum (#5069); the rows carry the dates.
+  assert.equal(textOf(card.children[0]), "Defizit der Woche2.395 statt 3.500 · Ø 342 pro Tag");
+  assert.equal(card.dataset.fold, "energyWeek");
+  const rows = card.children[1].children;
   assert.equal(rows.length, 7);
   // The bar is the deficit of the cap 750 (1.5 x 500); a cap day and a floor day are orange, the rest plain.
   const bar = (row) => row.children[1].children[0];
@@ -455,7 +469,7 @@ const ENERGY_CARD_GLOBALS = (h) => ({
 
 test("the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyUsage, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
+  const { energyUsage, energyGuardNotes, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
   const split = { resting_kcal: 1839, neat_kcal: 250, sport_kcal: 350, tef_kcal: 250 };
   const read = {
     end: "2026-11-14", windows: ["2026-11-07", "2026-11-14"], best: "katch_mcardle", outlined: "katch_mcardle", day_partial: true,
@@ -513,13 +527,12 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: plan }).children[2].children;
   assert.deepEqual(withTomorrow.slice(-2).map((item) => item.className), ["energy-expected", "energy-expected energy-tomorrow"]);
   assert.equal(energyUsage({ ...read, day_partial: false, tomorrow: plan }).children[2].children.length, parts.children.length, "a past day has none");
-  // #3917: the notes are the card's last lines after the source line, only past their line.
+  // #3917: the notes stand under "Offene Kalorien" (#5069), not in the closed usage block, only past their line.
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };
-  const noted = energyUsage({ ...read, energy_availability: availability, loss_rate: loss });
-  assert.deepEqual(noted.children.slice(3).map(textOf), ["Energieverfügbarkeit (7 Tage) 27 kcal/kg FFM · unter 30", "Gewicht fällt 1,3 %/Woche · schneller als 1 %"]);
-  const calm = energyUsage({ ...read, energy_availability: { ...availability, kcal_per_kg_ffm: 31, below: false }, loss_rate: { ...loss, pct_per_week: 0.8, fast: false } });
-  assert.equal(calm.children.length, 3, "above the line the card has no note");
+  assert.deepEqual(Array.from(energyGuardNotes({ ...read, energy_availability: availability, loss_rate: loss }), textOf), ["Energieverfügbarkeit (7 Tage) 27 kcal/kg FFM · unter 30", "Gewicht fällt 1,3 %/Woche · schneller als 1 %"]);
+  assert.equal(energyUsage({ ...read, energy_availability: availability, loss_rate: loss }).children.length, 3, "the usage block holds no note");
+  assert.equal(energyGuardNotes({ ...read, energy_availability: { ...availability, kcal_per_kg_ffm: 31, below: false }, loss_rate: { ...loss, pct_per_week: 0.8, fast: false } }).length, 0, "above the line there is no note");
   // The wearable names itself by the read's label (#3323) and has no digestion part.
   const watch = energyUsage({ ...read, outlined: "device", day_partial: false });
   assert.equal(textOf(watch.children[0].children[0]), "Verbrauch");
@@ -829,24 +842,33 @@ test("a body fat fallback names its source in the info (#3362)", () => {
 });
 
 test("a diary render with the shown energy read keeps the card and its open popover (#3379)", () => {
-  const totals = new FakeElement("div");
-  let slot = null;
+  const slot = new FakeElement("div");
+  const more = new FakeElement("div");
   let built = 0;
+  // The plan row of the day (#5069): a changed plan builds the card again, an unchanged one keeps it.
+  let plan = { value: 2580, target: 3400 };
   const context = extractFunctions(["body-charts.js", "energy.js"], ["renderDiaryEnergy"], {
-    document: { querySelector: (selector) => (selector === "#nutritionTotals" ? totals : slot) },
-    h: (tag, attributes) => Object.assign(new FakeElement(tag), { id: attributes?.id }),
-    energyDiaryCards: () => { built += 1; return [new FakeElement("section")]; },
-    energyRead: { rows: [] },
+    document: { querySelector: (selector) => (selector === "#nutritionEnergy" ? slot : more) },
+    energyDiaryCards: () => { built += 1; return { head: [new FakeElement("section")], more: [new FakeElement("details")] }; },
+    energyPlanRow: () => plan,
+    energyRead: { rows: [], goal: { goal: "lose" } },
     // The same diary day as the read holds (#3395).
     energyReadDay: "2026-11-17",
     energyDay: () => "2026-11-17",
   });
-  totals.after = (node) => { slot = node; };
   context.renderDiaryEnergy();
   const table = slot.children[0];
+  const fold = more.children[0];
   context.renderDiaryEnergy();
   assert.equal(built, 1, "the same read is not rebuilt");
   assert.equal(slot.children[0], table, "the table node stays, so an open popover stays open");
+  assert.equal(more.children[0], fold, "the blocks stay as they are");
+  plan = { value: 3000, target: 3400 };
+  context.renderDiaryEnergy();
+  assert.equal(built, 2, "a draft taken over changes the row mit Plan");
+  plan = null;
+  context.renderDiaryEnergy();
+  assert.equal(built, 3, "the last draft gone drops the row");
 });
 
 test("a body receipt puts the day back on undo and names each push's state (#3403, #4267)", () => {
@@ -1085,4 +1107,41 @@ test("the usage card lists each session under Sport, none for a day without one 
   assert.equal(120 + 173, split.sport_kcal);
   assert.equal(list(energyUsage({ ...read, day_sports: [] })).children.length, 5, "a day without a session has no sub-rows");
   assert.equal(list(energyUsage({ ...read, outlined: "device" })).children.length, 5, "Garmin's Sport is its own value, not the sum of the sessions");
+});
+
+test("the row mit Plan of Offene Kalorien needs the same day's drafts and a known total and target (#5069)", () => {
+  const rowOf = (day, read = { day: "2026-12-15" }) => extractFunctions(["body-charts.js", "energy.js"], ["energyPlanRow"], { nutritionShownDay: day }).energyPlanRow(read);
+  const day = (kcal, extra = {}) => ({ date: "2026-12-15", drafts: [{ id: "d1" }], plan: { against_targets: { kcal }, eaten: { kcal: 1400 }, proposed: { kcal: 1180 } }, ...extra });
+  assert.equal(JSON.stringify(rowOf(day({ value: 2580, target: 3400 }))), JSON.stringify({ value: 2580, target: 3400, eaten: 1400, planned: 1180 }));
+  assert.equal(rowOf(day({ value: 2580, target: 3400 }), { day: "2026-12-14" }), null, "another day's read");
+  assert.equal(rowOf(day({ value: 2580, target: 3400 }, { drafts: [] })), null, "no draft, no row");
+  assert.equal(rowOf(day({ value: null, target: 3400 })), null, "an unknown total");
+  assert.equal(rowOf(day({ value: 2580, target: null })), null, "no target");
+  assert.equal(rowOf(null), null);
+  // The plan moves with the drafts: a draft taken over changes the value the row prices.
+  assert.equal(rowOf(day({ value: 3000, target: 3400 })).value, 3000);
+});
+
+test("a diary block is closed first and keeps the athlete's choice per block on the device (#5069)", () => {
+  const stored = new Map();
+  const localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+  const { diaryFold } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode", "DIARY_FOLD_STORE", "diaryFolds", "diaryFold"], { document: fakeDocument(), localStorage });
+  const groups = diaryFold("groups", "Lebensmittelgruppen", null, "Inhalt");
+  assert.equal(groups.open, false, "closed by default");
+  assert.equal(textOf(groups.children[0]), "Lebensmittelgruppen");
+  const usage = diaryFold("energyUsage", "Energieverbrauch", "Tag gesamt 2.214 kcal", "Inhalt");
+  assert.equal(textOf(usage.children[0]), "EnergieverbrauchTag gesamt 2.214 kcal", "closed, the key value stays visible");
+  groups.open = true;
+  groups.fire("toggle");
+  assert.equal(diaryFold("groups", "Lebensmittelgruppen", null).open, true, "opened stays opened on the next visit");
+  assert.equal(diaryFold("energyUsage", "Energieverbrauch", null).open, false, "each block has its own state");
+  groups.open = false;
+  groups.fire("toggle");
+  assert.equal(diaryFold("groups", "Lebensmittelgruppen", null).open, false);
+  // Blocked storage never breaks the diary.
+  const blocked = extractFunctions("components.js", ["h", "SVG_NS", "svgNode", "DIARY_FOLD_STORE", "diaryFolds", "diaryFold"], { document: fakeDocument(), localStorage: { getItem() { throw new Error("blocked"); }, setItem() { throw new Error("blocked"); } } });
+  const fold = blocked.diaryFold("groups", "Lebensmittelgruppen", null);
+  fold.open = true;
+  fold.fire("toggle");
+  assert.equal(fold.open, true);
 });

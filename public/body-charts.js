@@ -1486,18 +1486,19 @@ function renderNutritionFit() {
 }
 
 function renderDiaryEnergy() {
-  const totals = document.querySelector("#nutritionTotals");
-  if (!totals) return;
-  let slot = document.querySelector("#nutritionEnergy");
-  if (!slot) {
-    slot = h("div", { id: "nutritionEnergy" });
-    totals.after(slot);
-  }
+  // "Tag mit Plan" stands between the two slots (#5069).
+  const slot = document.querySelector("#nutritionEnergy");
+  const more = document.querySelector("#nutritionEnergyMore");
+  if (!slot || !more) return;
   // A diary render with the read already shown keeps the table, so an open "i" stays open (#3379).
-  // Another diary day needs its own read (#3395), so only the same day's read is kept.
-  if (energyRead && slot.energyShown === energyRead && energyReadDay === energyDay()) return;
-  slot.replaceChildren(...energyDiaryCards());
+  // Another diary day needs its own read (#3395), so only the same day's read is kept; a changed plan row builds it again.
+  const plan = JSON.stringify(energyRead?.goal ? energyPlanRow(energyRead) : null);
+  if (energyRead && slot.energyShown === energyRead && slot.energyPlan === plan && energyReadDay === energyDay()) return;
+  const { head, more: folds } = energyDiaryCards();
+  slot.replaceChildren(...head);
+  more.replaceChildren(...folds);
   slot.energyShown = energyRead;
+  slot.energyPlan = plan;
 }
 
 const BODY_COMPOSITION_ROWS = [
