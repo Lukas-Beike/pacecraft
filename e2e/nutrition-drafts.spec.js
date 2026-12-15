@@ -730,11 +730,15 @@ test("@responsive Offene Kalorien add the row mit Plan, Tag mit Plan stands unde
   await expect(folds.first()).toBeAttached();
   expect(await folds.evaluateAll((nodes) => nodes.length > 1 && nodes.every((node) => !node.open))).toBe(true);
   const groups = page.locator("#nutritionGroups details");
+  // The state is written when the block's toggle event fires, which comes after the click returns.
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("diaryFolds") || "{}").groups);
   await groups.locator("summary").click();
+  await expect.poll(saved).toBe(true);
   await page.reload();
   await expect(page.locator("#nutritionGroups details")).toHaveJSProperty("open", true);
   await expect(page.locator("#nutritionEnergyMore details").first()).toHaveJSProperty("open", false);
   await page.locator("#nutritionGroups summary").click();
+  await expect.poll(saved).toBe(false);
   await page.reload();
   await expect(page.locator("#nutritionGroups details")).toHaveJSProperty("open", false);
   // The row follows the plan: a changed total moves it, no draft ahead takes it away with the plan.
