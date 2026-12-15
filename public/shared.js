@@ -147,7 +147,8 @@ function makeScrollRegionFocusable(element, label) {
 }
 
 
-function todayIso() { return timezoneDateKey(state.data?.profile?.timezone, new Date()); }
+// Before this start has a profile, the zone of the last render applies (#5049), never the browser's.
+function todayIso() { return timezoneDateKey(state.data?.profile ? state.data.profile.timezone : rememberedTimezone(), new Date()); }
 
 
 

@@ -30,10 +30,14 @@ async function authenticate(config) {
     await page.getByRole("button", { name: "Anmelden" }).click();
     await page.locator("#loginDialog").waitFor({ state: "hidden" });
     await page.locator("#appShell").waitFor({ state: "visible" });
-    // Only the session cookies carry over: the start view's device cache (the diary of today, written
-    // as the login lands on it) would otherwise reach every test and race its own stubbed reads.
+    // Only the session cookies and the athlete's time zone carry over: the start view's device cache
+    // (the diary of today, written as the login lands on it) would otherwise reach every test and race
+    // its own stubbed reads. The zone is the device of an athlete who logged in before, so "today"
+    // is the athlete's day from the first script on (#5049).
     const { cookies } = await context.storageState();
-    await fs.writeFile(AUTH_STATE_PATH, JSON.stringify({ cookies, origins: [] }));
+    const timeZone = await page.evaluate(() => localStorage.getItem("coach-athlete-timezone"));
+    const origins = timeZone ? [{ origin: new URL(baseURL).origin, localStorage: [{ name: "coach-athlete-timezone", value: timeZone }] }] : [];
+    await fs.writeFile(AUTH_STATE_PATH, JSON.stringify({ cookies, origins }));
     await context.close();
   } finally {
     await browser.close();

@@ -2,6 +2,7 @@
 // The reload follows the state update because the diary keys "today" by the profile's zone.
 function render(data, { reloadRoute = true } = {}) {
   state.data = data;
+  if (data.profile) rememberTimezone(data.profile.timezone);
   if (reloadRoute && AppRouter.baseRoute() === "nutrition") { if (state.route === "nutrition/products") void reloadNutritionProducts({ background: true }); else void loadNutrition(); }
   renderAppVersion(data.app);
   renderStatus(data);
@@ -18,6 +19,20 @@ function render(data, { reloadRoute = true } = {}) {
 // privacy deletion. A snapshot from other assets marks a pending update.
 const STATE_SNAPSHOT_KEY = "coach-state-snapshot";
 const VIEW_CACHE_KEY = "coach-view-cache";
+// The athlete's time zone (a name, no secret) of the last render, so "today" is the athlete's day
+// before this start has its profile. Cleared with the other device data.
+const TIMEZONE_KEY = "coach-athlete-timezone";
+
+function rememberedTimezone() {
+  try { return localStorage.getItem(TIMEZONE_KEY) || ""; } catch { return ""; }
+}
+
+function rememberTimezone(timeZone) {
+  try {
+    if (!timeZone) localStorage.removeItem(TIMEZONE_KEY);
+    else if (timeZone !== rememberedTimezone()) localStorage.setItem(TIMEZONE_KEY, timeZone);
+  } catch { }
+}
 // Earlier versions stored the latest Coach messages here; no message stays on the device.
 try { localStorage.removeItem("coach-chat-cache"); } catch { }
 const VIEW_CACHE_LIMIT = 24;
@@ -136,6 +151,7 @@ function clearStateSnapshot() {
   try {
     localStorage.removeItem(STATE_SNAPSHOT_KEY);
     localStorage.removeItem(VIEW_CACHE_KEY);
+    localStorage.removeItem(TIMEZONE_KEY);
   } catch { }
 }
 
