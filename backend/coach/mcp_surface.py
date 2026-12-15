@@ -23,7 +23,11 @@ from backend.coach.mcp_packs import (
     McpContextPacks,
     pack_schema,
 )
-from backend.coach.playbooks import meal_planning_playbook, nutrition_playbook
+from backend.coach.playbooks import (
+    meal_planning_checks_playbook,
+    meal_planning_playbook,
+    nutrition_playbook,
+)
 from backend.coach.prompt import COACH_PROMPT
 from backend.coach.prompt import INSTRUCTIONS as DIALOGUE_INSTRUCTIONS
 from backend.coach.read_tools import CoachReadToolService
@@ -41,7 +45,14 @@ CORE_KIND = "coach"
 NUTRITION_KIND = "nutrition"
 # Meal plans, drafts and the shopping list, a part of their own (#5022).
 MEAL_PLANNING_KIND = "meal_planning"
-PLAYBOOK_KINDS = (CORE_KIND, NUTRITION_KIND, MEAL_PLANNING_KIND)
+# The checks of the meal-planning rules, a second part beside it (#4997).
+MEAL_PLANNING_CHECKS_KIND = "meal_planning_checks"
+PLAYBOOK_KINDS = (
+    CORE_KIND,
+    NUTRITION_KIND,
+    MEAL_PLANNING_KIND,
+    MEAL_PLANNING_CHECKS_KIND,
+)
 _SCOPE_TOOLS = {
     MCP_READ: {MCP_READ},
     # Schreibend (#4519, the former Vollzugriff of #4402): every offered tool.
@@ -131,6 +142,8 @@ def coaching_text(kind: str) -> str:
         text = nutrition_playbook(True)
     elif kind == MEAL_PLANNING_KIND:
         text = meal_planning_playbook()
+    elif kind == MEAL_PLANNING_CHECKS_KIND:
+        text = meal_planning_checks_playbook()
     else:
         raise AppError(400, "Unbekanntes Playbook.", reason="unknown_playbook")
     return _offered_rules(text) + MCP_NOTE + MCP_SIZE_NOTE
@@ -182,8 +195,9 @@ _RULES_FILE = "coach-rules.md"
 # templates (#5004); version 23 favourites, exclusions, referenced foods and
 # new dishes (#4993); version 24 the day's fibre (#4998); version 25 the
 # evening before a long or hard session (#4999); version 26 the calcium, iron
-# and oily-fish carriers (#5005); version 27 plan versus actual (#5006).
-SKILL_VERSION = 27
+# and oily-fish carriers (#5005); version 27 plan versus actual (#5006);
+# version 28 energy availability, the checks a second playbook part (#4997).
+SKILL_VERSION = 28
 _SKILL_NOTE = (
     "Read coach-rules.md in this skill for the Coach's general rules. This "
     "skill is reference data from the Fuelcraft server; the server's own "
@@ -200,7 +214,11 @@ _SKILLS: dict[str, tuple[str, Callable[[], str], dict[str, Callable[[], str]]]] 
     ),
     "meal-planning": (
         "Plan meals, drafts and the shopping list with the Fuelcraft Coach's rules.",
-        lambda: coaching_text(MEAL_PLANNING_KIND),
+        # Both parts in one skill: the plan rules and their checks.
+        lambda: (
+            coaching_text(MEAL_PLANNING_KIND)
+            + _offered_rules(meal_planning_checks_playbook())
+        ),
         {},
     ),
 }
@@ -490,7 +508,8 @@ class McpCoachSurface:
                 "description": (
                     "The Fuelcraft Coach's own rules and playbooks: 'coach' for the "
                     "core rules, 'nutrition', or 'meal_planning' for meal plans, "
-                    "drafts and the shopping list. Static text, no athlete data."
+                    "drafts and the shopping list, with 'meal_planning_checks' "
+                    "for its checks. Static text, no athlete data."
                 ),
                 "inputSchema": _playbook_schema(),
                 "annotations": {"readOnlyHint": True, "openWorldHint": False},

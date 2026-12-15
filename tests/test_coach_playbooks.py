@@ -6,6 +6,7 @@ import unittest
 
 from backend.coach.playbooks import (
     PLAYBOOK_CHARS,
+    meal_planning_checks_playbook,
     meal_planning_playbook,
     nutrition_playbook,
 )
@@ -58,18 +59,42 @@ class NutritionPlaybookTests(unittest.TestCase):
             "1 to 2 new dishes per plan week",
             "dinner on easy days only",
             "not in race week",
+        ):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, planning)
+        # The checks are their own part; 6i.4 points to it (#4997).
+        self.assertIn("kind meal_planning_checks", planning)
+        self.assertNotIn("6i.4c", planning)
+        nutrition = nutrition_playbook(True)
+        self.assertIn("get_coaching_playbook with kind meal_planning", nutrition)
+        self.assertNotIn("6i.5", nutrition)
+
+    def test_the_checks_are_their_own_bounded_part(self) -> None:
+        checks = meal_planning_checks_playbook()
+        self.assertTrue(checks.strip().startswith("<meal_planning_checks_playbook>"))
+        self.assertLess(len(checks), PLAYBOOK_CHARS)
+        for marker in (
+            # #4998: fibre.
+            "6i.4c Fibre",
+            "never call a day low in fibre from unknown entries",
+            # #4999: the evening before.
+            "evening_carbs",
+            "below is a note, not a verdict",
             # #5005: the carriers, counts without blood values or mg.
             "reach dairy 14, oily_fish 1 portion a week",
             "no blood values or mg",
             # #5006: planned but not eaten, never a score.
             "propose less of what was planned but not eaten",
             "never a score to the athlete",
+            # #4997: energy availability of a planned day.
+            "6i.4g energy_availability: below_30 on a planned day: say so",
+            "raise intake or move the deficit",
+            "training energy is an estimate",
+            "protected days take no deficit",
+            "below_45 is information",
         ):
             with self.subTest(marker=marker):
-                self.assertIn(marker, planning)
-        nutrition = nutrition_playbook(True)
-        self.assertIn("get_coaching_playbook with kind meal_planning", nutrition)
-        self.assertNotIn("6i.5", nutrition)
+                self.assertIn(marker, checks)
 
     def test_the_playbook_names_the_shopping_list_flow_without_a_write(self) -> None:
         text = meal_planning_playbook()
