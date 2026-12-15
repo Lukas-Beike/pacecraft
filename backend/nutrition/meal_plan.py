@@ -40,6 +40,7 @@ from backend.nutrition.diary import (
     _logged_amount,
     _requested_amount,
 )
+from backend.nutrition.energy_guard import day_availability
 from backend.nutrition.intake_totals import basis_value
 from backend.nutrition.macro_ranges import macro_ranges
 from backend.nutrition.meal_components import entry_components
@@ -1031,6 +1032,47 @@ def kcal_targets(
     return found
 
 
+def energy_facts(
+    view: Mapping[str, Any],
+    day: date,
+    meals: Sequence[Mapping[str, Any]],
+    full: bool,
+) -> dict[str, Any]:
+    """The day's energy availability and planned deficit (#4997), from the energy
+    view already read for the targets: its ``plan_days`` row (the planned units'
+    net kcal as the training estimate, today's with the sport logged so far, the
+    goal "lose"'s deficit with its protection) and its body's fat-free mass.
+    ``meals`` are the eaten entries and the drafts that count. The availability
+    is only for a ``full`` plan day holding a breakfast, a lunch and a dinner
+    (an untyped item typed by its time, as saving it would): a part day would
+    read low. A part whose input is unknown is left out; other goals have no
+    deficit."""
+    row = next(
+        (
+            d
+            for d in view.get("plan_days") or ()
+            if isinstance(d, dict) and d.get("date") == day.isoformat()
+        ),
+        {},
+    )
+    lean = (view.get("body") or {}).get("lean_mass_kg")
+    kinds = {_meal_type_of(m) for m in meals}
+    intake = _sums(meals)["kcal"] if full and MAIN_MEAL_TYPES <= kinds else None
+    found: dict[str, Any] = {}
+    availability = day_availability(intake, row.get("training_kcal"), lean)
+    if availability:
+        found["energy_availability"] = availability
+    if row.get("deficit_kcal") is not None:
+        reason = row.get("reason") or {}
+        found["planned_deficit"] = {
+            "kcal": row["deficit_kcal"],
+            # Only where it holds: the pack's days stay within their share.
+            **({"protected": True} if row.get("protected") else {}),
+            **({"reason": reason} if reason.get("kind", "none") != "none" else {}),
+        }
+    return found
+
+
 def _pair(values: Any) -> list[int] | None:
     return None if values is None else [round(v) for v in values]
 
@@ -1625,7 +1667,8 @@ class MealPlanService:
         today = days[0]
         weight = self._reads.weight_kg()
         sessions = self._sessions(days, weight)
-        kcal = kcal_targets(self._reads.energy_view(), days)
+        view = self._reads.energy_view()
+        kcal = kcal_targets(view, days)
         templates = list(self._reads.templates())
         marked = list(self._reads.marked())
         # "Nicht vorschlagen" leaves the usual lists and the favourites (#4993).
@@ -1683,6 +1726,7 @@ class MealPlanService:
                     ),
                     "groups": food_groups.group_report(meals[day], hints),
                     "fibre": self._fibre(day, sessions[day], meals[day], races),
+                    **energy_facts(view, day, meals[day], n < FULL_DAYS),
                     **({"target_changed": changed} if changed else {}),
                 }
             )
@@ -1745,7 +1789,8 @@ class MealPlanService:
         their ``proposed`` meals (``_resolved``'s) also the day's food groups,
         which the diary's day read leaves out to stay cheap (#4993)."""
         weight = self._reads.weight_kg()
-        kcal = kcal_targets(self._reads.energy_view(), self._days())[day]
+        view = self._reads.energy_view()
+        kcal = kcal_targets(view, self._days())[day]
         sessions = self._sessions([day], weight)
         facts = self._day(day, weight, kcal, sessions[day], sessions[day + ONE_DAY])
         eaten = self._reads.entries(day, day)
@@ -1760,6 +1805,9 @@ class MealPlanService:
                 facts["sessions"],
                 [*items, *eaten],
                 self._reads.race_days(day, day + timedelta(days=1)),
+            ),
+            **energy_facts(
+                view, day, [*items, *eaten], day in self._days()[:FULL_DAYS]
             ),
         }
         if proposed is not None:

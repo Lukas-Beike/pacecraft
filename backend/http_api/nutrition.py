@@ -120,8 +120,17 @@ class NutritionGetRoutes:
             if "target_changed" in found
             else {}
         )
+        # Where known: the day's energy availability and planned deficit (#4997).
+        energy = {
+            key: found[key]
+            for key in ("energy_availability", "planned_deficit")
+            if key in found
+        }
         return (
-            {key: found[key] for key in keys} | {"targets": found["targets"]} | changed
+            {key: found[key] for key in keys}
+            | {"targets": found["targets"]}
+            | energy
+            | changed
         )
 
     def _products(self, query: dict[str, list[str]]) -> dict[str, Any]:
@@ -462,8 +471,11 @@ class NutritionGetRoutes:
         `against_targets` (kcal, carbs_g, protein_g and fat_g, each `value`,
         `target`, `status` below, within, above or unknown), `protein_target` and
         `targets`, as the MCP tool `check_meal_plan` returns them for the same day,
-        and `target_changed` (`planned_with`, `now`, `fields`) when the target moved
-        since the day's drafts were saved (#4994).
+        `energy_availability` (`kcal_per_kg_ffm`, `training_kcal_estimate`, `status`
+        below_30, below_45 or null) when the fat-free mass and the day's training
+        estimate are known, `planned_deficit` (`kcal`, `protected` where true,
+        `reason`) with the goal "lose" (#4997), and `target_changed` (`planned_with`, `now`,
+        `fields`) when the target moved since the day's drafts were saved (#4994).
 
         Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for
         an invalid `date`.

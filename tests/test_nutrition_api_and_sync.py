@@ -202,6 +202,16 @@ class NutritionHttpApiTests(unittest.TestCase):
         self.assertEqual(
             moved, self.handler.send_json.call_args.args[1]["plan"]["target_changed"]
         )
+        # #4997: the day's energy availability and planned deficit reach the tiles.
+        energy = {
+            "energy_availability": {"kcal_per_kg_ffm": 38, "status": "below_45"},
+            "planned_deficit": {"kcal": 300, "protected": False},
+        }
+        plan.draft_day.return_value = {**found, **energy}
+        self.handler.send_json.reset_mock()
+        dispatch_route(routes, self.handler, "/api/nutrition/day")
+        sent_plan = self.handler.send_json.call_args.args[1]["plan"]
+        self.assertEqual(energy, {k: sent_plan[k] for k in energy})
         plan.draft_day.return_value = found
         # A failing check leaves the day readable without a plan.
         plan.draft_day.side_effect = AppError(503, "weg")

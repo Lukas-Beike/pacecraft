@@ -174,7 +174,7 @@ The system SHALL expose the Coach's static nutrition coaching knowledge over MCP
 
 #### Scenario: Same text as the Coach
 - **WHEN** `prompts/get` or `get_coaching_playbook` is called
-- **THEN** the text equals the Coach's nutrition playbook, its meal-planning part (`meal_planning`, #5022) or the core prompt, followed by the fixed MCP note, and no copy of the playbook exists for MCP
+- **THEN** the text equals the Coach's nutrition playbook, its meal-planning parts (`meal_planning`, #5022, and `meal_planning_checks`, #4997) or the core prompt, followed by the fixed MCP note, and no copy of the playbook exists for MCP
 
 #### Scenario: Skills extension
 - **WHEN** a client calls `skills/list`, `skills/get` or `resources/read` for a `skill://` URI

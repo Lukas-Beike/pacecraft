@@ -555,3 +555,26 @@ test("the day's plan groups come from one lazy read after the day is drawn and a
   assert.equal(plan.children.length, before);
 });
 
+// #4997: "Tag mit Plan" adds energy availability and the planned deficit as two tiles in the same grid, only where
+// the plan carries them; no verdict word.
+test("the plan tiles add energy availability and the planned deficit only when the plan carries them (#4997)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const ctx = extractFunctions("nutrition.js", ["nutritionPlanTiles", "nutritionPlanChangedText"], { h, AppFormat: require("../public/format.js") });
+  const base = {
+    against_targets: { kcal: { value: 1210, target: 2700 }, carbs_g: { status: "below", by: 260, value: 160, target: [420, 700] }, fat_g: { status: "below", by: 36, value: 24, target: [60, 90] } },
+    protein_target: { value: 60, target: 140 },
+  };
+  const tiles = (plan) => ctx.nutritionPlanTiles(plan).children.filter((node) => node.className === "nutrition-plan-tile").map(textOf);
+  assert.equal(tiles(base).length, 4, "absent without data");
+  const six = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 38, training_kcal_estimate: 600, status: "below_45" }, planned_deficit: { kcal: 300, protected: false } });
+  assert.equal(six.length, 6);
+  assert.equal(six[4], "Energieverfügbarkeit38 kcal/kggeplant · unter 45 · Training geschätzt");
+  assert.equal(six[5], "Defizit geplant300 kcalkein geschützter Tag");
+  const low = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 26, training_kcal_estimate: 900, status: "below_30" }, planned_deficit: { kcal: 0, protected: true, reason: { kind: "competition", in_days: 1 } } });
+  assert.equal(low[4], "Energieverfügbarkeit26 kcal/kggeplant · unter 30 · Training geschätzt");
+  assert.equal(low[5], "Defizit geplant0 kcalgeschützter Tag: kein Defizit");
+  const high = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 52, training_kcal_estimate: 0, status: null } });
+  assert.equal(high.length, 5);
+  assert.equal(high[4], "Energieverfügbarkeit52 kcal/kggeplant · Training geschätzt");
+});
+

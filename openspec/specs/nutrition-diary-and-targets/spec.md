@@ -582,6 +582,15 @@ The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change hist
 
 Evidence: `backend/nutrition/meal_plan.py::plan_counters`, `backend/nutrition/meal_plan.py::plan_vs_actual`, `backend/change_history.py::entity_changes`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition.py`.
 
+### Requirement: Planned energy availability and deficit per day
+A full plan day (today to +3) holding breakfast, lunch and dinner, and `check_meal_plan` for such a day, SHALL carry `energy_availability` (#4997): planned intake less the estimated training energy (today's at least the sport so far) per kg fat-free mass, `status` below_30 or below_45; every plan day `planned_deficit` with its protection. Unknown inputs, a part day and a skeleton day SHALL leave availability out. "Tag mit Plan" SHALL show them as tiles only when present.
+
+#### Scenario: Day without lunch
+- **WHEN** a full day holds a breakfast and a dinner only
+- **THEN** it has no `energy_availability`; with all three meals, 2,699 kcal against 900 kcal training and 60 kg fat-free mass read 29 kcal/kg, `below_30`.
+
+Evidence: `backend/nutrition/meal_plan.py::energy_facts`, `backend/nutrition/energy_guard.py::day_availability`; `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Favourites, exclusions and new foods in meal plans
 The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list, a usual meal with only excluded components included (#4993). `check_meal_plan` SHALL resolve a `food_id` item from stored data without network or write and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
 
