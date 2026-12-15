@@ -120,10 +120,11 @@ class NutritionGetRoutes:
             if "target_changed" in found
             else {}
         )
-        # Where known: the day's energy availability and planned deficit (#4997).
+        # Where known: the day's energy availability and planned deficit
+        # (#4997), and the evening before a long or hard session (#5060).
         energy = {
             key: found[key]
-            for key in ("energy_availability", "planned_deficit")
+            for key in ("energy_availability", "planned_deficit", "evening_carbs")
             if key in found
         }
         return (
@@ -474,7 +475,9 @@ class NutritionGetRoutes:
         `energy_availability` (`kcal_per_kg_ffm`, `training_kcal_estimate`, `status`
         below_30, below_45 or null) when the fat-free mass and the day's training
         estimate are known, `planned_deficit` (`kcal`, `protected` where true,
-        `reason`) with the goal "lose" (#4997), and `target_changed` (`planned_with`, `now`,
+        `reason`) with the goal "lose" (#4997), `evening_carbs` (`carbs_g`, `min_g`,
+        `reason`, `session`, as `check_meal_plan`) the evening before a long or hard session
+        (#5060), and `target_changed` (`planned_with`, `now`,
         `fields`) when the target moved since the day's drafts were saved (#4994).
 
         Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for

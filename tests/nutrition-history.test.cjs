@@ -578,3 +578,14 @@ test("the plan tiles add energy availability and the planned deficit only when t
   assert.equal(high[4], "Energieverfügbarkeit52 kcal/kggeplant · Training geschätzt");
 });
 
+// #5060: the evening before a long or hard session adds one line under the tiles, only where the plan carries it.
+test("the plan names the dinner's carbohydrate minimum the evening before a long or hard session (#5060)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const ctx = extractFunctions("nutrition.js", ["nutritionPlanTiles", "nutritionPlanChangedText", "nutritionEveningText"], { h, AppFormat: require("../public/format.js") });
+  const line = (evening) => ctx.nutritionPlanTiles({ evening_carbs: evening }).children.filter((node) => node.className === "nutrition-plan-evening").map(textOf);
+  assert.deepEqual(line(undefined), []);
+  assert.deepEqual(line({ session: "Schwellenlauf", reason: "hard", min_g: 107, carbs_g: 84 }), ["Abend vor Schwellenlauf: Abendessen ≥ 107 g KH · geplant 84 g"]);
+  assert.deepEqual(line({ session: null, reason: "long", min_g: 107, carbs_g: 0 }), ["Abend vor langer Einheit: Abendessen ≥ 107 g KH · geplant 0 g"]);
+  assert.deepEqual(line({ session: "", reason: "hard", min_g: null, carbs_g: null }), ["Abend vor harter Einheit: Abendessen ≥ 1,5 g/kg KH · geplant nicht bekannt"]);
+});
+
