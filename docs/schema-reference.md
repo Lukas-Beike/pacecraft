@@ -31,9 +31,9 @@ The keys of the `kv` table are listed in [kv-catalogue.md](kv-catalogue.md).
 ## Current schema
 
 <!-- BEGIN GENERATED SCHEMA -->
-Schema version: `41` (`PRAGMA user_version`).
+Schema version: `42` (`PRAGMA user_version`).
 
-Shape digest: `3a1fa4c861bc13e302b5d73028dbda463f9beb39fc585f3dfe151c400754a29c`.
+Shape digest: `a531160d9ba46bef1c8cecd7c53ea8e5aa01d178113b87758592381387997876`.
 
 21 tables and 20 named indexes, in signature order.
 
@@ -294,7 +294,7 @@ CREATE TABLE nutrition_products (
     favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0, 1)),
     origin TEXT NOT NULL DEFAULT 'own' CHECK (origin GLOB '[a-z]*' AND length(origin) <= 32),
     fetched_at TEXT,
-    details TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details) AND json_type(details) = 'object'), portion_amount REAL CHECK (portion_amount IS NULL OR (typeof(portion_amount) IN ('integer', 'real') AND portion_amount > 0)), portion_unit TEXT CHECK ((portion_unit IS NULL) = (portion_amount IS NULL) AND (portion_unit IS NULL OR portion_unit IN ('g', 'ml'))), package_amount REAL CHECK (package_amount IS NULL OR (typeof(package_amount) IN ('integer', 'real') AND package_amount > 0)), package_unit TEXT CHECK ((package_unit IS NULL) = (package_amount IS NULL) AND (package_unit IS NULL OR package_unit IN ('g', 'ml'))),
+    details TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(details) AND json_type(details) = 'object'), portion_amount REAL CHECK (portion_amount IS NULL OR (typeof(portion_amount) IN ('integer', 'real') AND portion_amount > 0)), portion_unit TEXT CHECK ((portion_unit IS NULL) = (portion_amount IS NULL) AND (portion_unit IS NULL OR portion_unit IN ('g', 'ml'))), package_amount REAL CHECK (package_amount IS NULL OR (typeof(package_amount) IN ('integer', 'real') AND package_amount > 0)), package_unit TEXT CHECK ((package_unit IS NULL) = (package_amount IS NULL) AND (package_unit IS NULL OR package_unit IN ('g', 'ml'))), saturated_fat_g REAL CHECK (saturated_fat_g IS NULL OR (typeof(saturated_fat_g) IN ('integer', 'real') AND saturated_fat_g >= 0)),
     CHECK (origin <> 'own' OR basis_unit IS NOT NULL)
 );
 ```

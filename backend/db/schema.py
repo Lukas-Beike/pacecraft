@@ -9,7 +9,7 @@ from typing import Any
 
 from backend.canonical.vocabulary import ProjectionState, ProviderRecordState
 
-CURRENT_SCHEMA_VERSION = 41
+CURRENT_SCHEMA_VERSION = 42
 
 # Provider-neutral canonical tables (schema version 6). Only closed lifecycle
 # enums are CHECKed here; they are generated from backend.canonical.vocabulary so
@@ -286,6 +286,11 @@ POT_COOKS_DDL = """
     );
     ALTER TABLE nutrition_logs ADD COLUMN template_id TEXT CHECK (template_id IS NULL OR length(template_id) BETWEEN 1 AND 64)"""
 
+# Schema version 42: saturated fat per product basis from labels and databases
+# (#5045); NULL is unknown, never 0, and every product before v42 keeps NULL.
+SATURATED_FAT_DDL = """
+    ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g REAL CHECK (saturated_fat_g IS NULL OR (typeof(saturated_fat_g) IN ('integer', 'real') AND saturated_fat_g >= 0))"""
+
 
 def execute_ddl(db: Any, ddl: str) -> None:
     """Run DDL statement by statement inside the caller's transaction.
@@ -437,6 +442,7 @@ def _create_schema_statements(db: Any) -> None:
     execute_ddl(db, DIARY_DAY_MARKS_DDL)
     execute_ddl(db, PLANNED_ENTRIES_DDL)
     execute_ddl(db, POT_COOKS_DDL)
+    execute_ddl(db, SATURATED_FAT_DDL)
     db.execute(f"PRAGMA user_version = {CURRENT_SCHEMA_VERSION}")
 
 

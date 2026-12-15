@@ -50,6 +50,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V38,
     SHAPE_SCHEMA_V39,
     SHAPE_SCHEMA_V40,
+    SHAPE_SCHEMA_V41,
     released_shape,
     signature_digest,
 )
@@ -1242,6 +1243,20 @@ def populated_v40_database(db) -> None:
     db.commit()
 
 
+def populated_v41_database(db) -> None:
+    """A v41 database as release 3.0.18 left it: a pot cook and a linked entry."""
+    populated_v40_database(db)
+    migrations._pot_cooks(db)
+    db.execute("PRAGMA user_version = 41")
+    db.execute(
+        "INSERT INTO pot_cooks(template_id, cooked_on, cooked_weight_g, updated_at) "
+        "VALUES ('t-pot', '2026-10-17', 2400, ?)",
+        (STAMP,),
+    )
+    db.execute("UPDATE nutrition_logs SET template_id = 't-pot' WHERE id = 'v40-draft'")
+    db.commit()
+
+
 # The tables of v37 (#4913), of v38 with the gut tolerance (#4925) and of the
 # live schema, with the diary day marks of v39 (#4922); v40 adds only a column
 # to nutrition_logs (#4932), v41 the pot cooks (#5000).
@@ -1274,8 +1289,16 @@ def assert_training_retired(case, db, before: dict) -> None:
         list(V41_TABLES),
     )
     for table in V36_UNCHANGED_TABLES:
+        # The v42 step adds a product's unknown saturated fat (#5045).
+        kept = [
+            row[1]
+            for row in rows(f"PRAGMA table_info({table})")
+            if row[1] != "saturated_fat_g"
+        ]
         case.assertEqual(
-            sorted(rows(f"SELECT * FROM {table}")), sorted(before[table]), table
+            sorted(rows(f"SELECT {', '.join(kept)} FROM {table}")),
+            sorted(before[table]),
+            table,
         )
     kv = dict(rows("SELECT key, value FROM kv"))
     for key in ("weather_cache", "wahoo_full_resync_running", "gps_tracks_enabled",
@@ -1613,6 +1636,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
         for row in rows:
             sizes = [row.pop(key) for key in repositories.PRODUCT_SIZE_FIELDS]
             self.assertEqual(sizes, [None] * 4)
+            # The v42 step adds an unknown saturated fat (#5045).
+            self.assertIsNone(row.pop("saturated_fat_g"))
         half = next(row for row in rows if row["id"] == "prod-half")
         # 200 kcal and 3 g fat per 100 g fill 50 g; the ml food fills no nutrient.
         self.assertEqual(
@@ -2546,6 +2571,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
                 "CREATE INDEX idx_nutrition_logs_planned",
                 "CREATE TABLE pot_cooks",
                 "ALTER TABLE nutrition_logs ADD COLUMN template_id",
+                # The v42 step runs in the same upgrade (#5045).
+                "ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g",
             ),
         )
 
@@ -2619,6 +2646,8 @@ class DatabaseSchemaGateTests(unittest.TestCase):
                 # The v41 step runs in the same upgrade (#5000).
                 "CREATE TABLE pot_cooks",
                 "ALTER TABLE nutrition_logs ADD COLUMN template_id",
+                # The v42 step runs in the same upgrade (#5045).
+                "ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g",
             ),
         )
 
@@ -2673,8 +2702,72 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             (
                 "CREATE TABLE pot_cooks",
                 "ALTER TABLE nutrition_logs ADD COLUMN template_id",
+                # The v42 step runs in the same upgrade (#5045).
+                "ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g",
             ),
         )
+
+    def test_frozen_v41_shape_is_v40_after_its_pot_cook_step(self):
+        db = self.connect()
+        populated_v41_database(db)
+        self.assertEqual(
+            released_shape(database_schema_signature(db)), SHAPE_SCHEMA_V41
+        )
+
+    def test_populated_v41_products_keep_every_value_with_unknown_saturated_fat(
+        self,
+    ):
+        # #5045: v42 adds a product's saturated fat; every stored product, own
+        # and database food, keeps every value and its saturated fat is unknown.
+        db = self.connect()
+        populated_v41_database(db)
+        tables = self.user_tables(db)
+        columns = self.table_columns(db, tables)
+        before = self.table_rows(db, tables, columns)
+        products = db.execute("SELECT count(*) FROM nutrition_products").fetchone()[0]
+        self.assertGreater(products, 1)
+        db.execute("PRAGMA foreign_keys = ON")
+        migrate_schema(db)
+        db.commit()
+        self.assertTrue(database_schema_is_current(db))
+        self.assertEqual(
+            db.execute("PRAGMA user_version").fetchone()[0], CURRENT_SCHEMA_VERSION
+        )
+        self.assertEqual(self.user_tables(db), list(V41_TABLES))
+        self.assertEqual(self.table_rows(db, tables, columns), before)
+        self.assertEqual(
+            [
+                tuple(row)
+                for row in db.execute(
+                    "SELECT DISTINCT saturated_fat_g FROM nutrition_products"
+                )
+            ],
+            [(None,)],
+        )
+        self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        # A same-build restart changes nothing.
+        after = list(db.iterdump())
+        migrate_schema(db)
+        self.assertEqual(list(db.iterdump()), after)
+
+    def test_saturated_fat_step_failing_leaves_v41_unchanged(self):
+        assert_step_failure_leaves_unchanged(
+            self,
+            populated_v41_database,
+            41,
+            ("ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g",),
+        )
+
+    def test_saturated_fat_column_takes_only_a_number_from_zero(self):
+        db = self.connect()
+        populated_v41_database(db)
+        migrate_schema(db)
+        update = "UPDATE nutrition_products SET saturated_fat_g = ?"
+        for value in (0, 2.5, 100, None):
+            db.execute(update, (value,))
+        for value in (-0.1, "viel", b"x"):
+            with self.subTest(value=value), self.assertRaises(sqlite3.IntegrityError):
+                db.execute(update, (value,))
 
     def test_pot_cook_table_and_pot_link_check_their_values(self):
         db = self.connect()
@@ -2950,6 +3043,7 @@ class DatabaseSchemaGateTests(unittest.TestCase):
             populated_v38_database,
             populated_v39_database,
             populated_v40_database,
+            populated_v41_database,
         ):
             with self.subTest(populate=populate.__name__):
                 self.assert_encrypted_upgrade(populate)

@@ -127,6 +127,8 @@ EXPORT_FORMAT_FOR_SCHEMA = {
     40: 30,
     # #5000: the cook of each saved pot and the pot link of a diary entry.
     41: 31,
+    # #5045: a product's saturated fat.
+    42: 32,
 }
 
 # Key/value families (exact key or prefix ending in ":") and what the privacy
