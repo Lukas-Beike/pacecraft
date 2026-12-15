@@ -771,6 +771,8 @@ function renderNutritionDay(day) {
   // same day drops the read here, so a day switch starts one read, not two.
   if (energyIntakeKey !== null && energyIntakeKey !== intake && JSON.parse(energyIntakeKey)[0] === day.date) resetEnergy();
   energyIntakeKey = intake;
+  // The energy card reads the day's plan for its row "mit Plan" (#5069).
+  nutritionShownDay = day;
   renderDiaryEnergy();
   // Load and sync messages stay in the status line on top; an empty or future day says so below the
   // energy cards, where the meal list would be, and offers no button (athlete, #4265, #4037).
@@ -780,7 +782,6 @@ function renderNutritionDay(day) {
   const drafts = Array.isArray(day.drafts) ? day.drafts : [];
   empty.hidden = Boolean(day.entry_count || drafts.length);
   // "+ Mahlzeit" under the day's meals or its status sentence (#4304); a future day takes none.
-  nutritionShownDay = day;
   setNutritionAddButtons(day.date, Boolean(day.entry_count));
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
@@ -795,8 +796,10 @@ function renderNutritionDay(day) {
     // Today's drafts past their time without "Gegessen" count nowhere (#5032).
     const planned = drafts.filter((item) => !item.missed).reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
     totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
-    if (day.plan) totals.append(nutritionPlanTiles(day.plan));
   }
+  // "Tag mit Plan" stands under "Offene Kalorien", the food groups closed above the meals (#5069).
+  document.querySelector("#nutritionPlan").replaceChildren(...(drafts.length && day.plan ? [nutritionPlanTiles(day.plan)] : []));
+  document.querySelector("#nutritionGroups").replaceChildren();
   // Drafts stand between the eaten meals by their time (athlete, layout A).
   const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
   cards.sort(([a], [b]) => String(a.logged_at).localeCompare(String(b.logged_at)));
@@ -831,7 +834,7 @@ function nutritionGroupList({ floors, fat_sources: fat, saturated, unknown } = {
   const fats = saturated?.known_fat_g > 0
     ? [h("p", "grp-fat", `Gesättigte Fettsäuren ${saturated.share_of_known_fat_pct} % des bekannten Fetts (${AppFormat.number(saturated.g, { digits: 0 })} von ${AppFormat.number(saturated.known_fat_g, { digits: 0 })} g)${open}`)]
     : [];
-  return [h("h3", null, "Lebensmittelgruppen"), h("ul", "grp-list", ...rows), ...source, ...fats];
+  return [h("ul", "grp-list", ...rows), ...source, ...fats];
 }
 
 // "neu" on a draft whose foods no confirmed meal ever used (#4993); the foods are in its accessible label.
@@ -855,7 +858,8 @@ async function renderNutritionPlanGroups(day) {
   }
   // A newer read, another day or a new session replaces this answer; a failed or offline read leaves the day as drawn.
   if (read !== nutritionPlanGroupReads || generation !== state.sessionGeneration || nutritionShownDay !== day) return;
-  document.querySelector("#nutritionTotals .nutrition-plan")?.append(...nutritionGroupList(found));
+  const list = nutritionGroupList(found);
+  document.querySelector("#nutritionGroups").replaceChildren(...(list.length ? [diaryFold("groups", "Lebensmittelgruppen", null, ...list)] : []));
   for (const card of document.querySelectorAll("#nutritionEntries .nutrition-draft")) {
     const names = found.new_foods?.[card.dataset.entryId];
     if (names?.length) card.querySelector("h3").append(" ", nutritionNewChip(names));
@@ -1082,7 +1086,7 @@ function resetNutritionView() {
   document.querySelector("#nutritionDate").value = "";
   syncNutritionDateName();
   nutritionWeekShown = null;
-  for (const id of ["nutritionFuellingCards", "nutritionFuellingStatus", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionRacePointer","nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
+  for (const id of ["nutritionFuellingCards", "nutritionFuellingStatus", "nutritionWeekBalance", "nutritionWeekStatus", "nutritionWeekMacros", "nutritionWeekDays", "nutritionWeekChart", "nutritionWeekAudit", "nutritionRace", "nutritionRacePointer","nutritionEntries", "nutritionRelog", "nutritionTotals", "nutritionEnergy", "nutritionPlan", "nutritionEnergyMore", "nutritionGroups", "nutritionStatus", "nutritionEmptyDay", "nutritionProducts", "nutritionLookupResult", "nutritionProductStatus"]) document.getElementById(id)?.replaceChildren();
   document.querySelector("#nutritionEmptyDay").hidden = true;
   setNutritionAddButtons(null);
   document.querySelector("#nutritionLookupResult").hidden = true;
