@@ -893,7 +893,17 @@ function nutritionPlanTiles(plan) {
   return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
     h("h3", null, "Tag mit Plan"),
     plan.target_changed ? h("p", "tab-sync-detail nutrition-plan-changed", nutritionPlanChangedText(plan.target_changed)) : null,
-    ...rows.map(([label, value, ...lines]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, lines.filter(Boolean).join(" · ")))));
+    ...rows.map(([label, value, ...lines]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, lines.filter(Boolean).join(" · ")))),
+    plan.evening_carbs ? h("p", "nutrition-plan-evening", nutritionEveningText(plan.evening_carbs)) : null);
+}
+
+// The evening before a long or hard session (#5060): the dinner's carbohydrate minimum and what the day's dinner
+// holds, eaten and planned, as the plan pack and check_meal_plan state them (#4999). Information, no verdict.
+function nutritionEveningText({ session, reason, min_g: min, carbs_g: carbs }) {
+  const grams = (value) => `${AppFormat.number(value, { digits: 0 })} g`;
+  const before = session || (reason === "long" ? "langer Einheit" : "harter Einheit");
+  const minimum = min == null ? "1,5 g/kg" : grams(min);
+  return `Abend vor ${before}: Abendessen ≥ ${minimum} KH · geplant ${carbs == null ? "nicht bekannt" : grams(carbs)}`;
 }
 
 // The day's target moved since its drafts were planned (#4994): the old and the new kcal and carbohydrates.

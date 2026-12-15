@@ -984,13 +984,25 @@ def evening_before(
     session, ``long`` first, with the dinner's carbohydrate minimum in g (None
     without a weight); None when it has neither (#4999). The session itself is
     in the next day's ``sessions``; the pack stays within its budget."""
-    if any((s.get("duration_s") or 0) >= LONG_SESSION_S for s in tomorrow):
-        reason = "long"
-    elif any(is_key_workout(s) for s in tomorrow):
-        reason = "hard"
-    else:
+    found = evening_session(tomorrow)
+    if found is None:
         return None
-    return {"reason": reason, "carbs_g_min": evening_min_g(weight_kg)}
+    return {"reason": found[0], "carbs_g_min": evening_min_g(weight_kg)}
+
+
+def evening_session(
+    tomorrow: Sequence[Mapping[str, Any]],
+) -> tuple[str, Mapping[str, Any]] | None:
+    """The next day's first long session, else its first hard key session, with
+    its reason (#4999); the diary names it (#5060)."""
+    for reason, counts in (
+        ("long", lambda s: (s.get("duration_s") or 0) >= LONG_SESSION_S),
+        ("hard", is_key_workout),
+    ):
+        session = next((s for s in tomorrow if counts(s)), None)
+        if session is not None:
+            return reason, session
+    return None
 
 
 def evening_min_g(weight_kg: float | None) -> int | None:
@@ -1145,6 +1157,7 @@ def evening_carbs(
         if carbs is None or not weight_kg
         else round(carbs / weight_kg, 2),
         "min_g_per_kg": EVENING_G_PER_KG,
+        "min_g": minimum,
         "below": None if below and any(not kind for _, kind in kinds) else below,
     }
 
@@ -1810,6 +1823,13 @@ class MealPlanService:
                 view, day, [*items, *eaten], day in self._days()[:FULL_DAYS]
             ),
         }
+        found = evening_session(sessions[day + ONE_DAY])
+        if "evening_carbs" in checked and found is not None:
+            # The session the evening is before, by its calendar name (#5060).
+            checked["evening_carbs"] |= {
+                "reason": found[0],
+                "session": found[1].get("name"),
+            }
         if proposed is not None:
             meals = [*proposed, *eaten]
             hints = self._reads.food_hints(food_groups.food_ids(meals))

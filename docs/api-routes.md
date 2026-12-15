@@ -703,7 +703,9 @@ holds `proposed` (the drafts' sums), `eaten`, `total` (both together),
 `energy_availability` (`kcal_per_kg_ffm`, `training_kcal_estimate`, `status`
 below_30, below_45 or null) when the fat-free mass and the day's training
 estimate are known, `planned_deficit` (`kcal`, `protected` where true,
-`reason`) with the goal "lose" (#4997), and `target_changed` (`planned_with`, `now`,
+`reason`) with the goal "lose" (#4997), `evening_carbs` (`carbs_g`, `min_g`,
+`reason`, `session`, as `check_meal_plan`) the evening before a long or hard session
+(#5060), and `target_changed` (`planned_with`, `now`,
 `fields`) when the target moved since the day's drafts were saved (#4994).
 
 Errors: 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD." for

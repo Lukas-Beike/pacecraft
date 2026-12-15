@@ -1095,6 +1095,11 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual([None] * 7, long[1:])
         # A hard session under 90 minutes is hard.
         self.assertEqual("hard", marks(3600, 85)[0]["reason"])
+        # A long session is named before an earlier hard one (#5060).
+        hard = {**RIDE, "name": "VO2", "duration_s": 3600, "intensity": 95}
+        first = mp.evening_session([hard, RIDE])
+        assert first is not None
+        self.assertEqual(("long", "Endurance"), (first[0], first[1]["name"]))
         # A short easy session marks nothing; each limit decides.
         self.assertIsNone(marks(5399, 84.9)[0])
         self.assertIsNone(marks(3600, 70)[0])
@@ -1187,7 +1192,14 @@ class MealPlanServiceTests(unittest.TestCase):
         )
         found = drafted.draft_day(TODAY)
         assert found is not None
-        self.assertEqual(80.0, found["evening_carbs"]["carbs_g"])
+        # The diary's line names the minimum in g and the session (#5060).
+        self.assertEqual(
+            (80.0, 105, "long", "Endurance"),
+            tuple(
+                found["evening_carbs"][k]
+                for k in ("carbs_g", "min_g", "reason", "session")
+            ),
+        )
 
     def test_check_resolves_products_and_a_pot_by_cooked_grams(self) -> None:
         result = mp.MealPlanService(_reads()).check(

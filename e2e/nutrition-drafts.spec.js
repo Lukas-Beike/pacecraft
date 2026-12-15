@@ -79,6 +79,8 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
         // #4997: energy availability and the planned deficit stand in the same grid, six tiles.
         energy_availability: { kcal_per_kg_ffm: 38, training_kcal_estimate: 600, status: "below_45" },
         planned_deficit: { kcal: 300, protected: false },
+        // #5060: the evening before a long or hard session, one line under the tiles.
+        evening_carbs: { carbs_g: 84, min_g: 107, reason: "hard", session: "Schwellenlauf mit sehr langem Namen im Kalender" },
       },
     } });
   });
@@ -100,6 +102,7 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(tiles.nth(5)).toContainText("Defizit geplant");
   await expect(tiles.nth(5)).toContainText("300 kcal");
   await expect(tiles.nth(5)).toContainText("kein geschützter Tag");
+  await expect(page.locator("#nutritionTotals .nutrition-plan-evening")).toHaveText("Abend vor Schwellenlauf mit sehr langem Namen im Kalender: Abendessen ≥ 107 g KH · geplant 84 g");
   // The tiles keep their words inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
@@ -302,6 +305,8 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   await expect(tiles).toHaveCount(4 + (plan.energy_availability ? 1 : 0) + (plan.planned_deficit ? 1 : 0));
   await expect(tiles.filter({ hasText: "Energieverfügbarkeit" })).toHaveCount(plan.energy_availability ? 1 : 0);
   await expect(tiles.filter({ hasText: "Defizit geplant" })).toHaveCount(plan.planned_deficit ? 1 : 0);
+  // The evening line only the evening before a long or hard session (#5060).
+  await expect(page.locator("#nutritionTotals .nutrition-plan-evening")).toHaveCount(plan.evening_carbs ? 1 : 0);
   await expect(tiles.first()).toContainText("Energie");
   await expect(tiles.nth(1)).toContainText("Kohlenhydrate");
   // The week's food groups come from the real read (#4993): five floors, and the new product's draft says "neu".
