@@ -646,6 +646,25 @@ class GroupReportTests(unittest.TestCase):
             },
             no_kcal["saturated"],
         )
+        # Saturated fat stated without the component's fat cannot be set against
+        # the fat: unknown (6 of 12 g would read 50 %, not 33 %).
+        fatless = {"id": "own-4", "basis_amount": 100, "saturated_fat_g": 2}
+        mixed = fg.group_report(
+            [meal(component(stated, 100, fat_g=12)), meal(component(fatless, 100))],
+            {},
+        )["saturated"]
+        self.assertEqual(
+            (4.0, 12.0, 33, 1),
+            tuple(
+                mixed[k]
+                for k in (
+                    "g",
+                    "known_fat_g",
+                    "share_of_known_fat_pct",
+                    "entries_without",
+                )
+            ),
+        )
 
     def test_unknown_group_or_grams_are_counted_never_fulfilled(self) -> None:
         sauce = {"id": "off:1", "name": "Sauce", "categories": ["en:meals"]}

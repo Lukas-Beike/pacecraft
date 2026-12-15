@@ -472,15 +472,23 @@ def saturated_fat(entries: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     snapshots, scaled like ``group_report``: ``g``, the fat of those same
     components, its share of that fat and of their energy (absent while that base
     is 0) and the entries with a component whose saturated fat is unknown, never
-    counted as 0. A component without fat has none. Empty when no component states
+    counted as 0. A component without fat has none, one of unknown fat counts as
+    unknown. Empty when no component states
     it: unknown stays unnamed, as the plan pack's size is bounded."""
     # Each stating component: (its saturated fat, its fat, its kcal), scaled.
     stated: list[tuple[float, float | None, float | None]] = []
     without = 0
     for entry in entries:
         scale = _number(entry.get("scale")) or 1.0
+        # A component whose fat is unknown cannot be set against the fat: its
+        # saturated fat counts as unknown too.
         found = [
-            (component, component_intake(component, "saturated_fat_g"))
+            (
+                component,
+                component_intake(component, "saturated_fat_g")
+                if _scaled_number(component.get("fat_g"), 1.0) is not None
+                else None,
+            )
             for component in entry_components(dict(entry))
         ]
         without += any(value is None for _, value in found)

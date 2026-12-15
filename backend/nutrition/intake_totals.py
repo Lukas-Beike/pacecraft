@@ -83,6 +83,15 @@ def salt_totals(entries: Sequence[Mapping[str, Any]]) -> tuple[float | None, flo
     )
 
 
+def _entry_values(entry: Mapping[str, Any], key: str) -> list[float | None]:
+    """An entry's values of ``key``; one without fat has no saturated fat, as
+    ``component_intake`` counts it (#5045)."""
+    values = _snapshot_values(entry.get("nutrition_basis", {}), key)
+    if key == "saturated_fat_g" and None in values and entry.get("fat_g") == 0:
+        return [0.0]
+    return values
+
+
 def add_intake_totals(summary: dict[str, Any]) -> None:
     """Keep unknowns distinct from zero and partial sums distinct from totals.
 
@@ -92,9 +101,7 @@ def add_intake_totals(summary: dict[str, Any]) -> None:
     known_totals = {}
     for key in INTAKE_FIELDS:
         values = [
-            value
-            for entry in summary["entries"]
-            for value in _snapshot_values(entry.get("nutrition_basis", {}), key)
+            value for entry in summary["entries"] for value in _entry_values(entry, key)
         ]
         known = [value for value in values if value is not None]
         known_totals[key] = round(sum(known), 1) if known else None

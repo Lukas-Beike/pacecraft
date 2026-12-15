@@ -1093,6 +1093,64 @@ class McpWriteTests(unittest.TestCase):
             (409, "snapshot_missing"),
         )
 
+    def test_a_gap_fill_copy_from_before_v42_still_undoes(self) -> None:
+        # #5045: a copy taken before the saturated fat column names no such
+        # column; the row still counts as left while that column is empty.
+        saved = self.call(
+            "save_nutrition_product",
+            {
+                "payload": {
+                    "name": "Synthetic skyr",
+                    "basis_amount": 100,
+                    "basis_unit": "g",
+                    "kcal": 60,
+                },
+                "_request": _request(["local_nutrition_product"]),
+            },
+        )
+        product_id = saved["product"]["id"]
+
+        def row() -> dict[str, Any]:
+            with server.database_manager().reader() as db:
+                found = db.execute(
+                    "SELECT * FROM nutrition_products WHERE id = ?", (product_id,)
+                ).fetchone()
+                return dict(found)
+
+        left = {k: v for k, v in row().items() if k != "saturated_fat_g"}
+        before = {**left, "protein_g": None}
+        entry = {
+            "rows": {
+                "nutrition_products": {
+                    product_id: {"before": before, "after": mcp_snapshots._digest(left)}
+                }
+            }
+        }
+        key = "mcp_snapshot:mcp:c1:turn-v41"
+        store = McpSnapshotStore(server.APP.key_values)
+        with server.database_manager().unit_of_work() as db:
+            server.APP.key_values.set(db, key, json.dumps({"calls": [entry]}))
+        reference = {"key": key, "call": 0, "sha256": mcp_snapshots._digest(entry)}
+        # A saturated fat set since then is a change: the copy is refused.
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_products SET saturated_fat_g = 1 WHERE id = ?",
+                (product_id,),
+            )
+        with (
+            self.assertRaises(AppError) as raised,
+            server.database_manager().unit_of_work() as db,
+        ):
+            store.restore(db, reference)
+        self.assertEqual("snapshot_conflict", raised.exception.reason)
+        with server.database_manager().unit_of_work() as db:
+            db.execute(
+                "UPDATE nutrition_products SET saturated_fat_g = NULL WHERE id = ?",
+                (product_id,),
+            )
+            store.restore(db, reference)
+        self.assertEqual({**before, "saturated_fat_g": None}, row())
+
 
 def _full(case: McpWriteTests) -> None:
     case.service._limits = _limits(case, "full")

@@ -95,8 +95,29 @@ class NutritionCompositionTests(unittest.TestCase):
         )
         entry = self.service.log_product(water["id"], 200, "ml")
         day = entry["meal_date"]
+        # A typed fat-free entry counts 0 too, as the fat-quality report counts it.
+        self.service.log_meal(
+            {
+                "description": "Kaffee schwarz",
+                "meal_date": day,
+                "components": [
+                    {
+                        "kind": "manual",
+                        "name": "Kaffee",
+                        "amount": 200,
+                        "unit": "ml",
+                        "kcal": 2,
+                        "carbs_g": 0,
+                        "protein_g": 0,
+                        "fat_g": 0,
+                    }
+                ],
+            }
+        )
         summary = self.service.sync_status.get_day_summary(day)
-        self.assertEqual(summary["total_saturated_fat_g"], 0)
+        self.assertEqual(
+            (2, 0), (summary["entry_count"], summary["total_saturated_fat_g"])
+        )
         self.service.log_product(cheese["id"], 50, "g")
         summary = self.service.sync_status.get_day_summary(day)
         self.assertIsNone(summary["total_saturated_fat_g"])

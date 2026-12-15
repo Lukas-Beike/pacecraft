@@ -73,6 +73,15 @@ def _missing(result: Mapping[str, Any]) -> int | None:
     return sum(1 for key in CORE_NUTRIENT_COLUMNS if values.get(key) is None)
 
 
+def _saturated_filled(listed: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
+    """Whether the refresh gave a saturated fat the product lacked: it is no gap
+    (#5045), so ``_missing`` does not see it, yet the product was filled."""
+    product = result.get("product") or result.get("food")
+    if not isinstance(product, Mapping) or listed.get("saturated_fat_g") is not None:
+        return False
+    return product.get("per_100", product).get("saturated_fat_g") is not None
+
+
 class ProductRefreshRunner:
     def __init__(
         self,
@@ -187,5 +196,7 @@ class ProductRefreshRunner:
                     self._state["drifting"] += 1
         after = _missing(result)
         before = len(product.get("missing_fields") or ())
-        filled = after is not None and after < before
+        filled = (after is not None and after < before) or _saturated_filled(
+            product, result
+        )
         return ("filled" if filled else "unchanged"), self._pace_seconds
