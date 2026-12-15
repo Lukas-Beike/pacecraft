@@ -883,10 +883,17 @@ function nutritionPlanTiles(plan) {
     ["Protein", ...single(plan.protein_target || {}, (value) => grams(value) || "–")],
     ["Fett", ...range(against("fat_g"))],
   ];
+  // Energy availability and the planned deficit (#4997), only where the plan carries them; no verdict.
+  const { energy_availability: ea, planned_deficit: deficit } = plan;
+  if (ea) {
+    const line = { below_30: "unter 30", below_45: "unter 45" }[ea.status];
+    rows.push(["Energieverfügbarkeit", `${AppFormat.number(ea.kcal_per_kg_ffm, { digits: 0 })} kcal/kg`, "geplant", line, "Training geschätzt"]);
+  }
+  if (deficit) rows.push(["Defizit geplant", kcal(deficit.kcal), deficit.protected ? "geschützter Tag: kein Defizit" : "kein geschützter Tag"]);
   return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
     h("h3", null, "Tag mit Plan"),
     plan.target_changed ? h("p", "tab-sync-detail nutrition-plan-changed", nutritionPlanChangedText(plan.target_changed)) : null,
-    ...rows.map(([label, value, target, where]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, `${target} · ${where}`))));
+    ...rows.map(([label, value, ...lines]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, lines.filter(Boolean).join(" · ")))));
 }
 
 // The day's target moved since its drafts were planned (#4994): the old and the new kcal and carbohydrates.

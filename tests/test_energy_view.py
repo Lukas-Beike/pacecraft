@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
+from backend.nutrition import energy_guard
 from backend.nutrition.diary import DRAFT_DAYS_AHEAD
 from backend.nutrition.energy_balance import (
     DayInputs,
@@ -1527,6 +1528,11 @@ class WeekScheduleTests(unittest.TestCase):
                 )
         days = read_energy_view(None, source, DAY3, sunday, plan=True)["plan_days"]
         self.assertEqual(("2026-10-05", 0), (days[1]["date"], days[1]["deficit_kcal"]))
+        # #4997: the protection and its reason ride with the day's deficit.
+        self.assertEqual(
+            (True, "key_session_tomorrow"),
+            (days[1]["protected"], days[1]["reason"]["kind"]),
+        )
         # #4994: today to today + 7, the diary's draft window.
         self.assertEqual("2026-10-11", days[-1]["date"])
         self.assertEqual(DRAFT_DAYS_AHEAD + 1, len(days))
@@ -2916,6 +2922,29 @@ class EnergyGuardTests(unittest.TestCase):
         rested = self.view(eaten_week(sport=0.0))["energy_availability"]
         self.assertEqual((32, False), (rested["kcal_per_kg_ffm"], rested["below"]))
 
+    def test_a_planned_day_is_below_30_or_below_45_on_its_whole_number(self) -> None:
+        # #4997: the same rounding as the 7-day note; 30 is not below 30, 45 not below 45.
+        day = energy_guard.day_availability
+        for intake, training, status in (
+            (2699, 900, "below_30"),
+            (2700, 900, "below_45"),
+            (3599, 900, "below_45"),
+            (3600, 900, None),
+        ):
+            with self.subTest(intake=intake):
+                found = day(intake, training, 60.0)
+                assert found is not None
+                self.assertEqual(status, found["status"])
+                self.assertEqual(900, found["training_kcal_estimate"])
+        # Unknown stays unknown: no intake, no training estimate, no fat-free mass.
+        for args in (
+            (None, 900, 60.0),
+            (2700, None, 60.0),
+            (2700, 900, None),
+            (2700, 900, 0),
+        ):
+            self.assertIsNone(day(*args))
+
     def test_the_floor_fires_on_the_shown_whole_number(self) -> None:
         # (2,108 - 68) / 68 = 30.0 stands at the floor; 2,106 gives 29.97, shown 29.
         for intake, shown, below in ((2108.0, 30, False), (2106.0, 29, True)):
@@ -3136,6 +3165,9 @@ class ExpectedTotalTests(unittest.TestCase):
         )
         self.assertEqual(view["expected_total_kcal"], days[0]["expected_total_kcal"])
         self.assertEqual([None] * 4, [d["deficit_kcal"] for d in days])
+        # #4997: the planned units' net kcal per day, None where one is unpriced.
+        self.assertEqual([177, 0, 177, None], [d["training_kcal"] for d in days])
+        self.assertNotIn("protected", days[0])
         self.assertNotIn("plan_days", self.view(177.0))
         # With "lose", each day takes its week's deficit; with no protected
         # day that is the set 500 kcal.
@@ -3145,6 +3177,10 @@ class ExpectedTotalTests(unittest.TestCase):
             planned_kcal=(0.0, 0.0, 0.0, 0.0), protected={},
         )  # fmt: skip
         self.assertEqual([500] * 4, [d["deficit_kcal"] for d in lose["plan_days"]])
+        self.assertEqual([False] * 4, [d["protected"] for d in lose["plan_days"]])
+        self.assertEqual(
+            [{"kind": "none"}] * 4, [d["reason"] for d in lose["plan_days"]]
+        )
 
     def test_the_goal_stays_on_the_total_so_far(self) -> None:
         goal = {"energy_goal": "lose", "energy_goal_kcal": "500"}

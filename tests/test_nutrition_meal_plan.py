@@ -1996,5 +1996,164 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual("unknown_pack", raised.exception.reason)
 
 
+# #4997: the energy view with a fat-free mass of 60 kg, the planned units' net
+# kcal and each day's deficit with its protection (``plan_days``).
+EA_VIEW: dict[str, Any] = {
+    "goal": {"goal": "lose", "goal_kcal": 300},
+    "body": {"lean_mass_kg": 60.0},
+    "plan_days": [
+        {
+            "date": "2026-12-12",
+            "expected_total_kcal": 2600,
+            "training_kcal": 0,
+            "deficit_kcal": 0,
+            "protected": True,
+            "reason": {"kind": "competition", "in_days": 1},
+        },
+        {
+            "date": "2026-12-13",
+            "expected_total_kcal": 3100,
+            "training_kcal": 900,
+            "deficit_kcal": 400,
+            "protected": False,
+            "reason": {"kind": "none"},
+        },
+        {
+            "date": "2026-12-14",
+            "expected_total_kcal": 2900,
+            "training_kcal": None,
+            "deficit_kcal": 350,
+            "protected": False,
+            "reason": {"kind": "availability"},
+        },
+    ],
+}
+
+
+class PlannedEnergyAvailabilityTests(unittest.TestCase):
+    def service(self, kcal: Any = 2700, **overrides: Any) -> mp.MealPlanService:
+        """The ride day (900 kcal of training) holds one draft of ``kcal``."""
+        values: dict[str, Any] = {
+            "energy_view": lambda: EA_VIEW,
+            "drafts": lambda start, end: [
+                _entry("2026-12-13", "19:00", id="d1", description="Chili", kcal=kcal)
+            ],
+        }
+        return mp.MealPlanService(_reads(**values | overrides))
+
+    def day(self, kcal: Any = 2700, **overrides: Any) -> dict[str, Any]:
+        found = self.service(kcal, **overrides).draft_day(date(2026, 12, 13))
+        assert found is not None
+        return found
+
+    def test_the_day_gives_its_availability_per_kg_fat_free_mass(self) -> None:
+        # (2700 - 900) / 60 = 30 kcal/kg: the floor itself is not below it.
+        self.assertEqual(
+            {
+                "kcal_per_kg_ffm": 30,
+                "training_kcal_estimate": 900,
+                "status": "below_45",
+            },
+            self.day()["energy_availability"],
+        )
+
+    def test_the_status_flips_with_the_intake(self) -> None:
+        for kcal, value, status in (
+            (2699, 29, "below_30"),
+            (400, -9, "below_30"),
+            (3599, 44, "below_45"),
+            (3600, 45, None),
+            (4200, 55, None),
+        ):
+            with self.subTest(kcal=kcal):
+                found = self.day(kcal)["energy_availability"]
+                self.assertEqual(
+                    (value, status), (found["kcal_per_kg_ffm"], found["status"])
+                )
+
+    def test_unknown_inputs_leave_it_out_and_are_never_guessed(self) -> None:
+        no_body = {**EA_VIEW, "body": None}
+        for name, found in (
+            ("fat-free mass", self.day(energy_view=lambda: no_body)),
+            ("intake", self.day(None)),
+        ):
+            with self.subTest(name):
+                self.assertNotIn("energy_availability", found)
+        # A ride day whose session cannot be priced has no availability.
+        unpriced = {
+            **EA_VIEW,
+            "plan_days": [{**EA_VIEW["plan_days"][1], "training_kcal": None}],
+        }
+        self.assertNotIn("energy_availability", self.day(energy_view=lambda: unpriced))
+
+    def test_a_day_with_a_planned_deficit_names_its_protection(self) -> None:
+        # ``protected`` stands only where it holds, to keep the pack small.
+        self.assertEqual({"kcal": 400}, self.day()["planned_deficit"])
+        days = self.service().facts()["days"]
+        # Today is protected, its reason named; a cap by the floor is a reason too.
+        self.assertEqual(
+            {
+                "kcal": 0,
+                "protected": True,
+                "reason": {"kind": "competition", "in_days": 1},
+            },
+            days[0]["planned_deficit"],
+        )
+        self.assertEqual(
+            {"kcal": 350, "reason": {"kind": "availability"}},
+            days[2]["planned_deficit"],
+        )
+        # Other goals have no deficit, a day outside the view neither.
+        hold = {
+            **EA_VIEW,
+            "plan_days": [{**d, "deficit_kcal": None} for d in EA_VIEW["plan_days"]],
+        }
+        self.assertNotIn("planned_deficit", self.day(energy_view=lambda: hold))
+        self.assertNotIn("planned_deficit", days[3])
+
+    def test_the_pack_gives_each_day_and_the_check_the_same_answer(self) -> None:
+        days = self.service().facts()["days"]
+        # Today: 300 kcal eaten and no training: 300 / 60 = 5 kcal/kg.
+        self.assertEqual(
+            {"kcal_per_kg_ffm": 5, "training_kcal_estimate": 0, "status": "below_30"},
+            days[0]["energy_availability"],
+        )
+        self.assertEqual(
+            self.day()["energy_availability"], days[1]["energy_availability"]
+        )
+        # Days without meals have no availability; the pack names no unknown.
+        self.assertNotIn("energy_availability", days[2])
+        checked = self.service().check(
+            {"date": "2026-12-13", "items": [{"name": "Reis", "kcal": 900}]}
+        )
+        # The proposal and the eaten meals count, the saved drafts do not: (900 - 900) / 60.
+        self.assertEqual(
+            {"kcal_per_kg_ffm": 0, "training_kcal_estimate": 900, "status": "below_30"},
+            checked["energy_availability"],
+        )
+        self.assertEqual({"kcal": 400}, checked["planned_deficit"])
+
+    def test_a_missed_draft_of_today_does_not_count(self) -> None:
+        # #5032: a draft past its time counts nowhere, so not in the intake.
+        def drafts(start: date, end: date) -> list[dict[str, Any]]:
+            return [_entry("2026-12-12", "08:00", id="d0", kcal=3000)]
+
+        late = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+        found = mp.MealPlanService(
+            _reads(energy_view=lambda: EA_VIEW, drafts=drafts, now=lambda: late)
+        ).draft_day(TODAY)
+        assert found is not None
+        # Only the eaten 300 kcal: 300 / 60 = 5.
+        self.assertEqual(5, found["energy_availability"]["kcal_per_kg_ffm"])
+
+    def test_the_energy_view_is_read_once_per_day_read(self) -> None:
+        reads = Mock(return_value=EA_VIEW)
+        self.service(energy_view=reads).draft_day(date(2026, 12, 13))
+        self.assertEqual(1, reads.call_count)
+        reads.reset_mock()
+        self.service(energy_view=reads).facts()
+        self.assertEqual(1, reads.call_count)
+
+
 if __name__ == "__main__":
     unittest.main()

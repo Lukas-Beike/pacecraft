@@ -28,6 +28,8 @@ from backend.nutrition.energy_balance import (
 
 # kcal per kg fat-free mass and day below which the note shows.
 EA_FLOOR_KCAL_PER_KG_FFM: Final = 30
+# The line below which a planned day says so as information (IOC REDs, 2023).
+EA_INFO_KCAL_PER_KG_FFM: Final = 45
 # The days the mean covers, and the complete intake days it needs among them.
 EA_DAYS: Final = 7
 EA_MIN_DAYS: Final = 5
@@ -36,6 +38,37 @@ LOSS_LIMIT_PCT_PER_WEEK: Final = 1.0
 DAYS_PER_WEEK: Final = 7
 # The 28-day line is not extended past three times its span (#4593).
 PROJECTION_MAX_DAYS: Final = 84
+
+
+def per_kg_ffm(kcal: float, lean_mass_kg: float) -> int:
+    """``kcal`` per kg fat-free mass as the whole number shown, rounded down."""
+    return int(kcal // lean_mass_kg)
+
+
+def day_availability(
+    intake_kcal: float | None, training_kcal: float | None, lean_mass_kg: float | None
+) -> dict[str, Any] | None:
+    """A planned day's energy availability (#4997): the planned intake less the
+    estimated training energy per kg fat-free mass, with ``status`` below_30 (the
+    note's floor) or below_45 (the IOC REDs consensus's information line, Mountjoy
+    et al. 2023), else None; None while the intake, the training estimate or the
+    fat-free mass is unknown, never guessed."""
+    if intake_kcal is None or training_kcal is None or not lean_mass_kg:
+        return None
+    value = per_kg_ffm(intake_kcal - training_kcal, lean_mass_kg)
+    status = next(
+        (
+            f"below_{line}"
+            for line in (EA_FLOOR_KCAL_PER_KG_FFM, EA_INFO_KCAL_PER_KG_FFM)
+            if value < line
+        ),
+        None,
+    )
+    return {
+        "kcal_per_kg_ffm": value,
+        "training_kcal_estimate": round(training_kcal),
+        "status": status,
+    }
 
 
 def energy_availability(
@@ -61,7 +94,7 @@ def energy_availability(
             available.append(day.intake_kcal - day.sport_kcal)
     if len(available) < EA_MIN_DAYS:
         return None
-    value = int(statistics.fmean(available) // lean_mass_kg)
+    value = per_kg_ffm(statistics.fmean(available), lean_mass_kg)
     return {
         "kcal_per_kg_ffm": value,
         "days": len(available),
