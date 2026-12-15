@@ -1,16 +1,14 @@
-"""One-tap relog of frequent meals (#4915).
+"""The relog of stored meals (#4915).
 
-The ranking reads the diary only: the entries of one meal type in the last
-``WINDOW_DAYS`` days, grouped by their description and values, most often
-first, then newest. A relog copies stored entries, with their nutrient basis
-and estimate flag, onto a day as new entries; no value is recalculated.
+A relog copies stored entries, with their nutrient basis and estimate flag,
+onto a day as new entries; no value is recalculated.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from backend import change_history
@@ -22,8 +20,6 @@ from backend.nutrition.models import normalize_nutrition_entry, validate_iso_dat
 
 ENTITY_TYPE = "nutrition_entry"
 MEAL_TYPES = ("breakfast", "lunch", "dinner", "snack")
-WINDOW_DAYS = 60
-LIMIT = 3
 # The most one "copy the day's meal" takes over.
 MAX_COPY = 20
 # The most chosen meals one copy as drafts takes (#5004).
@@ -63,7 +59,7 @@ def _meal_type(value: Any) -> str:
 
 
 class FrequentMealsService:
-    """Rank the meals the athlete logs again and again, and log a stored one again."""
+    """Log stored meals again and copy them as drafts."""
 
     def __init__(
         self,
@@ -80,63 +76,6 @@ class FrequentMealsService:
         self._local_now = local_now
         # Told the changed day inside the transaction: the Intervals.icu totals (#4867).
         self._on_change = on_change
-
-    def read(self, meal_type: Any, day: Any = None) -> dict[str, Any]:
-        """The most frequent meals of ``meal_type`` and what ``day`` minus one holds of it.
-
-        Frequent first by how often the same meal was logged, then by how recently;
-        ``previous`` names the day before ``day`` (default today) and how many meals
-        of this type it has, for "copy yesterday's".
-        """
-        kind = _meal_type(meal_type)
-        today = self._local_now().date()
-        shown = (
-            today if day in (None, "") else date.fromisoformat(validate_iso_date(day))
-        )
-        previous = (shown - timedelta(days=1)).isoformat()
-        with self._database_manager.reader() as db:
-            rows = db.execute(
-                "SELECT id, description, kcal, carbs_g, protein_g, fat_g FROM nutrition_logs "
-                "WHERE meal_type = ? AND meal_date >= ? AND meal_date <= ? "
-                "AND planned = 0 "
-                "ORDER BY meal_date DESC, logged_at DESC, id",
-                (
-                    kind,
-                    (today - timedelta(days=WINDOW_DAYS)).isoformat(),
-                    today.isoformat(),
-                ),
-            ).fetchall()
-            copied = db.execute(
-                "SELECT COUNT(*) AS n FROM nutrition_logs WHERE meal_type = ? AND meal_date = ? AND planned = 0",
-                (kind, previous),
-            ).fetchone()["n"]
-        groups: dict[tuple[Any, ...], dict[str, Any]] = {}
-        for row in rows:
-            key = (
-                str(row["description"]).strip().casefold(),
-                row["kcal"],
-                row["carbs_g"],
-                row["protein_g"],
-                row["fat_g"],
-            )
-            # Newest first: the first row of a group is its latest entry.
-            group = groups.setdefault(
-                key,
-                {
-                    "id": row["id"],
-                    "description": row["description"],
-                    "kcal": row["kcal"],
-                    "count": 0,
-                },
-            )
-            group["count"] += 1
-        # The sort is stable, so equal counts keep the newest first.
-        frequent = sorted(groups.values(), key=lambda item: -item["count"])[:LIMIT]
-        return {
-            "meal_type": kind,
-            "frequent": frequent,
-            "previous": {"date": previous, "count": min(copied, MAX_COPY)},
-        }
 
     def relog(self, payload: Any, limit: int | None = None) -> dict[str, Any]:
         """Copy one stored entry (``id``) or the meals of one day and type (``from_date``

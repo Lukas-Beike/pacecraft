@@ -194,7 +194,7 @@ class IdempotencyHttpTests(ServerTestCase):
             ).fetchone()["n"]
         self.assertEqual(count, 1)
 
-    def test_a_relog_answers_a_repeat_once_and_the_frequent_read_ranks_it(self) -> None:
+    def test_a_relog_answers_a_repeat_once(self) -> None:
         source = self.send(
             "POST",
             "/api/nutrition/entry",
@@ -214,22 +214,6 @@ class IdempotencyHttpTests(ServerTestCase):
         )
         self.assertEqual(self.meals("Quark"), 2)
         self.assertEqual(len(first[1]["changes"]), 1)
-        connection = http.client.HTTPConnection(
-            "127.0.0.1", self.httpd.server_port, timeout=30
-        )
-        connection.request(
-            "GET",
-            "/api/nutrition/frequent?meal_type=snack",
-            headers={"Cookie": f"ic_session={self.session}"},
-        )
-        response = connection.getresponse()
-        found = json.loads(response.read())
-        connection.close()
-        self.assertEqual(response.status, 200)
-        self.assertEqual(
-            [(item["description"], item["count"]) for item in found["frequent"]],
-            [("Quark", 2)],
-        )
 
     def test_a_meal_and_its_key_commit_together_or_not_at_all(self) -> None:
         # Orchestrator on #3816: exactly once. When keeping the key fails inside
