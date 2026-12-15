@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from backend.db import snapshot_rows as rows_store
@@ -106,6 +106,26 @@ def changed_rows(before: Rows, after: Rows) -> dict[str, dict[str, Any]]:
         if rows:
             changed[table] = rows
     return changed
+
+
+def _left_as_after(current: Any, item: Mapping[str, Any]) -> bool:
+    """Whether a row is still as the call left it. A column a later schema added
+    (v42 saturated fat, #5045) is not in a row snapshotted before it: the row
+    still counts as left while every such column is empty."""
+    if _digest(current) == item.get("after"):
+        return True
+    before = item.get("before")
+    if not isinstance(current, dict) or not isinstance(before, dict):
+        return False
+    added = current.keys() - before.keys()
+    return (
+        bool(added)
+        and all(current[key] is None for key in added)
+        and (
+            _digest({k: v for k, v in current.items() if k not in added})
+            == item.get("after")
+        )
+    )
 
 
 class McpSnapshotStore:
@@ -210,7 +230,7 @@ class McpSnapshotStore:
             for row_id, item in stored[table].items()
         ]
         if any(
-            _digest(current.get(table, {}).get(row_id)) != item.get("after")
+            not _left_as_after(current.get(table, {}).get(row_id), item)
             for table, row_id, item in rows
         ):
             subject = next((_CHANGED[table] for table in tables), "Die Daten wurden")

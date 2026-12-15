@@ -414,7 +414,7 @@ test("@responsive the product list has sections, markers and the same four actio
   await editor.locator('[name="salt_g"]').fill("0.1");
   await editor.getByRole("button", { name: "Nährwerte speichern" }).click();
   await expect(page.locator("#nutritionProductStatus")).toContainText("Nährwerte von „Haferdrink“ gespeichert.");
-  expect(requests.put).toEqual([{ id: "off:4006381333931", kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: 3.5, fiber_g: 0, salt_g: 0.1, portion_amount: null, portion_unit: null, package_amount: null, package_unit: null, confirmed: true }]);
+  expect(requests.put).toEqual([{ id: "off:4006381333931", kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: 3.5, fiber_g: 0, salt_g: 0.1, saturated_fat_g: null, portion_amount: null, portion_unit: null, package_amount: null, package_unit: null, confirmed: true }]);
   await expect(favoritesSummary).toHaveText("Favoriten (2)");
   await expect(allSummary).toHaveText("Alle Produkte (2) ⚠ 1 unvollständig");
   await expect(favoriteOat.getByRole("img")).toHaveCount(0);

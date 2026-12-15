@@ -55,6 +55,7 @@ def _aggregated_nutrition_values(
         ("sugars", "g"),
         ("fiber", "g"),
         ("salt", "g"),
+        ("saturated-fat", "g"),
     ):
         entry = nutrients.get(name)
         if not isinstance(entry, dict) or entry.get("unit") != unit:
@@ -177,6 +178,7 @@ def project_product(raw: Any) -> dict[str, Any] | None:
             "sugar_g": _number(nutrients.get("sugars_100g"), 100),
             "fiber_g": _number(nutrients.get("fiber_100g"), 100),
             "salt_g": _number(nutrients.get("salt_100g"), 100),
+            "saturated_fat_g": _number(nutrients.get("saturated-fat_100g"), 100),
         },
         "quality": "community_label_data",
         "origins": origins,

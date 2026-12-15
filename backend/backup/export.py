@@ -106,7 +106,8 @@ TimeoutErrorFactory = Callable[[], Exception]
 # meal plan that counts nowhere until confirmed (schema v40, #4932).
 # Version 31 adds pot_cooks.jsonl, the cook of each saved pot, and template_id to
 # nutrition_logs.jsonl, the saved pot an entry was logged from (schema v41, #5000).
-PRIVACY_EXPORT_FORMAT_VERSION = 31
+# Version 32 adds saturated_fat_g to nutrition_products.jsonl (schema v42, #5045).
+PRIVACY_EXPORT_FORMAT_VERSION = 32
 
 
 class PrivacyArchiveExportService:

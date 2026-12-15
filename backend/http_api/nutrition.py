@@ -263,12 +263,16 @@ class NutritionGetRoutes:
         are named.
 
         Response: 200 `{"ok": true, "from", "to", "floors", "fat_sources",
-        "unknown", "new_foods"}`. `from` to `to` is today to today + 6: its eaten
+        "saturated", "unknown", "new_foods"}`. `from` to `to` is today to today + 6: its eaten
         and planned meals (today's drafts past their time left out). `floors` has
         one row per weekly floor (`vegetables_fruit`, `nuts_seeds`, `plant_oil`,
         `legumes`, `fish`) with `floor_g`, `known_g` and `status` (`reached` or
         `open`); `fat_sources` has `g` and `share_of_fat_pct` (`null` unknown);
-        `unknown` has `entries` and `kcal` of the meals whose group or grams are
+        `saturated` is the saturated fat of the components that state it (#5045; left
+        out when none does): `g`, `known_fat_g` (the fat of those components),
+        `share_of_known_fat_pct`, `share_of_energy_pct` (each left out without its
+        base) and `entries_without` (meals with a component whose saturated fat is
+        unknown, never counted as 0); `unknown` has `entries` and `kcal` of the meals whose group or grams are
         unknown, so a floor reads from its known grams only. `new_foods` maps the
         id of each draft of `date` that holds a food no confirmed meal ever used to
         the names of those foods. Reads only.
@@ -456,7 +460,8 @@ class NutritionGetRoutes:
 
         Response: 200 `{"ok": true, ...}` with the day of `get_day_summary`: `date`,
         `total_kcal`, `total_carbs_g`, `total_protein_g`, `total_fat_g`,
-        `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `known_macro_totals`,
+        `total_sugar_g`, `total_fiber_g`, `total_salt_g`, `total_saturated_fat_g`,
+        `known_macro_totals`,
         `known_intake_totals`, `entries_without_macros`, `entry_count`, `entries` and
         `energy_expenditure`, `sessions` (the day's Garmin activities: `id`, `sport`,
         `started_at_local`, `elapsed_duration_s`; each `pre_session` or `during_session`
@@ -1342,7 +1347,7 @@ class NutritionPostRoutes:
         characters), `brand` (cut to 120), `barcode` (8, 12, 13 or 14 digits, else
         dropped), `basis_amount` (above 0 up to 10000) and `basis_unit` (`g`, `ml`,
         `portion`), both required, `kcal`, `carbs_g`, `protein_g`, `fat_g`, `sugar_g`,
-        `fiber_g`, `salt_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
+        `fiber_g`, `salt_g`, `saturated_fat_g` (0 to 10000, empty is unknown), `caffeine_mg` (0 to 1000
         per basis, empty is unknown), `food_group` (an own product's food group: one of
         `vegetables`, `fruit`, `juice`, `legumes`, `nuts_seeds`, `plant_oil`,
         `plant_spread`, `butter`, `whole_grain`, `grain`, `potatoes`, `dairy`, `fish`,
@@ -1649,7 +1654,7 @@ class NutritionPutRoutes:
         Request: JSON body `{"id": string, "confirmed": true, ...}` with the fields to
         change, as for the product save; they are merged into the stored product. For a
         stored database food only the nutrient values (`kcal`, `carbs_g`, `protein_g`,
-        `fat_g`, `sugar_g`, `fiber_g`, `salt_g`) and the sizes (`portion_amount`,
+        `fat_g`, `sugar_g`, `fiber_g`, `salt_g`, `saturated_fat_g`) and the sizes (`portion_amount`,
         `portion_unit`, `package_amount`, `package_unit`) can change; a changed size is
         the athlete's own and wins over the database's.
 

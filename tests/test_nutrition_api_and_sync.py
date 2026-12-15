@@ -106,7 +106,12 @@ class NutritionHttpApiTests(unittest.TestCase):
 
     def test_the_plan_groups_route_is_a_session_read_of_one_day(self) -> None:
         plan = Mock()
-        plan.draft_groups.return_value = {"floors": {}, "new_foods": {"d1": ["Quark"]}}
+        found = {
+            "floors": {},
+            "saturated": {"g": 4.0, "known_fat_g": 12.0, "entries_without": 1},
+            "new_foods": {"d1": ["Quark"]},
+        }
+        plan.draft_groups.return_value = found
         routes = NutritionGetRoutes(
             diary_service=lambda: self.diary_service,
             meal_library_service=lambda: self.meal_library_service,
@@ -118,9 +123,7 @@ class NutritionHttpApiTests(unittest.TestCase):
         self.handler.path = "/api/nutrition/plan/groups?date=2026-09-25"
         dispatch_route(routes, self.handler, "/api/nutrition/plan/groups")
         plan.draft_groups.assert_called_once_with(date(2026, 9, 25))
-        self.handler.send_json.assert_called_once_with(
-            200, {"ok": True, "floors": {}, "new_foods": {"d1": ["Quark"]}}
-        )
+        self.handler.send_json.assert_called_once_with(200, {"ok": True, **found})
         # No date reads today, in the athlete's zone.
         self.handler.path = "/api/nutrition/plan/groups"
         dispatch_route(routes, self.handler, "/api/nutrition/plan/groups")

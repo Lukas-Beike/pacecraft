@@ -58,6 +58,12 @@ NUTRIENT_COLUMNS = (
     "sugar_g",
     "fiber_g",
     "salt_g",
+    "saturated_fat_g",
+)
+# The columns whose gap makes a product incomplete: saturated fat is on few labels
+# and databases, so unknown never counts as missing (#5045).
+CORE_NUTRIENT_COLUMNS = tuple(
+    key for key in NUTRIENT_COLUMNS if key != "saturated_fat_g"
 )
 # An own product's usual portion and package size, each in g or ml (#3452).
 PRODUCT_SIZE_FIELDS = (
@@ -360,7 +366,8 @@ class NutritionProductRepository:
 
     _COLUMNS = (
         "id, barcode, name, brand, basis_amount, basis_unit, kcal, carbs_g, "
-        "protein_g, fat_g, sugar_g, fiber_g, salt_g, source, source_url, external_id, "
+        "protein_g, fat_g, sugar_g, fiber_g, salt_g, saturated_fat_g, source, "
+        "source_url, external_id, "
         "provenance, extraction_confidence, favorite, status, created_at, updated_at, details, "
         "portion_amount, portion_unit, package_amount, package_unit"
     )
@@ -409,7 +416,7 @@ class NutritionProductRepository:
             "SELECT id, origin, name, brand, barcode, basis_amount, basis_unit, "
             + ", ".join(NUTRIENT_COLUMNS)
             + " FROM nutrition_products WHERE ("
-            + " OR ".join(f"{key} IS NULL" for key in NUTRIENT_COLUMNS)
+            + " OR ".join(f"{key} IS NULL" for key in CORE_NUTRIENT_COLUMNS)
             + f") AND {_LISTED} "
             + (f"AND id IN ({','.join('?' * len(wanted))}) " if ids is not None else "")
             + "ORDER BY origin <> 'own', name COLLATE NOCASE, id LIMIT ?",
@@ -423,7 +430,9 @@ class NutritionProductRepository:
                     for key, value in row.items()
                     if key not in NUTRIENT_COLUMNS
                 },
-                "missing_fields": [key for key in NUTRIENT_COLUMNS if row[key] is None],
+                "missing_fields": [
+                    key for key in CORE_NUTRIENT_COLUMNS if row[key] is None
+                ],
             }
             for row in found
         ]
@@ -610,7 +619,7 @@ class NutritionProductRepository:
     def _listed(self, row: Any) -> dict[str, Any]:
         product = self._row(row)
         product["missing_fields"] = [
-            key for key in NUTRIENT_COLUMNS if product[key] is None
+            key for key in CORE_NUTRIENT_COLUMNS if product[key] is None
         ]
         return product
 
@@ -647,6 +656,7 @@ class NutritionProductRepository:
             "sugar_g",
             "fiber_g",
             "salt_g",
+            "saturated_fat_g",
             "source",
             "source_url",
             "external_id",
@@ -855,9 +865,10 @@ class FoodDatabaseEntryRepository:
         details = json.loads(row["details"])
         # Foods stored before sugar, fibre and salt were read lack those keys.
         # A filled one is present; undo empties it, so it is absent again.
+        # Saturated fat (#5045) is absent while unknown: no stored food had it before.
         absent = {
             key for key in details.pop("absent_nutrients", ()) if row[key] is None
-        }
+        } | ({"saturated_fat_g"} if row["saturated_fat_g"] is None else set())
         missing = details.pop("absent_fields", ())
         entry = {
             "id": row["id"],

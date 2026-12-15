@@ -1484,10 +1484,18 @@ class MealPlanServiceTests(unittest.TestCase):
         )
 
     def test_each_day_keeps_its_groups_and_the_fat_sources_share(self) -> None:
+        # The oil states 14 g saturated fat per 100 g (#5045); the rest does not.
+        oil = {"id": OIL, "name": "Olivenöl", "per_100": {"saturated_fat_g": 14}}
         eaten = _meal(
             "2026-12-12",
             "08:00",
-            _part(OIL, "Olivenöl", 10, fat_g=10),
+            _part(
+                OIL,
+                "Olivenöl",
+                10,
+                fat_g=10,
+                nutrition_basis={"kind": "database", "food": oil},
+            ),
             _part(SPINACH, "Spinat roh", 100, fat_g=0.5),
             _part("bls:W211200", "Wiener Würstchen", 50, fat_g=15),
         )
@@ -1501,6 +1509,17 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(10.0, today["fat_sources_g"])
         # 10 g of the known 25.5 g fat comes from the oil.
         self.assertEqual(39, today["fat_from_sources_pct"])
+        # 1.4 g of the oil's 10 g fat is saturated (14 %); the meal holds two
+        # more components that state none, so it is named, not counted as 0.
+        self.assertEqual(
+            {
+                "g": 1.4,
+                "known_fat_g": 10.0,
+                "share_of_known_fat_pct": 14,
+                "entries_without": 1,
+            },
+            today["saturated"],
+        )
         # The next day holds the default draft (own values): unknown only.
         tomorrow = service.facts()["days"][1]["groups"]
         self.assertEqual(({}, 1), (tomorrow["grams"], tomorrow["unknown"]["entries"]))
@@ -1511,6 +1530,18 @@ class MealPlanServiceTests(unittest.TestCase):
         # The week adds the 5 g fat of tomorrow's draft: 10 of 30.5 g.
         week = service.facts()["groups"]["week"]
         self.assertEqual({"g": 10.0, "share_of_fat_pct": 33}, week["fat_sources"])
+        # The tomorrow's draft states no saturated fat either: two entries are
+        # without it, the week and the 7 days before carry the same fields.
+        self.assertEqual(
+            (1.4, 14, 2),
+            tuple(
+                week["saturated"][k]
+                for k in ("g", "share_of_known_fat_pct", "entries_without")
+            ),
+        )
+        # Nothing of the 7 days before states it: left out, not 0.
+        self.assertNotIn("saturated", service.facts()["groups"]["last_7_days"])
+        self.assertNotIn("saturated", tomorrow)
 
     def test_a_hint_gives_a_frozen_snapshot_the_products_current_group(self) -> None:
         # The snapshot of an old meal knows no category; the product does now.
@@ -1627,7 +1658,16 @@ class MealPlanServiceTests(unittest.TestCase):
                 "2026-12-13",
                 "19:00",
                 _part(SPINACH, "Spinat", 200),
-                _part(OIL, "Öl", 10, fat_g=10.0),
+                _part(
+                    OIL,
+                    "Öl",
+                    10,
+                    fat_g=10.0,
+                    nutrition_basis={
+                        "kind": "database",
+                        "food": {"id": OIL, "per_100": {"saturated_fat_g": 14}},
+                    },
+                ),
                 id="d1",
             ),
             _meal("2026-12-13", "20:00", _part(chard, "Mangold", 100), id="d2"),
@@ -1656,6 +1696,17 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual(0.0, found["floors"]["fish"]["known_g"])
         self.assertEqual({"g": 10.0, "share_of_fat_pct": 100}, found["fat_sources"])
         self.assertEqual({"entries": 0, "kcal": 0}, found["unknown"])
+        # Only the oil states saturated fat (#5045): 1.4 g of its 10 g fat; the
+        # 3 meals of the week hold a component that does not.
+        self.assertEqual(
+            {
+                "g": 1.4,
+                "known_fat_g": 10.0,
+                "share_of_known_fat_pct": 14,
+                "entries_without": 3,
+            },
+            found["saturated"],
+        )
         # Only the draft with a never-eaten food is new, named by that food.
         self.assertEqual({"d2": ["Mangold"]}, found["new_foods"])
         self.assertEqual(["hints"], reads)

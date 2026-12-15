@@ -198,14 +198,15 @@ class PrivacyExportProviderTests(ProviderDataFixture):
         # format 27 adds the race fuelling plans (#4913), format 28 the gut
         # tolerance of fuelled sessions (#4925), format 29 the marks of diary days
         # (#4922), format 30 the draft mark of diary entries (#4932), format 31
-        # the cook of saved pots and the pot link of diary entries (#5000).
-        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 31)
+        # the cook of saved pots and the pot link of diary entries (#5000),
+        # format 32 a product's saturated fat (#5045).
+        self.assertEqual(PRIVACY_EXPORT_FORMAT_VERSION, 32)
         self.assertLessEqual(set(PROVIDER_FILES), PRIVACY_EXPORT_JSONL_FILES)
         self.assertFalse(set(RETIRED_FILES) & PRIVACY_EXPORT_JSONL_FILES)
         with self.export() as archive:
             manifest = json.loads(archive.read("manifest.json"))
             names = set(archive.namelist())
-        self.assertEqual(manifest["format_version"], 31)
+        self.assertEqual(manifest["format_version"], 32)
         self.assertLessEqual(set(PROVIDER_FILES), set(manifest["jsonl_files"]))
         self.assertLessEqual(set(PROVIDER_FILES), names)
         self.assertFalse(set(RETIRED_FILES) & names)

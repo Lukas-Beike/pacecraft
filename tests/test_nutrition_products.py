@@ -136,6 +136,75 @@ class NutritionProductContractTests(unittest.TestCase):
         )
         self.assertEqual((cleared["salt_g"], cleared["filled_fields"]), (None, {}))
 
+    def test_saturated_fat_is_stored_empty_is_unknown_and_never_makes_a_product_incomplete(
+        self,
+    ):
+        # #5045: from the label, per basis; unknown (None) is never 0 and its gap
+        # is no gap of the product (the other core nutrients are all present).
+        catalog = self.library.product_catalog
+        plain = catalog.save_product(self.product_payload())
+        self.assertIsNone(plain["saturated_fat_g"])
+        self.assertEqual(catalog.list_incomplete_products(), [])
+        saved = catalog.save_product(
+            self.product_payload(barcode="4006381333948", saturated_fat_g="1,5")
+        )
+        self.assertEqual(saved["saturated_fat_g"], 1.5)
+        self.assertEqual(catalog.get_product(saved["id"])["saturated_fat_g"], 1.5)
+        # An edit without it keeps it, 0 is known, an empty field is unknown again.
+        self.assertEqual(
+            catalog.update_product(saved["id"], {"protein_g": 80.0})["saturated_fat_g"],
+            1.5,
+        )
+        self.assertEqual(
+            catalog.update_product(saved["id"], {"saturated_fat_g": 0})[
+                "saturated_fat_g"
+            ],
+            0,
+        )
+        self.assertIsNone(
+            catalog.update_product(saved["id"], {"saturated_fat_g": ""})[
+                "saturated_fat_g"
+            ]
+        )
+        for bad in (-1, 10001, "viel", True):
+            with self.subTest(bad=bad), self.assertRaises(AppError) as caught:
+                catalog.update_product(saved["id"], {"saturated_fat_g": bad})
+            self.assertEqual(caught.exception.reason, "invalid_food_extraction")
+        # A product missing a core value is still listed, without saturated fat as a gap.
+        gappy = catalog.save_product(
+            self.product_payload(barcode="4006381333955", sugar_g=None)
+        )
+        self.assertEqual(
+            [
+                (i["id"], i["missing_fields"])
+                for i in catalog.list_incomplete_products()
+            ],
+            [(gappy["id"], ["sugar_g"])],
+        )
+
+    def test_a_new_product_takes_saturated_fat_from_the_stored_food_of_its_ean(self):
+        stored = {
+            "id": "off:4006381333931",
+            "name": "Synthetic whey",
+            "brands": "",
+            "basis_amount": 100,
+            "basis_unit": "g",
+            "per_100": {"kcal": 380, "saturated_fat_g": 2.5},
+        }
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(db, stored, "2026-10-01")
+        saved = self.library.product_catalog.save_product(self.product_payload())
+        self.assertEqual((saved["kcal"], saved["saturated_fat_g"]), (376, 2.5))
+        self.assertEqual(
+            saved["filled_fields"],
+            {
+                "saturated_fat_g": {
+                    "origin": "open_food_facts",
+                    "fetched_at": "2026-10-01",
+                }
+            },
+        )
+
     def test_incomplete_products_are_listed_and_only_their_empty_fields_filled(self):
         whey = "https://example.test/whey"
         catalog = self.catalog_with_lookups(

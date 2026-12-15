@@ -8,17 +8,18 @@ test("@responsive nutrition overview shows consumed sugar and salt with honest m
     total_sugar_g: mode === "complete" ? 12.5 : null,
     total_fiber_g: mode === "complete" ? 3 : null,
     total_salt_g: mode === "complete" ? 0 : null,
-    known_intake_totals: { sugar_g: mode === "partial" ? 6.2 : null, fiber_g: mode === "partial" ? 1.5 : null, salt_g: null },
+    total_saturated_fat_g: mode === "complete" ? 1.8 : null,
+    known_intake_totals: { sugar_g: mode === "partial" ? 6.2 : null, fiber_g: mode === "partial" ? 1.5 : null, salt_g: null, saturated_fat_g: mode === "partial" ? 0.9 : null },
   } }));
   await page.goto("/#nutrition/diary");
-  // Zucker, Ballaststoffe and Salz are one slim line under the tiles, not tiles (#4300).
+  // Zucker, Ballaststoffe, Salz and Gesättigte Fettsäuren are one slim line under the tiles, not tiles (#4300, #5045).
   const line = page.locator("#nutritionTotals .nutrition-minor-line");
   await expect(page.locator("#nutritionTotals .nutrition-total")).toHaveCount(4);
-  await expect(line).toHaveText("Zucker 12,5 g · Ballaststoffe 3,0 g · Salz 0,0 g");
+  await expect(line).toHaveText("Zucker 12,5 g · Ballaststoffe 3,0 g · Salz 0,0 g · Gesättigte Fettsäuren 1,8 g");
   await expect(line.locator(".nutrition-minor-partial")).toHaveCount(0);
   mode = "partial";
   await page.reload();
-  await expect(line).toContainText("Zucker 6,2 g · Ballaststoffe 1,5 g · Salz nicht erfasst");
+  await expect(line).toContainText("Zucker 6,2 g · Ballaststoffe 1,5 g · Salz nicht erfasst · Gesättigte Fettsäuren 0,9 g");
   await expect(line.locator(".nutrition-minor-partial")).toHaveText("nur erfasste Einträge");
   await expect(line.locator("strong.value-missing")).toHaveCount(1);
   await expect(line.locator("strong.value-missing")).toHaveText("nicht erfasst");

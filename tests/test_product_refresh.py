@@ -346,6 +346,21 @@ class RefreshAllRunnerTests(unittest.TestCase):
         ok.start()
         self.assertNotIn("stopped", finished(ok))
 
+    def test_a_saturated_fat_the_refresh_gives_counts_as_filled(self) -> None:
+        # #5045: saturated fat is no gap, yet a refresh that gives it fills.
+        listed = {"id": "off:1", "origin": "off", "missing_fields": []}
+        gives = {"food": {"per_100": {"saturated_fat_g": 2.0}, "missing_fields": []}}
+        for stored, result, key in (
+            (None, gives, "filled"),
+            (1.0, gives, "unchanged"),
+            (None, {"food": {"per_100": {}, "missing_fields": []}}, "unchanged"),
+        ):
+            with self.subTest(stored=stored, result=result):
+                item = {**listed, "saturated_fat_g": stored}
+                run = runner(lambda item=item: [item], lambda _id, r=result: r)
+                run.start()
+                self.assertEqual(1, finished(run)[key])
+
     def test_a_stopped_runner_starts_nothing(self) -> None:
         run = runner(lambda: [{"id": "off:1", "origin": "off"}], lambda _id: {})
         run.stop()

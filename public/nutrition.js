@@ -300,12 +300,12 @@ function appendNutritionTotals(totals, day) {
   totals.append(nutritionMinorLine(day, hasEntries));
 }
 
-// Zucker, Ballaststoffe and Salz as one slim line (#4300); each value keeps its own "nicht erfasst", and "nur erfasste Einträge" stands
-// once on the right when any value is only a partial sum.
+// Zucker, Ballaststoffe, Salz and Gesättigte Fettsäuren as one slim line (#4300, #5045); each value keeps its own "nicht erfasst",
+// and "nur erfasste Einträge" stands once on the right when any value is only a partial sum.
 function nutritionMinorLine(day, hasEntries) {
   const line = h("div", "nutrition-minor-line");
   let partial = false;
-  for (const [index, [label, key]] of [["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"]].entries()) {
+  for (const [index, [label, key]] of [["Zucker", "sugar_g"], ["Ballaststoffe", "fiber_g"], ["Salz", "salt_g"], ["Gesättigte Fettsäuren", "saturated_fat_g"]].entries()) {
     const read = nutritionTotalValue(key, "g", day, hasEntries);
     partial ||= read.partial;
     line.append(h("span", null, `${index ? " · " : ""}${label} `, read.value));
@@ -810,7 +810,7 @@ function renderNutritionDay(day) {
 // reached says how many meals are unknown, as the known grams alone may fall short. No verdict, no score.
 const NUTRITION_PLAN_FLOORS = [["vegetables_fruit", "Obst und Gemüse"], ["nuts_seeds", "Nüsse und Samen"], ["plant_oil", "Pflanzenöl"], ["legumes", "Hülsenfrüchte"], ["fish", "Fisch"]];
 
-function nutritionGroupList({ floors, fat_sources: fat, unknown } = {}) {
+function nutritionGroupList({ floors, fat_sources: fat, saturated, unknown } = {}) {
   const noun = (count) => (count === 1 ? "Eintrag" : "Einträge");
   const rows = NUTRITION_PLAN_FLOORS.filter(([key]) => floors?.[key]).map(([key, label]) => {
     const { known_g: known, floor_g: floor } = floors[key];
@@ -826,7 +826,12 @@ function nutritionGroupList({ floors, fat_sources: fat, unknown } = {}) {
   // Information beside the floors, without a bar.
   const share = fat?.share_of_fat_pct == null ? "" : ` · ${fat.share_of_fat_pct} % des Fetts`;
   const source = fat?.g > 0 ? [h("p", "grp-fat", `Fettquellen ${AppFormat.number(fat.g, { digits: 0 })} g${share}`)] : [];
-  return [h("h3", null, "Lebensmittelgruppen"), h("ul", "grp-list", ...rows), ...source];
+  // Saturated fat from the labels that state it (#5045): its share of the fat they carry, no threshold, no colour.
+  const open = saturated?.entries_without > 0 ? ` · ${saturated.entries_without} ${noun(saturated.entries_without)} ohne Angabe` : "";
+  const fats = saturated?.known_fat_g > 0
+    ? [h("p", "grp-fat", `Gesättigte Fettsäuren ${saturated.share_of_known_fat_pct} % des bekannten Fetts (${AppFormat.number(saturated.g, { digits: 0 })} von ${AppFormat.number(saturated.known_fat_g, { digits: 0 })} g)${open}`)]
+    : [];
+  return [h("h3", null, "Lebensmittelgruppen"), h("ul", "grp-list", ...rows), ...source, ...fats];
 }
 
 // "neu" on a draft whose foods no confirmed meal ever used (#4993); the foods are in its accessible label.
@@ -1118,6 +1123,7 @@ function normalizeNutritionProduct(product = {}) {
     sugar_g: product.sugar_g ?? per100.sugar_g ?? null,
     fiber_g: product.fiber_g ?? per100.fiber_g ?? null,
     salt_g: product.salt_g ?? per100.salt_g ?? null,
+    saturated_fat_g: product.saturated_fat_g ?? per100.saturated_fat_g ?? null,
     confidence: product.confidence ?? product.extraction_confidence ?? null,
     source_url: product.source_url || "",
     source,
@@ -1187,7 +1193,7 @@ function populateNutritionProductFields(form, product) {
     if (field) field.value = nutritionProductValue(value);
   }
   const grid = form.querySelector(".nutrition-product-grid");
-  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"], ["caffeine_mg", "Koffein (mg)"]]) {
+  for (const [key, label] of [["sugar_g", "Zucker (g)"], ["fiber_g", "Ballaststoffe (g)"], ["salt_g", "Salz (g)"], ["saturated_fat_g", "Gesättigte Fettsäuren (g)"], ["caffeine_mg", "Koffein (mg)"]]) {
     const field = h("label", null, label, h("input", { name: key, type: "number", min: "0", max: key === "caffeine_mg" ? "1000" : undefined, step: "any", value: nutritionProductValue(product[key]) }));
     // A database food holds no caffeine of its own: the athlete's value belongs to an own product (#4930).
     if (key === "caffeine_mg") field.dataset.productCaffeine = "";
@@ -1270,7 +1276,7 @@ function nutritionProductSizesPayload(data, unit) {
   return payload;
 }
 
-const NUTRITION_FIELD_NAMES = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Eiweiß", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz" };
+const NUTRITION_FIELD_NAMES = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Eiweiß", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz", saturated_fat_g: "Gesättigte Fettsäuren" };
 const NUTRITION_PRODUCT_SECTIONS = [["favorites", "Favoriten"], ["all", "Alle Produkte"]];
 // The food groups of backend/nutrition/food_groups.py (GROUPS) by their German names, as the product form and the
 // cards show them; tests/nutrition-lookup-status.test.cjs keeps both lists equal (#4993).
@@ -1286,7 +1292,8 @@ function nutritionIsDatabaseProduct(product) {
 }
 
 function nutritionMissingFields(product) {
-  const keys = Array.isArray(product.missing_fields) ? product.missing_fields : Object.keys(NUTRITION_FIELD_NAMES).filter((key) => product[key] == null);
+  // Saturated fat is on few labels: its gap never makes a product incomplete (#5045).
+  const keys = Array.isArray(product.missing_fields) ? product.missing_fields : Object.keys(NUTRITION_FIELD_NAMES).filter((key) => key !== "saturated_fat_g" && product[key] == null);
   return keys.map((key) => NUTRITION_FIELD_NAMES[key] || key);
 }
 
@@ -1310,7 +1317,7 @@ function nutritionIncompleteMark(label, text) {
   return mark;
 }
 
-const NUTRITION_AUDIT_FIELDS = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Protein", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz" };
+const NUTRITION_AUDIT_FIELDS = { kcal: "Energie", carbs_g: "Kohlenhydrate", protein_g: "Protein", fat_g: "Fett", sugar_g: "Zucker", fiber_g: "Ballaststoffe", salt_g: "Salz", saturated_fat_g: "Gesättigte Fettsäuren" };
 
 // The text of each finding of the read-only product audit (#4923); the server finds them, a fix stays an explicit edit.
 function nutritionAuditTexts(product) {
@@ -1423,7 +1430,7 @@ function nutritionRepriceText({ product, count, days, totals }) {
   const entries = count === 1 ? "1 früheren Eintrag" : `${count} früheren Einträgen`;
   const dayText = days === 1 ? "1 Tag" : `${days} Tagen`;
   const where = `${entries} an ${dayText}`;
-  const effect = changes.length ? `Mit den neuen Werten: ${changes.join(", ")}.` : "Mit den neuen Werten ändern sich Zucker, Ballaststoffe oder Salz.";
+  const effect = changes.length ? `Mit den neuen Werten: ${changes.join(", ")}.` : "Mit den neuen Werten ändern sich Zucker, Ballaststoffe, Salz oder gesättigte Fettsäuren.";
   return `${product.name} steckt in ${where}. ${effect}`;
 }
 

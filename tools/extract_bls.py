@@ -1,4 +1,5 @@
-"""Extract energy, the three macros and fibre from the official BLS 4.0 download.
+"""Extract energy, the three macros, fibre and saturated fat (FASAT) from the
+official BLS 4.0 download.
 
 Usage: python tools/extract_bls.py <BLS_4_0_2025_DE.zip>
 No network access or third-party spreadsheet library is needed.
@@ -38,6 +39,8 @@ def _validate_header(cells: dict[str, str]) -> None:
         "S": "CHO ",
         # Total dietary fibre, for the meal plan's fibre check (#4998).
         "V": "FIBT ",
+        # Saturated fatty acids in total, for the fat quality report (#5045).
+        "IM": "FASAT ",
     }
     if any(
         not cells.get(column, "").startswith(prefix)
@@ -57,6 +60,7 @@ def _nutrition_fields(
         ("fat_g", "P", "Q"),
         ("carbs_g", "S", "T"),
         ("fiber_g", "V", "W"),
+        ("saturated_fat_g", "IM", "IN"),
     ):
         value = cells.get(column, "-")
         nutrients[key] = (

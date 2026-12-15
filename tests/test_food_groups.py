@@ -561,6 +561,111 @@ class GroupReportTests(unittest.TestCase):
         self.assertEqual(88, report["fat_from_sources_pct"])
         self.assertEqual({"entries": 0, "kcal": 0}, report["unknown"])
 
+    def test_saturated_fat_counts_only_the_components_that_state_it(self) -> None:
+        # #5045: a label with 12 g fat, 4 g of it saturated, 300 kcal per 100 g,
+        # and a product that states no saturated fat.
+        stated = {"id": "own-1", "basis_amount": 100, "fat_g": 12, "saturated_fat_g": 4}
+        silent = {"id": "own-2", "basis_amount": 100, "fat_g": 6}
+        label = meal(component(stated, 100, fat_g=12, kcal=300))
+        unknown = meal(component(silent, 100, fat_g=6, kcal=100))
+        report = fg.group_report([label, unknown], {})
+        # 4 of 12 g known fat is 33 %, 36 kcal of 300 kcal is 12 %; the second
+        # entry is named, never counted as 0 (which would give 25 % and 9 %).
+        self.assertEqual(
+            {
+                "g": 4.0,
+                "known_fat_g": 12.0,
+                "share_of_known_fat_pct": 33,
+                "share_of_energy_pct": 12,
+                "entries_without": 1,
+            },
+            report["saturated"],
+        )
+        # A component without fat has none: a product with 0 g fat and an
+        # estimate with 0 g fat count as 0 g, their energy joins the base.
+        fat_free = {"id": "own-3", "basis_amount": 100, "fat_g": 0}
+        more = fg.group_report(
+            [
+                label,
+                unknown,
+                meal(component(fat_free, 100, fat_g=0, kcal=50)),
+                meal(component(None, 1, "portion", fat_g=0, kcal=50)),
+            ],
+            {},
+        )
+        self.assertEqual(
+            {
+                "g": 4.0,
+                "known_fat_g": 12.0,
+                "share_of_known_fat_pct": 33,
+                "share_of_energy_pct": 9,
+                "entries_without": 1,
+            },
+            more["saturated"],
+        )
+        # An item's scale multiplies its components, like the fat.
+        self.assertEqual(
+            {
+                "g": 8.0,
+                "known_fat_g": 24.0,
+                "share_of_known_fat_pct": 33,
+                "share_of_energy_pct": 12,
+                "entries_without": 0,
+            },
+            fg.group_report([{**label, "scale": 2}], {})["saturated"],
+        )
+
+    def test_saturated_fat_is_left_out_unstated_and_a_share_without_its_base(
+        self,
+    ) -> None:
+        # Nothing states it: left out (no 0 that reads as known), like the
+        # carriers when zero; the plan pack stays small.
+        silent = {"id": "own-2", "basis_amount": 100, "fat_g": 6}
+        for entries in ([], [meal(component(silent, 100, fat_g=6, kcal=100))]):
+            self.assertNotIn("saturated", fg.group_report(entries, {}))
+        # Only a fat-free component states it (0 g): known, with no fat to share.
+        fat_free = meal(component(None, 1, "portion", fat_g=0, kcal=40))
+        self.assertEqual(
+            {
+                "g": 0.0,
+                "known_fat_g": 0.0,
+                "share_of_energy_pct": 0,
+                "entries_without": 0,
+            },
+            fg.group_report([fat_free], {})["saturated"],
+        )
+        # Known fat but no energy: only the share of the fat.
+        stated = {"id": "own-1", "basis_amount": 100, "fat_g": 12, "saturated_fat_g": 4}
+        no_kcal = fg.group_report([meal(component(stated, 100, fat_g=12))], {})
+        self.assertEqual(
+            {
+                "g": 4.0,
+                "known_fat_g": 12.0,
+                "share_of_known_fat_pct": 33,
+                "entries_without": 0,
+            },
+            no_kcal["saturated"],
+        )
+        # Saturated fat stated without the component's fat cannot be set against
+        # the fat: unknown (6 of 12 g would read 50 %, not 33 %).
+        fatless = {"id": "own-4", "basis_amount": 100, "saturated_fat_g": 2}
+        mixed = fg.group_report(
+            [meal(component(stated, 100, fat_g=12)), meal(component(fatless, 100))],
+            {},
+        )["saturated"]
+        self.assertEqual(
+            (4.0, 12.0, 33, 1),
+            tuple(
+                mixed[k]
+                for k in (
+                    "g",
+                    "known_fat_g",
+                    "share_of_known_fat_pct",
+                    "entries_without",
+                )
+            ),
+        )
+
     def test_unknown_group_or_grams_are_counted_never_fulfilled(self) -> None:
         sauce = {"id": "off:1", "name": "Sauce", "categories": ["en:meals"]}
         report = fg.group_report(
