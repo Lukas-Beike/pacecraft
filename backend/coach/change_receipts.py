@@ -62,6 +62,7 @@ _FIELD_NAMES = {
     "sugar_g": "Zucker",
     "fiber_g": "Ballaststoffe",
     "salt_g": "Salz",
+    "saturated_fat_g": "Gesättigte Fettsäuren",
 }
 _ORIGIN_NAMES = {
     "open_food_facts": "Open Food Facts",

@@ -29,7 +29,7 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from typing import Any, Final, Protocol
 
-from backend.db.repositories import NUTRIENT_COLUMNS
+from backend.db.repositories import CORE_NUTRIENT_COLUMNS
 from backend.errors import AppError
 
 _LOGGER = logging.getLogger("intervals_coach")
@@ -70,7 +70,7 @@ def _missing(result: Mapping[str, Any]) -> int | None:
     if "missing_fields" in product:
         return len(product["missing_fields"])
     values = product.get("per_100", product)
-    return sum(1 for key in NUTRIENT_COLUMNS if values.get(key) is None)
+    return sum(1 for key in CORE_NUTRIENT_COLUMNS if values.get(key) is None)
 
 
 class ProductRefreshRunner:

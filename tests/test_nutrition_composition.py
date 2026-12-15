@@ -47,6 +47,7 @@ class NutritionCompositionTests(unittest.TestCase):
                 "sugar_g": 12,
                 "fiber_g": 5,
                 "salt_g": 1.2,
+                "saturated_fat_g": 3,
             }
         )
         entry = self.service.log_product(product["id"], 50, "g")
@@ -55,25 +56,51 @@ class NutritionCompositionTests(unittest.TestCase):
         self.assertEqual(summary["total_sugar_g"], 6)
         self.assertEqual(summary["total_fiber_g"], 2.5)
         self.assertEqual(summary["total_salt_g"], 0.6)
+        self.assertEqual(summary["total_saturated_fat_g"], 1.5)
         self.library.product_catalog.update_product(
-            product["id"], {"sugar_g": 20, "fiber_g": 9, "salt_g": 2}
+            product["id"],
+            {"sugar_g": 20, "fiber_g": 9, "salt_g": 2, "saturated_fat_g": 4},
         )
         self._make_service()
         self.assertEqual(
             self.service.sync_status.get_day_summary(day)["total_sugar_g"], 6
+        )
+        self.assertEqual(
+            self.service.sync_status.get_day_summary(day)["total_saturated_fat_g"],
+            1.5,
         )
         self.service.log_meal({"description": "Unknown nutrients", "kcal": 100})
         summary = self.service.sync_status.get_day_summary(day)
         self.assertIsNone(summary["total_sugar_g"])
         self.assertIsNone(summary["total_fiber_g"])
         self.assertIsNone(summary["total_salt_g"])
+        self.assertIsNone(summary["total_saturated_fat_g"])
         self.assertEqual(
             summary["known_intake_totals"],
-            {"sugar_g": 6, "fiber_g": 2.5, "salt_g": 0.6},
+            {"sugar_g": 6, "fiber_g": 2.5, "salt_g": 0.6, "saturated_fat_g": 1.5},
         )
         empty = self.service.sync_status.get_day_summary("2026-09-23")
         self.assertIsNone(empty["total_sugar_g"])
         self.assertIsNone(empty["total_fiber_g"])
+
+    def test_saturated_fat_of_a_fat_free_food_is_zero_and_never_guessed_otherwise(self):
+        # #5045: derived, not guessed: no fat means no saturated fat.
+        water = self.library.product_catalog.save_product(
+            {"name": "Juice", "basis_amount": 100, "basis_unit": "ml", "kcal": 40}
+            | {"carbs_g": 10, "protein_g": 0, "fat_g": 0}
+        )
+        cheese = self.library.product_catalog.save_product(
+            {"name": "Cheese", "basis_amount": 100, "basis_unit": "g", "kcal": 300}
+            | {"carbs_g": 1, "protein_g": 20, "fat_g": 25}
+        )
+        entry = self.service.log_product(water["id"], 200, "ml")
+        day = entry["meal_date"]
+        summary = self.service.sync_status.get_day_summary(day)
+        self.assertEqual(summary["total_saturated_fat_g"], 0)
+        self.service.log_product(cheese["id"], 50, "g")
+        summary = self.service.sync_status.get_day_summary(day)
+        self.assertIsNone(summary["total_saturated_fat_g"])
+        self.assertEqual(summary["known_intake_totals"]["saturated_fat_g"], 0)
 
     def test_database_intake_uses_frozen_ingredients_and_partial_components(self):
         self.library.food_database.resolve = Mock(
@@ -89,6 +116,7 @@ class NutritionCompositionTests(unittest.TestCase):
                     "sugar_g": 8,
                     "fiber_g": 2,
                     "salt_g": 1,
+                    "saturated_fat_g": 2,
                 },
             }
         )
@@ -127,9 +155,12 @@ class NutritionCompositionTests(unittest.TestCase):
         self.assertIsNone(summary["total_sugar_g"])
         self.assertIsNone(summary["total_salt_g"])
         self.assertIsNone(summary["total_fiber_g"])
+        self.assertIsNone(summary["total_saturated_fat_g"])
+        # 50 g and 25 g of the food hold 1 g and 0.5 g saturated fat; the manual
+        # component with 1 g fat states none.
         self.assertEqual(
             summary["known_intake_totals"],
-            {"sugar_g": 6, "fiber_g": 1.5, "salt_g": 0.8},
+            {"sugar_g": 6, "fiber_g": 1.5, "salt_g": 0.8, "saturated_fat_g": 1.5},
         )
 
     def test_composite_salt_sugar_scale_with_template_portions_and_week_coverage(self):

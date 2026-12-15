@@ -850,6 +850,7 @@ def group_window(
             "g": report["fat_sources_g"],
             "share_of_fat_pct": report["fat_from_sources_pct"],
         },
+        **({"saturated": report["saturated"]} if "saturated" in report else {}),
         "unknown": report["unknown"],
     }
 
@@ -1884,7 +1885,11 @@ class MealPlanService:
         return {
             "from": days[0].isoformat(),
             "to": days[6].isoformat(),
-            **{key: window[key] for key in ("floors", "fat_sources", "unknown")},
+            **{
+                key: window[key]
+                for key in ("floors", "fat_sources", "saturated", "unknown")
+                if key in window
+            },
             "new_foods": {
                 draft_id: names for draft_id, names in fresh.items() if names
             },

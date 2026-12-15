@@ -600,20 +600,33 @@ test("only an edit that changed a value offers the correction (#4926)", () => {
   assert.equal(nutritionProductValues(form({ ...base, name: "Anders", portion_amount: "30" })), nutritionProductValues(form(base)));
 });
 
-test("the product editor takes the label's caffeine in mg beside sugar, fibre and salt (#4930)", () => {
+test("the product editor takes the label's saturated fat and caffeine beside sugar, fibre and salt (#4930, #5045)", () => {
   const document = fakeDocument();
   const { populateNutritionProductFields } = extractFunctions("nutrition.js", ["nutritionProductValue", "NUTRITION_FOOD_GROUPS", "populateNutritionProductFields"], { document });
   const grid = new FakeElement("div");
   const form = { elements: { namedItem: () => null }, querySelector: () => grid };
-  populateNutritionProductFields(form, { sugar_g: 4, caffeine_mg: 32.5 });
+  populateNutritionProductFields(form, { sugar_g: 4, saturated_fat_g: 1.2, caffeine_mg: 32.5 });
   const fields = grid.children.map((label) => [textOf(label), label.children.find((node) => node.tag === "input")]);
-  assert.deepEqual(fields.slice(0, 4).map(([text]) => text), ["Zucker (g)", "Ballaststoffe (g)", "Salz (g)", "Koffein (mg)"]);
-  const [, caffeine] = fields[3];
+  assert.deepEqual(fields.slice(0, 5).map(([text]) => text), ["Zucker (g)", "Ballaststoffe (g)", "Salz (g)", "Gesättigte Fettsäuren (g)", "Koffein (mg)"]);
+  const [, saturated] = fields[3];
+  assert.deepEqual([saturated.name, saturated.type, saturated.min, saturated.max, saturated.step, saturated.value], ["saturated_fat_g", "number", "0", undefined, "any", "1.2"]);
+  const [, caffeine] = fields[4];
   assert.deepEqual([caffeine.name, caffeine.type, caffeine.min, caffeine.max, caffeine.value], ["caffeine_mg", "number", "0", "1000", "32.5"]);
-  assert.equal(grid.children[3].dataset.productCaffeine, "");
+  assert.equal(grid.children[4].dataset.productCaffeine, "");
   // Unknown stays empty, never 0.
   populateNutritionProductFields(form, {});
-  assert.equal(grid.children[8].children.find((node) => node.tag === "input").value, "");
+  assert.equal(grid.children[9].children.find((node) => node.tag === "input").value, "");
+  assert.equal(grid.children[10].children.find((node) => node.tag === "input").value, "");
+});
+
+test("a product without saturated fat is not incomplete, one without sugar still is (#5045)", () => {
+  const { nutritionMissingFields } = extractFunctions("nutrition.js", ["NUTRITION_FIELD_NAMES", "nutritionMissingFields"]);
+  const full = { kcal: 60, carbs_g: 4, protein_g: 11, fat_g: 0.3, sugar_g: 1, fiber_g: 0, salt_g: 0.1, saturated_fat_g: null };
+  const names = (product) => [...nutritionMissingFields(product)];
+  assert.deepEqual(names(full), []);
+  assert.deepEqual(names({ ...full, sugar_g: null }), ["Zucker"]);
+  // The server's own list wins.
+  assert.deepEqual(names({ ...full, missing_fields: ["salt_g"] }), ["Salz"]);
 });
 
 // #4993: the product's own food group is a select in the editor: "automatisch" (no tag) and one option per group.

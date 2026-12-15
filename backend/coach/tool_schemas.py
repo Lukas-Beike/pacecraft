@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.athlete.profile import BODY_FIELDS, COACH_READ_ONLY_FIELDS
-from backend.db.repositories import NUTRIENT_COLUMNS
+from backend.db.repositories import CORE_NUTRIENT_COLUMNS
 from backend.nutrition.catalog import (
     GAP_ORIGINS,
     MAX_GAP_GRAMS,
@@ -466,7 +466,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         ),
         _canonical_coach_tool(
             "check_meal_plan",
-            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict); fibre gives the day's known grams, entries without fibre and its 30 g floor or race-day note; evening_carbs (only the evening before a long or hard session) sums the dinner items' carbohydrate in g and g/kg against 1.5 g/kg (a note, no verdict); energy_availability (only for a full day with breakfast, lunch and dinner: kcal per kg fat-free mass, the training energy an estimate; status below_30 or below_45) and planned_deficit (with its protection) when known. groups sums the day's food groups in g (proposed and eaten) with the meals whose group or grams are unknown; an item's group is null when mixed or unknown. Reads only, stores nothing.",
+            "Check a proposed day of meals for today to today + 7 (read_context_pack task plan first): Fuelcraft returns each item's nutrients, the proposed, already eaten and total sums against the day's kcal target (difference) and carbohydrate, protein and fat ranges (below, within or above, by how much), and what the timed items put before each planned session (carbohydrates in g/kg, each food's energy shares and fibre), during it (g/h) and after it (carbohydrates and protein; the recovery g/kg per hour when a second session follows). Quote these sums, never add up yourself; null is unknown, not 0. meal_count counts the day's meals and snacks against the athlete's wish for its day type (information, no verdict); fibre gives the day's known grams, entries without fibre and its 30 g floor or race-day note; evening_carbs (only the evening before a long or hard session) sums the dinner items' carbohydrate in g and g/kg against 1.5 g/kg (a note, no verdict); energy_availability (only for a full day with breakfast, lunch and dinner: kcal per kg fat-free mass, the training energy an estimate; status below_30 or below_45) and planned_deficit (with its protection) when known. groups sums the day's food groups in g (proposed and eaten) and the saturated fat the meals state (saturated, left out when none does), with the meals whose group or grams are unknown; an item's group is null when mixed or unknown. Reads only, stores nothing.",
             {
                 "date": {
                     "type": "string",
@@ -701,6 +701,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
         "sugar_g": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
         "fiber_g": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
         "salt_g": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
+        "saturated_fat_g": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
         "source": {
             "type": "string",
             "enum": [
@@ -723,7 +724,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
     COACH_STRUCTURED_TOOLS.append(
         _canonical_coach_tool(
             "save_nutrition_product",
-            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first. portion_amount/portion_unit and package_amount/package_unit are the usual portion and the package size, each in the basis unit (g or ml; none for a product per portion; null empties). caffeine_mg is the label's caffeine per the basis of an own product (null: unknown, never 0). A stored database product (id off:, yazio: or bls:, scope nutrition_product:<id>) keeps its name, EAN and basis: send them unchanged; only its nutrients and sizes change and stay the athlete's own over a re-check.",
+            "Save or update one reusable local food product when the athlete asks to save it and its name, source, basis and nutrients are known; values from a photo or online source need the athlete's review first. This does not record consumption. Preserve source provenance; use id only for the exact product read first. portion_amount/portion_unit and package_amount/package_unit are the usual portion and the package size, each in the basis unit (g or ml; none for a product per portion; null empties). caffeine_mg is the label's caffeine per the basis of an own product (null: unknown, never 0). saturated_fat_g is the label's saturated fat (null: unknown, never 0). A stored database product (id off:, yazio: or bls:, scope nutrition_product:<id>) keeps its name, EAN and basis: send them unchanged; only its nutrients and sizes change and stay the athlete's own over a re-check.",
             {
                 "payload": {
                     "type": "object",
@@ -787,7 +788,7 @@ def build_structured_tool_schemas(*, default_profile: dict[str, Any]):
                                 "additionalProperties": False,
                                 "properties": {
                                     field: {"type": "string", "maxLength": 500}
-                                    for field in NUTRIENT_COLUMNS
+                                    for field in CORE_NUTRIENT_COLUMNS
                                 },
                             },
                         },

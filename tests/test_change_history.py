@@ -834,6 +834,35 @@ class ChangeHistoryTests(unittest.TestCase):
             change_history.accepted_audit_hashes("nutrition_product", value),
         )
 
+    def test_changes_recorded_before_saturated_fat_stay_undoable_until_it_is_set(self):
+        # #5045: rows of 3.0.21 and before carry no saturated fat. A product or
+        # stored food still matches them while it holds none; a value set on
+        # a product ends the match, as its basis may have moved since.
+        food = {"id": "off:1", "basis_amount": 100, "basis_unit": "g", "kcal": 50}
+        product = {"id": "p", "name": "Gel", "basis_amount": 100, "basis_unit": "g"}
+        for entity, before in (
+            ("nutrition_product", product),
+            ("food_database_entry", food),
+        ):
+            with self.subTest(entity=entity):
+                self.assertIn(
+                    "saturated_fat_g", change_history.audit_projection_fields(entity)
+                )
+                value = change_history.audit_projection(
+                    entity, {**before, "saturated_fat_g": None}
+                )
+                self.assertIn(
+                    change_history.audit_hash(before),
+                    change_history.accepted_audit_hashes(entity, value),
+                )
+        set_value = change_history.audit_projection(
+            "nutrition_product", {**product, "saturated_fat_g": 1.5}
+        )
+        self.assertNotIn(
+            change_history.audit_hash(product),
+            change_history.accepted_audit_hashes("nutrition_product", set_value),
+        )
+
     def test_undoing_an_old_basis_change_after_new_sizes_is_stale(self):
         # A pre-v33 row changed the basis to ml; a portion in ml was set since.
         # Its legacy hash still matches, but undo would strand the portion.
@@ -880,7 +909,11 @@ class ChangeHistoryTests(unittest.TestCase):
             with manager.reader() as db:
                 _current, projection = catalog.current(db, product["id"])
             assert projection is not None
-            legacy = {k: v for k, v in projection.items() if k != "caffeine_mg"}
+            legacy = {
+                k: v
+                for k, v in projection.items()
+                if k not in {"caffeine_mg", "saturated_fat_g"}
+            }
             return change_history.audit_hash(legacy)
 
         def require(after_hash: str) -> None:

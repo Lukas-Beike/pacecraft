@@ -186,6 +186,7 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
         fish: { floor_g: 120, known_g: 60, status: "open" },
       },
       fat_sources: { g: 130, share_of_fat_pct: 62 }, unknown: { entries: 2, kcal: 800 }, new_foods: { d1: ["Linsen"] },
+      saturated: { g: 142, known_fat_g: 486, share_of_known_fat_pct: 29, share_of_energy_pct: 12, entries_without: 3 },
     } });
   });
   await page.route("**/api/nutrition/entry/components**", (route) => route.fulfill({ json: { ok: true, id: "d1", revision: "r1", components: [
@@ -210,7 +211,8 @@ test("@responsive the plan lists the weekly food groups, marks new dishes and sa
   expect(fills).toEqual([32, 0, 100, 100, 50]);
   await expect(rows.nth(0)).toContainText("2 Einträge unbekannt");
   await expect(rows.nth(2)).not.toContainText("unbekannt");
-  await expect(page.locator("#nutritionTotals .grp-fat")).toHaveText("Fettquellen 130 g · 62 % des Fetts");
+  // The saturated fat of the labels that state it follows as its own grey line, without a share of energy (#5045).
+  await expect(page.locator("#nutritionTotals .grp-fat")).toHaveText(["Fettquellen 130 g · 62 % des Fetts", "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 3 Einträge ohne Angabe"]);
   // No verdict colours or words: the rows carry numbers only.
   await expect(list).not.toContainText(/zu wenig|fehlt|erreicht|Ziel/);
   // Each draw of the day asks once, for that day.

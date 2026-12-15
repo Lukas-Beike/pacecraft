@@ -340,6 +340,7 @@ effect `local_write`; gate domain `nutrition`; may call the food database; recei
 - `payload.sugar_g` (number/null; ≥0; ≤1000)
 - `payload.fiber_g` (number/null; ≥0; ≤1000)
 - `payload.salt_g` (number/null; ≥0; ≤1000)
+- `payload.saturated_fat_g` (number/null; ≥0; ≤1000)
 - `payload.source`* (string; one of `"packaging_label"`, `"manual"`, `"open_food_facts"`, `"yazio"`, `"bls"`, `"fddb_export"`)
 - `payload.source_url` (string; ≤500 chars)
 - `payload.external_id` (string; ≤200 chars)
