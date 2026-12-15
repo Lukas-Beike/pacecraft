@@ -206,6 +206,8 @@ class NutritionHttpApiTests(unittest.TestCase):
         energy = {
             "energy_availability": {"kcal_per_kg_ffm": 38, "status": "below_45"},
             "planned_deficit": {"kcal": 300, "protected": False},
+            # #5060: the evening before a long or hard session.
+            "evening_carbs": {"carbs_g": 84.0, "min_g": 107, "session": "Schwelle"},
         }
         plan.draft_day.return_value = {**found, **energy}
         self.handler.send_json.reset_mock()

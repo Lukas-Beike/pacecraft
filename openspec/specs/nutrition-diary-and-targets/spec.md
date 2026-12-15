@@ -534,6 +534,15 @@ A meal plan day whose next day has a planned session of at least 90 minutes or a
 
 Evidence: `backend/nutrition/meal_plan.py::evening_before`, `backend/nutrition/meal_plan.py::evening_carbs`; `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: The diary's evening line
+A diary day with drafts whose plan carries `evening_carbs` SHALL show it under "Tag mit Plan" as one line naming the session, the gram minimum and the dinner's planned carbohydrate, without a verdict (#5060).
+
+#### Scenario: A hard run tomorrow
+- **WHEN** today has drafts and tomorrow holds "Schwellenlauf" at 90 % for a 71 kg athlete whose dinner plans 84 g
+- **THEN** "Tag mit Plan" shows "Abend vor Schwellenlauf: Abendessen ≥ 107 g KH · geplant 84 g"; a day before an easy session shows no line.
+
+Evidence: `backend/nutrition/meal_plan.py::evening_session`, `public/nutrition.js::nutritionEveningText`; `tests/test_nutrition_meal_plan.py`, `tests/nutrition-history.test.cjs`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Meal plan week and changed targets
 The meal plan facts SHALL mark today to today + 3 `plan` "full" and today + 4 to + 7 "skeleton" for dinners and pots (#4994). Saving or editing a draft SHALL keep its day's kcal target and carbohydrate range for all drafts of that day, inside the draft's own transaction; a day whose kcal target or a carbohydrate bound moved more than 5 % since then SHALL carry `target_changed` (old and new target, moved `fields`) in the facts and the diary's `plan`.
 
