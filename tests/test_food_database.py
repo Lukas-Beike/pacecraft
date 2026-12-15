@@ -136,6 +136,16 @@ class FoodDatabaseTests(unittest.TestCase):
         self.assertEqual(legacy["per_100"]["sugar_g"], 3)
         self.assertEqual(legacy["per_100"]["fiber_g"], 0)
         self.assertIsNone(legacy["per_100"]["salt_g"])
+        # #5045: saturated fat is read from the label, unknown stays None.
+        self.assertIsNone(legacy["per_100"]["saturated_fat_g"])
+        stated = project_product(product(nutriments={"saturated-fat_100g": 1.5}))
+        self.assertEqual(stated["per_100"]["saturated_fat_g"], 1.5)
+        self.assertEqual(
+            project_product(product(nutriments={"saturated-fat_100g": 0}))["per_100"][
+                "saturated_fat_g"
+            ],
+            0,
+        )
         modern = project_product(
             product(
                 nutrition={
@@ -145,6 +155,11 @@ class FoodDatabaseTests(unittest.TestCase):
                             "sugars": {"value": 4, "unit": "g", "source": "packaging"},
                             "fiber": {"value": 2, "unit": "g", "source": "estimate"},
                             "salt": {"value": 1, "unit": "g", "modifier": "<"},
+                            "saturated-fat": {
+                                "value": 2.5,
+                                "unit": "g",
+                                "source": "packaging",
+                            },
                         },
                     }
                 }
@@ -153,6 +168,7 @@ class FoodDatabaseTests(unittest.TestCase):
         self.assertEqual(modern["per_100"]["sugar_g"], 4)
         self.assertIsNone(modern["per_100"]["fiber_g"])
         self.assertIsNone(modern["per_100"]["salt_g"])
+        self.assertEqual(modern["per_100"]["saturated_fat_g"], 2.5)
 
     def test_current_off_schema_uses_label_values_and_excludes_provider_estimates(self):
         raw = product(
@@ -216,6 +232,14 @@ class FoodDatabaseTests(unittest.TestCase):
         self.assertEqual(result["carbs_g"], 26.6)
         self.assertEqual(
             result["nutrition_basis"]["ingredients"][0]["license"], "CC BY 4.0"
+        )
+        # #5045: FASAT of the BLS 4.0 download, 1.34 g per 100 g of oat flakes;
+        # a missing value ("-") stays unknown, never 0.
+        self.assertEqual(
+            _bls_foods()["bls:C133000"]["per_100"]["saturated_fat_g"], 1.34
+        )
+        self.assertIn(
+            None, [food["per_100"]["saturated_fat_g"] for food in _bls_foods().values()]
         )
         off.product.assert_not_called()
         off.search.assert_not_called()

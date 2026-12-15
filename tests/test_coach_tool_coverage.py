@@ -1312,6 +1312,7 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                     "carbs_g": 8.2,
                     "protein_g": 76,
                     "fat_g": 5.1,
+                    "saturated_fat_g": 1.9,
                     "source": "packaging_label",
                 }
             },
@@ -1323,6 +1324,8 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         saved = saved["product"]
 
         self.assertEqual(saved["name"], "Synthetic cocoa whey")
+        # #5045: the label's saturated fat is stored; the update below keeps it.
+        self.assertEqual(saved["saturated_fat_g"], 1.9)
         self.assertEqual(saved["barcode"], "4006381333931")
         self.assertEqual(saved["source"], "packaging_label")
         updated = self.run_tool(

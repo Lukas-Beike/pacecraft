@@ -582,6 +582,15 @@ The plan pack's `groups.week` and `groups.last_7_days` SHALL carry `carriers` (#
 
 Evidence: `backend/nutrition/food_groups.py::carrier`, `backend/nutrition/meal_plan.py::group_window`; `tests/test_food_groups.py`, `tests/test_nutrition_meal_plan.py`.
 
+### Requirement: Saturated fat from labels
+The system SHALL store a product's saturated fat per basis from the label of an own product, Open Food Facts and BLS (#5045). Unknown SHALL stay empty, never 0, and never make a product incomplete; a component without fat SHALL count 0. The day line and `groups.*.saturated` SHALL count only the components that state it, with the entries without.
+
+#### Scenario: One label states it, another does not
+- **WHEN** one meal states 4 g saturated fat of 12 g fat and 300 kcal, and another states none
+- **THEN** `saturated` reads 33 % of the known fat, 12 % of the energy and one entry without, and the other meal is never counted as 0.
+
+Evidence: `backend/nutrition/food_groups.py::saturated_fat`, `backend/nutrition/intake_totals.py::_per_basis`, `backend/db/repositories.py::CORE_NUTRIENT_COLUMNS`, `public/nutrition.js::nutritionGroupList`; `tests/test_food_groups.py`, `tests/test_nutrition_products.py`.
+
 ### Requirement: Plan versus actual counters for the Coach
 The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change history of the last 56 days without a schema: per product, database food or saved meal how often its drafts were planned, eaten, changed, expired or removed, with `window_days` and `since`. An item whose drafts expired or were removed three times in the last 28 days and that was not eaten since the oldest of them SHALL rank behind the habits in `usual_meals` and `usual_foods`. The app SHALL show nothing of it.
 
@@ -829,7 +838,7 @@ The client SHALL show the nutrition area as Tagebuch, Verlauf, Körper and Produ
 
 #### Scenario: Sugar and salt line
 - **WHEN** a day with entries shows its totals
-- **THEN** Zucker and Salz read as one full-width line under the calorie and macro tiles ("Zucker 37,5 g · Salz 2,0 g"), each value keeps its own "nicht erfasst", and "nur erfasste Einträge" shows on the right when either value is a partial sum; the date toolbar's buttons end at the date field's bottom edge, or share one row below the day name on a narrow screen
+- **THEN** Zucker, Ballaststoffe, Salz and Gesättigte Fettsäuren read as one full-width line under the calorie and macro tiles ("Zucker 37,5 g · Salz 2,0 g · Gesättigte Fettsäuren 12,0 g"), each value keeps its own "nicht erfasst", and "nur erfasste Einträge" shows on the right when a value is a partial sum; the date toolbar's buttons end at the date field's bottom edge, or share one row below the day name on a narrow screen
 
 #### Scenario: Failed load
 - **WHEN** a day cannot be loaded and no cached copy exists

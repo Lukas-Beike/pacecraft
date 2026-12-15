@@ -90,6 +90,7 @@ def validate_packaging_extraction(
         "sugar_g",
         "fiber_g",
         "salt_g",
+        "saturated_fat_g",
     ):
         result[key] = _validated_number(payload.get(key), field=key)
     result.update(product_sizes(payload, result["basis_unit"], strict=False))

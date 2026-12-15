@@ -104,6 +104,21 @@ class FoodMirrorTests(MirrorFixture):
         self.assertEqual(entry["name"], "Haselnuss Riegel neu")
         self.assertTrue(self.mirror.is_fresh(entry))
 
+    def test_a_lookup_stores_the_saturated_fat_of_the_label(self):
+        # #5045: the stored food carries it on, unknown stays None.
+        labelled = food()
+        labelled["per_100"]["saturated_fat_g"] = 11.2
+        self.off.product = lambda barcode: labelled
+        found = self.service.lookup({"barcode": BARCODE})["foods"][0]
+        self.assertEqual(found["per_100"]["saturated_fat_g"], 11.2)
+        self.assertEqual(
+            self.mirror.get(f"off:{BARCODE}")["per_100"]["saturated_fat_g"], 11.2
+        )
+        self.mirror.store([food("4000000000017")])
+        self.assertIsNone(
+            self.mirror.get("off:4000000000017")["per_100"].get("saturated_fat_g")
+        )
+
     def test_entries_expire_after_ninety_days(self):
         self.mirror.store([food()])
         entry = self.mirror.get(f"off:{BARCODE}")
@@ -382,6 +397,30 @@ class FoodDatabaseServiceMirrorTests(MirrorFixture):
         )
         self.assertEqual(refreshed["missing_fields"], ["sugar_g"])
         self.assertEqual(refreshed["stored_at"], self.now.isoformat())
+
+    def test_a_re_check_fills_saturated_fat_without_making_the_food_incomplete(self):
+        # #5045: a food stored before saturated fat was read has none; it is no gap.
+        stored = food()
+        stored["per_100"] |= {"sugar_g": 5.0, "fiber_g": 3.0, "salt_g": 0.1}
+        self.mirror.store([stored])
+        before = self.service.stored_foods()[0]
+        self.assertEqual(before["missing_fields"], [])
+        self.assertIsNone(before["per_100"].get("saturated_fat_g"))
+        fresh = food()
+        fresh["per_100"] |= {"sugar_g": 5.0, "fiber_g": 3.0, "salt_g": 0.1}
+        fresh["per_100"]["saturated_fat_g"] = 9.5
+        self.off.product = lambda barcode: fresh
+        self.now += timedelta(days=1)
+
+        refreshed = self.service.refresh_stored(f"off:{BARCODE}")
+
+        self.assertEqual(refreshed["per_100"]["saturated_fat_g"], 9.5)
+        self.assertEqual(refreshed["missing_fields"], [])
+        # A later check that lacks it keeps the known value.
+        self.off.product = lambda barcode: food()
+        self.now += timedelta(days=1)
+        again = self.service.refresh_stored(f"off:{BARCODE}")
+        self.assertEqual(again["per_100"]["saturated_fat_g"], 9.5)
 
     def library(self):
         _diary, library = build_nutrition_services(

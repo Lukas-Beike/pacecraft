@@ -521,6 +521,35 @@ test("the plan's food-group list is left out without floors (#4993)", () => {
   assert.equal(nutritionGroupList({ floors: {}, unknown: { entries: 3 } }).length, 0);
 });
 
+// #5045: the saturated fat of the labels that state it, its own grey line after the fat sources.
+test("the plan's food-group list names the saturated fat share, the unknown entries and no energy share (#5045)", () => {
+  const saturated = { g: 142.4, known_fat_g: 486.2, share_of_known_fat_pct: 29, share_of_energy_pct: 12, entries_without: 3 };
+  const [, , , line] = groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated });
+  assert.equal(line.className, "grp-fat");
+  assert.equal(textOf(line), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 3 Einträge ohne Angabe");
+  const text = (found) => textOf(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: found })[3]);
+  assert.equal(text({ ...saturated, entries_without: 1 }), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g) · 1 Eintrag ohne Angabe");
+  assert.equal(text({ ...saturated, entries_without: 0 }), "Gesättigte Fettsäuren 29 % des bekannten Fetts (142 von 486 g)");
+  // Without any known fat, or without the read's field, the line is left out.
+  assert.equal(groupContext().nutritionGroupList({ ...PLAN_GROUPS, saturated: { ...saturated, known_fat_g: 0, g: 0, share_of_known_fat_pct: null } }).length, 3);
+  assert.equal(groupContext().nutritionGroupList(PLAN_GROUPS).length, 3);
+});
+
+test("the day line ends with Gesättigte Fettsäuren, unknown as nicht erfasst and a partial sum labelled once (#5045)", () => {
+  const document = fakeDocument();
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document });
+  const markValueMissing = (node, text = "nicht erfasst") => { node.textContent = text; return node; };
+  const ctx = extractFunctions("nutrition.js", ["nutritionMinorLine", "nutritionTotalValue"], {
+    document, h, markValueMissing, setValueWithUnit: (node, text) => { node.textContent = text; }, nutritionNumber: String,
+  });
+  const complete = { total_sugar_g: 12, total_fiber_g: 3, total_salt_g: 1, total_saturated_fat_g: 8 };
+  assert.equal(textOf(ctx.nutritionMinorLine(complete, true)), "Zucker 12 g · Ballaststoffe 3 g · Salz 1 g · Gesättigte Fettsäuren 8 g");
+  const partial = ctx.nutritionMinorLine({ ...complete, total_saturated_fat_g: null, known_intake_totals: { saturated_fat_g: 5 } }, true);
+  assert.equal(textOf(partial), "Zucker 12 g · Ballaststoffe 3 g · Salz 1 g · Gesättigte Fettsäuren 5 gnur erfasste Einträge");
+  const unknown = ctx.nutritionMinorLine({ ...complete, total_saturated_fat_g: null }, true);
+  assert.equal(textOf(unknown), "Zucker 12 g · Ballaststoffe 3 g · Salz 1 g · Gesättigte Fettsäuren nicht erfasst");
+});
+
 test("the neu chip names the new foods in its accessible label (#4993)", () => {
   const chip = groupContext().nutritionNewChip(["Quark", "Linsen"]);
   assert.equal(textOf(chip), "neu");

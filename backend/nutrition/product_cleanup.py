@@ -38,10 +38,11 @@ _RUN_PREFIX: Final = "nutrition_product_cleanup:"
 # Every column of ``nutrition_products``, so undo puts a removed row back as it was.
 _COLUMNS: Final = (
     "id", "barcode", "name", "brand", "basis_amount", "basis_unit", "kcal",
-    "carbs_g", "protein_g", "fat_g", "sugar_g", "fiber_g", "salt_g", "source",
-    "source_url", "external_id", "provenance", "extraction_confidence", "status",
-    "created_at", "updated_at", "favorite", "origin", "fetched_at", "details",
-    "portion_amount", "portion_unit", "package_amount", "package_unit",
+    "carbs_g", "protein_g", "fat_g", "sugar_g", "fiber_g", "salt_g",
+    "saturated_fat_g", "source", "source_url", "external_id", "provenance",
+    "extraction_confidence", "status", "created_at", "updated_at", "favorite",
+    "origin", "fetched_at", "details", "portion_amount", "portion_unit",
+    "package_amount", "package_unit",
 )  # fmt: skip
 _INVALID_DAYS: Final = "Bitte 30, 90, 180 oder 365 Tage wählen."
 

@@ -6,8 +6,9 @@ group comes from, in this order: the manual tag in its product's ``details``
 (``food_group``, set by the athlete), its BLS code, its Open Food Facts
 categories; otherwise it is unknown (None), never guessed as fulfilled.
 ``OTHER`` is a known food that belongs to no counted group (sauces, sweets,
-dishes). Healthy fats have no fatty-acid data here, so the proxy is the group
-mark ``fat_source``: nuts and seeds, plant oil and spread, fish, avocado, olives.
+dishes). Healthy fats have no fatty-acid data here (only saturated fat, #5045), so
+the proxy is the group mark ``fat_source``: nuts and seeds, plant oil and spread,
+fish, avocado, olives.
 The calcium and iron carriers (#5005) are marks beside the group too: ``carrier``.
 """
 
@@ -20,6 +21,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from backend.db.repositories import basis_product_ids
+from backend.nutrition.intake_totals import component_intake
 from backend.nutrition.meal_components import entry_components
 
 GROUPS: Final = (
@@ -460,6 +462,64 @@ def _parts(
     return parts
 
 
+def _scaled_number(value: Any, scale: float) -> float | None:
+    ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return float(value) * scale if ok else None
+
+
+def saturated_fat(entries: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """The saturated fat of the components that state it (#5045), from their frozen
+    snapshots, scaled like ``group_report``: ``g``, the fat of those same
+    components, its share of that fat and of their energy (absent while that base
+    is 0) and the entries with a component whose saturated fat is unknown, never
+    counted as 0. A component without fat has none, one of unknown fat counts as
+    unknown. Empty when no component states
+    it: unknown stays unnamed, as the plan pack's size is bounded."""
+    # Each stating component: (its saturated fat, its fat, its kcal), scaled.
+    stated: list[tuple[float, float | None, float | None]] = []
+    without = 0
+    for entry in entries:
+        scale = _number(entry.get("scale")) or 1.0
+        # A component whose fat is unknown cannot be set against the fat: its
+        # saturated fat counts as unknown too.
+        found = [
+            (
+                component,
+                component_intake(component, "saturated_fat_g")
+                if _scaled_number(component.get("fat_g"), 1.0) is not None
+                else None,
+            )
+            for component in entry_components(dict(entry))
+        ]
+        without += any(value is None for _, value in found)
+        stated += [
+            (
+                value * scale,
+                _scaled_number(component.get("fat_g"), scale),
+                _scaled_number(component.get("kcal"), scale),
+            )
+            for component, value in found
+            if value is not None
+        ]
+    if not stated:
+        return {}
+    grams = sum(item[0] for item in stated)
+    fat = sum(item[1] or 0.0 for item in stated)
+    with_kcal = [item for item in stated if item[2] is not None]
+    kcal = sum(item[2] or 0.0 for item in with_kcal)
+    kcal_grams = sum(item[0] for item in with_kcal)
+    shares = {
+        "share_of_known_fat_pct": round(grams / fat * 100) if fat > 0 else None,
+        "share_of_energy_pct": round(kcal_grams * 9 / kcal * 100) if kcal > 0 else None,
+    }
+    return {
+        "g": round(grams, 1),
+        "known_fat_g": round(fat, 1),
+        **{key: value for key, value in shares.items() if value is not None},
+        "entries_without": without,
+    }
+
+
 def group_report(
     entries: Iterable[Mapping[str, Any]], hints: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, Any]:
@@ -471,10 +531,13 @@ def group_report(
     unknown, and their kcal: a floor reads reached from the known grams only.
     ``fat_from_sources_pct`` is the share of the known fat that comes from the
     fat-source groups. ``carriers`` (#5005) are the known dairy and oily-fish
-    portions and the grams of leafy vegetables, left out when zero.
+    portions and the grams of leafy vegetables, left out when zero. ``saturated``
+    (#5045) is the saturated fat of the components that state it, left out when
+    none does.
     """
     meals = [(entry, _parts(entry, hints)) for entry in entries]
     parts = [part for _, one in meals for part in one]
+    saturated = saturated_fat(entry for entry, _ in meals)
     grams: defaultdict[str, float] = defaultdict(float)
     by_carrier: defaultdict[str, float] = defaultdict(float)
     for group, _, known, _, mark in parts:
@@ -504,6 +567,7 @@ def group_report(
         "carriers": {k: v for k, v in carried.items() if v},
         "fat_sources_g": round(sum(p[2] for p in parts if p[1] and p[2]), 1),
         "fat_from_sources_pct": round(source_fat / fat * 100) if fat > 0 else None,
+        **({"saturated": saturated} if saturated else {}),
         "unknown": {
             "entries": len(unknown),
             "kcal": round(sum(_scaled_kcal(entry) for entry in unknown)),

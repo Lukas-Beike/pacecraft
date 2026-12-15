@@ -267,6 +267,7 @@ NUTRITION_PRODUCT_FIELDS = (
     "sugar_g",
     "fiber_g",
     "salt_g",
+    "saturated_fat_g",
     "source",
     "source_url",
     "external_id",
@@ -298,6 +299,7 @@ FOOD_DATABASE_ENTRY_FIELDS = (
     "sugar_g",
     "fiber_g",
     "salt_g",
+    "saturated_fat_g",
     "portion_amount",
     "portion_unit",
     "package_amount",
@@ -533,6 +535,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("portion_amount", "portion_unit", "package_amount", "package_unit"),
         # #4993: "nicht vorschlagen".
         ("not_suggest",),
+        # #5045: saturated fat per basis (schema v42).
+        ("saturated_fat_g",),
     ),
     # #3100: the uncertain-meal flag; schema v32 (#3234): volume and session.
     # #4912: whether the session link was chosen rather than read from the time.
@@ -552,6 +556,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("caffeine_mg",),
         ("not_suggest",),
         ("food_group",),
+        # #5045: saturated fat per basis (schema v42).
+        ("saturated_fat_g",),
     ),
     # #3273: the adopted LT2 origin of a local zone threshold.
     # #4135: the Garmin limits mark of an adopted configuration.
@@ -582,7 +588,9 @@ _FIELDS_RETIRED_FROM_AUDIT: dict[str, dict[str, Any]] = {
 # The flags of #4993 are present only while set: a row recorded before one was
 # set no longer matches, so undoing an older create never deletes a flagged item.
 _AUDIT_FIELDS_ENDING_LEGACY_MATCH: dict[str, frozenset[str]] = {
-    "nutrition_product": frozenset({"caffeine_mg", "not_suggest", "food_group"}),
+    "nutrition_product": frozenset(
+        {"caffeine_mg", "not_suggest", "food_group", "saturated_fat_g"}
+    ),
     "nutrition_template": frozenset({"favorite", "not_suggest"}),
     "food_database_entry": frozenset({"not_suggest"}),
 }

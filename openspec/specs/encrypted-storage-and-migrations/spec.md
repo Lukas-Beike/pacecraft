@@ -4,7 +4,7 @@
 
 Preserve durable athlete state through encrypted creation, bounded transactions, supported schema upgrades and restarts.
 
-Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v40 (production's since 3.0.9 is v37) are accepted by their digests; the current schema is v41; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
+Owns database lifecycle and upgrade contracts. The only supported baseline is v26 (release 2.0.5, frozen fixture); the released v27 to v41 (production's since 3.0.18 is v41) are accepted by their digests; the current schema is v42; canonical/domain records are described in their capability specs. SQLCipher conformance requires encrypted fixtures, separate from SQLite test doubles.
 
 ## Requirements
 
@@ -223,7 +223,7 @@ The current schema SHALL key `garmin_activities` by a 1 to 64 character Garmin a
 Evidence: `backend/db/schema.py`; `tests/test_db_migrations.py`.
 
 ### Requirement: Released schemas enter the chain by their digests
-A database of a released later schema, v27 (since 2.1.2) up to v40, SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
+A database of a released later schema, v27 (since 2.1.2) up to v41, SHALL be recognized by its frozen shape digest and upgraded through the remaining steps to the current schema inside the one migration transaction; the steps run from frozen copies of their DDL.
 
 #### Scenario: Populated v35 database
 - **WHEN** a v35 database with training tables and rows is opened by this build
@@ -256,6 +256,12 @@ A database of a released later schema, v27 (since 2.1.2) up to v40, SHALL be rec
 #### Scenario: Populated v39 database
 - **WHEN** a v39 database with diary entries and a day mark is opened by this build
 - **THEN** one transaction adds the `planned` column (0 or 1, default 0) and its partial index to `nutrition_logs` (#4932), every entry keeps every value and is eaten (0); a failing step leaves version 39 with its shape and rows, a restart changes nothing, and the frozen v39 shape is the schema after the day marks step.
+
+#### Scenario: Populated v41 database
+- **WHEN** a v41 database with own and database products is opened by this build
+- **THEN** one transaction adds the nullable `saturated_fat_g` column to `nutrition_products` (#5045), checked as a number of at least 0, and every product keeps every value with its saturated fat NULL; a failing step leaves version 41 with its shape and rows, a restart changes nothing, and the frozen v41 shape is the schema after the pot cook step.
+
+Evidence: `backend/db/migrations.py:_saturated_fat`; `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_populated_v41_products_keep_every_value_with_unknown_saturated_fat`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_saturated_fat_step_failing_leaves_v41_unchanged`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_frozen_v41_shape_is_v40_after_its_pot_cook_step`, `tests/test_db_migrations.py:DatabaseSchemaGateTests.test_saturated_fat_column_takes_only_a_number_from_zero`.
 
 #### Scenario: Populated v40 database
 - **WHEN** a v40 database with eaten and draft diary entries is opened by this build

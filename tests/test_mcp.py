@@ -529,7 +529,7 @@ class SurfaceTests(unittest.TestCase):
                 self.assertEqual(named - offered, set())
                 self.assertNotIn("source_message_ids", text)
         for entry in mcp_surface.skills():
-            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "28"})
+            self.assertEqual(entry["frontmatter"]["metadata"], {"version": "29"})
         # #4997: the skill meal-planning carries both parts, the kind serves the checks.
         planning = mcp_surface.read_skill_file("skill://meal-planning/SKILL.md")["text"]
         self.assertIn("6i.4 Meal plans (#4932)", planning)

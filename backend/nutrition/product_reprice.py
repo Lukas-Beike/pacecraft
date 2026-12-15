@@ -8,9 +8,9 @@ deliberately rewrites past snapshots: a named exception to the snapshot rule
 
 A use is a single product meal, a component of a composite meal or an ingredient
 of a database meal. Every component is priced by ``MealComponentCalculator``, then
-the meal's totals are summed again; the frozen sugar, fibre and salt follow from
-the new snapshot. A meal whose snapshot already holds the current values is not
-touched. A meal that cannot be priced (the unit moved, the energy is unknown,
+the meal's totals are summed again; the frozen sugar, fibre, salt and saturated
+fat follow from the new snapshot. A meal whose snapshot already holds the current
+values is not touched. A meal that cannot be priced (the unit moved, the energy is unknown,
 the product is archived) stays as it is.
 
 The server finds the meals itself, only on a confirmed request, inside the

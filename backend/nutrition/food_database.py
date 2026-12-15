@@ -23,7 +23,11 @@ from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from backend.athlete.measurements import is_finite_number as _is_number
-from backend.db.repositories import NUTRIENT_COLUMNS, database_origin
+from backend.db.repositories import (
+    CORE_NUTRIENT_COLUMNS,
+    NUTRIENT_COLUMNS,
+    database_origin,
+)
 from backend.errors import AppError
 from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.models import nutrition_number
@@ -534,7 +538,7 @@ class FoodDatabaseService:
         if not (
             self._mirror
             and str(food["id"]).startswith("off:")
-            and any(food["per_100"].get(key) is None for key in NUTRIENT_COLUMNS)
+            and any(food["per_100"].get(key) is None for key in CORE_NUTRIENT_COLUMNS)
         ):
             return food, False
         filled: dict[str, Any] | None = None
@@ -795,7 +799,9 @@ class FoodDatabaseService:
         return {
             **labelled,
             "missing_fields": [
-                key for key in NUTRIENT_COLUMNS if labelled["per_100"].get(key) is None
+                key
+                for key in CORE_NUTRIENT_COLUMNS
+                if labelled["per_100"].get(key) is None
             ],
         }
 

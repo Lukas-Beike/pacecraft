@@ -92,6 +92,13 @@ class NutritionPlaybookTests(unittest.TestCase):
             "training energy is an estimate",
             "protected days take no deficit",
             "below_45 is information",
+            # #5045: saturated fat from labels, unknown never 0, information only.
+            "6i.4h Saturated fat from labels and databases",
+            "groups.*.saturated",
+            "entries_without",
+            "never count unknown as 0",
+            "below 10 % of energy",
+            "no verdict",
         ):
             with self.subTest(marker=marker):
                 self.assertIn(marker, checks)

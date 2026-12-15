@@ -42,6 +42,7 @@ from backend.db.schema_history import (
     SHAPE_SCHEMA_V38,
     SHAPE_SCHEMA_V39,
     SHAPE_SCHEMA_V40,
+    SHAPE_SCHEMA_V41,
     released_shape,
 )
 from backend.errors import SchemaRefusedError
@@ -1104,6 +1105,18 @@ def _pot_cooks(db: Any) -> None:
     execute_ddl(db, _V41_POT_COOKS_DDL)
 
 
+# Frozen copy of the v42 saturated fat column of a product (#5045); the live DDL
+# may change later.
+_V42_SATURATED_FAT_DDL: Final = """
+    ALTER TABLE nutrition_products ADD COLUMN saturated_fat_g REAL CHECK (saturated_fat_g IS NULL OR (typeof(saturated_fat_g) IN ('integer', 'real') AND saturated_fat_g >= 0))"""
+
+
+def _saturated_fat(db: Any) -> None:
+    """Schema v42: a product's saturated fat per basis (#5045); every stored
+    product keeps every value, its saturated fat unknown (NULL)."""
+    execute_ddl(db, _V42_SATURATED_FAT_DDL)
+
+
 # Released shape -> (next shape, step).
 UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V26: (SHAPE_SCHEMA_V27, _canonical_products),
@@ -1120,5 +1133,6 @@ UPGRADE_STEPS: Final[Mapping[str, tuple[str, Callable[[Any], None]]]] = {
     SHAPE_SCHEMA_V37: (SHAPE_SCHEMA_V38, _session_tolerance),
     SHAPE_SCHEMA_V38: (SHAPE_SCHEMA_V39, _diary_day_marks),
     SHAPE_SCHEMA_V39: (SHAPE_SCHEMA_V40, _planned_entries),
-    SHAPE_SCHEMA_V40: (SHAPE_CURRENT, _pot_cooks),
+    SHAPE_SCHEMA_V40: (SHAPE_SCHEMA_V41, _pot_cooks),
+    SHAPE_SCHEMA_V41: (SHAPE_CURRENT, _saturated_fat),
 }
