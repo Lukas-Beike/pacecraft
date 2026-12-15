@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from functools import partial
 from typing import Any, Protocol
 
+from backend import change_history
 from backend.app.context import AppContext
 from backend.athlete.body_records import (
     RESTING_LOOKBACK_DAYS,
@@ -34,7 +35,7 @@ from backend.db.repositories import (
 from backend.errors import AppError
 from backend.nutrition import training_calendar as calendar_rules
 from backend.nutrition.catalog import ProductCatalogService
-from backend.nutrition.diary import NutritionDiaryService
+from backend.nutrition.diary import ENTITY_TYPE, NutritionDiaryService
 from backend.nutrition.diary_day_marks import DiaryDayMarkService
 from backend.nutrition.energy_balance import EnergyInputs, day_status, history_start
 from backend.nutrition.energy_inputs import (
@@ -761,6 +762,10 @@ def build_nutrition(
             with ctx.database().reader() as db:
                 return products.marked(db)
 
+        def plan_history(since: str) -> list[dict[str, Any]]:
+            with ctx.database().reader() as db:
+                return change_history.entity_changes(db, ENTITY_TYPE, since)
+
         today = ctx.clock.now().date
         return MealPlanService(
             PlanReads(
@@ -791,6 +796,7 @@ def build_nutrition(
                 used_foods=used_foods,
                 used_among=used_among,
                 marked=marked_foods,
+                history=plan_history,
                 food=lambda food_id, amount, unit: (
                     # A read tool: no fetch, no write (#4993).
                     meal_library_service().food_database.calculate(

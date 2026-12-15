@@ -297,6 +297,41 @@ class ChangeHistoryTests(unittest.TestCase):
         )
         self.assertEqual(projected, {"name": "Ada", "goals": "Gewicht halten"})
 
+    def test_entity_changes_reads_one_type_since_a_time_oldest_first(self):
+        # #5006: the diary's rows with their changed fields, one bounded read.
+        for entity, at, diff in (
+            (
+                "e2",
+                "2026-12-02T08:00:00+00:00",
+                '{"fields":{"kcal":{"before":1,"after":2}}}',
+            ),
+            (
+                "e1",
+                "2026-12-01T08:00:00+00:00",
+                '{"fields":{"planned":{"before":null,"after":true}}}',
+            ),
+            ("e0", "2026-11-01T08:00:00+00:00", "{}"),
+            ("bad", "2026-12-03T08:00:00+00:00", "not json"),
+        ):
+            self.db.execute(
+                "INSERT INTO change_history VALUES (?, 'nutrition_entry', ?, 'update', "
+                "'local', ?, 'a', 'b', ?)",
+                (f"id-{entity}", entity, at, diff),
+            )  # fmt: skip
+        self.db.execute(
+            "INSERT INTO change_history VALUES ('p', 'profile', 'profile', 'update', "
+            "'local', '2026-12-02T09:00:00+00:00', 'a', 'b', '{}')"
+        )
+        found = change_history.entity_changes(
+            self.db, "nutrition_entry", "2026-12-01T00:00:00+00:00"
+        )
+        self.assertEqual(["e1", "e2", "bad"], [row["entity_id"] for row in found])
+        self.assertEqual(
+            {"planned": {"before": None, "after": True}}, found[0]["fields"]
+        )
+        self.assertEqual({}, found[2]["fields"])
+        self.assertEqual("2026-12-01T08:00:00+00:00", found[0]["created_at"])
+
     def test_record_change_persists_hashes_and_private_diff(self):
         record = change_history.record_change(
             self.db,

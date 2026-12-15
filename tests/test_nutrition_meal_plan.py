@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
+from zoneinfo import ZoneInfo
 
 from backend.coach.context import coach_context_json_size
 from backend.coach.mcp_packs import PACK_CHARS, McpContextPacks
@@ -80,6 +81,67 @@ def _meal(
 ) -> dict[str, Any]:
     basis = {"kind": "composite", "components": list(parts)}
     return _entry(day, clock, nutrition_basis=basis, **values)
+
+
+def _change(entity: str, action: str, at: str, **fields: Any) -> dict[str, Any]:
+    """One diary change row as ``change_history.entity_changes`` returns it;
+    each field is its (before, after)."""
+    return {
+        "entity_id": entity,
+        "action": action,
+        "created_at": at,
+        "fields": {k: {"before": b, "after": a} for k, (b, a) in fields.items()},
+    }
+
+
+def _draft_rows(
+    entity: str,
+    day: str,
+    ends: str | None,
+    *,
+    at: str = "2026-12-01T08:00:00+00:00",
+    edit: str | None = None,
+    product: str = "p1",
+    name: str = "Skyr",
+) -> list[dict[str, Any]]:
+    """The change rows of one draft of a product planned at ``at`` for ``day``:
+    it was ``edit``ed first (a field name) and ended "eaten", "expired",
+    "removed" or, None, still open."""
+    basis = {
+        "kind": "local_product",
+        "product": {"id": product, "name": name},
+        "amount": 150,
+        "unit": "g",
+    }
+    rows = [
+        _change(
+            entity,
+            "create",
+            at,
+            planned=(None, True),
+            meal_date=(None, day),
+            description=(None, f"{name} · 150 g"),
+            nutrition_basis=(None, basis),
+        )
+    ]
+    if edit:
+        rows.append(_change(entity, "update", at, **{edit: (1, 2)}))
+    if ends == "eaten":
+        rows.append(
+            _change(entity, "update", f"{day}T12:00:00+00:00", planned=(True, False))
+        )
+    elif ends == "expired":
+        nightly = f"{date.fromisoformat(day) + timedelta(days=1)}T00:30:00+00:00"
+        rows.append(_change(entity, "delete", nightly, meal_date=(day, None)))
+    elif ends == "removed":
+        rows.append(
+            _change(entity, "delete", f"{day}T09:00:00+00:00", meal_date=(day, None))
+        )
+    return rows
+
+
+def _oldest_first(*drafts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted((r for rows in drafts for r in rows), key=lambda r: r["created_at"])
 
 
 VIEW = {
@@ -168,6 +230,7 @@ def _reads(**overrides: Any) -> mp.PlanReads:
         "used_foods": lambda: {"p1", SPINACH, OIL},
         "marked": list,
         "food": food_by_id,
+        "history": lambda since: [],
     }
     merged = values | overrides
     # The lazy read asks about the day's foods only; by default the same set.
@@ -227,6 +290,198 @@ class MealPlanRuleTests(unittest.TestCase):
             _entry("2026-12-10", "09:00", description="C"),
         ]
         self.assertEqual(["C", "B", "A"], [m["name"] for m in mp.usual_meals(tied, [])])
+
+    def test_plan_counters_count_each_draft_once_by_how_it_ended(self) -> None:
+        # #5006, hand-counted: 7 drafts of Skyr; a changed time is no change of
+        # the dish, an edited draft that expired is an expiry.
+        now = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+        ignored = [
+            # The creation of this draft left the capped history.
+            _change("x", "update", "2026-12-02T12:00:00+00:00", planned=(True, False)),
+            # A meal entered as eaten is no draft.
+            _change("y", "create", "2026-12-02T12:00:00+00:00", planned=(None, False)),
+        ]
+        rows = _oldest_first(
+            _draft_rows("a", "2026-12-02", "eaten"),
+            _draft_rows("b", "2026-12-03", "eaten", edit="meal_type"),
+            _draft_rows("c", "2026-12-04", "eaten", edit="kcal"),
+            _draft_rows("d", "2026-12-05", "expired"),
+            _draft_rows("e", "2026-12-06", "removed"),
+            _draft_rows("f", "2026-12-14", None),
+            _draft_rows("g", "2026-12-07", "expired", edit="description"),
+            ignored,
+        )
+        found = mp.plan_counters(rows, [], now)
+        self.assertEqual({("product_id", "p1")}, set(found))
+        self.assertEqual("Skyr", found[("product_id", "p1")]["name"])
+        self.assertEqual(
+            {"planned": 7, "eaten": 2, "changed": 1, "expired": 2, "removed": 1},
+            dict(found[("product_id", "p1")]["all"]),
+        )
+
+    def test_an_undo_reopens_or_drops_a_draft(self) -> None:
+        # undo_service records the entry before and after the undo: an undone
+        # confirmation or delete sets planned true again, an undone creation
+        # takes the planned entry away. Hand-counted: a (confirmed, undone,
+        # then expired) and c (deleted, undone, still open) are 2 plans with one
+        # expiry; b (created, undone) is no plan.
+        now = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+        rows = _oldest_first(
+            _draft_rows("a", "2026-12-02", "eaten"),
+            [_change("a", "undo", "2026-12-02T13:00:00+00:00", planned=(False, True))],
+            [
+                _change(
+                    "a",
+                    "delete",
+                    "2026-12-03T00:30:00+00:00",
+                    meal_date=("2026-12-02", None),
+                )
+            ],
+            _draft_rows("b", "2026-12-03", None),
+            [_change("b", "undo", "2026-12-03T09:00:00+00:00", planned=(True, None))],
+            _draft_rows("c", "2026-12-04", "removed"),
+            [_change("c", "undo", "2026-12-04T10:00:00+00:00", planned=(None, True))],
+        )
+        found = mp.plan_counters(rows, [], now)
+        self.assertEqual(
+            {"planned": 2, "expired": 1}, dict(found[("product_id", "p1")]["all"])
+        )
+
+    def test_a_composite_draft_counts_for_its_foods_and_its_saved_meal(self) -> None:
+        basis = {
+            "kind": "composite",
+            "components": [_part(SPINACH, "Spinat", 100), _part(OIL, "Öl", 10)],
+        }
+        rows = [
+            _change(
+                "a",
+                "create",
+                "2026-12-01T08:00:00+00:00",
+                planned=(None, True),
+                description=(None, "Chili · 1 Portion: Topf"),
+                nutrition_basis=(None, basis),
+            ),
+            _change("a", "update", "2026-12-01T12:00:00+00:00", planned=(True, False)),
+        ]
+        now = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+        found = mp.plan_counters(rows, [{"id": "t1", "name": "Chili"}], now, {OIL})
+        self.assertEqual({("food_id", SPINACH), ("template_id", "t1")}, set(found))
+        self.assertEqual(
+            [("Chili", {"planned": 1, "eaten": 1})],
+            [
+                (
+                    found[("template_id", "t1")]["name"],
+                    dict(found[("template_id", "t1")]["all"]),
+                )
+            ],
+        )
+
+    def test_a_delete_after_the_drafts_local_day_is_an_expiry(self) -> None:
+        # 23:30 UTC is 00:30 of the next day in Berlin: the nightly expiry there,
+        # a removal on the day itself for a clock in UTC.
+        rows = [
+            *_draft_rows("a", "2026-12-05", None),
+            _change(
+                "a",
+                "delete",
+                "2026-12-05T23:30:00+00:00",
+                meal_date=("2026-12-05", None),
+            ),
+        ]
+        for zone, ended in ((ZoneInfo("Europe/Berlin"), "expired"), (UTC, "removed")):
+            now = datetime(2026, 12, 12, 23, 59, tzinfo=zone)
+            found = mp.plan_counters(rows, [], now)
+            self.assertEqual(
+                {"planned": 1, ended: 1}, dict(found[("product_id", "p1")]["all"])
+            )
+
+    def test_an_item_planned_three_times_and_never_eaten_ranks_behind_habits(
+        self,
+    ) -> None:
+        # #5006: Skyr is eaten in 3 weeks, oats in 2; three Skyr drafts of
+        # 2026-12-01 to 03 were lost and Skyr was not eaten since, so oats rank
+        # first, until Skyr is eaten as planned or logged directly.
+        def meal(day: str, product: str, name: str) -> dict[str, Any]:
+            return _entry(
+                day,
+                "07:00",
+                description=name,
+                nutrition_basis={
+                    "kind": "local_product",
+                    "product": {"id": product, "name": name},
+                    "amount": 100,
+                    "unit": "g",
+                },
+            )
+
+        diary = [
+            *(
+                meal(day, "p1", "Skyr")
+                for day in ("2026-11-17", "2026-11-24", "2026-11-30")
+            ),
+            *(meal(day, "o1", "Oats") for day in ("2026-11-24", "2026-12-01")),
+        ]
+
+        def order(
+            rows: list[dict[str, Any]], logged: tuple[dict[str, Any], ...] = ()
+        ) -> dict[str, Any]:
+            facts = mp.MealPlanService(
+                _reads(
+                    entries=lambda start, end: (
+                        [] if start == end else [*diary, *logged]
+                    ),
+                    history=lambda since: rows,
+                )
+            ).facts()
+            return {
+                "meals": [m.get("planned_not_eaten") for m in facts["usual_meals"]],
+                "foods": [f.get("planned_not_eaten") for f in facts["usual_foods"]],
+                "names": [m["name"] for m in facts["usual_meals"]],
+                "food_names": [f["name"] for f in facts["usual_foods"]],
+            }
+
+        lost = [
+            _draft_rows(
+                f"d{n}", f"2026-12-0{n}", "expired", at=f"2026-12-0{n}T08:00:00+00:00"
+            )
+            for n in (1, 2, 3)
+        ]
+        found = order(_oldest_first(*lost))
+        self.assertEqual(["Oats", "Skyr"], found["names"])
+        self.assertEqual([None, 3], found["meals"])
+        self.assertEqual(["Oats", "Skyr"], found["food_names"])
+        self.assertEqual([None, 3], found["foods"])
+        # Twice, or once of them ended open, or planned before the last 4 weeks:
+        # no mark and the habit order.
+        for rows in (
+            _oldest_first(*lost[:2]),
+            _oldest_first(*lost[:2], _draft_rows("o", "2026-12-14", None)),
+            _oldest_first(
+                *(
+                    _draft_rows(
+                        f"e{n}",
+                        f"2026-11-0{n}",
+                        "expired",
+                        at=f"2026-11-0{n}T08:00:00+00:00",
+                    )
+                    for n in (1, 2, 3)
+                )
+            ),
+        ):
+            self.assertEqual(["Skyr", "Oats"], order(rows)["names"])
+        # Logged directly on or after the oldest lost draft's day (a scan, a
+        # relog): eaten, so no mark and no demotion; a day before it changes
+        # nothing.
+        direct = order(_oldest_first(*lost), (meal("2026-12-04", "p1", "Skyr"),))
+        self.assertEqual(["Skyr", "Oats"], direct["names"])
+        self.assertEqual([None, None], direct["meals"])
+        self.assertEqual([None, None], direct["foods"])
+        before = order(_oldest_first(*lost), (meal("2026-11-30", "p1", "Skyr"),))
+        self.assertEqual(["Oats", "Skyr"], before["names"])
+        # Eaten once as planned: the mark goes.
+        eaten = _oldest_first(*lost, _draft_rows("a", "2026-12-08", "eaten"))
+        self.assertEqual(["Skyr", "Oats"], order(eaten)["names"])
+        self.assertEqual([None, None], order(eaten)["meals"])
 
     def test_usual_foods_come_from_composite_and_saved_meal_components(self) -> None:
         # A food is a saved product or database food id, whatever meal held it.
@@ -578,6 +833,57 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertIsNone(ride_day["sessions"][0]["after"]["recovery"])
         self.assertEqual("p1", facts["usual_meals"][0]["product_id"])
         self.assertEqual("t1", facts["saved_meals"][0]["id"])
+
+    def test_plan_vs_actual_names_the_window_and_the_most_planned_items(self) -> None:
+        # #5006: the pack reads the history once, for the last 56 days.
+        asked: list[str] = []
+
+        def history(since: str) -> list[dict[str, Any]]:
+            asked.append(since)
+            return rows
+
+        rows = _oldest_first(
+            _draft_rows("a", "2026-12-02", "eaten", at="2026-11-20T08:00:00+00:00"),
+            _draft_rows("b", "2026-12-03", "expired"),
+            _draft_rows("c", "2026-12-04", "removed"),
+            # Lost drafts rank before plans still open, then more plans.
+            _draft_rows("d", "2026-12-05", None, product="p2", name="Reis"),
+            _draft_rows("g", "2026-12-05", "removed", product="p5", name="Brot"),
+            # An excluded item is left out.
+            *(
+                _draft_rows(f"e{n}", "2026-12-06", None, product="p3", name="Oats")
+                for n in range(2)
+            ),
+            *(_draft_rows(f"f{n}", "2026-12-06", None, product="p4") for n in range(5)),
+        )
+        marked = [{"id": "p4", "origin": "own", "name": "X", "not_suggest": True}]
+        service = mp.MealPlanService(_reads(history=history, marked=lambda: marked))
+        found = service.facts()["plan_vs_actual"]
+        self.assertEqual(["2026-10-17T23:59:00+00:00"], asked)
+        self.assertEqual(56, found["window_days"])
+        self.assertEqual("2026-11-20", found["since"])
+        # Hand-counted: 3 plans with 2 lost, 1 plan with 1 lost, then 2 open and 1.
+        self.assertEqual(
+            [
+                {
+                    "name": "Skyr",
+                    "product_id": "p1",
+                    "planned": 3,
+                    "eaten": 1,
+                    "expired": 1,
+                    "removed": 1,
+                },
+                {"name": "Brot", "product_id": "p5", "planned": 1, "removed": 1},
+                {"name": "Oats", "product_id": "p3", "planned": 2},
+                {"name": "Reis", "product_id": "p2", "planned": 1},
+            ],
+            found["items"],
+        )
+        # No history: the window alone.
+        self.assertEqual(
+            {"window_days": 56, "items": []},
+            mp.MealPlanService(_reads()).facts()["plan_vs_actual"],
+        )
 
     def test_a_target_changed_since_planning_shows_until_it_matches_again(
         self,
@@ -1283,6 +1589,8 @@ class MealPlanServiceTests(unittest.TestCase):
                 food_hints=food_hints,
                 used_foods=noted("used_foods", set()),
                 marked=noted("marked", []),
+                # The change history (#5006) is read by the pack's facts only.
+                history=lambda since: noted("history", [])(),
             )
         )
         found = service.draft_day(date(2026, 12, 13))
@@ -1291,6 +1599,7 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertEqual([], reads)
         service.facts()
         self.assertEqual(1, reads.count("used_foods"))
+        self.assertEqual(1, reads.count("history"))
 
     def test_the_lazy_group_read_gives_the_plan_week_and_one_days_new_foods(
         self,
@@ -1613,12 +1922,26 @@ class MealPlanServiceTests(unittest.TestCase):
             }
             for n in range(60)
         ]
+        # #5006: more planned items than the pack names, with long names.
+        history = _oldest_first(
+            *(
+                _draft_rows(
+                    f"h{n}",
+                    "2026-12-03",
+                    ("eaten", "expired", "removed", None)[n % 4],
+                    product=f"q{n % 40}",
+                    name=f"Plan {n % 40} " + "w" * 80,
+                )
+                for n in range(120)
+            )
+        )
         service = mp.MealPlanService(
             _reads(
                 entries=lambda start, end: many,
                 drafts=lambda start, end: week,
                 marked=lambda: marked,
                 templates=lambda: saved,
+                history=lambda since: history,
             )
         )
         catalog = {"products": [{"id": f"p{n}", "name": "z" * 200} for n in range(300)]}
@@ -1634,6 +1957,9 @@ class MealPlanServiceTests(unittest.TestCase):
         self.assertLessEqual(coach_context_json_size(pack), PACK_CHARS)
         self.assertEqual(mp.USUAL_LIMIT, len(pack["facts"]["usual_meals"]))
         self.assertEqual(mp.USUAL_FOODS_LIMIT, len(pack["facts"]["usual_foods"]))
+        self.assertEqual(
+            mp.PLAN_ITEMS_LIMIT, len(pack["facts"]["plan_vs_actual"]["items"])
+        )
         self.assertEqual(8, len(pack["facts"]["days"]))
         # #4998: every day carries its fibre check; draft names are cut.
         self.assertTrue(all("fibre" in day for day in pack["facts"]["days"]))
