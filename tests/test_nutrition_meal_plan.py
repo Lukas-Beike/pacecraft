@@ -1010,6 +1010,90 @@ class MealPlanServiceTests(unittest.TestCase):
         for name in ("nuts_seeds", "plant_oil", "legumes", "fish"):
             self.assertEqual("open", more["floors"][name]["status"], name)
 
+    def test_week_carriers_read_reached_from_known_portions_only(self) -> None:
+        def week(milk_ml: float) -> dict[str, Any]:
+            drafts = [
+                _meal(
+                    "2026-12-14",
+                    "12:00",
+                    _part("bls:M111300", "Vollmilch", milk_ml, unit="ml"),
+                    _part("bls:T410100", "Lachs roh", 120),
+                    _part("bls:T121100", "Thunfisch roh", 400),
+                    _part("bls:U205800", "Rind", 150),
+                    _part("bls:H725100", "Linse reif", 70),
+                    _part(OATS, "Hafer Flocken", 60),
+                    _part(SPINACH, "Spinat roh", 80),
+                ),
+                # Own values and no food: unknown, never counted as dairy.
+                _entry("2026-12-15", "12:00", id="d2", kcal=900),
+                # Past the week (today + 7) the meal belongs to no weekly sum.
+                _meal(
+                    "2026-12-19",
+                    "12:00",
+                    _part("bls:M111300", "Milch", 9999, unit="ml"),
+                ),
+            ]
+            service = mp.MealPlanService(_reads(drafts=lambda start, end: drafts))
+            return service.facts()["groups"]["week"]
+
+        found = week(3250)
+        carriers = found["carriers"]
+        # 3250 ml of milk are 13 portions of 250 g: one short of the 14.
+        self.assertEqual(
+            {"target_portions": 14, "known_portions": 13.0, "status": "open"},
+            carriers["dairy"],
+        )
+        # 120 g of salmon are one portion; 400 g of tuna are none.
+        self.assertEqual(
+            {"target_portions": 1, "known_portions": 1.0, "status": "reached"},
+            carriers["oily_fish"],
+        )
+        # Iron carriers are counted in grams (dry lentils as cooked), no target.
+        self.assertEqual(
+            {"meat": 150.0, "legumes": 126.0, "whole_grain": 60.0, "leafy": 80.0},
+            carriers["iron_g"],
+        )
+        self.assertEqual({"entries": 2, "kcal": 1200}, found["unknown"])
+        # A value change flips the status; the unknown meals stay unknown.
+        more = week(3500)
+        self.assertEqual("reached", more["carriers"]["dairy"]["status"])
+        self.assertEqual(14.0, more["carriers"]["dairy"]["known_portions"])
+        self.assertEqual(found["unknown"], more["unknown"])
+        # The 9999 ml past the week count nowhere; no food: nothing reached.
+        empty = mp.MealPlanService(_reads(drafts=lambda start, end: []))
+        none = empty.facts()["groups"]["week"]["carriers"]
+        self.assertEqual("open", none["dairy"]["status"])
+        self.assertEqual(("open", {}), (none["oily_fish"]["status"], none["iron_g"]))
+
+    def test_a_carrier_target_is_reached_by_whole_portions_not_by_rounding(
+        self,
+    ) -> None:
+        def fish(grams: float) -> dict[str, Any]:
+            drafts = [
+                _meal("2026-12-14", "12:00", _part("bls:T410100", "Lachs", grams))
+            ]
+            service = mp.MealPlanService(_reads(drafts=lambda start, end: drafts))
+            return service.facts()["groups"]["week"]["carriers"]["oily_fish"]
+
+        # 114 g are 0.95 portions: open, and never shown as a whole one.
+        self.assertEqual(
+            ("open", 0.9), (fish(114)["status"], fish(114)["known_portions"])
+        )
+        self.assertEqual(
+            ("reached", 1.0), (fish(120)["status"], fish(120)["known_portions"])
+        )
+
+    def test_the_last_seven_days_carry_their_carriers(self) -> None:
+        past = [
+            _meal("2026-12-06", "12:00", _part("bls:M141300", "Joghurt", 300)),
+            _meal("2026-12-03", "12:00", _part("bls:M141300", "Joghurt", 9999)),
+        ]
+        service = mp.MealPlanService(
+            _reads(entries=lambda start, end: [] if start == end else past)
+        )
+        last = service.facts()["groups"]["last_7_days"]["carriers"]
+        self.assertEqual(2.0, last["dairy"]["known_portions"])
+
     def test_a_spread_never_fulfils_the_oil_floor_and_dry_pulses_count_cooked(
         self,
     ) -> None:
@@ -1102,6 +1186,10 @@ class MealPlanServiceTests(unittest.TestCase):
         # The next day holds the default draft (own values): unknown only.
         tomorrow = service.facts()["days"][1]["groups"]
         self.assertEqual(({}, 1), (tomorrow["grams"], tomorrow["unknown"]["entries"]))
+        self.assertEqual(
+            ({"leafy_vegetables_g": 100.0}, {}),
+            (today["carriers"], tomorrow["carriers"]),
+        )
         # The week adds the 5 g fat of tomorrow's draft: 10 of 30.5 g.
         week = service.facts()["groups"]["week"]
         self.assertEqual({"g": 10.0, "share_of_fat_pct": 33}, week["fat_sources"])
@@ -1167,6 +1255,10 @@ class MealPlanServiceTests(unittest.TestCase):
         groups = result["groups"]
         self.assertEqual({"dairy": 200.0, "vegetables": 200.0}, groups["grams"])
         self.assertEqual({"entries": 1, "kcal": 200}, groups["unknown"])
+        # The day's carriers: 200 g of skyr are 1.3 portions of 150 g.
+        self.assertEqual(
+            {"dairy_portions": 1.3, "leafy_vegetables_g": 200.0}, groups["carriers"]
+        )
         # The existing sums stay as they were.
         self.assertEqual(126 + 400 + 200, result["total"]["kcal"])
 
