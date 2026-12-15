@@ -1,4 +1,4 @@
-"""The frequent meals and their one-tap relog (#4915)."""
+"""The relog of stored meals and the week templates (#4915, #5004)."""
 
 from __future__ import annotations
 
@@ -54,62 +54,10 @@ class FrequentMealsTests(unittest.TestCase):
             }
         )
 
-    def test_frequent_first_then_newest_for_the_asked_type_only(self) -> None:
-        for day in ("2026-09-20", "2026-09-21", "2026-09-22"):
-            self.log(day, "Haferflocken", 400)
-        self.log("2026-09-23", "Brot mit Käse", 380)
-        self.log("2026-09-19", "Müsli", 460)
-        self.log("2026-09-18", "Skyr", 120)
-        self.log("2026-09-22", "Pasta", 700, meal_type="lunch")
-        found = self.frequent.read("breakfast")
-        self.assertEqual(found["meal_type"], "breakfast")
-        self.assertEqual(
-            [(item["description"], item["count"]) for item in found["frequent"]],
-            [("Haferflocken", 3), ("Brot mit Käse", 1), ("Müsli", 1)],
-        )
-        self.assertEqual(
-            self.frequent.read("lunch")["frequent"][0]["description"], "Pasta"
-        )
-
-    def test_the_same_name_with_other_values_is_another_meal_and_old_days_do_not_count(
-        self,
-    ) -> None:
-        self.log("2026-09-22", "haferflocken ", 400)
-        self.log("2026-09-23", "Haferflocken", 400)
-        self.log("2026-09-23", "Haferflocken", 450)
-        self.log("2026-06-01", "Alt", 300)
-        found = self.frequent.read("breakfast")["frequent"]
-        self.assertEqual(
-            [(item["kcal"], item["count"]) for item in found], [(400, 2), (450, 1)]
-        )
-
-    def test_previous_counts_the_day_before_the_asked_day(self) -> None:
-        self.log("2026-09-23", "Haferflocken", 400)
-        self.log("2026-09-23", "Banane", 90)
-        self.assertEqual(
-            self.frequent.read("breakfast")["previous"],
-            {"date": "2026-09-23", "count": 2},
-        )
-        self.assertEqual(
-            self.frequent.read("breakfast", "2026-09-22")["previous"],
-            {"date": "2026-09-21", "count": 0},
-        )
-
-    def test_a_draft_meal_is_neither_ranked_counted_nor_copied(self) -> None:
+    def test_a_draft_meal_is_not_copied_by_its_day(self) -> None:
         # #4932: a draft counts nowhere until it is eaten.
         self.log("2026-09-23", "Haferflocken", 400)
         self.log("2026-09-24", "Plan", 500, planned=True)
-        self.log("2026-09-25", "Plan", 500, planned=True)
-        found = self.frequent.read("breakfast")
-        self.assertEqual(
-            [i["description"] for i in found["frequent"]], ["Haferflocken"]
-        )
-        self.assertEqual(found["previous"], {"date": "2026-09-23", "count": 1})
-        # Tomorrow's "previous" is today, which holds only a draft.
-        self.assertEqual(
-            self.frequent.read("breakfast", "2026-09-25")["previous"],
-            {"date": "2026-09-24", "count": 0},
-        )
         with self.assertRaises(AppError):
             self.frequent.relog({"meal_type": "breakfast", "from_date": "2026-09-24"})
         copied = self.frequent.relog(
@@ -122,9 +70,9 @@ class FrequentMealsTests(unittest.TestCase):
 
     def test_a_bad_type_or_date_is_refused(self) -> None:
         with self.assertRaises(AppError):
-            self.frequent.read("brunch")
+            self.frequent.relog({"meal_type": "brunch", "from_date": "2026-09-23"})
         with self.assertRaises(AppError):
-            self.frequent.read("breakfast", "gestern")
+            self.frequent.relog({"meal_type": "breakfast", "from_date": "gestern"})
 
     def test_a_relog_copies_the_stored_entry_with_basis_and_flag_onto_today(
         self,

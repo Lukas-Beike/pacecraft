@@ -74,7 +74,6 @@ handler's docstring. Regenerate it with
 | POST | `/api/nutrition/entry/estimate` | Session + CSRF | after access | Mark a meal's amounts as estimated (restaurant, friends), or clear the mark. |
 | POST | `/api/nutrition/entry/relog` | Session + CSRF | after access | Log a stored meal again, or copy a day's meals of one type. |
 | POST | `/api/nutrition/entry/session` | Session + CSRF | after access | Link a "Vor/Während der Einheit" entry to a Garmin activity, or to none. |
-| GET | `/api/nutrition/frequent` | Session | no | The meals the athlete logs most often as one meal type. |
 | GET | `/api/nutrition/plan/groups` | Session | no | The food groups of the plan week and the new foods of a day's drafts (#4993). The diary asks for it after it drew a day with drafts, so the day's own read (`GET /api/nutrition/day`) stays without the week's group read. Its cost is one read of the week's meals and hints plus one lookup of the foods of that day's drafts in the meal log, bounded by their number: only the meals that name those foods are parsed, not the whole diary's usage. |
 | GET | `/api/nutrition/pot-cook` | Session | no | What is left of one cooked saved pot, for its log dialog (#5000). |
 | POST | `/api/nutrition/pot-cook` | Session + CSRF | after access | Store that a saved pot was cooked today, replacing its earlier cook (#5000). |
@@ -902,7 +901,7 @@ undo references of the new entries, in order.
 
 Errors: 404 "Mahlzeit nicht gefunden."; 404 "An diesem Tag gibt es keine
 Mahlzeit dieser Art."; 400 for a bad date or meal type as in
-`GET /api/nutrition/frequent`; 400 "ids (eine Liste) und planned true sind
+`POST /api/nutrition/entry`; 400 "ids (eine Liste) und planned true sind
 erforderlich."; 400 "Nur erfasste Mahlzeiten lassen sich als Entwurf
 kopieren."; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
 sieben Tagen.".
@@ -920,20 +919,6 @@ Errors: 400 "Ungültige Eintrags-ID."; 404 "Ernährungseintrag nicht gefunden.";
 400 `session_not_found` "Einheit nicht gefunden."; 400 "Eine Einheit kann nur bei
 „Vor/Während der Einheit“ gesetzt werden." for another meal type; 400
 "session_id ist erforderlich." without the key.
-
-### `GET /api/nutrition/frequent`
-
-Request: query `meal_type` (`breakfast`, `lunch`, `dinner` or `snack`) and
-`date` (`YYYY-MM-DD`, default today; the day to log on).
-
-Response: 200 `{"ok": true, "meal_type", "frequent", "previous"}`. `frequent`
-lists at most 3 meals of the last 60 days, each `id` (its latest entry),
-`description`, `kcal` and `count`, the most often logged first, then the
-newest. `previous` is `{"date", "count"}`: the day before `date` and how many
-meals of this type it has (at most 20).
-
-Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
-snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
 
 ### `GET /api/nutrition/plan/groups`
 

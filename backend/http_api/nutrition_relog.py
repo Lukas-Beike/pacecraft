@@ -1,5 +1,5 @@
-"""Authenticated routes for the one-tap relog of frequent meals (#4915), the copy
-of a day into drafts and the week templates (#5004)."""
+"""Authenticated routes for the relog of stored meals, the copy of a day into
+drafts and the week templates (#5004)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from backend.http_api.route_table import Access, Route, RouteRequest
 from backend.nutrition.frequent_meals import FrequentMealsService
 from backend.nutrition.week_templates import WeekTemplateService
 
-FREQUENT_PATH = "/api/nutrition/frequent"
 RELOG_PATH = "/api/nutrition/entry/relog"
 WEEK_TEMPLATES_PATH = "/api/nutrition/week-templates"
 WEEK_TEMPLATES_APPLY_PATH = "/api/nutrition/week-templates/apply"
@@ -23,7 +22,7 @@ def _entry_changes(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class NutritionRelogRoutes:
-    """The frequent meals of a meal type, the copy of stored meals and the week templates."""
+    """The copy of stored meals and the week templates."""
 
     def __init__(
         self,
@@ -35,7 +34,6 @@ class NutritionRelogRoutes:
 
     def routes(self) -> list[Route]:
         return [
-            Route("GET", FREQUENT_PATH, Access.SESSION, self._frequent),
             Route(
                 "POST",
                 RELOG_PATH,
@@ -47,27 +45,6 @@ class NutritionRelogRoutes:
             Route("POST", WEEK_TEMPLATES_PATH, Access.SESSION_CSRF, self._save),
             Route("POST", WEEK_TEMPLATES_APPLY_PATH, Access.SESSION_CSRF, self._apply),
         ]
-
-    def _frequent(self, handler: Any, request: RouteRequest) -> None:
-        """The meals the athlete logs most often as one meal type.
-
-        Request: query `meal_type` (`breakfast`, `lunch`, `dinner` or `snack`) and
-        `date` (`YYYY-MM-DD`, default today; the day to log on).
-
-        Response: 200 `{"ok": true, "meal_type", "frequent", "previous"}`. `frequent`
-        lists at most 3 meals of the last 60 days, each `id` (its latest entry),
-        `description`, `kcal` and `count`, the most often logged first, then the
-        newest. `previous` is `{"date", "count"}`: the day before `date` and how many
-        meals of this type it has (at most 20).
-
-        Errors: 400 "Ungültiger Mahlzeittyp. Erlaubt sind: breakfast, lunch, dinner,
-        snack."; 400 "Ungültiges Datumsformat '{value}'. Erwartet wird YYYY-MM-DD.".
-        """
-        query = request.query
-        found = self._service().read(
-            query.get("meal_type", [""])[0], query.get("date", [""])[0]
-        )
-        handler.send_json(200, {"ok": True, **found})
 
     def _relog(self, handler: Any, _request: RouteRequest) -> None:
         """Log a stored meal again, or copy a day's meals of one type.
@@ -92,7 +69,7 @@ class NutritionRelogRoutes:
 
         Errors: 404 "Mahlzeit nicht gefunden."; 404 "An diesem Tag gibt es keine
         Mahlzeit dieser Art."; 400 for a bad date or meal type as in
-        `GET /api/nutrition/frequent`; 400 "ids (eine Liste) und planned true sind
+        `POST /api/nutrition/entry`; 400 "ids (eine Liste) und planned true sind
         erforderlich."; 400 "Nur erfasste Mahlzeiten lassen sich als Entwurf
         kopieren."; 400 `draft_out_of_range` "Entwürfe gibt es nur für heute bis in
         sieben Tagen.".

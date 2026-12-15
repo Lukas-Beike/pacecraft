@@ -26,7 +26,7 @@ async function startNearBerlinMidnight(page, { storedZone }) {
   };
   await page.route("**/api/bootstrap**", async (route) => { await held; await berlin(route); });
   await page.route("**/api/profile", berlin);
-  for (const area of ["day", "frequent", "plan/groups", "race-week", "shopping"]) {
+  for (const area of ["day", "plan/groups", "race-week", "shopping"]) {
     await page.route(`**/api/nutrition/${area}**`, async (route) => {
       const url = new URL(route.request().url());
       reads.push([area, url.searchParams.get("date")]);
