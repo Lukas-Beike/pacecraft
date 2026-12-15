@@ -293,6 +293,21 @@ def _expected_today(
     )
 
 
+def _training_kcal(
+    rows: Sequence[Mapping[str, Any]],
+    outlined: str | None,
+    planned_kcal: float | None,
+    today: bool,
+) -> float | None:
+    """A day's training energy for the meal plan's energy availability (#4997):
+    the planned units' net kcal, None when one is unpriced; today's at least the
+    sport counted so far, as the day's expected total takes it."""
+    if planned_kcal is None or not today:
+        return planned_kcal
+    row = next((r for r in rows if r["source"] == outlined), None)
+    return max(planned_kcal, ((row or {}).get("split") or {}).get("sport_kcal") or 0)
+
+
 def _comparison(
     errors: Mapping[str, Sequence[float | None]], windows: Sequence[EnergyWindow]
 ) -> tuple[dict[str, float], str | None, dict[str, Any]]:
@@ -899,8 +914,7 @@ def energy_view(
                             day_window.end,
                             n > 0,
                         ),
-                        # The planned units' net kcal, None when one is unpriced (#4997).
-                        "training_kcal": kcal,
+                        "training_kcal": _training_kcal(rows, outlined, kcal, n == 0),
                         **_day_deficit(
                             goal,
                             ceiling,

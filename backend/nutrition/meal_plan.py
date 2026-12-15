@@ -1033,14 +1033,20 @@ def kcal_targets(
 
 
 def energy_facts(
-    view: Mapping[str, Any], day: date, meals: Sequence[Mapping[str, Any]]
+    view: Mapping[str, Any],
+    day: date,
+    meals: Sequence[Mapping[str, Any]],
+    full: bool,
 ) -> dict[str, Any]:
     """The day's energy availability and planned deficit (#4997), from the energy
     view already read for the targets: its ``plan_days`` row (the planned units'
-    net kcal as the training estimate, the goal "lose"'s deficit with its
-    protection) and its body's fat-free mass. ``meals`` are the eaten entries and
-    the drafts that count. A part whose input is unknown is left out: a day
-    without meals has no availability, other goals no deficit."""
+    net kcal as the training estimate, today's with the sport logged so far, the
+    goal "lose"'s deficit with its protection) and its body's fat-free mass.
+    ``meals`` are the eaten entries and the drafts that count. The availability
+    is only for a ``full`` plan day holding a breakfast, a lunch and a dinner
+    (an untyped item typed by its time, as saving it would): a part day would
+    read low. A part whose input is unknown is left out; other goals have no
+    deficit."""
     row = next(
         (
             d
@@ -1050,7 +1056,8 @@ def energy_facts(
         {},
     )
     lean = (view.get("body") or {}).get("lean_mass_kg")
-    intake = _sums(meals)["kcal"] if meals else None
+    kinds = {_meal_type_of(m) for m in meals}
+    intake = _sums(meals)["kcal"] if full and MAIN_MEAL_TYPES <= kinds else None
     found: dict[str, Any] = {}
     availability = day_availability(intake, row.get("training_kcal"), lean)
     if availability:
@@ -1719,7 +1726,7 @@ class MealPlanService:
                     ),
                     "groups": food_groups.group_report(meals[day], hints),
                     "fibre": self._fibre(day, sessions[day], meals[day], races),
-                    **energy_facts(view, day, meals[day]),
+                    **energy_facts(view, day, meals[day], n < FULL_DAYS),
                     **({"target_changed": changed} if changed else {}),
                 }
             )
@@ -1799,7 +1806,9 @@ class MealPlanService:
                 [*items, *eaten],
                 self._reads.race_days(day, day + timedelta(days=1)),
             ),
-            **energy_facts(view, day, [*items, *eaten]),
+            **energy_facts(
+                view, day, [*items, *eaten], day in self._days()[:FULL_DAYS]
+            ),
         }
         if proposed is not None:
             meals = [*proposed, *eaten]

@@ -33,7 +33,7 @@ This turn only; the checks of rule 6i.4, beside the kind meal_planning.
 6i.4d Evening before a long or hard session: a day with evening_before in the pack gets a carbohydrate-rich dinner of at least its carbs_g_min (1.5 g/kg; without a weight carbs_g_min is null: say so), low in fibre and fat; quote evening_carbs from check_meal_plan (dinner items only; below is a note, not a verdict). The day's carbohydrate range stays as it is.
 6i.4e Carriers: reach dairy 14, oily_fish 1 portion a week; iron counts; no blood values or mg.
 6i.4f plan_vs_actual: propose less of what was planned but not eaten; never a score to the athlete.
-6i.4g energy_availability: below_30 on a planned day: say so, raise intake or move the deficit; training energy is an estimate; protected days take no deficit; below_45 is information.
+6i.4g energy_availability: below_30 on a planned day: say so, raise intake or move the deficit; training energy is an estimate; protected days take no deficit; below_45 is information. It appears only on full days holding breakfast, lunch and dinner; absent is unknown, not fine.
 """
 
 

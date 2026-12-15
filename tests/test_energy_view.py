@@ -12,6 +12,7 @@ from typing import Any, cast
 from backend.canonical.vocabulary import ProviderId
 from backend.errors import AppError
 from backend.nutrition import energy_guard
+from backend.nutrition import energy_view as energy_view_module
 from backend.nutrition.diary import DRAFT_DAYS_AHEAD
 from backend.nutrition.energy_balance import (
     DayInputs,
@@ -3095,6 +3096,29 @@ class ExpectedTotalTests(unittest.TestCase):
             expected_total_kcal({"split": split}, latest, 100.0, True, 400.0),
         )
         self.assertIsNone(expected_total_kcal({"split": split}, latest, 100.0, True))
+
+    def test_the_plan_days_training_energy_takes_todays_logged_sport(self) -> None:
+        # #4997: today's training energy is the planned net kcal or the sport
+        # counted so far, whichever is more, as the expected total takes it; the
+        # other days stay planned only, an unpriced unit stays unknown.
+        rows = [
+            {"source": "device", "split": {"sport_kcal": 50}},
+            {"source": "katch_mcardle", "split": {"sport_kcal": 600}},
+        ]
+        training = energy_view_module._training_kcal
+        self.assertEqual(600, training(rows, "katch_mcardle", 177.0, True))
+        self.assertEqual(900.0, training(rows, "katch_mcardle", 900.0, True))
+        self.assertEqual(177.0, training(rows, "katch_mcardle", 177.0, False))
+        self.assertIsNone(training(rows, "katch_mcardle", None, True))
+        self.assertEqual(177.0, training(rows, "own", 177.0, True))
+        # Through the view: today's row carries it, tomorrow's the plan alone.
+        view = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
+            planned_kcal=(177.0, 250.0, 0.0),
+        )  # fmt: skip
+        self.assertEqual(
+            [177.0, 250.0, 0.0], [d["training_kcal"] for d in view["plan_days"]]
+        )
 
     def test_it_is_for_today_and_known_parts_only(self) -> None:
         self.assertIsNone(self.view(None)["expected_total_kcal"])

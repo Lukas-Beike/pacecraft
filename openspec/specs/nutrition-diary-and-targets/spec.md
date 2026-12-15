@@ -583,11 +583,11 @@ The plan pack SHALL carry `plan_vs_actual` (#5006), derived from the change hist
 Evidence: `backend/nutrition/meal_plan.py::plan_counters`, `backend/nutrition/meal_plan.py::plan_vs_actual`, `backend/change_history.py::entity_changes`; `tests/test_nutrition_meal_plan.py`, `tests/test_nutrition.py`.
 
 ### Requirement: Planned energy availability and deficit per day
-Each plan pack day and `check_meal_plan` SHALL carry `energy_availability` (#4997): planned intake less the estimated training energy per kg fat-free mass, `status` below_30 or below_45; and `planned_deficit` with its protection. Unknown inputs SHALL leave it out. "Tag mit Plan" SHALL show both as tiles only when present.
+A full plan day (today to +3) holding breakfast, lunch and dinner, and `check_meal_plan` for such a day, SHALL carry `energy_availability` (#4997): planned intake less the estimated training energy (today's at least the sport so far) per kg fat-free mass, `status` below_30 or below_45; every plan day `planned_deficit` with its protection. Unknown inputs, a part day and a skeleton day SHALL leave availability out. "Tag mit Plan" SHALL show them as tiles only when present.
 
-#### Scenario: Planned day below 30
-- **WHEN** 2,699 kcal are planned against 900 kcal of training and 60 kg fat-free mass
-- **THEN** the day reads 29 kcal/kg, `below_30`, labelled "Training geschätzt".
+#### Scenario: Day without lunch
+- **WHEN** a full day holds a breakfast and a dinner only
+- **THEN** it has no `energy_availability`; with all three meals, 2,699 kcal against 900 kcal training and 60 kg fat-free mass read 29 kcal/kg, `below_30`.
 
 Evidence: `backend/nutrition/meal_plan.py::energy_facts`, `backend/nutrition/energy_guard.py::day_availability`; `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`.
 
