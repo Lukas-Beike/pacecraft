@@ -1,7 +1,7 @@
 const { test, expect } = require("./helpers/today");
 
 // Playwright's messages for a request whose page went away (#3449).
-const GONE = /Response has been disposed|Target page, context or browser has been closed/;
+const GONE = /Response has been disposed|response that was navigated away from|Target page, context or browser has been closed/;
 
 // The source of the usage card stands in its info text, not as a line under the rows (athlete decision, #4723).
 async function expectSource(scope, text) {
@@ -33,6 +33,24 @@ async function shapeEnergy(page, shape) {
   });
 }
 
+// The next energy read the page gets, as its parsed body. The body is read when the response
+// arrives: a response read after a navigation is gone ("navigated away", #5077). A read whose
+// page went away meanwhile counts for nothing and the next one is taken; any other error fails.
+function nextEnergyRead(page) {
+  let read = null;
+  const arrived = page.waitForResponse(async (response) => {
+    if (new URL(response.url()).pathname !== "/api/body/energy") return false;
+    try {
+      read = await response.json();
+      return true;
+    } catch (error) {
+      if (!GONE.test(String(error))) throw error;
+      return false;
+    }
+  });
+  return async () => { await arrived; return read; };
+}
+
 const formulaRow = (source, split, extra = {}) => ({ source, resting_kcal: split.resting_kcal, resting_band_kcal: 200, total_kcal: 2720, total_band_kcal: 210,
   errors_kcal: [], mean_error_kcal: null, pending_parts: [], split, ...extra });
 const GOAL = { goal: "lose", goal_kcal: 300, source: "cunningham", total_kcal: 2720, target_kcal: 2420, eaten_kcal: 1400, remaining_kcal: 1020 };
@@ -54,9 +72,9 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
     // #3723: a provisional estimate, not yet qualified, as the row below counts it.
     learned_everyday: { katch_mcardle: null, cunningham: { kcal: 220, raw_kcal: 220, band_kcal: 180, windows: 2, independent: 1, qualified: false }, checked: null },
     rows: [...data.rows.filter((row) => row.source !== "cunningham"), formulaRow("cunningham", { resting_kcal: 1700, neat_kcal: 250, learned_kcal: 220, learned_band_kcal: 180, learned_provisional: true, sport_kcal: 350, tef_kcal: 200 })] }));
-  const energy = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/body/energy");
+  const energy = nextEnergyRead(page);
   await page.reload();
-  const read = await (await energy).json();
+  const read = await energy();
   // The body fat entered in Körper, named "Lokal" (#3402).
   expect(read.body.source).toBe("entered");
   expect(read.body.label).toBe("Lokal");
@@ -130,15 +148,20 @@ test("@responsive the learned Übriger Alltag is taken over with a receipt and u
   // #3689: offered once it qualifies (here 3 stable windows that share no day).
   const fit = (kcal) => ({ kcal, raw_kcal: kcal, band_kcal: 180, windows: 4, independent: 3, qualified: true });
   await page.route("**/api/body/energy*", async (route) => {
-    const response = await route.fetch();
-    const data = await response.json();
-    const profile = await (await page.request.get("/api/profile")).json();
-    const checked = (profile.profile || profile).learned_everyday_checked || null;
-    // #3723: before the check the row counts it provisionally, after it with its sign.
-    const rows = data.rows.map((row) => (row.source === "katch_mcardle"
-      ? { ...row, split: { ...(row.split || { resting_kcal: 1839, neat_kcal: 220, sport_kcal: 0, tef_kcal: 250, shared: {} }), learned_kcal: 480, learned_band_kcal: 180, learned_provisional: !checked } }
-      : row));
-    await route.fulfill({ response, json: { ...data, rows, outlined: "katch_mcardle", learned_everyday: { katch_mcardle: fit(480), cunningham: fit(330), checked } } });
+    // The test reloads: a read still in flight then needs no answer (#5077, as #4115).
+    try {
+      const response = await route.fetch();
+      const data = await response.json();
+      const profile = await (await page.request.get("/api/profile")).json();
+      const checked = (profile.profile || profile).learned_everyday_checked || null;
+      // #3723: before the check the row counts it provisionally, after it with its sign.
+      const rows = data.rows.map((row) => (row.source === "katch_mcardle"
+        ? { ...row, split: { ...(row.split || { resting_kcal: 1839, neat_kcal: 220, sport_kcal: 0, tef_kcal: 250, shared: {} }), learned_kcal: 480, learned_band_kcal: 180, learned_provisional: !checked } }
+        : row));
+      await route.fulfill({ response, json: { ...data, rows, outlined: "katch_mcardle", learned_everyday: { katch_mcardle: fit(480), cunningham: fit(330), checked } } });
+    } catch (error) {
+      if (!GONE.test(String(error))) throw error;
+    }
   });
   await page.goto("/#nutrition/diary");
   const card = page.locator("#nutritionEnergy [data-energy]");
@@ -594,14 +617,14 @@ test("@responsive the energy goal is set from the diary and priced there", async
   await dialog.getByText("Abnehmen").click();
   try {
     // The save prices the diary card again: the read starts with the click, not with a navigation.
-    const energy = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/body/energy");
+    const energy = nextEnergyRead(page);
     await dialog.getByRole("button", { name: "Speichern" }).click();
     await expect(dialog).toBeHidden();
     await expect(page.locator("#energyGoalRow")).toContainText("Abnehmen, 500 kcal/Tag");
     // #5024: the save shows its receipt with "Rückgängig".
     await expect(page.locator("#toast")).toContainText("Energieziel gespeichert.");
     await expect(page.locator("#toast").getByRole("button", { name: "Rückgängig" })).toBeVisible();
-    const read = await (await energy).json();
+    const read = await energy();
     expect(read.goal).toMatchObject({ goal: "lose", goal_kcal: 500 });
     if (read.goal.remaining_kcal == null) {
       await expect(strip).toHaveText("Noch kein Tagesverbrauch für dein Ziel");
