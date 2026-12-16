@@ -2,6 +2,9 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const { KEY_EXPIRING, KEY_REJECTED, openStart, showKeyNotice, showNotices } = require("./helpers/status-strip");
 
+// Playwright's messages for a request whose page went away (#3449).
+const GONE = /Response has been disposed|response that was navigated away from|Target page, context or browser has been closed/;
+
 // The strip runs on the start view of the fixture, the Tagebuch.
 
 test("@responsive offline and a sync error show one strip", async ({ page, context }) => {
@@ -81,10 +84,15 @@ test.describe("connection banner acknowledgement", () => {
 
   async function withProblems(page, problems) {
     await page.route("**/api/bootstrap*", async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
-      body.provider_freshness = [...(body.provider_freshness || []).filter((item) => !["garmin", "wahoo"].includes(item.provider)), ...problems.list];
-      await route.fulfill({ response, json: body });
+      // The tests reload: a read still in flight then needs no answer (#5077, as #3449).
+      try {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.provider_freshness = [...(body.provider_freshness || []).filter((item) => !["garmin", "wahoo"].includes(item.provider)), ...problems.list];
+        await route.fulfill({ response, json: body });
+      } catch (error) {
+        if (!GONE.test(String(error))) throw error;
+      }
     });
   }
 

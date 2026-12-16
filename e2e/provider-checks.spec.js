@@ -1,6 +1,8 @@
 const { test, expect } = require("@playwright/test");
 const { expandConnections } = require("./helpers/connections");
 
+// Playwright's messages for a request whose page went away (#3449).
+const GONE = /Response has been disposed|response that was navigated away from|Target page, context or browser has been closed/;
 const result = (page, provider) => page.locator(`[data-check-result="${provider}"]`);
 const button = (page, provider) => page.locator(`[data-check-button="${provider}"]`);
 
@@ -38,8 +40,13 @@ test("@responsive Intervals.icu shows the server's last read after a reload and 
   let intervals = { configured: true, state: "configured", running: false, last_error: null, last_used_at: null };
   const posts = [];
   await page.route("**/api/bootstrap**", async (route) => {
-    const response = await route.fetch();
-    return route.fulfill({ json: { ...(await response.json()), intervals } });
+    // The test reloads: a read still in flight then needs no answer (#5077, as #3449).
+    try {
+      const response = await route.fetch();
+      await route.fulfill({ json: { ...(await response.json()), intervals } });
+    } catch (error) {
+      if (!GONE.test(String(error))) throw error;
+    }
   });
   await page.route("**/api/providers/connections", (route) => route.fulfill({ json: { providers: { intervals: { status: "unchecked", checked_at: null } } } }));
   page.on("request", (request) => { if (request.method() === "POST") posts.push(request.url()); });
