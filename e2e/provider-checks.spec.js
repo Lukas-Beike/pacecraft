@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 const { expandConnections } = require("./helpers/connections");
 
 // Playwright's messages for a request whose page went away (#3449).
-const GONE = /Response has been disposed|Target page, context or browser has been closed/;
+const GONE = /Response has been disposed|response that was navigated away from|Target page, context or browser has been closed/;
 const result = (page, provider) => page.locator(`[data-check-result="${provider}"]`);
 const button = (page, provider) => page.locator(`[data-check-button="${provider}"]`);
 

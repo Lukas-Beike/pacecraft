@@ -3,7 +3,7 @@ const AxeBuilder = require("@axe-core/playwright").default;
 const { KEY_EXPIRING, KEY_REJECTED, openStart, showKeyNotice, showNotices } = require("./helpers/status-strip");
 
 // Playwright's messages for a request whose page went away (#3449).
-const GONE = /Response has been disposed|Target page, context or browser has been closed/;
+const GONE = /Response has been disposed|response that was navigated away from|Target page, context or browser has been closed/;
 
 // The strip runs on the start view of the fixture, the Tagebuch.
 
