@@ -786,18 +786,18 @@ function renderNutritionDay(day) {
   // An empty day shows no row of "nicht erfasst" tiles (athlete decision, #3936 G-13).
   const totals = document.querySelector("#nutritionTotals");
   totals.replaceChildren();
-  totals.hidden = !day.entry_count && !drafts.length;
+  totals.hidden = !day.entry_count && !(drafts.length && !day.plan);
   if (day.entry_count) appendNutritionTotals(totals, day);
   appendNutritionMacroNote(totals, Number(day.entries_without_macros) || 0);
   void renderNutritionShopping(day.date);
-  // Draft meals of a meal plan count in no total (#4932): one line under the totals.
-  if (drafts.length) {
+  // Draft meals of a meal plan count in no total (#4932): one line under the totals, unless "Tag mit Plan" names them.
+  if (drafts.length && !day.plan) {
     // Today's drafts past their time without "Gegessen" count nowhere (#5032).
     const planned = drafts.filter((item) => !item.missed).reduce((sum, item) => sum + (Number(item.kcal) || 0), 0);
     totals.append(h("p", "nutrition-draft-total", `Geplant: + ${AppFormat.number(planned, { digits: 0 })} kcal`));
   }
-  // "Tag mit Plan" stands under "Offene Kalorien", the food groups closed above the meals (#5069).
-  document.querySelector("#nutritionPlan").replaceChildren(...(drafts.length && day.plan ? [nutritionPlanTiles(day.plan)] : []));
+  // "Tag mit Plan" stands closed under "Offene Kalorien", the food groups closed above the meals (#5069, #5085).
+  document.querySelector("#nutritionPlan").replaceChildren(...(drafts.length && day.plan ? [nutritionPlanFold(day.plan)] : []));
   document.querySelector("#nutritionGroups").replaceChildren();
   // Drafts stand between the eaten meals by their time (athlete, layout A).
   const cards = [...day.entries.map((item) => [item, nutritionCard(item, false, day.sessions)]), ...drafts.map((item) => [item, nutritionDraftCard(item)])];
@@ -897,12 +897,35 @@ function nutritionPlanTiles(plan) {
     const line = { below_30: "unter 30", below_45: "unter 45" }[ea.status];
     rows.push(["Energieverfügbarkeit", `${AppFormat.number(ea.kcal_per_kg_ffm, { digits: 0 })} kcal/kg`, "geplant", line, "Training geschätzt"]);
   }
-  if (deficit) rows.push(["Defizit geplant", kcal(deficit.kcal), deficit.protected ? "geschützter Tag: kein Defizit" : "kein geschützter Tag"]);
+  if (deficit) rows.push(["Defizit mit Plan", ...nutritionPlanDeficit(deficit, against("kcal"), kcal)]);
   return h("section", { className: "nutrition-plan", "aria-label": "Tag mit Plan" },
-    h("h3", null, "Tag mit Plan"),
     plan.target_changed ? h("p", "tab-sync-detail nutrition-plan-changed", nutritionPlanChangedText(plan.target_changed)) : null,
     ...rows.map(([label, value, ...lines]) => h("div", "nutrition-plan-tile", h("small", null, label), h("strong", null, value ?? "–"), h("small", null, lines.filter(Boolean).join(" · ")))),
     plan.evening_carbs ? h("p", "nutrition-plan-evening", nutritionEveningText(plan.evening_carbs)) : null);
+}
+
+// The deficit the plan yields (#5085): the whole day's target lies the day's deficit below the expected total, so
+// the expected total less eaten and planned is the target's deficit plus what the plan leaves of the target.
+function nutritionPlanDeficit(deficit, check, kcal) {
+  const aim = deficit.protected ? "geschützter Tag: Ziel ohne Defizit" : `Ziel ${kcal(deficit.kcal)} · kein geschützter Tag`;
+  if (check.value == null || !check.target) return ["–", aim];
+  const left = deficit.kcal + check.target - check.value;
+  if (left > 0) return [kcal(left), aim];
+  return ["kein Defizit", left < 0 ? `${kcal(-left)} Überschuss · ${aim}` : aim];
+}
+
+// "Tag mit Plan" closed by default with its state kept as the diary's other blocks (#5085): the row "Offene Kalorien
+// mit Plan" over the tiles, the head naming the distance to the whole day's target and a target changed since planning.
+function nutritionPlanFold(plan) {
+  const check = plan.against_targets?.kcal;
+  const kcal = (value) => `${AppFormat.number(value, { digits: 0 })} kcal`;
+  let distance = null;
+  if (check?.value != null && check.target) {
+    const rest = check.target - check.value;
+    distance = rest < 0 ? `${kcal(-rest)} über Ziel` : `noch ${kcal(rest)}`;
+  }
+  const hint = [distance, plan.target_changed ? "Ziel geändert" : null].filter(Boolean).join(" · ");
+  return diaryFold("plan", "Tag mit Plan", hint, energyPlanGoal(plan), nutritionPlanTiles(plan));
 }
 
 // The evening before a long or hard session (#5060): the dinner's carbohydrate minimum and what the day's dinner

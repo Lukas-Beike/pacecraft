@@ -875,7 +875,6 @@ textarea,
 .shop-row.is-done { opacity: .6; }
 .shop-row.is-done strong { text-decoration: line-through; }
 .nutrition-plan { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.nutrition-plan > h3 { grid-column: 1 / -1; margin: 4px 0 0; color: var(--muted); font-size: .85rem; font-weight: 650; }
 .nutrition-plan > .nutrition-plan-changed { grid-column: 1 / -1; margin: 0; }
 /* Meals per day (#5010): the two counts side by side, one below the other at large text. */
 #mealCountDialog .form-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); }
@@ -1111,12 +1110,15 @@ textarea,
 .energy-week li.is-protected .energy-week-track { background: repeating-linear-gradient(135deg, var(--surface-raised) 0 6px, var(--transparent) 6px 12px); box-shadow: inset 0 0 0 1px var(--line); }
 .energy-week-in { position: absolute; inset: 0 8px; display: flex; align-items: center; font-size: .75rem; white-space: nowrap; overflow: hidden; }
 .energy-week-sub { grid-column: 2; margin-top: 2px; font-size: .75rem; }
-.energy-goal progress { width: 100%; height: 10px; accent-color: var(--energy-intake); border: 0; border-radius: 5px; overflow: hidden; }
+/* Drawn by hand, as Android draws a full native bar green (#5085); over the target orange. */
+.energy-goal progress { width: 100%; height: 10px; appearance: none; background: var(--surface-raised); accent-color: var(--bar, var(--energy-intake)); border: 0; border-radius: 5px; overflow: hidden; }
+.energy-goal progress::-webkit-progress-bar { background: var(--surface-raised); }
+.energy-goal progress::-webkit-progress-value { background: var(--bar, var(--energy-intake)); }
+.energy-goal progress::-moz-progress-bar { background: var(--bar, var(--energy-intake)); }
+.energy-goal.is-over { --bar: var(--orange); }
 .energy-goal-items { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; margin: 0; padding: 0; list-style: none; color: var(--muted); font-size: .85rem; }
-/* The diary between its totals and its meals (#5069): "Offene Kalorien" in two rows, "Tag mit Plan", closed blocks. */
-.energy-goals { display: grid; gap: 12px; margin: 0 0 14px; }
-.energy-goals > .energy-goal { margin: 0; }
-.energy-goals > .energy-goal + .energy-goal { padding-top: 12px; border-top: 1px solid var(--line); }
+/* The diary between its totals and its meals (#5069, #5085): "Offene Kalorien", then closed blocks, "Tag mit Plan" first. */
+.diary-fold > .energy-goal { margin: 0 0 12px; }
 #nutritionEnergy [data-energy] > :last-child { margin-bottom: 0; }
 #nutritionEnergy, #nutritionPlan, #nutritionEnergyMore, #nutritionGroups { display: grid; gap: 14px; max-width: 40rem; }
 #nutritionEnergy:empty, #nutritionPlan:empty, #nutritionEnergyMore:empty, #nutritionGroups:empty { display: none; }
