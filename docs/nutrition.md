@@ -281,3 +281,16 @@ later product changes do not change earlier entries. One named exception
 (athlete, 2026-12-12, #4926): after a saved edit of a product's values, the
 athlete may confirm "Frühere Einträge korrigieren?", which re-prices the earlier
 entries of that product with its new values (see Produkte, "Bearbeiten").
+A second one (athlete, 2026-12-17, #5093): every "Aktualisieren" and
+"Alle aktualisieren" of a product that knows its saturated fat fills that value
+into the earlier entries and saved meals whose snapshot holds the product's
+current other values and basis but no saturated fat (a stored food of an own
+product's EAN counts with it). Only the empty value fills; kcal, macros and every
+known value stay, a snapshot with other values or 0 g fat stays as it is. The
+receipt names the count ("Gesättigte Fettsäuren in 14 früheren Einträgen
+ergänzt.") and its "Rückgängig" also takes the fill back; "Alle aktualisieren"
+adds the count to its status (each entry once), and each product's fill is undone
+in the change history ("Frühere Einträge korrigiert"): it empties exactly the
+values it wrote, in any order, and stops when one of them changed since. A fill
+too large for the change history writes nothing. Nothing goes to Intervals.icu,
+whose day totals carry no saturated fat.

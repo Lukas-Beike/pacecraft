@@ -830,12 +830,25 @@ def build_nutrition(
             )
         )
 
+    def product_reprice() -> ProductRepriceService:
+        return ProductRepriceService(
+            ctx.database(),
+            meal_library_service().component_calculator,
+            utc_now,
+            intervals_push().changed,
+        )
+
+    def refresh_product(product_id: str) -> dict[str, Any]:
+        """A refresh, then its saturated fat into the past meals (#5093)."""
+        result = meal_library_service().refresh_database_food(product_id)
+        return {**result, **product_reprice().fill_saturated_fat(product_id)}
+
     product_refresh = ProductRefreshRunner(
         # Every product, not the first 1000 the list shows.
         lambda: meal_library_service().product_catalog.list_all_products(
             limit=None, counted=False
         ),
-        lambda product_id: meal_library_service().refresh_database_food(product_id),
+        refresh_product,
         lambda: ctx.maintenance,
         utc_now,
         source_timeouts=lambda: off.consecutive_timeouts,
@@ -850,12 +863,7 @@ def build_nutrition(
         product_cleanup=lambda: ProductCleanupService(
             ctx.database(), lambda: ctx.clock.now().date(), utc_now
         ),
-        product_reprice=lambda: ProductRepriceService(
-            ctx.database(),
-            meal_library_service().component_calculator,
-            utc_now,
-            intervals_push().changed,
-        ),
+        product_reprice=product_reprice,
         diary_service=diary_service,
         intervals_push=intervals_push,
         energy_basis=lambda db: (

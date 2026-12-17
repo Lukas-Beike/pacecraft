@@ -6,7 +6,7 @@ import threading
 import unittest
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
@@ -326,6 +326,226 @@ class ProductRepriceTests(unittest.TestCase):
             self.undo([result["change"]])
         self.assertEqual(409, raised.exception.status)
         self.assertEqual(repriced, self.entries())
+
+    def templates(self) -> list[dict[str, Any]]:
+        return self.library.list_templates()
+
+    def build_saturated(self) -> dict[str, Any]:
+        """Skyr logged before its saturated fat was known, in a single meal, a
+        composite meal and a saved meal; meals that must stay as they are."""
+        skyr = self.product("Skyr", fat_g=0.4)
+        hafer = self.product("Haferflocken", kcal=370, carbs_g=60, fat_g=7)
+        single = self.diary.log_product(skyr["id"], 150, "g", meal_date="2026-12-10")
+        bowl = {
+            "meal_type": "breakfast", "description": "Bowl",
+            "components": [
+                {"kind": "local_product", "product_id": skyr["id"], "amount": 200, "unit": "g"},
+                {"kind": "local_product", "product_id": hafer["id"], "amount": 50, "unit": "g"},
+            ],
+        }  # fmt: skip
+        composite = self.diary.log_meal({**bowl, "meal_date": "2026-12-08"})
+        self.library.save_template({**bowl, "name": "Bowl"})
+        self.edit(skyr, fat_g=0.5)
+        # Logged on the fat of 0.5 g: another product state than the product's then.
+        other = self.diary.log_product(skyr["id"], 100, "g", meal_date="2026-12-11")
+        self.edit(skyr, fat_g=0.4, saturated_fat_g=0.3)
+        return {"skyr": skyr, "single": single["id"], "composite": composite["id"],
+                "other": other["id"], "hafer": hafer}  # fmt: skip
+
+    def saturated(self, entry_id: str) -> float | None:
+        return basis_value(
+            self.diary.get_meal(entry_id)["nutrition_basis"], "saturated_fat_g"
+        )
+
+    def test_a_fill_gives_saturated_fat_only_to_the_same_product_state(self) -> None:
+        ids = self.build_saturated()
+        before = self.entries()
+        result = self.reprice.fill_saturated_fat(ids["skyr"]["id"])
+        self.assertEqual(
+            {ids["single"], ids["composite"]}, set(result["saturated_entries"])
+        )
+        after = self.entries()
+        # 0.3 g per 100 g, counted for 150 g; in the Bowl Haferflocken stays unknown.
+        single = after[ids["single"]]["nutrition_basis"]
+        self.assertEqual(
+            (0.3, 150), (single["product"]["saturated_fat_g"], single["amount"])
+        )
+        self.assertEqual(0.5, self.saturated(ids["single"]))
+        components = after[ids["composite"]]["nutrition_basis"]["components"]
+        self.assertEqual(
+            [0.3, None],
+            [c["nutrition_basis"]["product"]["saturated_fat_g"] for c in components],
+        )
+
+        def kept(entry: dict[str, Any]) -> dict[str, Any]:
+            return {
+                k: v
+                for k, v in entry.items()
+                if k not in {"nutrition_basis", "updated_at"}
+            }
+
+        # kcal, macros and every other value stay; only the empty place filled.
+        for key in ("single", "composite"):
+            self.assertEqual(kept(before[ids[key]]), kept(after[ids[key]]))
+        # Logged on another fat: its saturated fat stays unknown.
+        self.assertEqual(before[ids["other"]], after[ids["other"]])
+        self.assertIsNone(self.saturated(ids["other"]))
+        # The saved meal holds the same snapshot and fills too; a log of it then counts.
+        (template,) = self.templates()
+        self.assertEqual(
+            0.3,
+            template["nutrition_basis"]["components"][0]["nutrition_basis"]["product"][
+                "saturated_fat_g"
+            ],
+        )
+        self.assertEqual(
+            {"saturated_entries": [], "saturated_change": None},
+            self.reprice.fill_saturated_fat(ids["skyr"]["id"]),
+        )
+        self.assertEqual([], self.client.puts)
+
+    def test_a_fill_keeps_a_known_value_and_a_meal_without_fat(self) -> None:
+        skyr = self.product("Skyr", fat_g=0)
+        quark = self.product("Quark", fat_g=0.2, saturated_fat_g=0.1)
+        lean = self.diary.log_product(skyr["id"], 100, "g", meal_date="2026-12-10")
+        known = self.diary.log_product(quark["id"], 100, "g", meal_date="2026-12-10")
+        self.edit(skyr, saturated_fat_g=0)
+        self.edit(quark, saturated_fat_g=0.15)
+        before = self.entries()
+        for product in (skyr, quark):
+            self.assertEqual(
+                [], self.reprice.fill_saturated_fat(product["id"])["saturated_entries"]
+            )
+        self.assertEqual(before, self.entries())
+        self.assertEqual(
+            (0.0, 0.1), (self.saturated(lean["id"]), self.saturated(known["id"]))
+        )
+
+    def test_a_fill_reaches_database_meals_and_the_food_of_an_own_ean(self) -> None:
+        drink = self.diary.log_meal({
+            "meal_date": "2026-12-10", "meal_type": "snack", "description": "Drink",
+            "food_ingredients": [{"food_id": FOOD_ID, "amount": 200, "unit": "g"},
+                                 {"food_id": OTHER_FOOD["id"], "amount": 100, "unit": "g"}],
+        })  # fmt: skip
+        own = self.product(
+            "Haferdrink eigen", barcode="4000000000017",
+            kcal=50, carbs_g=11, protein_g=0.3, fat_g=0.1,
+        )  # fmt: skip
+        with self.manager.unit_of_work() as db:
+            stored = FoodDatabaseEntryRepository().get(db, FOOD_ID)
+            assert stored is not None
+            FoodDatabaseEntryRepository().upsert(
+                db,
+                {**stored, "per_100": {**stored["per_100"], "saturated_fat_g": 0.05}},
+                "2026-12-12",
+            )
+        # The own product's refresh re-checked the stored food of its EAN.
+        result = self.reprice.fill_saturated_fat(own["id"])
+        self.assertEqual([drink["id"]], result["saturated_entries"])
+        ingredients = self.entries()[drink["id"]]["nutrition_basis"]["ingredients"]
+        self.assertEqual(
+            [0.05, None],
+            [item["per_100"].get("saturated_fat_g") for item in ingredients],
+        )
+        self.assertEqual(200, self.entries()[drink["id"]]["kcal"])
+
+    def test_one_undo_takes_a_fill_back_from_meals_and_saved_meals(self) -> None:
+        ids = self.build_saturated()
+        before, templates = self.entries(), self.templates()
+        change = self.reprice.fill_saturated_fat(ids["skyr"]["id"])["saturated_change"]
+        self.assertNotEqual(templates, self.templates())
+        self.undo([change])
+        self.assertEqual(
+            {key: {k: v for k, v in entry.items() if k != "updated_at"}
+             for key, entry in before.items()},
+            {key: {k: v for k, v in entry.items() if k != "updated_at"}
+             for key, entry in self.entries().items()},
+        )  # fmt: skip
+        self.assertEqual(templates, self.templates())
+        # A fill changes no total Intervals.icu receives, nor does its undo.
+        self.assertEqual([], self.client.puts)
+
+    def test_fills_of_two_products_in_one_meal_are_undone_each_on_its_own(
+        self,
+    ) -> None:
+        ids = self.build_saturated()
+        hafer = ids["hafer"]
+        self.edit(hafer, saturated_fat_g=1.2)
+        skyr = self.reprice.fill_saturated_fat(ids["skyr"]["id"])
+        oats = self.reprice.fill_saturated_fat(hafer["id"])
+        # The Bowl counts in both fills; a run names each meal once.
+        self.assertEqual([ids["composite"]], oats["saturated_entries"])
+        (template,) = self.templates()
+        # A later edit of the saved meal stays through the undo.
+        self.library.save_template({"id": template["id"], "description": "Anders"})
+        self.undo([skyr["saturated_change"]])  # the older fill, undone first
+
+        def bowl(parts: list[dict[str, Any]]) -> list[float | None]:
+            return [p["nutrition_basis"]["product"]["saturated_fat_g"] for p in parts]
+
+        meal = self.entries()[ids["composite"]]["nutrition_basis"]["components"]
+        self.assertEqual([None, 1.2], bowl(meal))
+        (template,) = self.templates()
+        self.assertEqual([None, 1.2], bowl(template["nutrition_basis"]["components"]))
+        self.assertEqual("Anders", template["description"])
+        self.undo([oats["saturated_change"]])
+        meal = self.entries()[ids["composite"]]["nutrition_basis"]["components"]
+        self.assertEqual([None, None], bowl(meal))
+
+    def test_an_undo_of_a_fill_never_empties_a_component_moved_into_its_place(
+        self,
+    ) -> None:
+        skyr = self.product("Skyr", fat_g=0.4)
+        quark = self.product("Quark", fat_g=0.4, saturated_fat_g=0.3)
+        bowl = self.diary.log_meal({
+            "meal_date": "2026-12-10", "meal_type": "breakfast", "description": "Bowl",
+            "components": [
+                {"kind": "local_product", "product_id": skyr["id"], "amount": 100, "unit": "g"},
+                {"kind": "local_product", "product_id": quark["id"], "amount": 100, "unit": "g"},
+            ],
+        })  # fmt: skip
+        self.edit(skyr, saturated_fat_g=0.3)
+        change = self.reprice.fill_saturated_fat(skyr["id"])["saturated_change"]
+        # Skyr leaves the meal: Quark, with the same value, moves to its place.
+        entry = self.diary.get_meal(bowl["id"])
+        basis = entry["nutrition_basis"]
+        with self.manager.unit_of_work() as db:
+            NutritionRepository(NOW.isoformat).update(
+                db,
+                bowl["id"],
+                {
+                    **entry,
+                    "nutrition_basis": {**basis, "components": basis["components"][1:]},
+                },
+            )
+        with self.assertRaises(AppError) as raised:
+            self.undo([change])
+        self.assertEqual(409, raised.exception.status)
+        (part,) = self.diary.get_meal(bowl["id"])["nutrition_basis"]["components"]
+        self.assertEqual(0.3, part["nutrition_basis"]["product"]["saturated_fat_g"])
+
+    def test_a_fill_too_large_for_the_history_writes_nothing(self) -> None:
+        ids = self.build_saturated()
+        before, templates = self.entries(), self.templates()
+        too_large = AppError(400, "x", reason="change_history_limit")
+        with patch.object(self.reprice, "_record", side_effect=too_large):
+            self.assertEqual(
+                {"saturated_entries": [], "saturated_change": None},
+                self.reprice.fill_saturated_fat(ids["skyr"]["id"]),
+            )
+        self.assertEqual((before, templates), (self.entries(), self.templates()))
+
+    def test_an_undo_of_a_fill_stops_when_a_filled_value_changed_since(self) -> None:
+        ids = self.build_saturated()
+        change = self.reprice.fill_saturated_fat(ids["skyr"]["id"])["saturated_change"]
+        # The athlete corrects Skyr's saturated fat and the past meals with it.
+        self.edit(ids["skyr"], saturated_fat_g=0.2)
+        self.reprice.run({"id": ids["skyr"]["id"], "confirmed": True})
+        corrected = self.entries()
+        with self.assertRaises(AppError) as raised:
+            self.undo([change])
+        self.assertEqual(409, raised.exception.status)
+        self.assertEqual(corrected, self.entries())
 
     def undo(self, changes: list[dict[str, str]]) -> None:
         records = {"nutrition_product_reprice": self.reprice}

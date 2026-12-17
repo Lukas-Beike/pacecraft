@@ -361,6 +361,18 @@ class RefreshAllRunnerTests(unittest.TestCase):
                 run.start()
                 self.assertEqual(1, finished(run)[key])
 
+    def test_the_run_counts_the_past_meals_given_saturated_fat(self) -> None:
+        # #5093: each refresh names the meals its fill reached; a meal holding
+        # two refreshed products counts once.
+        listed = [{"id": "off:1", "origin": "off"}, {"id": "off:2", "origin": "off"}]
+        filled = {"off:1": ["bowl", "skyr"], "off:2": ["bowl"]}
+        run = runner(
+            lambda: listed,
+            lambda id: {"food": {"per_100": {}}, "saturated_entries": filled[id]},
+        )
+        self.assertEqual(0, run.start()["saturated_filled"])
+        self.assertEqual(2, finished(run)["saturated_filled"])
+
     def test_a_stopped_runner_starts_nothing(self) -> None:
         run = runner(lambda: [{"id": "off:1", "origin": "off"}], lambda _id: {})
         run.stop()
