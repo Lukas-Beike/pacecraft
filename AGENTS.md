@@ -13,9 +13,9 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
 - Preserve all athlete data, including records, snapshots, settings, and sync
   state.
 - Upgrades start only at the baseline or a later released schema. Production
-  runs v42 since release 3.0.23 (releases in
+  runs v42 since release 3.0.23 (releases:
   `docs/schema-history.md`); the frozen
-  baseline fixture is v26 (release 2.0.5), v27 to v41 are accepted by their
+  baseline fixture is v26 (release 2.0.5), v27 to v41 are accepted by
   frozen digests, and v42 is the current schema. Older schemas are refused
   unchanged, and release 2.0.5 opens v21 to v25 databases or backups first.
   Keep one frozen baseline fixture and one
@@ -32,8 +32,9 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   earlier releases' recovery copies and marker files (athlete, 2026-11-20,
   #3760); v35 deletes Coach conversations, provider state and usage (athlete,
   2026-11-30/12-07, #4404); v36 deletes training tables (athlete, 2026-12-09,
-  #4866); confirmed product corrections rewrite past diary snapshots and
-  draft meals of past days expire (athlete, 2026-12-12, #4926, #4932).
+  #4866); confirmed product corrections rewrite past diary snapshots, refreshes
+  fill empty saturated fat and past days' draft meals expire (athlete,
+  2026-12-12/17, #4926, #4932, #5093).
 
 ## Important boundaries
 
@@ -75,12 +76,12 @@ Keep it standalone on a trusted LAN/private VPN, never directly on the internet.
   Pass dependencies explicitly; keep transactions with the owning use case.
   Moving helpers alone is not extraction. Preserve behavior and verify focused
   tests; reduce legacy code through ownership, not formatting or line limits.
-- The domain and cross-cutting owners are listed in
+- Domain and cross-cutting owners are listed in
   [backend/AGENTS.md](backend/AGENTS.md); extend a cohesive owner first.
 - Apply scoped [backend](backend/AGENTS.md), [frontend](public/AGENTS.md),
   [test](tests/AGENTS.md), [browser fixture](e2e/AGENTS.md) and
   [CI/release](.github/AGENTS.md) instructions in their directories.
-- Keep `README.md` and the `docs/` files it links consistent with changed
+- Keep `README.md` and its linked `docs/` files consistent with changed
   user-visible/configuration behavior.
 
 ## Behaviour requirements
@@ -155,7 +156,7 @@ scans outgoing commits for secrets and runs the quality ratchet; never bypass ei
   with the Codex Security plugin or `--auth chatgpt`; no API key or GitHub
   Actions workflow.
 
-Run from the repository root the tests the change affects (commands are in
+Run from the repository root the tests the change affects (commands:
 [tests](tests/AGENTS.md)); CI runs the full suite on every
 PR; run it locally only on a selector fallback, to reproduce a CI
 failure, or when asked. Tests use temporary data and mocked services, never real

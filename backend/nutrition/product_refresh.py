@@ -106,10 +106,12 @@ class ProductRefreshRunner:
         self._thread: threading.Thread | None = None
         self._state: dict[str, Any] = {"running": False}
         self._drift: dict[str, list[dict[str, Any]]] = {}
+        self._saturated: set[str] = set()
 
     def state(self) -> dict[str, Any]:
         """``running``, ``total``, ``done`` and the counts of the current or last
-        run, with ``drifting`` (the products whose values differ from Open Food Facts)."""
+        run, with ``drifting`` (the products whose values differ from Open Food Facts)
+        and ``saturated_filled`` (the past meals given saturated fat, #5093)."""
         with self._lock:
             return dict(self._state)
 
@@ -133,8 +135,10 @@ class ProductRefreshRunner:
                 "skipped": skipped,
                 "drifting": 0,
                 "unchecked": 0,
+                "saturated_filled": 0,
             }
             self._drift = {}
+            self._saturated = set()
             self._thread = self._thread_factory(
                 target=self._run, args=(targets,), name="product-refresh", daemon=True
             )
@@ -187,6 +191,10 @@ class ProductRefreshRunner:
         except Exception as error:  # noqa: BLE001 - one product never stops the run
             _LOGGER.warning("product refresh failed: %s", type(error).__name__)
             return "failed", self._pace_seconds
+        with self._lock:
+            # The past meals given saturated fat (#5093), each once.
+            self._saturated.update(result.get("saturated_entries", ()))
+            self._state["saturated_filled"] = len(self._saturated)
         if "drift" in result:
             with self._lock:
                 if result["drift"] is None:

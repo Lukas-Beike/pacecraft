@@ -436,6 +436,9 @@ def audit_projection_fields(entity_type: str) -> set[str]:
             "product_id",
             "repriced_at",
             "entries",
+            # A saturated-fat fill also rewrites saved meals (#5093).
+            "templates",
+            "filled",
         },
         "body_entry": {"date", "value"},
         "first_threshold": {"date", "sport", "value", "origin", "estimate"},
@@ -575,6 +578,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
     # #4916: the cooked weight of a batch meal's whole pot.
     # #4993: the star and "nicht vorschlagen" of a saved meal.
     "nutrition_template": (("cooked_weight_g",), ("favorite", "not_suggest")),
+    # #5093: a saturated-fat fill's saved meals and its mark.
+    "nutrition_product_reprice": (("templates", "filled"),),
 }
 
 

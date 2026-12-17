@@ -1427,7 +1427,9 @@ class NutritionPostRoutes:
 
         Response: 200 for an own product: `{"ok": true, "product", "notice", "change"}`
         (`change` only when fields were filled); for a database food: `{"ok": true,
-        "food"}` with `missing_fields` and a `notice` when a source was skipped.
+        "food"}` with `missing_fields` and a `notice` when a source was skipped. Both
+        carry `saturated_filled`, the past meals given its saturated fat, and
+        `saturated_change`, that fill's undo reference or null (#5093).
 
         Errors: 409 `nutrition_product_archived` "Archivierte Produkte werden nicht
         aktualisiert."; 400 `nutrition_product_barcode_missing` "Zum Aktualisieren
@@ -1438,10 +1440,16 @@ class NutritionPostRoutes:
         werden."
         """
         payload = _read_object(handler)
+        product_id = str(payload.get("id") or "")
         with change_history.collect_changes() as changes:
-            result = self._meal_library_service().refresh_database_food(
-                str(payload.get("id") or "")
-            )
+            result = self._meal_library_service().refresh_database_food(product_id)
+        if self._product_reprice is not None:
+            # Its saturated fat into the past meals, with its own undo (#5093).
+            fill = self._product_reprice().fill_saturated_fat(product_id)
+            result |= {
+                "saturated_filled": len(fill["saturated_entries"]),
+                "saturated_change": fill["saturated_change"],
+            }
         # The drift of #4923 belongs to the refresh-all run, not to this route.
         result = {key: value for key, value in result.items() if key != "drift"}
         handler.send_json(200, {**result, **_change(changes, PRODUCT_ENTITY)})
