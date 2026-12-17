@@ -1384,7 +1384,8 @@ async function refreshNutritionProduct(product, button) {
     if (generation !== state.sessionGeneration) return;
     await reloadNutritionProducts({ refresh: true });
     if (generation !== state.sessionGeneration) return;
-    showNutritionReceipt(status, [`„${product.name}“ aktualisiert.`, result.notice || result.food?.notice].filter(Boolean).join(" "), result.change, () => reloadNutritionProducts({ refresh: true }));
+    // #5093: the past meals given its saturated fat share the receipt's undo.
+    showNutritionReceipt(status, [`„${product.name}“ aktualisiert.`, nutritionSaturatedFilled(result.saturated_filled), result.notice || result.food?.notice].filter(Boolean).join(" "), [result.change, result.saturated_change], () => reloadNutritionProducts({ refresh: true }));
   } catch (error) {
     if (generation !== state.sessionGeneration) return;
     status.textContent = error.reason === "nutrition_product_barcode_missing"
@@ -1522,10 +1523,16 @@ async function runNutritionReprice() {
 
 let nutritionRefreshAllTimer = null;
 
+function nutritionSaturatedFilled(count, end = ".") {
+  if (!count || count <= 0) return "";
+  return `Gesättigte Fettsäuren in ${count} ${count === 1 ? "früheren Eintrag" : "früheren Einträgen"} ergänzt${end}`;
+}
+
 function nutritionRefreshAllReceipt(run) {
   const verb = run.drifting === 1 ? "weicht" : "weichen";
   const drifting = run.drifting > 0 ? ` · ${run.drifting} ${verb} von Open Food Facts ab` : "";
-  const counts = `${run.filled} ergänzt, ${run.unchanged} unverändert, ${run.skipped} ohne EAN übersprungen, ${run.failed} fehlgeschlagen${drifting}`;
+  const saturated = run.saturated_filled > 0 ? ` · ${nutritionSaturatedFilled(run.saturated_filled, "")}` : "";
+  const counts = `${run.filled} ergänzt, ${run.unchanged} unverändert, ${run.skipped} ohne EAN übersprungen, ${run.failed} fehlgeschlagen${drifting}${saturated}`;
   // #3475: a run stops after repeated Open Food Facts timeouts; the rest keeps its values.
   if (run.stopped === "food_database_timeout") return `Open Food Facts antwortet gerade nicht. Angehalten nach ${run.done} / ${run.total}: ${counts}. Die übrigen Produkte bleiben unverändert.`;
   return `Alle aktualisiert: ${counts}.`;

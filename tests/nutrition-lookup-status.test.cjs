@@ -237,7 +237,7 @@ test("product editor follows the barcode result before the product lists", () =>
 });
 
 // The product page: one merged list in two sections (#2267).
-const LIST_FUNCTIONS = ["clearNutritionOnlineSearch", "nutritionOnlineQuery", "showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "nutritionFlagButton", "nutritionNotSuggestButton", "nutritionProductMarkButtons", "nutritionGroupChip", "nutritionNotSuggestChip", "NUTRITION_FOOD_GROUPS", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
+const LIST_FUNCTIONS = ["clearNutritionOnlineSearch", "nutritionOnlineQuery", "showNutritionProductActions", "noNutritionProductsText", "nutritionNumber", "NUTRITION_FIELD_NAMES", "NUTRITION_SOURCE_NAMES", "NUTRITION_PRODUCT_SECTIONS", "nutritionProductSectionsOpen", "nutritionProductSearchShown", "nutritionProductSectionsBeforeSearch", "nutritionIsDatabaseProduct", "nutritionMissingFields", "nutritionProductDate", "nutritionOriginText", "nutritionIncompleteMark", "NUTRITION_AUDIT_FIELDS", "nutritionAuditTexts", "nutritionRefreshAllReceipt", "nutritionSaturatedFilled", "nutritionProductSection", "nutritionUsageCount", "nutritionShortDay", "nutritionLastUseText", "nutritionProductSizes", "nutritionProductCard", "renderNutritionProducts", "nutritionProductActionButton", "appendNutritionProductActions", "nutritionFavoriteButton", "nutritionFlagButton", "nutritionNotSuggestButton", "nutritionProductMarkButtons", "nutritionGroupChip", "nutritionNotSuggestChip", "NUTRITION_FOOD_GROUPS", "normalizeNutritionProduct", "nutritionDatabaseSource", "handleNutritionRoute"];
 const OWN = { id: "own-1", name: "Whey", brand: "Fixture", barcode: "4000000000017", basis_amount: 100, basis_unit: "g", origin: "own", fetched_at: null, favorite: 1, kcal: 380, carbs_g: 5, protein_g: 72, fat_g: 6, sugar_g: 2, fiber_g: 1, salt_g: 0.1, missing_fields: [] };
 const FOOD = { id: "off:4006381333931", name: "Haferdrink", brand: "Beispiel", barcode: "4006381333931", basis_amount: 100, basis_unit: "ml", origin: "open_food_facts", source: "open_food_facts", fetched_at: "2026-10-01T08:00:00+00:00", favorite: 0, kcal: 46, carbs_g: 6.7, protein_g: 1, fat_g: 1.5, sugar_g: null, fiber_g: 0, salt_g: null, missing_fields: ["sugar_g", "salt_g"] };
 
@@ -364,6 +364,10 @@ test("the refresh-all status line counts the products that differ from Open Food
   assert.equal(context.nutritionRefreshAllReceipt({ ...run, drifting: 0 }), context.nutritionRefreshAllReceipt(run));
   assert.match(context.nutritionRefreshAllReceipt({ ...run, drifting: 3 }), /0 fehlgeschlagen · 3 weichen von Open Food Facts ab\.$/);
   assert.match(context.nutritionRefreshAllReceipt({ ...run, drifting: 1 }), / · 1 weicht von Open Food Facts ab\.$/);
+  // #5093: the past meals that got the refreshed saturated fat.
+  assert.match(context.nutritionRefreshAllReceipt({ ...run, saturated_filled: 42 }), /0 fehlgeschlagen · Gesättigte Fettsäuren in 42 früheren Einträgen ergänzt\.$/);
+  assert.equal(context.nutritionSaturatedFilled(1), "Gesättigte Fettsäuren in 1 früheren Eintrag ergänzt.");
+  assert.equal(context.nutritionSaturatedFilled(0), "");
 });
 
 test("a product without a known unit cannot be used, and its date is the local day", () => {
@@ -402,11 +406,11 @@ test("a stored database entry keeps its id, a live hit loses it", () => {
 function actionContext(responses) {
   const calls = [];
   const status = new FakeElement();
-  const context = extractFunctions("nutrition.js", ["nutritionIsDatabaseProduct", "reloadNutritionProducts", "showNutritionProductError", "refreshNutritionProduct", "deleteNutritionProduct"], {
+  const context = extractFunctions("nutrition.js", ["nutritionIsDatabaseProduct", "reloadNutritionProducts", "showNutritionProductError", "nutritionSaturatedFilled", "refreshNutritionProduct", "deleteNutritionProduct"], {
     document: { querySelector: () => status },
     api: async (url, options) => { calls.push([url, JSON.parse(options.body)]); const response = responses[url]; if (response instanceof Error) throw response; return response || {}; },
     requestConfirmation: async (question) => { calls.push(["confirm", question]); return true; },
-    showNutritionReceipt: (_status, message) => { status.textContent = message; },
+    showNutritionReceipt: (_status, message, change) => { status.textContent = message; status.changes = change; },
     loadNutritionProducts: async () => {},
     state: { sessionGeneration: 1 },
   });
@@ -448,6 +452,15 @@ test("a re-check shows the outcome the server reports", async () => {
   const { context, status } = actionContext({ "/api/nutrition/products/database/refresh": { ok: true, notice: "Nichts zu ergänzen." } });
   await context.refreshNutritionProduct({ id: "off:1", name: "Haferdrink", origin: "open_food_facts" }, new FakeElement("button"));
   assert.equal(status.textContent, "„Haferdrink“ aktualisiert. Nichts zu ergänzen.");
+});
+
+test("a re-check names the past entries given saturated fat, with one undo for both changes (#5093)", async () => {
+  const product = { id: "p1", after_hash: "a" };
+  const fill = { id: "f1", after_hash: "b" };
+  const { context, status } = actionContext({ "/api/nutrition/products/database/refresh": { ok: true, change: product, saturated_filled: 14, saturated_change: fill } });
+  await context.refreshNutritionProduct({ id: "off:1", name: "Haferdrink", origin: "open_food_facts" }, new FakeElement("button"));
+  assert.equal(status.textContent, "„Haferdrink“ aktualisiert. Gesättigte Fettsäuren in 14 früheren Einträgen ergänzt.");
+  assert.equal(JSON.stringify(status.changes), JSON.stringify([product, fill]));
 });
 
 test("a product card names its last use, or that it was never used and since when (#3444)", () => {

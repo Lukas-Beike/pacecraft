@@ -1098,7 +1098,9 @@ id (`off:...` or `yazio:...`). Only empty fields are filled; known values stay.
 
 Response: 200 for an own product: `{"ok": true, "product", "notice", "change"}`
 (`change` only when fields were filled); for a database food: `{"ok": true,
-"food"}` with `missing_fields` and a `notice` when a source was skipped.
+"food"}` with `missing_fields` and a `notice` when a source was skipped. Both
+carry `saturated_filled`, the past meals given its saturated fat, and
+`saturated_change`, that fill's undo reference or null (#5093).
 
 Errors: 409 `nutrition_product_archived` "Archivierte Produkte werden nicht
 aktualisiert."; 400 `nutrition_product_barcode_missing` "Zum Aktualisieren

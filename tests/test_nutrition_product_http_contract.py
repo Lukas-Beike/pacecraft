@@ -141,6 +141,43 @@ class NutritionProductHttpContractTests(unittest.TestCase):
         )
         self.handler.send_json.assert_called_once_with(200, result)
 
+    def test_a_refresh_then_fills_the_saturated_fat_of_its_past_meals(self):
+        # #5093: after the refresh, the product's saturated fat goes into its past meals.
+        reprice = Mock()
+        reprice.fill_saturated_fat.return_value = {
+            "saturated_entries": ["e1", "e2", "e3"],
+            "saturated_change": {"id": "c1"},
+        }
+        routes = NutritionPostRoutes(
+            diary_service=lambda: self.diary,
+            meal_library_service=lambda: self.meal_library,
+            product_reprice=lambda: reprice,
+        )
+        self.handler.read_json.return_value = {"id": "off:1"}
+        self.meal_library.refresh_database_food.return_value = {"ok": True}
+        dispatch_route(
+            routes,
+            self.handler,
+            "/api/nutrition/products/database/refresh",
+            method="POST",
+        )
+        reprice.fill_saturated_fat.assert_called_once_with("off:1")
+        self.handler.send_json.assert_called_once_with(
+            200, {"ok": True, "saturated_filled": 3, "saturated_change": {"id": "c1"}}
+        )
+        # A failed refresh fills nothing.
+        self.handler.reset_mock()
+        reprice.reset_mock()
+        self.meal_library.refresh_database_food.side_effect = AppError(502, "x")
+        with self.assertRaises(AppError):
+            dispatch_route(
+                routes,
+                self.handler,
+                "/api/nutrition/products/database/refresh",
+                method="POST",
+            )
+        reprice.fill_saturated_fat.assert_not_called()
+
     def test_reprice_previews_by_query_and_runs_only_on_a_body(self):
         # #4926: the GET reads, the POST hands the body to the run, which checks the confirmation.
         reprice = Mock()

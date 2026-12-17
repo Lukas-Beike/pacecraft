@@ -18,10 +18,18 @@ transaction that rewrites them, and marks every changed day for the Intervals.ic
 totals like any edit of an old meal. The run is one change-history entry of
 ``ENTITY_TYPE`` holding the earlier meals, so one undo puts them all back; it
 stays in the key-value store until it is undone.
+
+``fill_saturated_fat`` is the second, narrower rewrite (athlete, 2026-12-17,
+#5093): after a refresh it gives the empty saturated fat of the product's past
+meals and saved meals the product's value, where the snapshot holds the
+product's current other values and basis (the same product state); kcal,
+macros and every known value stay. It runs on every refresh, without asking,
+and is recorded as a run of the places it filled.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import uuid
 from collections.abc import Callable, Iterable, Mapping
@@ -29,11 +37,13 @@ from typing import Any, Final, NamedTuple
 
 from backend import change_history
 from backend.db.repositories import (
+    CORE_NUTRIENT_COLUMNS,
     NUTRIENT_COLUMNS,
     FoodDatabaseEntryRepository,
     KeyValueRepository,
     NutritionProductRepository,
     NutritionRepository,
+    NutritionTemplateRepository,
 )
 from backend.errors import AppError
 from backend.nutrition.components import PRODUCT_NOT_FOUND, MealComponentCalculator
@@ -42,6 +52,7 @@ from backend.nutrition.food_database import NUTRIENTS
 
 ENTITY_TYPE: Final = "nutrition_product_reprice"
 _RUN_PREFIX: Final = "nutrition_product_reprice:"
+_SATURATED: Final = "saturated_fat_g"
 _STALE: Final = "Ein Eintrag wurde inzwischen weiter geändert; Undo wurde abgebrochen."
 _TOO_MANY: Final = "Die Korrektur ist zu groß, um sie rückgängig machen zu können."
 
@@ -79,6 +90,7 @@ class ProductRepriceService:
         self._products = NutritionProductRepository()
         self._foods = FoodDatabaseEntryRepository()
         self._key_values = KeyValueRepository(now)
+        self._templates = NutritionTemplateRepository()
 
     def preview(self, product_id: Any) -> dict[str, Any]:
         """The meals a run would correct, newest first, with their kcal change."""
@@ -133,39 +145,114 @@ class ProductRepriceService:
                         "sync_state": "local",
                     },
                 )
-                entries.append(
-                    {
-                        "id": item.entry["id"],
-                        "before": item.entry,
-                        "after_hash": change_history.audit_hash(_projection(after)),
-                    }
-                )
-            operation_id = str(uuid.uuid4())
-            run = {
-                "operation_id": operation_id,
-                "product_id": product_id,
-                "repriced_at": self._now(),
-                "entries": entries,
-            }
-            # A field over the history's size limit would be dropped, and the undo with it.
-            kept = change_history.audit_projection(ENTITY_TYPE, run) or {}
-            if kept.get("entries") != entries:
-                raise AppError(400, _TOO_MANY, reason="change_history_limit")
-            self._prune_runs(db)
-            self._key_values.set(db, _RUN_PREFIX + operation_id, json.dumps(run))
-            change = change_history.record_change(
-                db, ENTITY_TYPE, operation_id, "create", None, run
-            )
+                entries.append(_written(item.entry, _projection(after)))
+            change = self._record(db, product_id, entries, [])
             remote = self._changed(db, entries)
-        result: dict[str, Any] = {"ok": True, "count": len(entries), "change": None}
-        if change is not None:
-            # Only what the undo needs; the recorded run holds every earlier meal.
-            result["change"] = {
-                key: change[key] for key in change_history.UNDO_REFERENCE_FIELDS
-            }
+        result: dict[str, Any] = {"ok": True, "count": len(entries), "change": change}
         if remote is not None:
             result["remote_intervals"] = remote
         return result
+
+    def fill_saturated_fat(self, product_id: str) -> dict[str, Any]:
+        """Fill the empty saturated fat of the past meals and saved meals of a
+        refreshed product (#5093); ``saturated_entries`` names the meals.
+
+        An own product brings the stored foods of its EAN, which its refresh
+        re-checked. The run records each filled place with its value, so its
+        undo empties exactly those places and fills of other products in the
+        same meal stay. A run too large for the history fills nothing. The
+        days' Intervals.icu totals do not carry saturated fat.
+        """
+        try:
+            return self._fill_saturated_fat(product_id)
+        except AppError as error:
+            if error.reason != "change_history_limit":
+                raise
+            return {"saturated_entries": [], "saturated_change": None}
+
+    def _fill_saturated_fat(self, product_id: str) -> dict[str, Any]:
+        with self._database_manager.unit_of_work() as db:
+            product = self._products.get_any(db, product_id)
+            if product is None:
+                return {"saturated_entries": [], "saturated_change": None}
+            ids = {product_id}
+            if self._foods.get(db, product_id) is None:
+                ids |= {
+                    food["id"]
+                    for food in self._foods.by_barcode(
+                        db, str(product.get("barcode") or "")
+                    )
+                }
+            products = {id: self._products.get_any(db, id) for id in ids}
+            foods = {id: self._foods.get(db, id) for id in ids}
+            targets = _Fills(
+                {id: value for id, value in products.items() if value is not None},
+                {id: value for id, value in foods.items() if value is not None},
+            )
+            # A meal holding the product and a stored food of its EAN is written once.
+            used = {
+                entry["id"]: entry
+                for id in sorted(ids)
+                for entry in self._entries.list_by_product(db, id)
+            }
+            entries = []
+            for entry in used.values():
+                basis = copy.deepcopy(entry["nutrition_basis"])
+                if places := _fill_places(basis, targets, []):
+                    self._entries.update(
+                        db, entry["id"], {**entry, "nutrition_basis": basis}
+                    )
+                    entries.append({"id": entry["id"], "places": places})
+            templates = []
+            for template in self._templates.list(db):
+                basis = copy.deepcopy(template.get("nutrition_basis"))
+                if places := _fill_places(basis, targets, []):
+                    self._templates.save(db, {**template, "nutrition_basis": basis})
+                    templates.append({"id": template["id"], "places": places})
+            change = self._record(db, product_id, entries, templates, _SATURATED)
+        return {
+            "saturated_entries": [item["id"] for item in entries],
+            "saturated_change": change,
+        }
+
+    def _record(
+        self,
+        db: Any,
+        product_id: str,
+        entries: list[dict[str, Any]],
+        templates: list[dict[str, Any]],
+        filled: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Store one run with every earlier meal and saved meal, and its change;
+        the undo reference of the change, None when nothing was written."""
+        if not entries and not templates:
+            return None
+        operation_id = str(uuid.uuid4())
+        run = {
+            "operation_id": operation_id,
+            "product_id": product_id,
+            "repriced_at": self._now(),
+            "entries": entries,
+            **({"templates": templates} if templates else {}),
+            **({"filled": filled} if filled else {}),
+        }
+        # A field over the history's size limit would be dropped, and the undo with it.
+        kept = change_history.audit_projection(ENTITY_TYPE, run) or {}
+        if kept.get("entries") != entries or kept.get("templates") != (
+            templates or None
+        ):
+            raise AppError(400, _TOO_MANY, reason="change_history_limit")
+        self._prune_runs(db)
+        self._key_values.set(db, _RUN_PREFIX + operation_id, json.dumps(run))
+        change = change_history.record_change(
+            db, ENTITY_TYPE, operation_id, "create", None, run
+        )
+        # Only what the undo needs; the recorded run holds every earlier meal.
+        return (
+            None
+            if change is None
+            else {key: change[key] for key in change_history.UNDO_REFERENCE_FIELDS}
+        )
 
     def current(
         self, db: Any, entity_id: str
@@ -185,6 +272,10 @@ class ProductRepriceService:
         """Put every meal of one run back, unless one was edited since."""
         if target is not None or current is None:
             raise AppError(409, "Eine zurückgenommene Korrektur wird nicht wiederholt.")
+        if "filled" in current:
+            self._unfill(db, current)
+            self._key_values.delete(db, _RUN_PREFIX + entity_id)
+            return
         for item in current["entries"]:
             stored = self._entries.get(db, item["id"])
             if stored is None or item["after_hash"] not in (
@@ -196,6 +287,24 @@ class ProductRepriceService:
             self._entries.update(db, item["id"], item["before"])
         self._changed(db, current["entries"])
         self._key_values.delete(db, _RUN_PREFIX + entity_id)
+
+    def _unfill(self, db: Any, run: dict[str, Any]) -> None:
+        """Empty every place a saturated-fat fill wrote (#5093), unless one holds
+        another value since. No total Intervals.icu receives changes."""
+        for item in run["entries"]:
+            entry = self._entries.get(db, item["id"])
+            if entry is None:
+                raise AppError(409, _STALE)
+            basis = copy.deepcopy(entry["nutrition_basis"])
+            _empty_places(basis, item["places"])
+            self._entries.update(db, item["id"], {**entry, "nutrition_basis": basis})
+        for item in run.get("templates") or []:
+            template = self._templates.get(db, item["id"])
+            if template is None:
+                raise AppError(409, _STALE)
+            basis = copy.deepcopy(template.get("nutrition_basis"))
+            _empty_places(basis, item["places"])
+            self._templates.save(db, {**template, "nutrition_basis": basis})
 
     def _changed(self, db: Any, entries: list[dict[str, Any]]) -> str | None:
         if self._on_change is None:
@@ -386,6 +495,124 @@ def _product_id(value: Any) -> str:
 
 def _projection(entry: dict[str, Any] | None) -> dict[str, Any] | None:
     return change_history.audit_projection(ENTRY_ENTITY_TYPE, entry)
+
+
+def _written(before: dict[str, Any], after: dict[str, Any] | None) -> dict[str, Any]:
+    """One rewritten row of a run: its earlier value and the hash of the new one."""
+    return {
+        "id": before["id"],
+        "before": before,
+        "after_hash": change_history.audit_hash(after),
+    }
+
+
+class _Fills(NamedTuple):
+    """The current product and stored food of each refreshed id (#5093)."""
+
+    products: dict[str, dict[str, Any]]
+    foods: dict[str, dict[str, Any]]
+
+
+def _fill_places(basis: Any, fills: _Fills, path: list[Any]) -> list[list[Any]]:
+    """Fill the refreshed saturated fat into the empty places of a basis, in
+    place (#5093); each filled place as [its path, the value, whether the key
+    was there]. A place fills only where the snapshot holds the current other
+    values and basis and states a fat other than 0 (which already counts as 0)."""
+    if not isinstance(basis, dict):
+        return []
+    kind = basis.get("kind")
+    if kind == "composite":
+        return [
+            place
+            for index, part in enumerate(basis.get("components") or [])
+            if isinstance(part, dict)
+            for place in _fill_places(
+                part.get("nutrition_basis"),
+                fills,
+                [*path, "components", index, "nutrition_basis"],
+            )
+        ]
+    if kind == "local_product":
+        old = basis.get("product")
+        if not isinstance(old, dict) or old.get("id") not in fills.products:
+            return []
+        new = fills.products[old["id"]]
+        value = _fill(old, new, ("basis_amount", "basis_unit"))
+        return _put(old, old, value, [*path, "product"])
+    if kind != "database":
+        return []
+    items = basis.get("ingredients")
+    listed = (
+        [(item, [*path, "ingredients", index]) for index, item in enumerate(items)]
+        if isinstance(items, list)
+        else [(basis.get("food"), [*path, "food"])]
+    )
+    return [place for item, at in listed for place in _fill_food(item, fills, at)]
+
+
+def _fill_food(item: Any, fills: _Fills, path: list[Any]) -> list[list[Any]]:
+    """A database snapshot's food with the stored food's saturated fat."""
+    if not isinstance(item, dict) or not isinstance(item.get("per_100"), dict):
+        return []
+    food = fills.foods.get(item["id"]) if isinstance(item.get("id"), str) else None
+    if food is None or item.get("basis_unit") != food.get("basis_unit"):
+        return []
+    per_100 = item["per_100"]
+    value = _fill(per_100, food.get("per_100") or {})
+    return _put(item, per_100, value, [*path, "per_100"])
+
+
+def _put(
+    holder: dict[str, Any], values: dict[str, Any], value: Any, path: list[Any]
+) -> list[list[Any]]:
+    """Write one place; it is [path, value, key was there, the holder's id]."""
+    if value is None:
+        return []
+    place = [path, value, _SATURATED in values, holder.get("id")]
+    values[_SATURATED] = value
+    return [place]
+
+
+def _at(basis: Any, path: list[Any]) -> dict[str, Any]:
+    values = basis
+    try:
+        for key in path:
+            values = values[key]
+    except KeyError, IndexError, TypeError:
+        raise AppError(409, _STALE) from None
+    if not isinstance(values, dict):
+        raise AppError(409, _STALE)
+    return values
+
+
+def _empty_places(basis: Any, places: list[list[Any]]) -> None:
+    """Empty the places a fill wrote; 409 when one holds another value or
+    another product since (a moved component)."""
+    for path, value, had, holder_id in places:
+        nested = path[-1:] == ["per_100"]
+        holder = _at(basis, path[:-1] if nested else path)
+        values = _at(holder, ["per_100"]) if nested else holder
+        if holder.get("id") != holder_id or values.get(_SATURATED) != value:
+            raise AppError(409, _STALE)
+        if had:
+            values[_SATURATED] = None
+        else:
+            del values[_SATURATED]
+
+
+def _fill(
+    old: Mapping[str, Any], new: Mapping[str, Any], extra: tuple[str, ...] = ()
+) -> Any:
+    """The saturated fat for an empty snapshot place, None when it stays empty."""
+    value = new.get(_SATURATED)
+    if (
+        value is None
+        or old.get(_SATURATED) is not None
+        or old.get("fat_g") in (None, 0)
+        or any(old.get(k) != new.get(k) for k in (*CORE_NUTRIENT_COLUMNS, *extra))
+    ):
+        return None
+    return value
 
 
 def _holds(snapshot: Any, product_id: str) -> bool:

@@ -130,7 +130,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `morning_checkin_running` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `morning_checkin_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
 | `nutrition_product_cleanup:<value>` | backend/nutrition/product_cleanup.py:ProductCleanupService.run | backend/nutrition/product_cleanup.py:ProductCleanupService._prune_runs<br>backend/nutrition/product_cleanup.py:ProductCleanupService.restore_in_transaction | yes | - | - |
-| `nutrition_product_reprice:<value>` | backend/nutrition/product_reprice.py:ProductRepriceService.run | backend/nutrition/product_reprice.py:ProductRepriceService._prune_runs<br>backend/nutrition/product_reprice.py:ProductRepriceService.restore_in_transaction | yes | - | - |
+| `nutrition_product_reprice:<value>` | backend/nutrition/product_reprice.py:ProductRepriceService._record | backend/nutrition/product_reprice.py:ProductRepriceService._prune_runs<br>backend/nutrition/product_reprice.py:ProductRepriceService.restore_in_transaction | yes | - | - |
 | `openai_conversation_id` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_rate_limits` | - | backend/db/migrations.py:_v35_rows | yes | - | - |
 | `openai_status` | - | backend/db/migrations.py:_v35_rows | no | - | - |
