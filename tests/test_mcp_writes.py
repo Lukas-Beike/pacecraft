@@ -886,9 +886,32 @@ class McpWriteTests(unittest.TestCase):
         self.assertTrue(
             self.call("save_week_template", {"kind": "build", "_request": scope})["ok"]
         )
+        gone = diary.log_meal({**planned["payload"], "description": "Weg"})["id"]
+        diary.delete_meal(gone)
+        with server.database_manager().reader() as db:
+            deleted = db.execute(
+                "SELECT id, after_hash FROM change_history WHERE entity_id = ?"
+                " AND action = 'delete'",
+                (gone,),
+            ).fetchone()
         profiles = server.ATHLETE_PROFILE_SERVICE
         profiles.patch({"meal_drafts": "off"})
         self.assertEqual([], diary.drafts("2026-09-08"))
+        # An undo that would put a draft back is refused too, writing nothing.
+        with self.assertRaises(AppError) as raised:
+            server.APP.history.undo_service().apply(
+                {
+                    "change_id": deleted["id"],
+                    "expected_current_hash": deleted["after_hash"],
+                }
+            )
+        self.assertEqual("meal_drafts_off", raised.exception.reason)
+        with server.database_manager().reader() as db:
+            self.assertIsNone(
+                db.execute(
+                    "SELECT id FROM nutrition_logs WHERE id = ?", (gone,)
+                ).fetchone()
+            )
         attempts = (
             ("save_nutrition_entry", planned),
             (

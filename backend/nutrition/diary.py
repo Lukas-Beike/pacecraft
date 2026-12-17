@@ -933,7 +933,10 @@ class NutritionDiaryService:
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
         """Put one entry back as recorded, its session link included (#4912);
-        the day is marked for sync again."""
+        the day is marked for sync again. An undo that would put a draft back
+        is refused before any write while drafts are off (#5085)."""
+        if target is not None and target.get("planned"):
+            require_drafts(self._drafts_on)
         self._changed(
             db, (current or {}).get("meal_date"), (target or {}).get("meal_date")
         )
