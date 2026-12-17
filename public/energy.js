@@ -122,16 +122,13 @@ async function saveMealCount(form) {
 
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
-// A day with drafts adds the row "mit Plan" (#5069): the whole day's target less what is eaten and the drafts still
-// ahead, the numbers of the plan's Energie tile in "Tag mit Plan". Null without drafts or a known total.
+// A day with a plan names its row "bis jetzt" (#5069), as "Tag mit Plan" holds the row "mit Plan" (#5085).
 function energyPlanRow(read) {
   const day = nutritionShownDay;
-  const kcal = day?.plan?.against_targets?.kcal;
-  if (day?.date !== read.day || !day.drafts?.length || kcal?.value == null || !kcal.target) return null;
-  return { value: kcal.value, target: kcal.target, eaten: day.plan.eaten?.kcal, planned: day.plan.proposed?.kcal };
+  return day?.date === read.day && Boolean(day.drafts?.length && energyPlanGoal(day.plan));
 }
 
-function energyGoalStrip(read, plan = null) {
+function energyGoalStrip(read, plan = false) {
   const goal = read.goal;
   if (!goal) {
     // The dialog opens in place: the diary stays under it, and the card is priced again after the save (#3930).
@@ -151,22 +148,27 @@ function energyGoalStrip(read, plan = null) {
   const label = reason ? h("span", "energy-goal-label", h("span", null, title), h("small", null, reason)) : h("span", null, title);
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
   const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
-  const now = h("div", { className: "energy-goal", dataset: { energyGoal: goal.goal } },
+  return h("div", { className: goal.remaining_kcal < 0 ? "energy-goal is-over" : "energy-goal", dataset: { energyGoal: goal.goal } },
     h("p", null, label, h("strong", null, left)),
     h("progress", { max: String(target), value: String(Math.min(goal.eaten_kcal, target)), "aria-label": "Gegessen von deinem Ziel" }),
     h("ul", "energy-goal-items", h("li", null, `gegessen ${formatWhole(goal.eaten_kcal)}`), h("li", null, aim)),
     below ? h("small", { className: "energy-note", dataset: { energyNote: "below30" } }, "Energieverfügbarkeit unter 30") : null);
-  if (!plan) return now;
-  // The second row: the plan's own target for the whole day, "Ziel ganzer Tag" as in the tiles below.
-  const rest = plan.target - plan.value;
-  const planTarget = Math.max(plan.target, 1);
-  const eaten = plan.eaten == null || plan.planned == null ? [] : [h("li", null, `gegessen ${formatWhole(plan.eaten)} + geplant ${formatWhole(plan.planned)}`)];
-  const whole = `Ziel ganzer Tag ${formatWhole(plan.target)}`;
-  const ahead = h("div", { className: "energy-goal", dataset: { energyPlan: "" } },
+}
+
+// "Offene Kalorien mit Plan" heads the closed "Tag mit Plan" (#5085): the whole day's target less eaten and planned,
+// "Ziel ganzer Tag" as in its tiles; over the target its bar turns orange. Null without a known total and target.
+function energyPlanGoal(plan) {
+  const check = plan?.against_targets?.kcal;
+  if (check?.value == null || !check.target) return null;
+  const kcal = (value) => `${formatWhole(value)} kcal`;
+  const rest = check.target - check.value;
+  const eaten = plan.eaten?.kcal;
+  const planned = plan.proposed?.kcal;
+  const items = eaten == null || planned == null ? [] : [h("li", null, `gegessen ${formatWhole(eaten)} + geplant ${formatWhole(planned)}`)];
+  return h("div", { className: rest < 0 ? "energy-goal is-over" : "energy-goal", dataset: { energyPlan: "" } },
     h("p", null, h("span", null, "Offene Kalorien mit Plan"), h("strong", null, rest < 0 ? `${kcal(-rest)} über Ziel` : kcal(rest))),
-    h("progress", { max: String(planTarget), value: String(Math.min(plan.value, planTarget)), "aria-label": "Gegessen und geplant von deinem Ziel für den ganzen Tag" }),
-    h("ul", "energy-goal-items", ...eaten, h("li", null, whole)));
-  return h("div", "energy-goals", now, ahead);
+    h("progress", { max: String(check.target), value: String(Math.min(check.value, check.target)), "aria-label": "Gegessen und geplant von deinem Ziel für den ganzen Tag" }),
+    h("ul", "energy-goal-items", ...items, h("li", null, `Ziel ganzer Tag ${formatWhole(check.target)}`)));
 }
 
 // Why a day of a lose goal takes no deficit: the day before a key session or before a competition (#4580).
