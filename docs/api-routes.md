@@ -1653,7 +1653,8 @@ characters. Fields: `name`, `goals`, `height_cm` (50 to 250), `sex`
 to 1500, required for `lose` and `build`, empty for `hold`),
 `meals_training`, `meals_rest` (whole meals per day, 1 to 6) and
 `snacks_training`, `snacks_rest` (0 to 4) for meal plans (#5010; empty
-is not set),
+is not set), `meal_drafts` (`off` turns draft meals off, empty is on;
+the Coach cannot set it, #5085),
 `learned_everyday_checked` (`YYYY-MM-DD` the athlete took the learned
 everyday term over, or empty; the Coach cannot set it, #3577) and
 `preferred_source_body` (`garmin` or empty). `weight_kg` and

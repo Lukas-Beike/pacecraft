@@ -36,15 +36,15 @@ test("@responsive Body plots measurements", async ({ page }) => {
   await expect(root.locator("[data-body-metric]")).toHaveCount(2);
   await expect(root.locator("[data-body-metric='weight_kg'] svg")).toHaveCount(1);
   const overview = root.locator("[data-body-overview]");
-  // Weight, body fat, the energy goal (#3547) and the meals per day (#5010).
-  await expect(overview.locator("tbody tr")).toHaveCount(4);
+  // Weight, body fat, the energy goal (#3547), the meals per day (#5010) and Mahlzeitenvorschläge (#5085).
+  await expect(overview.locator("tbody tr")).toHaveCount(5);
   await expect(overview.locator("[data-metric='energy_goal'] td").first()).toHaveText("nicht gesetzt");
   await expect(overview.locator("[data-metric='meal_count'] td").first()).toHaveText("nicht gesetzt");
   await expect(overview.locator("[data-metric='weight_kg'] td").first()).toHaveText("71,8 kg");
   // #3336, #3402, #3930: the fixture has no own value, so the row shows the device value in use with its source.
   await expect(overview.locator("[data-metric='body_fat_pct'] td").first()).toHaveText("19,8 %");
   await expect(overview.locator("th small")).toHaveText(["Garmin Connect · 06.10.2026", "Garmin Connect · 06.10.2026"]);
-  await expect(overview.locator("tbody tr")).toHaveCount(4);
+  await expect(overview.locator("tbody tr")).toHaveCount(5);
   // The skinfold and energy reads re-render the view, so the check re-resolves the overview.
   await expect.poll(() => overview.evaluate((element) => element.closest("section")?.parentElement?.firstElementChild.contains(element) ?? false)).toBe(true);
   // The body charts name no provider; only the energy cards label the Garmin estimate (#3099),
@@ -80,7 +80,7 @@ test("@responsive Body plots measurements", async ({ page }) => {
     }
     renderBodyAnalysis(body);
   });
-  await expect(overview.locator("td:first-of-type")).toHaveText(["—", "—", "nicht gesetzt", "nicht gesetzt"]);
+  await expect(overview.locator("td:first-of-type")).toHaveText(["—", "—", "nicht gesetzt", "nicht gesetzt", "An"]);
   await expect(root.locator("circle[data-series]")).toHaveCount(0);
   await expect(root.locator("[data-body-metric]")).toHaveCount(0);
   await expect(root).not.toContainText("Keine Daten");

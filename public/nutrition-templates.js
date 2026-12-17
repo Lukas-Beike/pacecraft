@@ -702,7 +702,7 @@ async function renderNutritionShopping(day) {
   if (!button) return;
   const read = ++nutritionShoppingReads;
   let list = null;
-  if (day >= todayIso() && day <= addDateKey(todayIso(), NUTRITION_DRAFT_DAYS)) {
+  if (nutritionDraftsOn() && day >= todayIso() && day <= addDateKey(todayIso(), NUTRITION_DRAFT_DAYS)) {
     const epoch = viewCacheEpoch;
     const path = nutritionShoppingPath(nutritionShoppingDays());
     try {

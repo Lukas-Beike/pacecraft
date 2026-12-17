@@ -47,6 +47,34 @@ function mealCountRow() {
     h("td", null, mealCountText(state.data?.profile)), h("td", null, bodyEditButton("Mahlzeiten pro Tag festlegen", openMealCountDialog)));
 }
 
+// "Mahlzeitenvorschläge" (#5085): one tap turns the draft meals off or on again, with "Rückgängig"; off keeps the
+// drafts but hides them, and Claude cannot plan new ones.
+function mealDraftsRow() {
+  const on = state.data?.profile?.meal_drafts !== "off";
+  const input = h("input", { type: "checkbox", checked: on, "aria-label": "Mahlzeitenvorschläge" });
+  input.addEventListener("change", () => void saveMealDrafts(input));
+  return h("tr", { id: "mealDraftsRow", dataset: { metric: "meal_drafts" } }, h("th", { scope: "row" }, "Mahlzeitenvorschläge"),
+    h("td", { colSpan: 2 }, h("label", "chip", input, h("span", null, on ? "An" : "Aus"))));
+}
+
+function redrawMealDraftsRow() {
+  const row = document.querySelector("#mealDraftsRow");
+  if (row) row.replaceWith(mealDraftsRow());
+}
+
+async function saveMealDrafts(input) {
+  input.disabled = true;
+  try {
+    const change = await saveProfilePatch({ meal_drafts: input.checked ? "" : "off" });
+    redrawMealDraftsRow();
+    showProfileReceipt(input.checked ? "Mahlzeitenvorschläge an." : "Mahlzeitenvorschläge aus.", change, redrawMealDraftsRow);
+  } catch (error) {
+    input.checked = !input.checked;
+    input.disabled = false;
+    toast(error.message, true);
+  }
+}
+
 let mealCountDialogBound = false;
 
 function openMealCountDialog() {

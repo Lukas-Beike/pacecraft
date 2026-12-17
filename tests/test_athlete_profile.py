@@ -5,6 +5,7 @@ from backend.athlete.profile import (
     COACH_READ_ONLY_FIELDS,
     DEFAULT_PROFILE,
     DEFAULT_TIMEZONE,
+    meal_drafts_on,
     normalize_profile,
     timezone_name,
 )
@@ -51,6 +52,7 @@ class AthleteProfileTests(unittest.TestCase):
                 "snacks_training": "",
                 "meals_rest": "",
                 "snacks_rest": "",
+                "meal_drafts": "",
                 "learned_everyday_checked": "",
                 "preferred_source_body": "",
             },
@@ -219,6 +221,18 @@ class AthleteProfileTests(unittest.TestCase):
             self.assertEqual("invalid_meal_count", raised.exception.reason)
         # A stored bad count reads as not set.
         self.assertEqual("", normalize_profile({"meals_rest": "9"})["meals_rest"])
+
+    def test_draft_meals_are_on_unless_the_athlete_turns_them_off(self):
+        # #5085: empty (an older profile too) is on, "off" turns them off.
+        self.assertTrue(meal_drafts_on(normalize_profile({})))
+        off = normalize_profile({"meal_drafts": "off"}, validate_timezone=True)
+        self.assertFalse(meal_drafts_on(off))
+        with self.assertRaises(AppError) as raised:
+            normalize_profile({"meal_drafts": "aus"}, validate_timezone=True)
+        self.assertEqual("invalid_meal_drafts", raised.exception.reason)
+        # A stored unknown value reads as on; only the athlete switches it.
+        self.assertTrue(meal_drafts_on(normalize_profile({"meal_drafts": "aus"})))
+        self.assertIn("meal_drafts", COACH_READ_ONLY_FIELDS)
 
     def test_the_learned_everyday_check_is_a_date_only_the_athlete_sets(self):
         # #3577: the date the athlete took the learned everyday term over.

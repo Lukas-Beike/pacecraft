@@ -1170,6 +1170,16 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
         self.assertTrue(
             next(r for r in marked["items"] if r["key"] == row["key"])["checked"]
         )
+        self.assertNotIn("meal_drafts", pack["facts"])
+        # #5085: drafts off, the drafts count nowhere and both packs say so.
+        server.ATHLETE_PROFILE_SERVICE.patch({"meal_drafts": "off"})
+        packs = http_wiring._context_packs(server.APP)
+        off = packs.build({"task": "shopping"})["facts"]
+        self.assertTrue(off["meal_drafts"].startswith("off:"))
+        self.assertEqual([], off["shopping"]["items"])
+        plan = packs.build({"task": "plan"})["facts"]
+        self.assertTrue(plan["meal_drafts"].startswith("off:"))
+        self.assertTrue(all(not day["drafts"]["entries"] for day in plan["days"]))
 
     def test_the_energy_read_takes_the_asked_day(self):
         # #3755: the read takes the asked day, as the diary's GET does; without
