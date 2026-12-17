@@ -609,6 +609,15 @@ A full plan day (today to +3) holding breakfast, lunch and dinner, and `check_me
 
 Evidence: `backend/nutrition/meal_plan.py::energy_facts`, `backend/nutrition/energy_guard.py::day_availability`; `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`.
 
+### Requirement: Draft meals can be turned off
+The profile field `meal_drafts` SHALL be on when empty and off at `off`, set only by the athlete in Körper "Mahlzeitenvorschläge" (#5085). While off, stored drafts SHALL be kept but read nowhere (diary, plan, food groups, shopping list, pot remainders, packs), every new, copied or template-planned draft SHALL be refused with `meal_drafts_off` before any write, and the plan and shopping packs SHALL carry `meal_drafts`.
+
+#### Scenario: Claude plans while drafts are off
+- **WHEN** drafts are off and Claude calls `save_nutrition_entry` with `planned`, `copy_meals_as_drafts` or `apply_week_template`
+- **THEN** each is refused with `meal_drafts_off` and no row is written; turned on again, the kept future draft shows again.
+
+Evidence: `backend/athlete/profile.py::meal_drafts_on`, `backend/nutrition/diary.py::require_drafts`, `backend/nutrition/wiring.py::_draft_rows`, `backend/nutrition/wiring.py::_draft_history`, `public/energy.js::mealDraftsRow`, `public/nutrition.js::nutritionDraftsOn`; `tests/test_mcp_writes.py`, `tests/test_coach_tool_coverage.py`, `tests/test_athlete_profile.py`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: The deficit a plan yields
 The tile "Defizit mit Plan" SHALL show the deficit the plan yields: the day's deficit plus the whole day's target less eaten and planned, with the day's deficit as "Ziel", and "kein Defizit" with the surplus when nothing is left (#5085).
 

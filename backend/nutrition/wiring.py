@@ -22,7 +22,11 @@ from backend.athlete.body_records import (
     weighin_sources,
     weighins,
 )
-from backend.athlete.profile import profile_body_fat_history, profile_weight_history
+from backend.athlete.profile import (
+    meal_drafts_on,
+    profile_body_fat_history,
+    profile_weight_history,
+)
 from backend.canonical.vocabulary import GARMIN_ID, MetricKind
 from backend.db import diary_day_mark_store, garmin_activity_store, race_plan_store
 from backend.db.key_value import KeyValueService
@@ -380,6 +384,28 @@ def _read_energy_day(
     return {**view, "tomorrow": tomorrow}
 
 
+def _draft_rows(
+    ctx: AppContext, utc_now: Callable[[], str], start: date, end: date
+) -> list[dict[str, Any]]:
+    """The drafts of the days for the plan and the shopping list; none while
+    "Mahlzeitenvorschläge" is off (#5085): they are kept, but count nowhere."""
+    if not meal_drafts_on(ctx.athlete_profile.get()):
+        return []
+    with ctx.database().reader() as db:
+        return NutritionRepository(utc_now).list_by_range(
+            db, start.isoformat(), end.isoformat(), planned=True
+        )
+
+
+def _draft_history(ctx: AppContext, since: str) -> list[dict[str, Any]]:
+    """The drafts' change history behind plan versus actual (#5006); none while
+    "Mahlzeitenvorschläge" is off, so hidden drafts count there neither (#5085)."""
+    if not meal_drafts_on(ctx.athlete_profile.get()):
+        return []
+    with ctx.database().reader() as db:
+        return change_history.entity_changes(db, ENTITY_TYPE, since)
+
+
 def build_nutrition(
     ctx: AppContext,
     *,
@@ -398,6 +424,10 @@ def build_nutrition(
     )
     utc_now = runtime_clock.utc_now
     mirror = FoodDatabaseMirror(ctx.database, utc_now)
+
+    def drafts_on() -> bool:
+        return meal_drafts_on(ctx.athlete_profile.get())
+
     off = OpenFoodFactsClient(opener=ctx.observed_opener("open_food_facts"))
     food_database = FoodDatabaseService(
         off=off,
@@ -444,6 +474,7 @@ def build_nutrition(
             on_change=intervals_push().changed,
             day_statuses=day_statuses,
             on_draft=keep_plan_target,
+            drafts_on=drafts_on,
         )
 
     def keep_plan_target(
@@ -473,6 +504,7 @@ def build_nutrition(
                 keep_plan_target,
                 day_target=_once_per_day(lambda day: meal_plan().day_target(day)),
             ),
+            drafts_on=drafts_on,
         )
 
     def yesterdays_history() -> tuple[date, OwnHistory]:
@@ -692,6 +724,7 @@ def build_nutrition(
                 templates,
                 NutritionRepository(utc_now),
                 template_id,
+                drafts_on(),
             )
 
     def plan_energy() -> dict[str, Any]:
@@ -710,12 +743,6 @@ def build_nutrition(
     def shopping_list() -> ShoppingListService:
         state = KeyValueService(ctx.database, ctx.key_values)
 
-        def drafts(start: date, end: date) -> list[dict[str, Any]]:
-            with ctx.database().reader() as db:
-                return NutritionRepository(utc_now).list_by_range(
-                    db, start.isoformat(), end.isoformat(), planned=True
-                )
-
         def saved(ids: Sequence[str]) -> dict[str, dict[str, Any]]:
             with ctx.database().reader() as db:
                 found = {pid: products.get_any(db, pid) for pid in ids}
@@ -723,7 +750,7 @@ def build_nutrition(
 
         return ShoppingListService(
             lambda: ctx.clock.now().date(),
-            drafts,
+            partial(_draft_rows, ctx, utc_now),
             saved,
             lambda: state.get(SHOPPING_KEY),
             lambda value: state.set(SHOPPING_KEY, value),
@@ -762,10 +789,6 @@ def build_nutrition(
             with ctx.database().reader() as db:
                 return products.marked(db)
 
-        def plan_history(since: str) -> list[dict[str, Any]]:
-            with ctx.database().reader() as db:
-                return change_history.entity_changes(db, ENTITY_TYPE, since)
-
         today = ctx.clock.now().date
         return MealPlanService(
             PlanReads(
@@ -777,7 +800,7 @@ def build_nutrition(
                 training=lambda day: _macro_context(ctx, calendar, day.isoformat())[1],
                 energy_view=plan_energy,
                 entries=entries,
-                drafts=partial(entries, planned=True),
+                drafts=partial(_draft_rows, ctx, utc_now),
                 templates=lambda: meal_library_service().list_templates(),
                 product=lambda *args: (
                     meal_library_service().product_catalog.calculate_product(*args)
@@ -796,7 +819,7 @@ def build_nutrition(
                 used_foods=used_foods,
                 used_among=used_among,
                 marked=marked_foods,
-                history=plan_history,
+                history=partial(_draft_history, ctx),
                 food=lambda food_id, amount, unit: (
                     # A read tool: no fetch, no write (#4993).
                     meal_library_service().food_database.calculate(

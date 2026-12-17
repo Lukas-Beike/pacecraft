@@ -866,6 +866,101 @@ class McpWriteTests(unittest.TestCase):
             after = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
         self.assertEqual(before["n"], after["n"])
 
+    def test_drafts_off_refuses_every_new_draft_before_a_write_and_hides_the_rest(
+        self,
+    ) -> None:
+        # #5085: "Mahlzeitenvorschläge" off keeps the stored drafts but hides
+        # them from every read, refuses each way to a new one before anything
+        # is written, and Claude can neither switch it nor miss it in the packs.
+        scope = _request(["local_nutrition"])
+        diary = server.APP.nutrition.diary_service()
+        last_week = _meal()
+        last_week["payload"]["meal_date"] = "2026-09-01"
+        eaten = self.call("save_nutrition_entry", last_week)["entry"]["id"]
+        self.clock.value += 4000
+        planned = _meal("Synthetic planned dinner")
+        planned["payload"] |= {"meal_date": "2026-09-08", "planned": True}
+        kept = self.call("save_nutrition_entry", planned)
+        self.assertTrue(kept["ok"], kept)
+        self.clock.value += 4000
+        self.assertTrue(
+            self.call("save_week_template", {"kind": "build", "_request": scope})["ok"]
+        )
+        gone = diary.log_meal({**planned["payload"], "description": "Weg"})["id"]
+        diary.delete_meal(gone)
+        with server.database_manager().reader() as db:
+            deleted = db.execute(
+                "SELECT id, after_hash FROM change_history WHERE entity_id = ?"
+                " AND action = 'delete'",
+                (gone,),
+            ).fetchone()
+        profiles = server.ATHLETE_PROFILE_SERVICE
+        profiles.patch({"meal_drafts": "off"})
+        self.assertEqual([], diary.drafts("2026-09-08"))
+        # An undo that would put a draft back is refused too, writing nothing.
+        with self.assertRaises(AppError) as raised:
+            server.APP.history.undo_service().apply(
+                {
+                    "change_id": deleted["id"],
+                    "expected_current_hash": deleted["after_hash"],
+                }
+            )
+        self.assertEqual("meal_drafts_off", raised.exception.reason)
+        with server.database_manager().reader() as db:
+            self.assertIsNone(
+                db.execute(
+                    "SELECT id FROM nutrition_logs WHERE id = ?", (gone,)
+                ).fetchone()
+            )
+        attempts = (
+            ("save_nutrition_entry", planned),
+            (
+                "copy_meals_as_drafts",
+                {"ids": [eaten], "meal_date": "2026-09-08", "_request": scope},
+            ),
+            (
+                "apply_week_template",
+                {"kind": "build", "start_date": "2026-09-08", "_request": scope},
+            ),
+            # A hidden draft is taken over by none: it would count.
+            (
+                "update_nutrition_entry",
+                {"id": kept["entry"]["id"], "eaten": True, "_request": scope},
+            ),
+        )
+        with server.database_manager().reader() as db:
+            before = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
+        for name, arguments in attempts:
+            with self.subTest(tool=name):
+                self.clock.value += 4000
+                refused = self.call(name, arguments)
+                self.assertFalse(refused["ok"], refused)
+                self.assertEqual("meal_drafts_off", refused["reason"], refused)
+                self.assertIn("Mahlzeitenvorschläge", refused["error"])
+        with server.database_manager().reader() as db:
+            after = db.execute("SELECT COUNT(*) AS n FROM nutrition_logs").fetchone()
+        self.assertEqual(before["n"], after["n"])
+        # Claude cannot switch the drafts back on.
+        self.clock.value += 4000
+        change = {"field": "meal_drafts", "expected_value": "off", "value": ""}
+        switched = self.call(
+            "update_profile",
+            {"changes": [change], "_request": _request(["local_profile"])},
+        )
+        self.assertEqual("tool_arguments_invalid", switched["reason"], switched)
+        self.assertEqual("off", profiles.get()["meal_drafts"])
+        # Reads stay, and on again the kept draft is back.
+        self.assertEqual(
+            [],
+            server.APP.coach_read_tools.read_service()
+            .execute("read_nutrition", {"date": "2026-09-08"})
+            .get("drafts", []),
+        )
+        profiles.patch({"meal_drafts": ""})
+        self.assertEqual(
+            [kept["entry"]["id"]], [d["id"] for d in diary.drafts("2026-09-08")]
+        )
+
     def test_replacing_a_week_template_is_denied_and_bulk_drafts_run_in_their_own_turn(
         self,
     ) -> None:

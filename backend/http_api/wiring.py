@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
+from backend.athlete.profile import MEAL_DRAFTS_OFF_FACT, meal_drafts_on
 from backend.backup.database import MAX_BACKUP_BYTES
 from backend.canonical.vocabulary import ProviderId
 from backend.coach.mcp_credentials import McpCredentialStore
@@ -182,6 +183,13 @@ def _local_today(ctx: Any) -> Any:
 def _context_packs(ctx: Any) -> McpContextPacks:
     """The context packs over the Coach's own local read tools."""
     nutrition = ctx.nutrition
+
+    def drafts_off() -> dict[str, str]:
+        # "Mahlzeitenvorschläge" off (#5085): the packs say so, without drafts.
+        if meal_drafts_on(ctx.athlete_profile.get()):
+            return {}
+        return {"meal_drafts": MEAL_DRAFTS_OFF_FACT}
+
     return McpContextPacks(
         lambda: ctx.coach_read_tools.read_service(),
         lambda: _local_today(ctx),
@@ -204,6 +212,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
         # The meal plan facts of today to today + 7 (#4932, #4994) and the meals
         # before long sessions marked good (#5001).
         plan=lambda: {
+            **drafts_off(),
             **nutrition.meal_plan().facts(),
             "proven_before_long": nutrition.proven_meals(),
             # The cooked pots with something left (#5000).
@@ -211,7 +220,7 @@ def _context_packs(ctx: Any) -> McpContextPacks:
             # The saved week templates, summarized (#5004).
             "week_templates": nutrition.week_templates().pack(),
         },
-        shopping=lambda: {"shopping": nutrition.shopping_list().read()},
+        shopping=lambda: {**drafts_off(), "shopping": nutrition.shopping_list().read()},
     )
 
 

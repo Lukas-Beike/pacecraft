@@ -70,6 +70,18 @@ def in_draft_window(day: date, today: date) -> bool:
     return today <= day <= today + timedelta(days=DRAFT_DAYS_AHEAD)
 
 
+def require_drafts(drafts_on: Callable[[], bool] | None) -> None:
+    """Refuse a new or changed draft while "Mahlzeitenvorschläge" is off
+    (#5085), before anything is written."""
+    if drafts_on is not None and not drafts_on():
+        raise AppError(
+            409,
+            "Mahlzeitenvorschläge sind im Profil ausgeschaltet: "
+            "Entwürfe lassen sich erst nach dem Einschalten planen.",
+            reason="meal_drafts_off",
+        )
+
+
 def check_draft_day(meal_date: str, today: date) -> None:
     if not in_draft_window(date.fromisoformat(meal_date), today):
         raise AppError(
@@ -210,7 +222,10 @@ class NutritionDiaryService:
         on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
         day_statuses: DayStatuses | None = None,
         on_draft: Callable[[Any, Mapping[str, Any]], None] | None = None,
+        drafts_on: Callable[[], bool] | None = None,
     ) -> None:
+        # "Mahlzeitenvorschläge" off hides the drafts and refuses new ones (#5085).
+        self._drafts_on = drafts_on
         # Told the changed days inside the entry's transaction, also an undone
         # one: the Intervals.icu nutrition totals (#4867). Returns the receipt state.
         self._on_change = on_change
@@ -434,6 +449,7 @@ class NutritionDiaryService:
         return {**entry, "planned": True}
 
     def _draft_day(self, meal_date: str) -> None:
+        require_drafts(self._drafts_on)
         check_draft_day(meal_date, self._local_now().date())
 
     def get_meal(self, entry_id: str) -> dict[str, Any]:
@@ -761,6 +777,8 @@ class NutritionDiaryService:
     def _confirmable(
         self, db: Any, entry_id: str, meal_date: str | None = None
     ) -> dict[str, Any]:
+        # A hidden draft is taken over by none while drafts are off (#5085).
+        require_drafts(self._drafts_on)
         clean_id = str(entry_id or "").strip()
         if not clean_id:
             raise AppError(400, INVALID_ENTRY_ID)
@@ -780,8 +798,11 @@ class NutritionDiaryService:
         return existing
 
     def drafts(self, day: str) -> list[dict[str, Any]]:
-        """The draft meals of ``day``; a past day shows none, they expire."""
+        """The draft meals of ``day``; a past day shows none, they expire, and
+        none while "Mahlzeitenvorschläge" is off (#5085)."""
         if day < self._local_now().date().isoformat():
+            return []
+        if self._drafts_on is not None and not self._drafts_on():
             return []
         with self._database_manager.reader() as db:
             return self._nutrition_repository.list_by_date(db, day, planned=True)
@@ -912,7 +933,10 @@ class NutritionDiaryService:
         target: dict[str, Any] | None,
     ) -> dict[str, Any] | None:
         """Put one entry back as recorded, its session link included (#4912);
-        the day is marked for sync again."""
+        the day is marked for sync again. An undo that would put a draft back
+        is refused before any write while drafts are off (#5085)."""
+        if target is not None and target.get("planned"):
+            require_drafts(self._drafts_on)
         self._changed(
             db, (current or {}).get("meal_date"), (target or {}).get("meal_date")
         )

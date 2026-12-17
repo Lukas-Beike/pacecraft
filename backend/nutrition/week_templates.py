@@ -172,6 +172,7 @@ class WeekTemplateService:
         ``limit`` a plan of more drafts is refused (400) before any write."""
         if not isinstance(payload, dict):
             raise AppError(400, "Wochenvorlage muss ein Objekt sein.")
+        self._meals.require_drafts()
         kind = _kind(payload.get("kind"))
         chosen = _week_days(payload.get("days"))
         today = self._local_now().date()

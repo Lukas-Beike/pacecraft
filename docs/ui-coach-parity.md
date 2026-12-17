@@ -37,6 +37,7 @@ that added a row conflicted on it (#4092).
 | Profile | Edit profile fields, time zone, preferred source | Mehr › Profil `PUT /api/profile` | `update_profile` | receipt, undo | both | |
 | Profile | Set the energy goal | Ernährung › Körper "Energieziel" `PUT /api/profile` | `update_profile` (`energy_goal`, `energy_goal_kcal`) | receipt, undo | both | |
 | Profile | Set meals and snacks per day (#5010) | Ernährung › Körper "Mahlzeiten pro Tag" `PUT /api/profile` | `update_profile` (`meals_training`, `snacks_training`, `meals_rest`, `snacks_rest`) | receipt, undo | both | |
+| Profile | Turn draft meals off or on (#5085) | Ernährung › Körper "Mahlzeitenvorschläge" `PUT /api/profile` | — (read in `read_profile`; drafts off refuses new drafts and the plan and shopping packs say so) | receipt, undo | UI by rule | |
 | History | Undo a change | receipt "Rückgängig" `POST /api/change-history/undo`, `POST /api/change-history/undo-turn`, `POST /api/change-history/undo-batch` | `undo_training_change` | bound preview, confirmation; over MCP only an own change or an own tracked MCP turn that created no record | both | |
 | History | Read the change history | Mehr › Betrieb "Verlauf der Änderungen" `GET /api/change-history` | `list_change_history` | — | both | |
 | Nutrition | Read the diary day, week and energy | Ernährung `GET /api/nutrition/day`, `GET /api/nutrition/week`, `GET /api/body/energy` | `read_nutrition` | — | both | |
