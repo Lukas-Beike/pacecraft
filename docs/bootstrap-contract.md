@@ -33,7 +33,7 @@ when its marker changes. Each marker is built from local durable state
 | `garmin` | object | `available`, `configured`, `last_error`, `last_sync_at`, `pagination`, `source`, `source_freshness` |
 | `garmin_sync` | object | `running`, `status` |
 | `intervals` | object | `configured` |
-| `profile` | object | `birth_year`, `body_fat_pct`, `coaching_style`, `energy_goal`, `energy_goal_kcal`, `goals`, `height_cm`, `learned_everyday_checked`, `meals_rest`, `meals_training`, `name`, `preferred_source_body`, `sex`, `sleep_target_hours`, `snacks_rest`, `snacks_training`, `timezone`, `weight_kg` |
+| `profile` | object | `birth_year`, `body_fat_pct`, `coaching_style`, `energy_goal`, `energy_goal_kcal`, `goals`, `height_cm`, `learned_everyday_checked`, `meal_drafts`, `meals_rest`, `meals_training`, `name`, `preferred_source_body`, `sex`, `sleep_target_hours`, `snacks_rest`, `snacks_training`, `timezone`, `weight_kg` |
 | `provider_freshness` | list |  |
 | `provider_ids` | object | `garmin`, `intervals`, `wahoo` |
 | `provider_labels` | object | `garmin`, `intervals`, `wahoo` |

@@ -52,7 +52,7 @@ test("analysisHasData is true only when a series holds a valid finite point", ()
   assert.equal(analysisValidPoint({ value: Infinity }), false);
 });
 
-const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "skinfoldSumRow", "energyGoalText", "energyGoalRow", "mealCountText", "mealCountRow", "renderBodyAnalysis"];
+const BODY_OVERVIEW_FUNCTIONS = ["bodySourceShown", "bodyOverviewLatest", "bodyFoldFat", "bodyLeanMass", "bodyOverviewReading", "WATER_HINT_CAUSES", "waterHintText", "BODY_COMPOSITION_ROWS", "bodyOverviewRow", "skinfoldSumRow", "energyGoalText", "energyGoalRow", "mealCountText", "mealCountRow", "mealDraftsRow", "renderBodyAnalysis"];
 
 function bodyOverviewHarness(root, reads, profile = { body_fat_pct: "18.5" }) {
   return extractFunctions(["body-charts.js", "energy.js"], BODY_OVERVIEW_FUNCTIONS, {
@@ -76,6 +76,14 @@ test("meals per day: training and rest day, a snack in the singular (#5010)", ()
   assert.equal(mealCountText({ meals_rest: "4", snacks_rest: "0" }), "Ruhe 4");
   assert.equal(mealCountText({ snacks_training: "2" }), "Training – + 2 Snacks");
   assert.equal(mealCountText({}), "nicht gesetzt");
+});
+
+test("Mahlzeitenvorschläge stand on until the profile says off (#5085)", () => {
+  const row = (profile) => bodyOverviewHarness(new FakeElement("div"), {}, profile).mealDraftsRow();
+  const chip = (profile) => row(profile).children[1].children[0];
+  assert.equal(textOf(row({}).children[0]), "Mahlzeitenvorschläge");
+  assert.deepEqual([chip({}).children[0].checked, textOf(chip({}).children[1])], [true, "An"]);
+  assert.deepEqual([chip({ meal_drafts: "off" }).children[0].checked, textOf(chip({ meal_drafts: "off" }).children[1])], [false, "Aus"]);
 });
 
 test("body overview: the newest own body fat with its source, weight with its source, lean mass derived (#3402)", () => {
@@ -136,8 +144,9 @@ test("body overview: the newest own body fat with its source, weight with its so
   const none = { preferred_providers: { weight_kg: "garmin" }, windows: { "12w": { start: "2026-10-01", end: "2026-11-17", metrics: { weight_kg: [series("garmin", "Garmin Connect", [["2026-11-16", 80]])], body_fat_pct: [] } } } };
   renderBodyAnalysis(none);
   assert.equal(textOf(root.children[0].children[0].children[1].children[1].children[1]), "\u2014");
-  // Weight, body fat, the energy goal (#3547) and the meals per day (#5010), no lean mass.
-  assert.equal(shown.length, 4);
+  // Weight, body fat, the energy goal (#3547), the meals per day (#5010) and Mahlzeitenvorschläge (#5085), no lean mass.
+  assert.equal(shown.length, 5);
+  assert.equal(textOf(shown[4].children[0]), "Mahlzeitenvorschläge");
   assert.equal(textOf(shown[2].children[0]), "Energieziel");
   assert.equal(textOf(shown[2].children[1]), "nicht gesetzt");
   assert.equal(shown[2].children[2].children[0].label, "Energieziel festlegen");
@@ -170,10 +179,10 @@ test("body overview: the newest own body fat with its source, weight with its so
   reads.energy = null;
   renderBodyAnalysis({ ...body([]), composition });
   const table = root.children[0].children[0].children[1].children;
-  assert.deepEqual(table.slice(3).map((row) => textOf(row.children[0])), ["MuskelmasseGarmin Connect · 2026-11-16", "ViszeralfettGarmin Connect · 2026-11-16", "StoffwechselalterGarmin Connect · 2026-11-16", "Energieziel", "Mahlzeiten pro Tag"]);
+  assert.deepEqual(table.slice(3).map((row) => textOf(row.children[0])), ["MuskelmasseGarmin Connect · 2026-11-16", "ViszeralfettGarmin Connect · 2026-11-16", "StoffwechselalterGarmin Connect · 2026-11-16", "Energieziel", "Mahlzeiten pro Tag", "Mahlzeitenvorschläge"]);
   assert.deepEqual(table.slice(3, 6).map((row) => textOf(row.children[1])), ["61.2 kg", "7 ", "34 Jahre"]);
   assert.equal(table[3].children[2].children.length, 0, "no pencil");
-  assert.equal(rows([]).length, 5, "no composition, no rows");
+  assert.equal(rows([]).length, 6, "no composition, no rows");
 });
 
 test("the skinfold preview gives Jackson-Pollock body fat as the server does (#3402)", () => {

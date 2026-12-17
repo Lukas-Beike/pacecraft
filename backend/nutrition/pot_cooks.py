@@ -141,9 +141,11 @@ def read_pot_remainders(
     templates: Sequence[Mapping[str, Any]],
     repository: NutritionRepository,
     template_id: str | None = None,
+    with_drafts: bool = True,
 ) -> dict[str, Any]:
     """The saved pots with a cook of the last ``USE_BY_DAYS`` days and something
-    left, soonest use-by day first; with ``template_id`` that pot alone."""
+    left, soonest use-by day first; with ``template_id`` that pot alone. Without
+    ``with_drafts`` ("Mahlzeitenvorschläge" off, #5085) no draft takes a share."""
     saved = {str(t["id"]): t for t in templates if t.get("cooked_weight_g")}
     cooks = [
         cook
@@ -157,7 +159,11 @@ def read_pot_remainders(
     if cooks:
         first = min(cook["cooked_on"] for cook in cooks)
         eaten = repository.list_by_range(db, first, _FAR)
-        drafts = repository.list_by_range(db, today.isoformat(), _FAR, planned=True)
+        drafts = (
+            repository.list_by_range(db, today.isoformat(), _FAR, planned=True)
+            if with_drafts
+            else []
+        )
         pots = [
             pot
             for cook in cooks

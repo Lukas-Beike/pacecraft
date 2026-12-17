@@ -131,6 +131,8 @@ PROFILE_FIELDS = {
     "snacks_training",
     "meals_rest",
     "snacks_rest",
+    # The draft meals switch (#5085).
+    "meal_drafts",
     "learned_everyday_checked",
     "preferred_source_body",
 }
@@ -520,6 +522,8 @@ _FIELDS_ADDED_TO_AUDIT: dict[str, tuple[tuple[str, ...], ...]] = {
         ("learned_everyday_checked",),
         # #5010: meals and snacks per training and rest day.
         ("meals_training", "snacks_training", "meals_rest", "snacks_rest"),
+        # #5085: the draft meals switch.
+        ("meal_drafts",),
     ),
     # #4590: the tags of a planned unit.
     "planned_unit": (("starts_at_local",), FOCUS_KEYS, (TEMPLATE_ID,), (TAGS,)),

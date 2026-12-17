@@ -783,3 +783,45 @@ test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row 
   await expect(page.locator("#nutritionPlan .nutrition-plan")).toHaveCount(0);
   await expect(page.locator("#nutritionGroups details")).toHaveCount(0);
 });
+
+// #5085: "Mahlzeitenvorschläge" in Körper turns the drafts off with one tap: a kept draft shows nowhere, every way
+// to a new one goes and the server refuses one; on again, the draft is back. The tap has "Rückgängig".
+test("@responsive Mahlzeitenvorschläge off hides the drafts and every way to plan one", async ({ page }) => {
+  await page.goto("/#nutrition/diary");
+  await expect(page.locator("#appShell")).toBeVisible();
+  const id = await page.evaluate(async () => (await api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: addDateKey(todayIso(), 1), meal_type: "dinner", description: "Schalter Entwurf", kcal: 600, planned: true }) })).entry.id);
+  const saved = () => page.evaluate(async () => (await api("/api/profile")).profile.meal_drafts);
+  try {
+    // Tomorrow is seen with its draft first, so the device keeps it; the diary stays on tomorrow below.
+    await page.locator("#nutritionNext").click();
+    await expect(page.locator(".nutrition-draft", { hasText: "Schalter Entwurf" })).toHaveCount(1);
+    await page.goto("/#nutrition/body");
+    const row = page.locator("#mealDraftsRow");
+    const toggle = row.getByRole("checkbox", { name: "Mahlzeitenvorschläge" });
+    await expect(toggle).toBeChecked();
+    await expect(row).toContainText("An");
+    await row.locator("label.chip").click();
+    await expect.poll(saved).toBe("off");
+    await expect(page.locator("#toast")).toContainText("Mahlzeitenvorschläge aus.");
+    await expect(page.locator("#mealDraftsRow")).toContainText("Aus");
+    await page.goto("/#nutrition/diary");
+    await expect(page.locator("#nutritionDate")).toHaveValue(await page.evaluate(() => addDateKey(todayIso(), 1)));
+    await expect(page.locator("#nutritionEmptyDay")).toBeVisible();
+    await expect(page.locator(".nutrition-draft")).toHaveCount(0);
+    await expect(page.locator("#nutritionPlan")).toBeEmpty();
+    for (const name of ["+ Entwurf", "Wochenvorlagen", "Einkaufsliste"]) await expect(page.getByRole("button", { name, exact: true })).toBeHidden();
+    const refused = await page.evaluate(() => api("/api/nutrition/entry", { method: "POST", body: JSON.stringify({ meal_date: addDateKey(todayIso(), 1), meal_type: "lunch", description: "Nein", kcal: 1, planned: true }) }).then(() => "saved", (error) => error.message));
+    expect(refused).toContain("Mahlzeitenvorschläge sind im Profil ausgeschaltet");
+    // On again, the kept draft is back.
+    await page.goto("/#nutrition/body");
+    await page.locator("#mealDraftsRow label.chip").click();
+    await expect.poll(saved).toBe("");
+    await page.goto("/#nutrition/diary");
+    await expect(page.locator("#nutritionDate")).toHaveValue(await page.evaluate(() => addDateKey(todayIso(), 1)));
+    await expect(page.locator(".nutrition-draft", { hasText: "Schalter Entwurf" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "+ Entwurf", exact: true })).toBeVisible();
+  } finally {
+    await page.evaluate(() => api("/api/profile", { method: "PUT", body: JSON.stringify({ meal_drafts: "" }) }));
+    await removeNutritionEntries(page, [id]);
+  }
+});

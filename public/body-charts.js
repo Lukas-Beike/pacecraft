@@ -1534,7 +1534,7 @@ function renderBodyAnalysis(body) {
     const read = body?.composition?.[metric];
     if (read) rows.push(bodyOverviewRow(metric, title, unit, { value: read.value, note: `${read.source} · ${dateLabel(read.date)}` }, null));
   }
-  rows.push(energyGoalRow(), mealCountRow());
+  rows.push(energyGoalRow(), mealCountRow(), mealDraftsRow());
   root.append(h("section", "analysis-chart-card", h("table", { className: "current-performance-table", dataset: { bodyOverview: "" } }, h("caption", null, "Körperwerte"), h("tbody", null, rows))));
   const key = analysisPeriod(bodyHistoryPeriod).key;
   // 6 and 12 Monate read their own body window once; until it arrives the 3 Monate stay drawn.

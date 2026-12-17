@@ -15,7 +15,7 @@ from backend import change_history
 from backend.db.manager import DatabaseManager
 from backend.db.repositories import NutritionRepository
 from backend.errors import AppError
-from backend.nutrition.diary import check_draft_day
+from backend.nutrition.diary import check_draft_day, require_drafts
 from backend.nutrition.models import normalize_nutrition_entry, validate_iso_date
 
 ENTITY_TYPE = "nutrition_entry"
@@ -68,14 +68,21 @@ class FrequentMealsService:
         local_now: Callable[[], datetime],
         on_change: Callable[[Any, Iterable[str]], str | None] | None = None,
         on_draft: Callable[[Any, Mapping[str, Any]], None] | None = None,
+        drafts_on: Callable[[], bool] | None = None,
     ) -> None:
         # Told each draft made inside its transaction, as the diary does (#4994, #5004).
         self._on_draft = on_draft
+        # "Mahlzeitenvorschläge" off refuses every new draft (#5085).
+        self._drafts_on = drafts_on
         self._database_manager = database_manager
         self._nutrition_repository = nutrition_repository
         self._local_now = local_now
         # Told the changed day inside the transaction: the Intervals.icu totals (#4867).
         self._on_change = on_change
+
+    def require_drafts(self) -> None:
+        """Refuse before any write while "Mahlzeitenvorschläge" is off (#5085)."""
+        require_drafts(self._drafts_on)
 
     def relog(self, payload: Any, limit: int | None = None) -> dict[str, Any]:
         """Copy one stored entry (``id``) or the meals of one day and type (``from_date``
@@ -165,6 +172,7 @@ class FrequentMealsService:
     ) -> dict[str, Any]:
         """Create a stored meal's snapshot (``meal_snapshot``) as a draft on
         ``day`` at the same clock time; the draft rules of the diary apply."""
+        self.require_drafts()
         check_draft_day(day, self._local_now().date())
         time = snapshot.get("time")
         raw = {k: v for k, v in snapshot.items() if k not in ("time", "template_id")}
@@ -177,6 +185,7 @@ class FrequentMealsService:
     def _copy_as_drafts(
         self, payload: dict[str, Any], day: str, limit: int | None
     ) -> dict[str, Any]:
+        self.require_drafts()
         ids = payload["ids"]
         if payload.get("planned") is not True or not isinstance(ids, list) or not ids:
             raise AppError(400, "ids (eine Liste) und planned true sind erforderlich.")

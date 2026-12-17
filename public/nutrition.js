@@ -753,17 +753,24 @@ let nutritionShownDay = null;
 
 // "+ Mahlzeit" up to today (#4304) and "+ Entwurf" with "Wochenvorlagen" for today to today + 7 (#4978, #5004);
 // "Tag kopieren" on a past day with eaten meals. A day of null shows none.
+// "Mahlzeitenvorschläge" off in Körper (#5085) takes every way to a draft away; the server hides the drafts.
+function nutritionDraftsOn() {
+  return state.data?.profile?.meal_drafts !== "off";
+}
+
 function setNutritionAddButtons(day, eaten = false) {
   const today = todayIso();
-  const draftDay = day !== null && day >= today && day <= addDateKey(today, NUTRITION_DRAFT_DAYS);
+  const draftDay = nutritionDraftsOn() && day !== null && day >= today && day <= addDateKey(today, NUTRITION_DRAFT_DAYS);
   document.querySelector("#nutritionAddMeal").hidden = day === null || day > today;
   document.querySelector("#nutritionAddDraft").hidden = !draftDay;
   document.querySelector("#nutritionWeekTemplates").hidden = !draftDay;
-  document.querySelector("#nutritionCopyDay").hidden = day === null || day >= today || !eaten;
+  document.querySelector("#nutritionCopyDay").hidden = !nutritionDraftsOn() || day === null || day >= today || !eaten;
   if (day === null) document.querySelector("#nutritionShopping").hidden = true;
 }
 
-function renderNutritionDay(day) {
+function renderNutritionDay(shown) {
+  // A day cached before "Mahlzeitenvorschläge" went off keeps no drafts and no plan (#5085).
+  const day = nutritionDraftsOn() ? shown : { ...shown, drafts: [], plan: null };
   document.querySelector("#nutritionDate").value = day.date;
   syncNutritionDateName();
   const intake = nutritionIntakeKey(day);

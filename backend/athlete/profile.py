@@ -28,8 +28,24 @@ ENERGY_GOAL_KCAL = (0, 1500)
 # The date the athlete took the learned everyday term of the energy table's
 # formula rows over (#3577); empty until checked. Only the athlete sets it.
 LEARNED_EVERYDAY_FIELD = "learned_everyday_checked"
+# "Mahlzeitenvorschläge" (#5085): empty is on; "off" hides the draft meals,
+# counts them nowhere and refuses new ones. Only the athlete switches it.
+MEAL_DRAFTS_FIELD = "meal_drafts"
+MEAL_DRAFTS = ("", "off")
+# What the plan and shopping packs tell Claude while it is off.
+MEAL_DRAFTS_OFF_FACT = (
+    "off: the athlete turned draft meals off; suggest meals in the chat, "
+    "never as drafts (saving or copying drafts is refused)"
+)
 # Fields the Coach and MCP can read but never write.
-COACH_READ_ONLY_FIELDS = frozenset({LEARNED_EVERYDAY_FIELD})
+COACH_READ_ONLY_FIELDS = frozenset({LEARNED_EVERYDAY_FIELD, MEAL_DRAFTS_FIELD})
+
+
+def meal_drafts_on(profile: Mapping[str, Any]) -> bool:
+    """Whether draft meals are on (#5085): on unless the profile says "off"."""
+    return profile.get(MEAL_DRAFTS_FIELD) != "off"
+
+
 # Weight and body fat are measurements Körper enters (athlete decision, #3640):
 # no profile save changes them, and no reader takes them as the current value.
 # Their stored values and history stay data, read as dated weigh-ins and
@@ -68,6 +84,7 @@ DEFAULT_PROFILE = {
     "energy_goal_kcal": "",
     # Meals and snacks a meal plan has per day, by day type (#5010).
     **dict.fromkeys(MEAL_COUNT_FIELDS, ""),
+    MEAL_DRAFTS_FIELD: "",
     LEARNED_EVERYDAY_FIELD: "",
     **dict.fromkeys(PREFERRED_SOURCE_FIELDS, ""),
 }
@@ -168,6 +185,19 @@ def _normalize_sex(result: dict[str, str], *, strict: bool) -> None:
     if strict:
         raise AppError(400, "Unbekanntes Geschlecht; erlaubt: male, female oder leer.")
     result["sex"] = ""
+
+
+def _normalize_meal_drafts(result: dict[str, str], *, strict: bool) -> None:
+    """Reject (strict) or clear an unknown draft setting, which is on."""
+    if result[MEAL_DRAFTS_FIELD] in MEAL_DRAFTS:
+        return
+    if strict:
+        raise AppError(
+            400,
+            "Mahlzeitenvorschläge: erlaubt sind off oder leer.",
+            reason="invalid_meal_drafts",
+        )
+    result[MEAL_DRAFTS_FIELD] = ""
 
 
 def _normalize_learned_check(result: dict[str, str], *, strict: bool) -> None:
@@ -298,6 +328,7 @@ def normalize_profile(
     _normalize_birth_year(result, strict=validate_timezone)
     _normalize_energy_goal(result, strict=validate_timezone)
     _normalize_meal_counts(result, strict=validate_timezone)
+    _normalize_meal_drafts(result, strict=validate_timezone)
     _normalize_learned_check(result, strict=validate_timezone)
     _normalize_numbers(result, previous, strict=validate_timezone)
     if validate_timezone:  # a save keeps what is stored (#3640)
