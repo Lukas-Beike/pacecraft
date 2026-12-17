@@ -609,6 +609,15 @@ A full plan day (today to +3) holding breakfast, lunch and dinner, and `check_me
 
 Evidence: `backend/nutrition/meal_plan.py::energy_facts`, `backend/nutrition/energy_guard.py::day_availability`; `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`.
 
+### Requirement: The deficit a plan yields
+The tile "Defizit mit Plan" SHALL show the deficit the plan yields: the day's deficit plus the whole day's target less eaten and planned, with the day's deficit as "Ziel", and "kein Defizit" with the surplus when nothing is left (#5085).
+
+#### Scenario: Plan over the target
+- **WHEN** eaten and planned hold 3,880 kcal against a whole day's target of 3,527 kcal with a 490 kcal deficit
+- **THEN** the tile reads "137 kcal" with "Ziel 490 kcal · kein geschützter Tag"; at 4,137 kcal it reads "kein Defizit" with "120 kcal Überschuss".
+
+Evidence: `public/nutrition.js::nutritionPlanDeficit`; `tests/nutrition-history.test.cjs`, `e2e/nutrition-drafts.spec.js`.
+
 ### Requirement: Favourites, exclusions and new foods in meal plans
 The meal plan facts SHALL name starred saved meals, products and database foods as `favorites` and those marked "nicht vorschlagen" as `not_suggested`, and leave the latter out of every other list, a usual meal with only excluded components included (#4993). `check_meal_plan` SHALL resolve a `food_id` item from stored data without network or write and label each item `values` `referenced` or `own`. A draft with a food no confirmed meal used SHALL carry `new_foods`.
 
@@ -648,17 +657,17 @@ The diary SHALL list the weekly food-group floors of the plan week in the closed
 Evidence: `public/nutrition.js::nutritionGroupList`, `public/nutrition.js::nutritionFlagButton`, `public/nutrition-templates.js::openNutritionComposeFromDraft`; `backend/nutrition/meal_plan.py::draft_groups`, `backend/nutrition/catalog.py::_manual_group`; `tests/nutrition-history.test.cjs`, `tests/nutrition-lookup-status.test.cjs`, `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`, `e2e/nutrition.spec.js`.
 
 ### Requirement: The diary's order and its closed blocks
-The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien", "Tag mit Plan", the closed blocks "Energieverbrauch", "Defizit der Woche" and "Zählt für dein Modell", the closed "Lebensmittelgruppen", the one-tap meals, the meals. A closed block SHALL keep its key value in its title row and remember on the device whether it was left open. No number, target or method changes.
+The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien", the closed blocks "Tag mit Plan" (#5085), "Energieverbrauch", "Defizit der Woche" and "Zählt für dein Modell", the closed "Lebensmittelgruppen", the one-tap meals, the meals. A closed block SHALL keep its key value in its title row and remember on the device whether it was left open. No number, target or method changes.
 
-#### Scenario: Two rows with drafts ahead
+#### Scenario: The plan closed with drafts ahead
 - **WHEN** today has drafts ahead and an energy goal
-- **THEN** "Offene Kalorien bis jetzt" shows the target so far and "Offene Kalorien mit Plan" shows "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile) with its own bar; without drafts, a goal or a known plan total there is one row, "Offene Kalorien".
+- **THEN** "Offene Kalorien bis jetzt" shows the target so far, the closed "Tag mit Plan" names "353 kcal über Ziel" (or "noch 400 kcal") and "Ziel geändert" when the target moved since planning, and opened it shows "Offene Kalorien mit Plan", "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile), with its own bar, orange over the target, above its tiles (#5085); without drafts or a known plan total the row reads "Offene Kalorien".
 
 #### Scenario: Blocks keep their state
 - **WHEN** the athlete opens "Lebensmittelgruppen" and returns to the diary later
 - **THEN** it is open again, and every block the athlete did not open is closed.
 
-Evidence: `public/energy.js::energyGoalStrip`, `public/energy.js::energyPlanRow`, `public/energy.js::energyDiaryCards`, `public/components.js::diaryFold`; `tests/analysis-presentation.test.cjs`, `e2e/nutrition-drafts.spec.js`, `e2e/energy.spec.js`.
+Evidence: `public/energy.js::energyGoalStrip`, `public/energy.js::energyPlanRow`, `public/energy.js::energyPlanGoal`, `public/nutrition.js::nutritionPlanFold`, `public/energy.js::energyDiaryCards`, `public/components.js::diaryFold`; `tests/analysis-presentation.test.cjs`, `tests/nutrition-history.test.cjs`, `e2e/nutrition-drafts.spec.js`, `e2e/energy.spec.js`.
 
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.

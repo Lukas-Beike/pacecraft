@@ -590,7 +590,7 @@ test("the day's plan groups come from one lazy read after the day is drawn and a
 // the plan carries them; no verdict word.
 test("the plan tiles add energy availability and the planned deficit only when the plan carries them (#4997)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const ctx = extractFunctions("nutrition.js", ["nutritionPlanTiles", "nutritionPlanChangedText"], { h, AppFormat: require("../public/format.js") });
+  const ctx = extractFunctions("nutrition.js", ["nutritionPlanTiles", "nutritionPlanChangedText", "nutritionPlanDeficit"], { h, AppFormat: require("../public/format.js") });
   const base = {
     against_targets: { kcal: { value: 1210, target: 2700 }, carbs_g: { status: "below", by: 260, value: 160, target: [420, 700] }, fat_g: { status: "below", by: 36, value: 24, target: [60, 90] } },
     protein_target: { value: 60, target: 140 },
@@ -600,13 +600,41 @@ test("the plan tiles add energy availability and the planned deficit only when t
   const six = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 38, training_kcal_estimate: 600, status: "below_45" }, planned_deficit: { kcal: 300, protected: false } });
   assert.equal(six.length, 6);
   assert.equal(six[4], "Energieverfügbarkeit38 kcal/kggeplant · unter 45 · Training geschätzt");
-  assert.equal(six[5], "Defizit geplant300 kcalkein geschützter Tag");
+  // #5085: the deficit the plan yields, the target's deficit plus what the plan leaves of the target (300 + 1.490).
+  assert.equal(six[5], "Defizit mit Plan1.790 kcalZiel 300 kcal · kein geschützter Tag");
   const low = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 26, training_kcal_estimate: 900, status: "below_30" }, planned_deficit: { kcal: 0, protected: true, reason: { kind: "competition", in_days: 1 } } });
   assert.equal(low[4], "Energieverfügbarkeit26 kcal/kggeplant · unter 30 · Training geschätzt");
-  assert.equal(low[5], "Defizit geplant0 kcalgeschützter Tag: kein Defizit");
+  assert.equal(low[5], "Defizit mit Plan1.490 kcalgeschützter Tag: Ziel ohne Defizit");
+  // The athlete's day (#5085): 353 kcal over the whole day's target of 3.527 with a target deficit of 490 still
+  // leaves 137; a plan beyond the expected total yields none and names the surplus; an unknown total names none.
+  const day = (value, kcal = 490) => tiles({ ...base, against_targets: { ...base.against_targets, kcal: { value, target: 3527 } }, planned_deficit: { kcal } })[4];
+  assert.equal(day(3880), "Defizit mit Plan137 kcalZiel 490 kcal · kein geschützter Tag");
+  assert.equal(day(4137), "Defizit mit Plankein Defizit120 kcal Überschuss · Ziel 490 kcal · kein geschützter Tag");
+  assert.equal(day(4017), "Defizit mit Plankein DefizitZiel 490 kcal · kein geschützter Tag");
+  assert.equal(day(null), "Defizit mit Plan–Ziel 490 kcal · kein geschützter Tag");
   const high = tiles({ ...base, energy_availability: { kcal_per_kg_ffm: 52, training_kcal_estimate: 0, status: null } });
   assert.equal(high.length, 5);
   assert.equal(high[4], "Energieverfügbarkeit52 kcal/kggeplant · Training geschätzt");
+});
+
+// #5085: "Tag mit Plan" is one closed block: its head names the distance to the whole day's target and a target
+// changed since planning; open, the row "Offene Kalorien mit Plan" stands over the tiles.
+test("Tag mit Plan stands closed with the distance to the target and a changed target in its head (#5085)", () => {
+  const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
+  const folds = [];
+  const ctx = extractFunctions("nutrition.js", ["nutritionPlanFold", "nutritionPlanTiles", "nutritionPlanChangedText", "nutritionPlanDeficit"], {
+    h, AppFormat: require("../public/format.js"),
+    diaryFold: (key, title, hint, ...content) => { folds.push({ key, title, hint, content }); return folds.at(-1); },
+    energyPlanGoal: (plan) => ({ row: plan.against_targets.kcal.value }),
+  });
+  const plan = (value, extra = {}) => ({ against_targets: { kcal: { value, target: 3527 } }, ...extra });
+  const changed = { planned_with: { carbs_g: [440, 617] }, now: { carbs_g: [263, 439] }, fields: ["carbs_g"] };
+  const over = ctx.nutritionPlanFold(plan(3880, { target_changed: changed }));
+  assert.deepEqual([over.key, over.title, over.hint], ["plan", "Tag mit Plan", "353 kcal über Ziel · Ziel geändert"]);
+  assert.deepEqual(over.content[0], { row: 3880 });
+  assert.equal(over.content[1].getAttribute?.("aria-label") ?? over.content[1].attributes?.["aria-label"], "Tag mit Plan");
+  assert.equal(ctx.nutritionPlanFold(plan(3000)).hint, "noch 527 kcal");
+  assert.equal(ctx.nutritionPlanFold(plan(null, { target_changed: changed })).hint, "Ziel geändert");
 });
 
 // #5060: the evening before a long or hard session adds one line under the tiles, only where the plan carries it.

@@ -89,7 +89,12 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(missed).toHaveCount(1);
   await expect(missed).toContainText("Müsli laut Plan");
   await expect(missed).toContainText("nicht übernommen");
-  await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveText("Geplant: + 900 kcal");
+  // #5085: "Tag mit Plan" stands closed, its head carries the plan; no line "Geplant" repeats it.
+  await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveCount(0);
+  const fold = page.locator('#nutritionPlan details[data-fold="plan"]');
+  await expect(fold).not.toHaveAttribute("open");
+  await expect(fold.locator("summary")).toHaveText("Tag mit Plannoch 858 kcal");
+  await fold.locator("summary").click();
   const tiles = page.locator("#nutritionPlan .nutrition-plan-tile");
   await expect(tiles).toHaveCount(6);
   await expect(tiles.nth(0)).toContainText("Ziel ganzer Tag 3.758 kcal · noch 858 kcal");
@@ -99,15 +104,16 @@ test("@responsive a past draft of today counts nowhere and the tiles name the wh
   await expect(tiles.nth(4)).toContainText("Energieverfügbarkeit");
   await expect(tiles.nth(4)).toContainText("38 kcal/kg");
   await expect(tiles.nth(4)).toContainText("geplant · unter 45 · Training geschätzt");
-  await expect(tiles.nth(5)).toContainText("Defizit geplant");
-  await expect(tiles.nth(5)).toContainText("300 kcal");
-  await expect(tiles.nth(5)).toContainText("kein geschützter Tag");
+  // The deficit the plan yields: the target's 300 and the 858 it leaves of the target.
+  await expect(tiles.nth(5)).toContainText("Defizit mit Plan");
+  await expect(tiles.nth(5)).toContainText("1.158 kcal");
+  await expect(tiles.nth(5)).toContainText("Ziel 300 kcal · kein geschützter Tag");
   await expect(page.locator("#nutritionPlan .nutrition-plan-evening")).toHaveText("Abend vor Schwellenlauf mit sehr langem Namen im Kalender: Abendessen ≥ 107 g KH · geplant 84 g");
   // The tiles keep their words inside the screen at 200 % text size.
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const width = document.documentElement.clientWidth;
-    const found = [...document.querySelectorAll("#nutritionPlan .nutrition-plan, #nutritionPlan .nutrition-plan *, #nutritionGroups, #nutritionGroups *, #nutritionEntries .nutrition-draft-missed *")]
+    const found = [...document.querySelectorAll("#nutritionPlan *, #nutritionGroups, #nutritionGroups *, #nutritionEntries .nutrition-draft-missed *")]
       .filter((element) => element.getClientRects().length && !(element instanceof SVGElement))
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
@@ -311,7 +317,7 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   const { plan } = await page.evaluate(() => api(`/api/nutrition/day?date=${addDateKey(todayIso(), 1)}`));
   await expect(tiles).toHaveCount(4 + (plan.energy_availability ? 1 : 0) + (plan.planned_deficit ? 1 : 0));
   await expect(tiles.filter({ hasText: "Energieverfügbarkeit" })).toHaveCount(plan.energy_availability ? 1 : 0);
-  await expect(tiles.filter({ hasText: "Defizit geplant" })).toHaveCount(plan.planned_deficit ? 1 : 0);
+  await expect(tiles.filter({ hasText: "Defizit mit Plan" })).toHaveCount(plan.planned_deficit ? 1 : 0);
   // The evening line only the evening before a long or hard session (#5060).
   await expect(page.locator("#nutritionPlan .nutrition-plan-evening")).toHaveCount(plan.evening_carbs ? 1 : 0);
   await expect(tiles.first()).toContainText("Energie");
@@ -321,11 +327,13 @@ test("@responsive + Entwurf plans a meal for tomorrow and the day shows its plan
   await expect(floors).toHaveCount(5);
   await expect(floors.first()).toContainText("unbekannt");
   await expect(card.getByRole("img", { name: "neu: Entwurf Skyr" })).toBeVisible();
-  // The tiles keep their words inside the screen at 200 % text size.
+  // The tiles keep their words inside the screen at 200 % text size, the closed "Tag mit Plan" opened (#5085).
+  await page.locator('#nutritionPlan details[data-fold="plan"] > summary').click();
+  await expect(tiles.first()).toBeVisible();
   const overflow = await page.evaluate(() => {
     document.documentElement.style.fontSize = "200%";
     const width = document.documentElement.clientWidth;
-    const found = [...document.querySelectorAll("#nutritionPlan .nutrition-plan, #nutritionPlan .nutrition-plan *, #nutritionGroups, #nutritionGroups *")]
+    const found = [...document.querySelectorAll("#nutritionPlan *, #nutritionGroups, #nutritionGroups *")]
       .filter((element) => element.getClientRects().length)
       .filter((element) => element.getBoundingClientRect().right > width + 1 || element.scrollWidth > element.clientWidth + 1)
       .map((element) => `${element.tagName.toLowerCase()}.${element.className}`);
@@ -683,9 +691,10 @@ test("@responsive Wochenvorlagen save a week, ask before replacing it and plan i
   await expect(open).toBeHidden();
 });
 
-// #5069: "Offene Kalorien" takes the plan back in a second row while drafts are ahead today; "Tag mit Plan" stands
-// under it, the food groups come closed above the meals, and each closed block stays as the athlete left it.
-test("@responsive Offene Kalorien add the row mit Plan, Tag mit Plan stands under them and the blocks keep their state", async ({ page }) => {
+// #5069, #5085: "Offene Kalorien" say "bis jetzt" while drafts are ahead today; "Tag mit Plan" stands closed under
+// it with the row "mit Plan" inside, the food groups come closed above the meals, and each closed block stays as
+// the athlete left it.
+test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row mit Plan and the blocks keep their state", async ({ page }) => {
   let value = 2580;
   let drafts = true;
   await page.route("**/api/nutrition/day**", async (route) => {
@@ -715,9 +724,14 @@ test("@responsive Offene Kalorien add the row mit Plan, Tag mit Plan stands unde
     }
   });
   await page.goto("/#nutrition/diary");
-  const rows = page.locator("#nutritionEnergy .energy-goal > p");
+  const rows = page.locator("#nutritionEnergy .energy-goal > p, #nutritionPlan .energy-goal > p");
   await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan820 kcal"]);
-  const ahead = page.locator("#nutritionEnergy [data-energy-plan]");
+  const plan = page.locator('#nutritionPlan details[data-fold="plan"]');
+  await expect(plan).toHaveJSProperty("open", false);
+  await expect(plan.locator("summary")).toHaveText("Tag mit Plannoch 820 kcal");
+  await expect(page.locator("#nutritionTotals .nutrition-draft-total")).toHaveCount(0);
+  const ahead = plan.locator("[data-energy-plan]");
+  await expect(ahead).toBeHidden();
   await expect(ahead.locator("progress")).toHaveAttribute("max", "3400");
   await expect(ahead.locator("progress")).toHaveAttribute("value", "2580");
   await expect(ahead.locator("li")).toHaveText(["gegessen 1.400 + geplant 1.180", "Ziel ganzer Tag 3.400"]);
@@ -741,13 +755,30 @@ test("@responsive Offene Kalorien add the row mit Plan, Tag mit Plan stands unde
   await expect.poll(saved).toBe(false);
   await page.reload();
   await expect(page.locator("#nutritionGroups details")).toHaveJSProperty("open", false);
+  // "Tag mit Plan" keeps its state the same way.
+  const planSaved = () => page.evaluate(() => JSON.parse(localStorage.getItem("diaryFolds") || "{}").plan);
+  await plan.locator("summary").click();
+  await expect.poll(planSaved).toBe(true);
+  await page.reload();
+  await expect(plan).toHaveJSProperty("open", true);
+  await expect(ahead).toBeVisible();
   // The row follows the plan: a changed total moves it, no draft ahead takes it away with the plan.
   value = 3000;
   await page.evaluate(() => loadNutrition({ preserve: true }));
   await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan400 kcal"]);
+  await expect(ahead).not.toHaveClass(/is-over/);
+  // The athlete's day (#5085): a plan over the whole day's target says so in its head, and its bar is orange,
+  // not the colour of a reached target.
+  value = 3753;
+  await page.evaluate(() => loadNutrition({ preserve: true }));
+  await expect(plan.locator("summary")).toHaveText("Tag mit Plan353 kcal über Ziel");
+  await expect(rows.nth(1)).toHaveText("Offene Kalorien mit Plan353 kcal über Ziel");
+  await expect(ahead).toHaveClass(/is-over/);
+  const colours = await ahead.locator("progress").evaluate((bar) => [getComputedStyle(bar).getPropertyValue("--bar").trim(), getComputedStyle(document.documentElement).getPropertyValue("--orange").trim()]);
+  expect(colours[0]).toBe(colours[1]);
   drafts = false;
   await page.evaluate(() => loadNutrition({ preserve: true }));
-  await expect(page.locator("#nutritionEnergy [data-energy-plan]")).toHaveCount(0);
+  await expect(page.locator("[data-energy-plan]")).toHaveCount(0);
   await expect(rows).toHaveText(["Offene Kalorien1.020 kcal"]);
   await expect(page.locator("#nutritionPlan .nutrition-plan")).toHaveCount(0);
   await expect(page.locator("#nutritionGroups details")).toHaveCount(0);
