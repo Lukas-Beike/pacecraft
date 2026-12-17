@@ -1524,7 +1524,7 @@ async function runNutritionReprice() {
 let nutritionRefreshAllTimer = null;
 
 function nutritionSaturatedFilled(count, end = ".") {
-  if (!(count > 0)) return "";
+  if (!count || count <= 0) return "";
   return `Gesättigte Fettsäuren in ${count} ${count === 1 ? "früheren Eintrag" : "früheren Einträgen"} ergänzt${end}`;
 }
 
