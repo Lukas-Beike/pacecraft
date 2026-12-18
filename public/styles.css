@@ -1058,6 +1058,8 @@ textarea,
 .nutrition-origin { padding: 2px 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: .75rem; }
 .nutrition-incomplete { color: var(--orange); font-size: .8rem; font-weight: 650; overflow-wrap: anywhere; }
 .nutrition-low-confidence { box-shadow: 0 0 0 1px var(--nutrition-warning-border); }
+.nutrition-field-source { display: block; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.nutrition-field-source[hidden] { display: none; }
 #nutritionBarcodeVideo { display: block; width: 100%; max-height: 40vh; object-fit: cover; border-radius: 12px; background: var(--black); }
 
 .outbox-list { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }

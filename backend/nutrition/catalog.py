@@ -223,9 +223,13 @@ class ProductCatalogService:
             if product["audit"]
         ][:limit]
 
-    def list_incomplete_products(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_incomplete_products(
+        self, limit: int = 50, *, saturated_fat: bool = False, offset: int = 0
+    ) -> list[dict[str, Any]]:
         with self._database_manager.reader() as db:
-            return self._products.list_incomplete(db, limit)
+            return self._products.list_incomplete(
+                db, limit, saturated_fat=saturated_fat, offset=offset
+            )
 
     def group_hints(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
         """The manual food group and database categories of the stored
