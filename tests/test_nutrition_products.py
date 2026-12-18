@@ -324,6 +324,50 @@ class NutritionProductContractTests(unittest.TestCase):
             },
             {"sugar_g": "https://example.test/a", "fiber_g": "https://example.test/b"},
         )
+        # #5099: saturated fat counts as a gap only when asked; a web value the
+        # athlete confirmed is saved as manual and keeps its page.
+        self.assertNotIn(
+            complete["id"], [item["id"] for item in catalog.list_incomplete_products()]
+        )
+        with_saturated = {
+            item["id"]: item["missing_fields"]
+            for item in catalog.list_incomplete_products(saturated_fat=True)
+        }
+        self.assertEqual(with_saturated[complete["id"]], ["saturated_fat_g"])
+        confirmed = catalog.fill_product_gaps(
+            [
+                {
+                    "id": complete["id"],
+                    "values": {"saturated_fat_g": 1.2},
+                    "origin": "manual",
+                    "source_urls": {"saturated_fat_g": whey},
+                }
+            ]
+        )
+        self.assertEqual(
+            confirmed["changes"][0]["written"],
+            [
+                {
+                    "field": "saturated_fat_g",
+                    "value": 1.2,
+                    "origin": "manual",
+                    "source_url": whey,
+                }
+            ],
+        )
+        self.assertEqual(
+            catalog.get_product(complete["id"])["filled_fields"]["saturated_fat_g"][
+                "source_url"
+            ],
+            whey,
+        )
+        # Edited, the value is the athlete's own: its page goes with the mark.
+        catalog.save_product(
+            {**catalog.get_product(complete["id"]), "saturated_fat_g": 1.5}
+        )
+        self.assertNotIn(
+            "saturated_fat_g", catalog.get_product(complete["id"])["filled_fields"]
+        )
 
     def store_foods(self, *foods):
         with self.manager.unit_of_work() as db:

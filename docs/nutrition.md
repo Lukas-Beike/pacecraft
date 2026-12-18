@@ -114,17 +114,25 @@ EAN and empty fields, saturated fat included, then asks Open Food Facts for
 that EAN and fills only those fields the same way, naming `open_food_facts`
 (athlete decision, #5099); a failed fetch fills nothing.
 The Coach helps complete products: `list_incomplete_nutrition_products` lists
-own products and stored database foods with empty core fields (at most 50), and
+own products and stored database foods with empty core fields (50 per page; a
+full page adds `more` and `next_offset`, which `offset` takes), and
 `fill_nutrition_product_gaps` writes values it looked up, per the product's own
 basis, into named products. Only fields that are empty at write time are
 written; a known value is reported as skipped, never replaced. An invalid item
-(unknown product, non-core field, negative or implausible value) is rejected
+(unknown product, a field other than a core field or saturated fat, negative or implausible value) is rejected
 whole. Each written field records its origin (`open_food_facts`, `yazio`, `bls`
 or `web`, a web value with its source page; `manual` for a value you state) and
 time under `filled_fields`. A database or web origin is accepted only for a value
 that a lookup or web search returned in the last hour, scaled to the product's
 basis; otherwise the item is rejected. A value above the basis in grams, or with
 more energy than pure fat, is rejected for every origin.
+With `saturated_fat` true the list also counts an empty saturated fat as a gap
+(#5099). A value Claude found on the web in the athlete's client is saved only
+after the athlete's yes, as origin `manual` with its page per field
+(`source_urls`): the app cannot check a search it did not run, so no `web`
+origin is backed. The product editor shows "Web: <domain> ↗" under such a
+field, an http(s) link opened apart (`noopener noreferrer`), while the field
+holds that value; an edit ends the mark and the line.
 Filling two or more products is a bulk change: the Coach asks first and needs
 your yes. The turn's change line lists each product, field, value and origin, and
 undo of the turn empties exactly those fields again (change history entity
