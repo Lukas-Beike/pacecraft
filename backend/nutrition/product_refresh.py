@@ -45,22 +45,20 @@ class OperationGate(Protocol):
     def operation(self) -> AbstractContextManager[Any]: ...
 
 
-def refresh_targets(products: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
-    """The products a run re-checks, and the number skipped without an EAN.
+def refresh_targets(products: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The products a run re-checks.
 
-    An own product needs an EAN. A stored database food whose EAN an own
-    product carries is re-checked through that product, so it is not listed
-    twice.
+    An own product without EAN is re-checked by its BLS name (#5099). A stored
+    database food whose EAN an own product carries is re-checked through that
+    product, so it is not listed twice.
     """
-    own = [item for item in products if item.get("origin") == "own"]
-    targets = [item for item in own if item.get("barcode")]
-    covered = {item["barcode"] for item in targets}
-    targets += [
+    targets = [item for item in products if item.get("origin") == "own"]
+    covered = {item["barcode"] for item in targets if item.get("barcode")}
+    return targets + [
         item
         for item in products
         if item.get("origin") != "own" and item.get("barcode") not in covered
     ]
-    return targets, len(own) - sum(1 for item in own if item.get("barcode"))
 
 
 def _missing(result: Mapping[str, Any]) -> int | None:
@@ -125,14 +123,13 @@ class ProductRefreshRunner:
         with self._lock:
             if self._state["running"] or self._stop_event.is_set():
                 return dict(self._state)
-            targets, skipped = refresh_targets(self._products())
+            targets = refresh_targets(self._products())
             self._state = {
                 "running": True,
-                "total": len(targets) + skipped,
-                "done": skipped,
+                "total": len(targets),
+                "done": 0,
                 "started_at": self._utc_now(),
                 **dict.fromkeys(_COUNTS, 0),
-                "skipped": skipped,
                 "drifting": 0,
                 "unchecked": 0,
                 "saturated_filled": 0,
@@ -167,7 +164,11 @@ class ProductRefreshRunner:
                 with self._lock:
                     self._state[outcome] += 1
                     self._state["done"] += 1
-                streak = streak + 1 if self._source_timeouts() > before else 0
+                if self._source_timeouts() > before:
+                    streak += 1
+                elif product.get("barcode") or product.get("origin") != "own":
+                    # An own product without EAN asks no source: the streak stays (#5099).
+                    streak = 0
                 if streak >= STOP_AFTER_TIMEOUTS:
                     with self._lock:
                         self._state["stopped"] = "food_database_timeout"
@@ -183,6 +184,9 @@ class ProductRefreshRunner:
             with self._maintenance_gate().operation():
                 result = self._refresh_product(str(product["id"]))
         except AppError as error:
+            # An own product without EAN whose name names no BLS food (#5099).
+            if error.reason == "nutrition_product_barcode_missing":
+                return "skipped", 0.0
             if error.status == 429 or error.status >= 500:
                 return "failed", min(
                     max(pause, self._pace_seconds) * 2, MAX_BACKOFF_SECONDS

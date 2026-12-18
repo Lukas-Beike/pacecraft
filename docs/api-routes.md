@@ -1095,6 +1095,7 @@ werden."; 404 `food_not_found` "Datenbankeintrag nicht gefunden."
 
 Request: JSON body `{"id": string}`, an own product id or a stored database food
 id (`off:...` or `yazio:...`). Only empty fields are filled; known values stay.
+An own product without EAN fills from the BLS food its name names (#5099).
 
 Response: 200 for an own product: `{"ok": true, "product", "notice", "change"}`
 (`change` only when fields were filled); for a database food: `{"ok": true,
@@ -1103,8 +1104,8 @@ carry `saturated_filled`, the past meals given its saturated fat, and
 `saturated_change`, that fill's undo reference or null (#5093).
 
 Errors: 409 `nutrition_product_archived` "Archivierte Produkte werden nicht
-aktualisiert."; 400 `nutrition_product_barcode_missing` "Zum Aktualisieren
-braucht das Produkt eine EAN. Trage sie beim Bearbeiten ein."; 404
+aktualisiert."; 400 `nutrition_product_barcode_missing` "Keine EAN und kein
+eindeutiger BLS-Name. EAN unter Bearbeiten eintragen."; 404
 `food_not_found` "Datenbankeintrag nicht gefunden."; 409 `not_configured` "Yazio
 ist nicht eingerichtet." for a Yazio food without credentials; 502
 `food_database_unavailable` "Der Datenbankeintrag konnte nicht aktualisiert

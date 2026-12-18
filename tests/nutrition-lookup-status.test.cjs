@@ -430,12 +430,14 @@ test("deleting an own product archives it at once, only the database removal ask
   assert.deepEqual(calls.map(([target]) => target), ["/api/nutrition/products/archive"]);
 });
 
-test("re-checking an own product without an EAN names the EAN and the editor", async () => {
-  const { context, calls, status } = actionContext({});
+test("re-checking an own product without an EAN or BLS name names the EAN and the editor (#5099)", async () => {
+  const refused = Object.assign(new Error("Keine EAN"), { reason: "nutrition_product_barcode_missing" });
+  const { context, calls, status } = actionContext({ "/api/nutrition/products/database/refresh": refused });
   const button = new FakeElement("button");
   await context.refreshNutritionProduct({ id: "own-1", name: "Whey", origin: "own" }, button);
-  assert.deepEqual(calls, []);
-  assert.equal(status.textContent, "Für Aktualisieren wird eine EAN gebraucht. Unter Bearbeiten eintragen.");
+  // The server matches the BLS name; the request goes out.
+  assert.deepEqual(calls, [["/api/nutrition/products/database/refresh", { id: "own-1" }]]);
+  assert.equal(status.textContent, "Keine EAN und kein eindeutiger BLS-Name. EAN unter Bearbeiten eintragen.");
   assert.equal(button.disabled, false);
 });
 

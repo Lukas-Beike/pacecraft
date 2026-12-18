@@ -1378,8 +1378,7 @@ async function refreshNutritionProduct(product, button) {
   const status = document.querySelector("#nutritionProductStatus");
   const generation = state.sessionGeneration;
   try {
-    // A product without an EAN has nothing to be re-checked against: no request goes out (#4037).
-    if (!nutritionIsDatabaseProduct(product) && !product.barcode) throw Object.assign(new Error("EAN fehlt"), { reason: "nutrition_product_barcode_missing" });
+    // A product without an EAN is re-checked by its BLS name; the server refuses one without (#5099).
     const result = await api("/api/nutrition/products/database/refresh", { method: "POST", body: JSON.stringify({ id: product.id }) });
     if (generation !== state.sessionGeneration) return;
     await reloadNutritionProducts({ refresh: true });
@@ -1389,7 +1388,7 @@ async function refreshNutritionProduct(product, button) {
   } catch (error) {
     if (generation !== state.sessionGeneration) return;
     status.textContent = error.reason === "nutrition_product_barcode_missing"
-      ? "Für Aktualisieren wird eine EAN gebraucht. Unter Bearbeiten eintragen."
+      ? "Keine EAN und kein eindeutiger BLS-Name. EAN unter Bearbeiten eintragen."
       : `Eintrag konnte nicht aktualisiert werden: ${error.message}`;
   }
   setSaving(button, false);

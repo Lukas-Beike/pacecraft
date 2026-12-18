@@ -14,7 +14,7 @@ import threading
 import time
 import unicodedata
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from fractions import Fraction
 from functools import lru_cache
 from itertools import accumulate
@@ -319,6 +319,68 @@ def _bls_foods() -> dict[str, dict[str, Any]]:
     }
 
 
+# Staples whose usual name is no BLS name (#5099): the name, folded, to its BLS code.
+_BLS_STAPLES = {
+    **dict.fromkeys(("ei", "eier", "hühnerei", "hühnereier"), "E111100"),
+    **dict.fromkeys(("brokkoli", "broccoli"), "G312100"),
+    **dict.fromkeys(("karotte", "karotten", "möhre", "möhren"), "G620100"),
+    "magerquark": "M713100",
+}
+
+
+def _folded(name: Any) -> str:
+    return " ".join(str(name or "").casefold().split())
+
+
+@lru_cache(maxsize=1)
+def _bls_by_name() -> dict[str, list[str]]:
+    by_name: dict[str, list[str]] = {}
+    for food_id, food in _bls_foods().items():
+        by_name.setdefault(_folded(food["name"]), []).append(food_id)
+    return by_name
+
+
+def bls_match(name: Any) -> dict[str, Any] | None:
+    """The one BLS food a product name names (#5099), else None.
+
+    Only a listed staple, the BLS name itself or the name with "roh" count, case
+    and spaces aside; no near or partial name. A name that fits two foods
+    ("Semmelknödel" and "Semmelknödel roh"), or whose "roh" food has a cooked
+    one ("Hirse roh", "Hirse gekocht"), counts as ambiguous and fits none.
+    """
+    key = _folded(name)
+    if code := _BLS_STAPLES.get(key):
+        return _bls_foods()["bls:" + code]
+    names = _bls_by_name()
+    hits = [*names.get(key, ()), *names.get(f"{key} roh", ())] if key else []
+    if len(hits) != 1 or (key not in names and f"{key} gekocht" in names):
+        return None
+    return _bls_foods()[hits[0]]
+
+
+def bls_staple(product: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The BLS food whose values may fill a product without EAN (#5099), else None.
+
+    Only an unbranded product counted per g whose name ``bls_match`` names, and
+    whose known energy lies within ``AMBIGUOUS_ENERGY_SPREAD`` of the food's.
+    """
+    food = bls_match(product.get("name"))
+    if food is None or product.get("brand") or product.get("brands"):
+        return None
+    if product.get("basis_unit") != "g" or not _is_number(product.get("basis_amount")):
+        return None
+    kcal = (product.get("per_100") or product).get("kcal")
+    if kcal is None:
+        return food
+    per_100 = kcal * 100 / product["basis_amount"]
+    reference = food["per_100"]["kcal"]
+    return (
+        food
+        if abs(per_100 - reference) <= AMBIGUOUS_ENERGY_SPREAD * reference
+        else None
+    )
+
+
 @lru_cache(maxsize=1)
 def _bls_index() -> tuple[list[tuple[dict[str, Any], list[str], str]], list[str]]:
     entries = [
@@ -547,6 +609,29 @@ class FoodDatabaseService:
             source, failed = self._yazio_barcode(str(food["id"])[4:])
             filled = source and self._mirror.fill_gaps(food["id"], source)
         return filled or food, failed
+
+    def _fill_from_off_or_bls(self, food: dict[str, Any]) -> dict[str, Any]:
+        """Fill a re-checked stored food's empty values, saturated fat included,
+        from Open Food Facts by its EAN, or without an EAN from the BLS food its
+        name names (#5099). Known values stay; a failed fetch fills nothing,
+        and a rate limit raises so the run backs off and counts it failed."""
+        food_id, barcode = str(food["id"]), str(food.get("barcode") or "")
+        if not (
+            self._mirror
+            and not food_id.startswith(("off:", "bls:"))
+            and any(food["per_100"].get(key) is None for key in NUTRIENT_COLUMNS)
+        ):
+            return food
+        source: dict[str, Any] | None = None
+        if not barcode:
+            source = bls_staple(food)
+        elif re.fullmatch(r"\d{8,14}", barcode):
+            try:
+                source = self._off.product(barcode)
+            except AppError as error:
+                if error.status == 429:
+                    raise
+        return (source and self._mirror.fill_gaps(food_id, source)) or food
 
     def _kept(self, foods: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Store live foods and return them as kept, with their gaps filled."""
@@ -845,6 +930,7 @@ class FoodDatabaseService:
                 reason="food_database_unavailable",
             )
         filled, yazio_failed = self._fill_from_yazio(refreshed)
+        filled = self._fill_from_off_or_bls(filled)
         self._remember_foods([filled])
         return {
             **self._stored_food(filled),
@@ -864,7 +950,8 @@ class FoodDatabaseService:
     def refresh_barcode(self, barcode: str) -> str:
         """Store the food of an EAN, re-checking a stored one now; return the notice.
 
-        A failed lookup raises and leaves the stored foods unchanged.
+        Whatever its database, the re-checked food's empty values then fill from
+        Open Food Facts (#5099). A failed lookup raises and leaves the stored foods unchanged.
         """
         stored = self._mirror.by_barcode(barcode) if self._mirror else []
         # Newest first; a source that is unavailable gives way to the next one.
@@ -873,7 +960,12 @@ class FoodDatabaseService:
                 return str(self.refresh_stored(entry["id"]).get("notice", ""))
             except AppError:
                 continue
-        return self._barcode_lookup(barcode)[1]
+        foods, notice = self._barcode_lookup(barcode)
+        # A first Yazio hit gets its gaps from Open Food Facts too (#5099).
+        for food in foods:
+            if self._mirror and (kept := self._mirror.get(str(food["id"]))):
+                self._fill_from_off_or_bls(kept)
+        return notice
 
     def keep(self, food_id: Any) -> None:
         """Store a database food a search returned in the mirror (#4993), as a

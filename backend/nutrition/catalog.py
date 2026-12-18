@@ -21,11 +21,13 @@ from backend.db.repositories import (
     NutritionProductRepository,
     NutritionRepository,
     fill_empty_nutrients,
+    fill_empty_product_fields,
 )
 from backend.errors import AppError
 from backend.nutrition.components import MealComponentCalculator
 from backend.nutrition.food_database import (
     FoodDatabaseService,
+    bls_staple,
     matches_all_terms,
     rank_products,
     without_fillers,
@@ -531,8 +533,35 @@ class ProductCatalogService:
                 )
             return after
 
+    def _fill_from_bls(
+        self, product: dict[str, Any], staple: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Fill an own product without EAN from the BLS food its name names (#5099)."""
+        with self._database_manager.unit_of_work() as db:
+            previous = self._products.get(db, product["id"]) or product
+            filled = fill_empty_product_fields(
+                db, product["id"], staple, self._utc_now()
+            )
+            refreshed = self._products.get(db, product["id"]) or previous
+            if filled:
+                change_history.record_change(
+                    db,
+                    PRODUCT_ENTITY_TYPE,
+                    product["id"],
+                    "update",
+                    previous,
+                    refreshed,
+                )
+        return {
+            "ok": True,
+            "product": refreshed,
+            "notice": f"BLS: {staple['name']}."
+            + ("" if filled else f" {NOTHING_FILLED_NOTICE}"),
+        }
+
     def refresh_product(self, product: dict[str, Any]) -> dict[str, Any]:
-        """Re-check an own product by its EAN; fill only its empty fields.
+        """Re-check an own product by its EAN, or without one by the BLS food its
+        name names (#5099); fill only its empty fields.
 
         The database lookup runs first and stores the food; a failed lookup
         raises and changes nothing. The own product's values always win; the
@@ -542,10 +571,13 @@ class ProductCatalogService:
         now on the product's basis (for example a newer Yazio entry).
         """
         barcode = product.get("barcode")
+        if not barcode and (staple := bls_staple(product)):
+            return self._fill_from_bls(product, staple)
         if not barcode:
             raise AppError(
                 400,
-                "Zum Aktualisieren braucht das Produkt eine EAN. Trage sie beim Bearbeiten ein.",
+                "Keine EAN und kein eindeutiger BLS-Name. EAN unter Bearbeiten eintragen.",
+                # Also a branded product or one whose energy is not the BLS food's.
                 reason="nutrition_product_barcode_missing",
             )
         started = self._utc_now()
