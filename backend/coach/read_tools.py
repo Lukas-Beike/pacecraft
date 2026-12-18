@@ -162,14 +162,14 @@ class CoachReadToolService:
             return self._list_incomplete_products(
                 arguments.get("audit") is True,
                 arguments.get("saturated_fat") is True,
-                arguments.get("offset"),
+                arguments.get("after"),
             )
         if name == "check_meal_plan" and self._meal_plan is not None:
             return self._meal_plan().check(arguments)
         return None
 
     def _list_incomplete_products(
-        self, audit: bool, saturated_fat: bool, offset: Any
+        self, audit: bool, saturated_fat: bool, after: Any
     ) -> dict[str, Any]:
         if self._nutrition_meal_library is None:
             raise AppError(503, FOOD_DATABASE_UNAVAILABLE)
@@ -181,17 +181,19 @@ class CoachReadToolService:
                 "products": products,
                 "notice": INCOMPLETE_PRODUCTS_NOTICE,
             }
-        # One row past the page tells whether a next page exists (#5099).
-        valid = isinstance(offset, int) and not isinstance(offset, bool)
-        start = offset if valid and offset > 0 else 0
+        # One row past the page tells whether a next page exists; the next page
+        # starts behind the last product listed (#5099).
         products = catalog.list_incomplete_products(
-            LIST_PAGE + 1, saturated_fat=saturated_fat, offset=start
+            LIST_PAGE + 1,
+            saturated_fat=saturated_fat,
+            after=after if isinstance(after, str) and after else None,
         )
+        page = products[:LIST_PAGE]
         return {
             "ok": True,
-            "products": products[:LIST_PAGE],
+            "products": page,
             **(
-                {"more": True, "next_offset": start + LIST_PAGE}
+                {"more": True, "next_after": page[-1]["id"]}
                 if len(products) > LIST_PAGE
                 else {}
             ),

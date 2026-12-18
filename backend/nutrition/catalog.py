@@ -224,11 +224,11 @@ class ProductCatalogService:
         ][:limit]
 
     def list_incomplete_products(
-        self, limit: int = 50, *, saturated_fat: bool = False, offset: int = 0
+        self, limit: int = 50, *, saturated_fat: bool = False, after: str | None = None
     ) -> list[dict[str, Any]]:
         with self._database_manager.reader() as db:
             return self._products.list_incomplete(
-                db, limit, saturated_fat=saturated_fat, offset=offset
+                db, limit, saturated_fat=saturated_fat, after=after
             )
 
     def group_hints(self, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
@@ -839,7 +839,8 @@ class ProductCatalogService:
                     "Diese EAN ist bereits einem lokalen Produkt zugeordnet.",
                     reason="nutrition_product_barcode_conflict",
                 )
-        saved = self._products.save(db, restored)
+        # An undo brings back the web-source mark of a value it restores (#5099).
+        saved = self._products.save(db, restored, undo=True)
         # "Nicht vorschlagen" lives in ``details``, which a save leaves alone.
         self._products.set_not_suggest(
             db, entity_id, merged.get(NOT_SUGGEST_KEY) is True

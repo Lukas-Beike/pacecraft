@@ -1550,13 +1550,15 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
                 "missing_fields"
             ],
         )
-        # A full page says so and names where the next one starts.
+        # A full page says so and names the product the next one starts behind.
         with patch("backend.coach.read_tools.LIST_PAGE", 1):
             first = self.run_tool("list_incomplete_nutrition_products")
             second = self.run_tool(
-                "list_incomplete_nutrition_products", {"offset": first["next_offset"]}
+                "list_incomplete_nutrition_products", {"after": first["next_after"]}
             )
-        self.assertEqual((first["more"], first["next_offset"]), (True, 1))
+        self.assertEqual(
+            (first["more"], first["next_after"]), (True, first["products"][0]["id"])
+        )
         self.assertNotEqual(first["products"], second["products"])
         page = "https://shop.example/oats"
         web = self.run_tool(

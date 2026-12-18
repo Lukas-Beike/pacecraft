@@ -80,6 +80,9 @@ NOT_SUGGEST_KEY = "not_suggest"
 # An own product's manual food group (``food_groups.GROUPS``) in ``details``; absent
 # unless set (#4993).
 FOOD_GROUP_KEY = "food_group"
+# The marks an own product's edit ended, each with the value it was written
+# for, in ``details``; internal, never listed (#5099).
+_DROPPED_FILLS_KEY = "dropped_fills"
 _DATABASE_ORIGINS = {"off": "open_food_facts", "yazio": "yazio", "bls": "bls"}
 # Origin of a field value the athlete entered; a re-check keeps it.
 MANUAL_ORIGIN = "manual"
@@ -136,6 +139,9 @@ def _store_fills(
             for key in updates
         }
     )
+    # A new fill replaces a mark an earlier edit ended (#5099).
+    for key in updates:
+        details.get(_DROPPED_FILLS_KEY, {}).pop(key, None)
     db.execute(
         _UPDATE_PRODUCT
         + ", ".join(f"{key}=?" for key in updates)
@@ -408,17 +414,28 @@ class NutritionProductRepository:
         ids: Sequence[str] | None = None,
         *,
         saturated_fat: bool = False,
-        offset: int = 0,
+        after: str | None = None,
     ) -> list[dict[str, Any]]:
         """Active own products and stored database foods with an empty core field.
 
         A food whose EAN an own product holds is listed as that product only.
         Each row names its ``origin`` and the ``missing_fields``; ``ids`` narrows
         the list to those products. ``saturated_fat`` counts an empty saturated
-        fat as a gap too, ``offset`` skips the rows of earlier pages (#5099).
+        fat as a gap too. ``after`` starts behind that product in the list's
+        order, so products filled between pages skip nothing (#5099); an unknown
+        id starts from the top.
         """
         gaps = NUTRIENT_COLUMNS if saturated_fat else CORE_NUTRIENT_COLUMNS
         wanted = list(ids or ())
+        start = (
+            db.execute(
+                "SELECT origin <> 'own' AS other, name, id FROM nutrition_products "
+                "WHERE id = ?",
+                (after,),
+            ).fetchone()
+            if after
+            else None
+        )
         rows = db.execute(
             "SELECT id, origin, name, brand, barcode, basis_amount, basis_unit, "
             + ", ".join(NUTRIENT_COLUMNS)
@@ -426,8 +443,17 @@ class NutritionProductRepository:
             + " OR ".join(f"{key} IS NULL" for key in gaps)
             + f") AND {_LISTED} "
             + (f"AND id IN ({','.join('?' * len(wanted))}) " if ids is not None else "")
-            + "ORDER BY origin <> 'own', name COLLATE NOCASE, id LIMIT ? OFFSET ?",
-            (*wanted, max(1, min(int(limit), 100)), max(0, int(offset))),
+            + (
+                "AND (origin <> 'own', name COLLATE NOCASE, id) > (?, ?, ?) "
+                if start
+                else ""
+            )
+            + "ORDER BY origin <> 'own', name COLLATE NOCASE, id LIMIT ?",
+            (
+                *wanted,
+                *((start["other"], start["name"], start["id"]) if start else ()),
+                max(1, min(int(limit), 100)),
+            ),
         ).fetchall()
         found = [dict(row) for row in rows]
         return [
@@ -645,8 +671,10 @@ class NutritionProductRepository:
         ).fetchone()
         return self._row(row) if row else None
 
-    def save(self, db: Any, product: dict[str, Any]) -> dict[str, Any]:
-        self._forget_changed_fills(db, product)
+    def save(
+        self, db: Any, product: dict[str, Any], *, undo: bool = False
+    ) -> dict[str, Any]:
+        self._forget_changed_fills(db, product, undo=undo)
         columns = (
             "id",
             "barcode",
@@ -711,8 +739,15 @@ class NutritionProductRepository:
         return self.get(db, str(product["id"])) or product
 
     @staticmethod
-    def _forget_changed_fills(db: Any, product: dict[str, Any]) -> None:
-        """A filled field the athlete edits or clears is no longer filled."""
+    def _forget_changed_fills(
+        db: Any, product: dict[str, Any], *, undo: bool = False
+    ) -> None:
+        """A filled field the athlete edits or clears is no longer filled.
+
+        Its mark is kept aside with the value it was written for; an ``undo``
+        that brings that value back restores the mark with its origin and
+        source page (#5099). A value typed again by hand stays the athlete's.
+        """
         row = db.execute(
             "SELECT brand, details, "
             + ", ".join(NUTRIENT_COLUMNS)
@@ -722,11 +757,26 @@ class NutritionProductRepository:
         if row is None:
             return
         details = json.loads(row["details"])
-        filled = details.get("filled_fields", {})
+        filled = details.setdefault("filled_fields", {})
+        dropped = details.setdefault(_DROPPED_FILLS_KEY, {})
         changed = [key for key in filled if product.get(key) != row[key]]
-        if changed:
+        back = [
+            key
+            for key, mark in dropped.items()
+            if undo
+            and key not in filled
+            and key in product
+            and product[key] == mark["value"]
+        ]
+        if changed or back:
             for key in changed:
-                del filled[key]
+                dropped[key] = {**filled.pop(key), "value": row[key]}
+            for key in back:
+                filled[key] = {
+                    name: value
+                    for name, value in dropped.pop(key).items()
+                    if name != "value"
+                }
             db.execute(
                 "UPDATE nutrition_products SET details=? WHERE id=?",
                 (json.dumps(details, ensure_ascii=False), product["id"]),
