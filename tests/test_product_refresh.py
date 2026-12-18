@@ -10,10 +10,12 @@ from typing import Any, cast
 
 from nutrition_service_support import build_nutrition_services
 from support import temp_database
+from test_food_lookup_chain import BARCODE as EAN
+from test_food_lookup_chain import FakeYazio, yazio_food
 
 from backend.db.repositories import FoodDatabaseEntryRepository
 from backend.errors import AppError
-from backend.nutrition.food_database import FoodDatabaseService
+from backend.nutrition.food_database import FoodDatabaseService, bls_match
 from backend.nutrition.food_mirror import FoodDatabaseMirror
 from backend.nutrition.meal_library import NutritionMealLibraryService
 from backend.nutrition.product_refresh import (
@@ -39,15 +41,16 @@ def food(code: str, **per_100: Any) -> dict[str, Any]:
 class FakeOpenFoodFacts:
     """Answers re-checks from a fixed table; a missing code is a server error."""
 
-    def __init__(self, fresh: dict[str, dict[str, Any]]) -> None:
+    def __init__(self, fresh: dict[str, Any]) -> None:
         self.fresh = fresh
         self.calls: list[str] = []
 
     def product(self, code: str) -> dict[str, Any]:
         self.calls.append(code)
-        if code not in self.fresh:
-            raise AppError(503, "Open Food Facts nicht erreichbar.")
-        return self.fresh[code]
+        fresh = self.fresh.get(code, AppError(503, "Open Food Facts nicht erreichbar."))
+        if isinstance(fresh, AppError):
+            raise fresh
+        return fresh
 
 
 class Gate:
@@ -248,17 +251,153 @@ class RefreshAllServiceTests(unittest.TestCase):
         self.assertEqual(before + 1000, len(catalog.list_all_products(limit=None)))
 
 
+class EmptyFieldSourcesTests(unittest.TestCase):
+    """#5099: Open Food Facts by EAN for every product, BLS for staples."""
+
+    def setUp(self) -> None:
+        self.manager = temp_database(self, "empty_fields.db", schema=True)
+        # An older Yazio entry: no saturated fat, salt or fibre.
+        self.yazio_id = yazio_food()["id"]
+        self.off = FakeOpenFoodFacts(
+            {EAN: food(EAN, kcal=380, fat_g=8, saturated_fat_g=1.3, salt_g=0.02)}
+        )
+        mirror = FoodDatabaseMirror(lambda: self.manager, lambda: NOW)
+        _, self.library = build_nutrition_services(
+            self.manager,
+            lambda: NOW,
+            lambda: datetime(2026, 11, 16, 12, 0, tzinfo=UTC),
+            food_database=FoodDatabaseService(
+                off=cast(Any, self.off), mirror=mirror, yazio=cast(Any, FakeYazio())
+            ),
+        )
+        with self.manager.unit_of_work() as db:
+            FoodDatabaseEntryRepository().upsert(
+                db, {**yazio_food(), "barcode": EAN}, "2026-09-01"
+            )
+        self.base = {"basis_amount": 100, "basis_unit": "g", "source": "manual"}
+
+    def test_a_yazio_food_gets_open_food_facts_saturated_fat(self) -> None:
+        self.library.refresh_database_food(self.yazio_id)
+        with self.manager.reader() as db:
+            entry = FoodDatabaseEntryRepository().get(db, self.yazio_id) or {}
+        self.assertEqual([EAN], self.off.calls)
+        values = entry["per_100"]
+        # Only the empty fields fill; Yazio's known values stay.
+        self.assertEqual(
+            (1.3, 0.02, 370.0, 7.0),
+            (
+                values["saturated_fat_g"],
+                values["salt_g"],
+                values["kcal"],
+                values["fat_g"],
+            ),
+        )
+        self.assertEqual(
+            "open_food_facts", entry["filled_fields"]["saturated_fat_g"]["origin"]
+        )
+        self.assertNotIn("fat_g", entry["filled_fields"])
+
+    def test_an_open_food_facts_rate_limit_fails_the_yazio_refresh(self) -> None:
+        # Fable: a rate-limited fill is no "unverändert"; the run backs off.
+        self.off.fresh[EAN] = AppError(429, "Zu viele Anfragen.")
+        with self.assertRaises(AppError) as raised:
+            self.library.refresh_database_food(self.yazio_id)
+        self.assertEqual(429, raised.exception.status)
+
+    def test_an_own_product_of_a_yazio_ean_gets_open_food_facts_values(self) -> None:
+        catalog = self.library.product_catalog
+        own = catalog.save_product(
+            {**self.base, "name": "Brot", "barcode": EAN, "kcal": 99, "fat_g": 9}
+        )
+        self.library.refresh_database_food(own["id"])
+        after = catalog.get_product(own["id"])
+        self.assertEqual(
+            (99, 9, 1.3), (after["kcal"], after["fat_g"], after["saturated_fat_g"])
+        )
+        self.assertEqual(
+            "open_food_facts", after["filled_fields"]["saturated_fat_g"]["origin"]
+        )
+
+    def test_a_staple_without_ean_fills_from_bls(self) -> None:
+        catalog = self.library.product_catalog
+        own = catalog.save_product({**self.base, "name": "Banane", "kcal": 90})
+        result = self.library.refresh_database_food(own["id"])
+        after = catalog.get_product(own["id"])
+        self.assertEqual(90, after["kcal"])
+        self.assertIsNotNone(after["protein_g"])
+        self.assertEqual("bls", after["filled_fields"]["protein_g"]["origin"])
+        self.assertNotIn("kcal", after["filled_fields"])
+        self.assertIn("Banane roh", result["notice"])
+        self.assertEqual([], self.off.calls)
+
+    def test_an_ambiguous_or_unknown_name_fills_nothing(self) -> None:
+        catalog = self.library.product_catalog
+        # Two foods, no sure name, a cooked sibling, a brand, another energy.
+        for name, extra in (
+            ("Semmelknödel", {}),
+            ("Banan", {}),
+            ("Quark", {}),
+            ("Mais", {}),
+            ("Banane", {"brand": "Synthetic"}),
+            ("Banane", {"kcal": 300}),
+        ):
+            with self.subTest(name=name, extra=extra):
+                own = catalog.save_product(
+                    {**self.base, "name": name, "kcal": 90, **extra}
+                )
+                with self.assertRaises(AppError) as raised:
+                    self.library.refresh_database_food(own["id"])
+                self.assertEqual(
+                    "nutrition_product_barcode_missing", raised.exception.reason
+                )
+                self.assertIsNone(catalog.get_product(own["id"])["protein_g"])
+
+    def test_the_run_fills_a_staple_and_skips_an_unknown_name(self) -> None:
+        catalog = self.library.product_catalog
+        catalog.save_product({**self.base, "name": "Eier", "kcal": 150})
+        catalog.save_product({**self.base, "name": "Ohne EAN", "kcal": 20})
+        run = runner(
+            lambda: [
+                item
+                for item in catalog.list_all_products()
+                if item.get("origin") == "own"
+            ],
+            self.library.refresh_database_food,
+        )
+        run.start()
+        state = finished(run)
+        self.assertEqual((2, 1, 1), (state["done"], state["filled"], state["skipped"]))
+
+    def test_bls_match_takes_only_a_sure_name(self) -> None:
+        for name, expected in (
+            ("Banane", "Banane roh"),
+            ("  banane   ROH ", "Banane roh"),
+            ("Eier", "Hühnerei roh"),
+            ("Brokkoli", "Broccoli roh"),
+            ("Semmelknödel", None),
+            ("Hirse", None),
+            ("Mais", None),
+            ("Banan", None),
+            ("Bananen", None),
+            ("", None),
+            (None, None),
+        ):
+            with self.subTest(name=name):
+                match = bls_match(name)
+                self.assertEqual(expected, match and match["name"])
+
+
 class RefreshAllRunnerTests(unittest.TestCase):
-    def test_targets_skip_own_products_without_an_ean_and_covered_foods(self) -> None:
+    def test_targets_skip_foods_an_own_product_covers(self) -> None:
+        # #5099: an own product without EAN is re-checked by its BLS name.
         products: list[dict[str, Any]] = [
             {"id": "a", "origin": "own", "barcode": "1"},
             {"id": "b", "origin": "own", "barcode": None},
             {"id": "off:1", "origin": "open_food_facts", "barcode": "1"},
             {"id": "off:2", "origin": "open_food_facts", "barcode": "2"},
         ]
-        targets, skipped = refresh_targets(products)
-        self.assertEqual(["a", "off:2"], [item["id"] for item in targets])
-        self.assertEqual(1, skipped)
+        targets = refresh_targets(products)
+        self.assertEqual(["a", "b", "off:2"], [item["id"] for item in targets])
 
     def test_a_second_start_while_running_returns_the_running_job(self) -> None:
         release = threading.Event()
@@ -313,7 +452,12 @@ class RefreshAllRunnerTests(unittest.TestCase):
     def test_open_food_facts_timeouts_in_a_row_stop_the_run(self) -> None:
         # #3475: OFF answered after 10 s timeouts only; 3 in a row stop the run
         # and the products not reached are not asked.
-        products = [{"id": f"off:{n}", "origin": "off"} for n in range(6)]
+        products: list[dict[str, Any]] = [
+            {"id": f"off:{n}", "origin": "own", "barcode": str(n)} for n in range(6)
+        ]
+        # An own product without EAN between them asks no source and keeps the
+        # streak (#5099).
+        products.insert(2, {"id": "own-staple", "origin": "own"})
         calls: list[str] = []
         # The shared client count is stale at 3 from an earlier run: a cached
         # first product asks nothing, so only this run's own timeouts count
@@ -322,7 +466,7 @@ class RefreshAllRunnerTests(unittest.TestCase):
 
         def refresh(product_id: str) -> dict[str, Any]:
             calls.append(product_id)
-            if product_id == "off:0":
+            if product_id in {"off:0", "own-staple"}:
                 return {"food": {"missing_fields": []}}
             timeouts[0] += 1
             raise AppError(502, "Lebensmitteldatenbank nicht erreichbar.")
@@ -330,9 +474,9 @@ class RefreshAllRunnerTests(unittest.TestCase):
         run = runner(lambda: products, refresh, source_timeouts=lambda: timeouts[0])
         run.start()
         state = finished(run)
-        self.assertEqual(["off:0", "off:1", "off:2", "off:3"], calls)
+        self.assertEqual(["off:0", "off:1", "own-staple", "off:2", "off:3"], calls)
         self.assertEqual(
-            ("food_database_timeout", 4, 6, 1, 3),
+            ("food_database_timeout", 5, 7, 2, 3),
             (
                 state["stopped"],
                 state["done"],

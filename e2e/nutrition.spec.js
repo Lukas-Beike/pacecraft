@@ -419,11 +419,11 @@ test("@responsive the product list has sections, markers and the same four actio
   await expect(allSummary).toHaveText("Alle Produkte (2) ⚠ 1 unvollständig");
   await expect(favoriteOat.getByRole("img")).toHaveCount(0);
 
-  // An own product without an EAN cannot be re-checked: no request goes out; the editor takes the EAN.
+  // An own product without an EAN is re-checked by its BLS name (#5099); without one the editor takes the EAN.
   const musli = cards.filter({ hasText: "Müsli" });
   await musli.getByRole("button", { name: "Aktualisieren" }).click();
-  await expect(page.locator("#nutritionProductStatus")).toHaveText("Für Aktualisieren wird eine EAN gebraucht. Unter Bearbeiten eintragen.");
-  expect(requests.refresh).toEqual([]);
+  await expect(page.locator("#nutritionProductStatus")).toHaveText("Keine EAN und kein eindeutiger BLS-Name. EAN unter Bearbeiten eintragen.");
+  expect(requests.refresh).toEqual([{ id: "own-musli" }]);
   await musli.getByRole("button", { name: "Bearbeiten" }).click();
   await expect(editor.locator('[name="barcode"]')).toBeEnabled();
   await expect(editor.locator('[name="name"]')).toBeEnabled();
