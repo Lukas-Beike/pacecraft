@@ -369,6 +369,29 @@ class NutritionProductContractTests(unittest.TestCase):
             "saturated_fat_g", catalog.get_product(complete["id"])["filled_fields"]
         )
 
+    def test_the_next_page_of_gaps_skips_nothing_after_a_fill(self):
+        # #5099 (Fable): a page starts behind the last product listed, so a
+        # product filled between pages drops out without hiding the next one.
+        catalog = self.library.product_catalog
+        ids = [
+            catalog.save_product(
+                self.product_payload(barcode=None, name=name, fat_g=None)
+            )["id"]
+            for name in ("A gap", "B gap", "C gap")
+        ]
+        first = catalog.list_incomplete_products(1)
+        self.assertEqual([item["id"] for item in first], ids[:1])
+        catalog.fill_product_gaps(
+            [{"id": ids[0], "values": {"fat_g": 1}, "origin": "manual"}]
+        )
+        following = catalog.list_incomplete_products(2, after=ids[0])
+        self.assertEqual([item["id"] for item in following], ids[1:])
+        # An unknown id starts from the top.
+        self.assertEqual(
+            [item["id"] for item in catalog.list_incomplete_products(5, after="gone")],
+            ids[1:],
+        )
+
     def store_foods(self, *foods):
         with self.manager.unit_of_work() as db:
             for food in foods:

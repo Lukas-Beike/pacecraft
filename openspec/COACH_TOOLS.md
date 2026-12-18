@@ -212,7 +212,7 @@ effect `read`.
 
 - `audit` (boolean)
 - `saturated_fat` (boolean)
-- `offset` (integer; ≥0)
+- `after` (string; ≥1 chars; ≤200 chars)
 
 ### `log_nutrition_template`
 
