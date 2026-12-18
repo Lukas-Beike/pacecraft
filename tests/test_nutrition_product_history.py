@@ -93,6 +93,39 @@ class NutritionProductHistoryTests(unittest.TestCase):
         self.library.product_catalog.archive_product(saved["id"])
         self.assertEqual(self.history_actions(), ["create", "update", "update"])
 
+    def test_undoing_an_edit_restores_the_web_source_mark(self) -> None:
+        # #5099 (Fable): the edit ends the mark; its undo brings the value and
+        # its page back; the same value typed again by hand stays the athlete's.
+        saved = self.catalog.save_product(PRODUCT)
+        page = "https://shop.example/skyr"
+        self.catalog.fill_product_gaps(
+            [
+                {
+                    "id": saved["id"],
+                    "values": {"saturated_fat_g": 0.1},
+                    "origin": "manual",
+                    "source_urls": {"saturated_fat_g": page},
+                }
+            ]
+        )
+        mark = self.catalog.get_product(saved["id"])["filled_fields"]["saturated_fat_g"]
+        _, edit = self.collected(
+            lambda: self.catalog.update_product(saved["id"], {"saturated_fat_g": 0.3})
+        )
+        self.assertNotIn(
+            "saturated_fat_g", self.catalog.get_product(saved["id"])["filled_fields"]
+        )
+        self.undo(edit)
+        restored = self.catalog.get_product(saved["id"])
+        self.assertEqual(restored["saturated_fat_g"], 0.1)
+        self.assertEqual(restored["filled_fields"]["saturated_fat_g"], mark)
+        # Edited again, then the marked value typed by hand: no mark returns.
+        self.catalog.update_product(saved["id"], {"saturated_fat_g": 0.5})
+        self.catalog.update_product(saved["id"], {"saturated_fat_g": 0.1})
+        self.assertNotIn(
+            "saturated_fat_g", self.catalog.get_product(saved["id"])["filled_fields"]
+        )
+
     def test_not_suggest_is_one_change_that_undo_takes_back(self) -> None:
         saved = self.catalog.save_product(PRODUCT)
         self.assertNotIn("not_suggest", self.catalog.get_product(saved["id"]))
