@@ -1539,6 +1539,52 @@ class CoachToolCoverageTests(McpDialogueHarness, unittest.TestCase):
             [("Synthetic skyr", "fat_g", "bls"), ("Synthetic bar", "salt_g", "manual")],
         )
         self.assertEqual(catalog.get_product(own["id"])["fat_g"], fat)
+        # #5099: saturated fat is listed when asked for, and a web value the
+        # athlete confirmed is saved as manual with its page.
+        saturated = self.run_tool(
+            "list_incomplete_nutrition_products", {"saturated_fat": True}
+        )
+        self.assertIn(
+            "saturated_fat_g",
+            {item["id"]: item for item in saturated["products"]}[oats["id"]][
+                "missing_fields"
+            ],
+        )
+        # A full page says so and names where the next one starts.
+        with patch("backend.coach.read_tools.LIST_PAGE", 1):
+            first = self.run_tool("list_incomplete_nutrition_products")
+            second = self.run_tool(
+                "list_incomplete_nutrition_products", {"offset": first["next_offset"]}
+            )
+        self.assertEqual((first["more"], first["next_offset"]), (True, 1))
+        self.assertNotEqual(first["products"], second["products"])
+        page = "https://shop.example/oats"
+        web = self.run_tool(
+            "fill_nutrition_product_gaps",
+            {
+                "products": [
+                    {
+                        "id": oats["id"],
+                        "values": {"saturated_fat_g": 1.3},
+                        "origin": "manual",
+                        "source_urls": {"saturated_fat_g": page},
+                    }
+                ]
+            },
+            ["local_nutrition_gaps"],
+            message="Ja, trag die gesättigten Fettsäuren ein.",
+        )
+        self.assertEqual(
+            web["changes"][0]["written"],
+            [
+                {
+                    "field": "saturated_fat_g",
+                    "value": 1.3,
+                    "origin": "manual",
+                    "source_url": page,
+                }
+            ],
+        )
         # The broad product scope is required.
         denied, _ = self.turn(
             "Trag die Lücke ein.",

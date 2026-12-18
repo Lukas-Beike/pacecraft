@@ -1197,6 +1197,7 @@ function nutritionProductForm(product = {}) {
   syncNutritionProductSizes(form);
   setNutritionProductMetadata(form, product);
   setNutritionProductConfidence(form, product);
+  setNutritionProductSources(form, product);
   if (product.origin && nutritionIsDatabaseProduct(product)) lockNutritionDatabaseFields(form);
   form.dataset.values = nutritionProductValues(form);
   return form;
@@ -1281,6 +1282,22 @@ function setNutritionProductConfidence(form, product) {
   for (const [field, score] of Object.entries(product.field_confidence || {})) {
     const input = form.elements.namedItem(field);
     if (input && Number(score) < 0.65) { input.classList.add("nutrition-low-confidence"); input.title = "Unsichere Fotoerkennung; bitte am Etikett prüfen."; }
+  }
+}
+
+// #5099: a value saved from a web page names it under its field, an http(s) link only, while the field holds that value.
+// Only a stored product keeps its marks: a lookup hit (data_origin) saved as a new product does not.
+function setNutritionProductSources(form, product) {
+  if (!product.id || product.data_origin) return;
+  for (const [key, mark] of Object.entries(product.filled_fields || {})) {
+    const input = form.elements.namedItem(key);
+    let url;
+    try { url = new URL(String(mark?.source_url || "")); } catch { continue; }
+    if (!input || !["manual", "web"].includes(mark.origin) || !["http:", "https:"].includes(url.protocol)) continue;
+    const link = h("a", { className: "nutrition-field-source", href: url.href, target: "_blank", rel: "noopener noreferrer" }, `Web: ${url.hostname} ↗`);
+    const filled = input.value;
+    input.addEventListener("input", () => { link.hidden = input.value !== filled; });
+    input.after(link);
   }
 }
 

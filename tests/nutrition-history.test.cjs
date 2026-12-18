@@ -244,6 +244,39 @@ test("the confidence line is hidden for a manual product and shown, with its war
   assert.match(line.textContent, /^Erkennungssicherheit: 90 %\. Erkannte Werte/);
 });
 
+// #5099: a value saved from a web page names its page under the field, a safe http(s) link, gone once the value changes.
+test("a field filled from a web page names it under the field until its value changes", () => {
+  const inputs = {};
+  const input = (name, value) => {
+    const listeners = [];
+    inputs[name] = { value, links: [], addEventListener: (_type, listener) => listeners.push(listener), after(link) { this.links.push(link); }, type(text) { this.value = text; listeners.forEach((listener) => listener()); } };
+    return inputs[name];
+  };
+  for (const [name, value] of [["saturated_fat_g", "1.2"], ["fiber_g", "3"], ["salt_g", "0.4"], ["sugar_g", "2"]]) input(name, value);
+  const form = { elements: { namedItem: (name) => inputs[name] || null } };
+  const h = (tag, props, text) => ({ tag, ...props, text, hidden: false });
+  const { setNutritionProductSources } = extractFunctions("nutrition.js", ["setNutritionProductSources"], { h, URL });
+  const marks = { saturated_fat_g: { origin: "manual", source_url: "https://shop.example/oat-bread" } };
+  // A lookup hit or an unsaved product keeps no marks when saved: no line.
+  setNutritionProductSources(form, { filled_fields: marks });
+  setNutritionProductSources(form, { id: "off:4000000000000", data_origin: "local_database", filled_fields: marks });
+  assert.deepEqual(inputs.saturated_fat_g.links, []);
+  setNutritionProductSources(form, { id: "own-1", filled_fields: {
+    saturated_fat_g: { origin: "manual", source_url: "https://shop.example/oat-bread" },
+    fiber_g: { origin: "manual", source_url: "javascript:alert(1)" },
+    salt_g: { origin: "open_food_facts", fetched_at: "2026-12-18" },
+    sugar_g: { origin: "bls", source_url: "https://bls.example" },
+  } });
+  const [link] = inputs.saturated_fat_g.links;
+  assert.deepEqual([link.tag, link.href, link.rel, link.target, link.text], ["a", "https://shop.example/oat-bread", "noopener noreferrer", "_blank", "Web: shop.example ↗"]);
+  // No link for another scheme, a database origin or a field without a page.
+  assert.deepEqual([inputs.fiber_g.links, inputs.salt_g.links, inputs.sugar_g.links], [[], [], []]);
+  inputs.saturated_fat_g.type("1.5");
+  assert.equal(link.hidden, true);
+  inputs.saturated_fat_g.type("1.2");
+  assert.equal(link.hidden, false);
+});
+
 // #3930 N-02: a week row names its Monday, the week that holds today says so, and an empty run is one label.
 test("a Verlauf week row reads Woche ab with its Monday, the current one Diese Woche, a run of empty days one range", () => {
   const ctx = extractFunctions("nutrition.js", ["nutritionExpenditureDate", "nutritionDayLabel", "nutritionWeekShown", "nutritionWeekStart", "nutritionRowLabel", "nutritionRunLabel"], { todayIso: () => "2026-03-31" });

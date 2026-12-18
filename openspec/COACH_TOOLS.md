@@ -180,6 +180,7 @@ effect `local_write`; gate domain `nutrition`; bulk from 2 records; records coun
 - `products[].values.sugar_g` (number; ≥0; ≤1000)
 - `products[].values.fiber_g` (number; ≥0; ≤1000)
 - `products[].values.salt_g` (number; ≥0; ≤1000)
+- `products[].values.saturated_fat_g` (number; ≥0; ≤1000)
 - `products[].origin`* (string; one of `"bls"`, `"manual"`, `"open_food_facts"`, `"web"`, `"yazio"`)
 - `products[].source_url` (string; ≤500 chars)
 - `products[].source_urls` (object)
@@ -190,6 +191,7 @@ effect `local_write`; gate domain `nutrition`; bulk from 2 records; records coun
 - `products[].source_urls.sugar_g` (string; ≤500 chars)
 - `products[].source_urls.fiber_g` (string; ≤500 chars)
 - `products[].source_urls.salt_g` (string; ≤500 chars)
+- `products[].source_urls.saturated_fat_g` (string; ≤500 chars)
 - `_request`* (the envelope above)
 
 ### `get_sync_job`
@@ -209,6 +211,8 @@ effect `read`.
 effect `read`.
 
 - `audit` (boolean)
+- `saturated_fat` (boolean)
+- `offset` (integer; ≥0)
 
 ### `log_nutrition_template`
 

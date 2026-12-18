@@ -403,24 +403,31 @@ class NutritionProductRepository:
 
     @staticmethod
     def list_incomplete(
-        db: Any, limit: int = 50, ids: Sequence[str] | None = None
+        db: Any,
+        limit: int = 50,
+        ids: Sequence[str] | None = None,
+        *,
+        saturated_fat: bool = False,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         """Active own products and stored database foods with an empty core field.
 
         A food whose EAN an own product holds is listed as that product only.
         Each row names its ``origin`` and the ``missing_fields``; ``ids`` narrows
-        the list to those products.
+        the list to those products. ``saturated_fat`` counts an empty saturated
+        fat as a gap too, ``offset`` skips the rows of earlier pages (#5099).
         """
+        gaps = NUTRIENT_COLUMNS if saturated_fat else CORE_NUTRIENT_COLUMNS
         wanted = list(ids or ())
         rows = db.execute(
             "SELECT id, origin, name, brand, barcode, basis_amount, basis_unit, "
             + ", ".join(NUTRIENT_COLUMNS)
             + " FROM nutrition_products WHERE ("
-            + " OR ".join(f"{key} IS NULL" for key in CORE_NUTRIENT_COLUMNS)
+            + " OR ".join(f"{key} IS NULL" for key in gaps)
             + f") AND {_LISTED} "
             + (f"AND id IN ({','.join('?' * len(wanted))}) " if ids is not None else "")
-            + "ORDER BY origin <> 'own', name COLLATE NOCASE, id LIMIT ?",
-            (*wanted, max(1, min(int(limit), 100))),
+            + "ORDER BY origin <> 'own', name COLLATE NOCASE, id LIMIT ? OFFSET ?",
+            (*wanted, max(1, min(int(limit), 100)), max(0, int(offset))),
         ).fetchall()
         found = [dict(row) for row in rows]
         return [
@@ -430,9 +437,7 @@ class NutritionProductRepository:
                     for key, value in row.items()
                     if key not in NUTRIENT_COLUMNS
                 },
-                "missing_fields": [
-                    key for key in CORE_NUTRIENT_COLUMNS if row[key] is None
-                ],
+                "missing_fields": [key for key in gaps if row[key] is None],
             }
             for row in found
         ]

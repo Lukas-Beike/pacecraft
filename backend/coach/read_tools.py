@@ -25,6 +25,8 @@ from backend.nutrition.models import validate_iso_date
 
 # All ingredients of one meal fit one lookup, matching nutrition_components.
 MAX_FOOD_LOOKUP_QUERIES = 20
+# Products with gaps per page of list_incomplete_nutrition_products.
+LIST_PAGE: Final = 50
 
 
 FOOD_DATABASE_UNAVAILABLE = "Lebensmitteldatenbank ist nicht verfügbar."
@@ -157,20 +159,42 @@ class CoachReadToolService:
         if name in {"lookup_food", "calculate_food_nutrition"}:
             return self._food_database_read(name, arguments)
         if name == "list_incomplete_nutrition_products":
-            return self._list_incomplete_products(arguments.get("audit") is True)
+            return self._list_incomplete_products(
+                arguments.get("audit") is True,
+                arguments.get("saturated_fat") is True,
+                arguments.get("offset"),
+            )
         if name == "check_meal_plan" and self._meal_plan is not None:
             return self._meal_plan().check(arguments)
         return None
 
-    def _list_incomplete_products(self, audit: bool) -> dict[str, Any]:
+    def _list_incomplete_products(
+        self, audit: bool, saturated_fat: bool, offset: Any
+    ) -> dict[str, Any]:
         if self._nutrition_meal_library is None:
             raise AppError(503, FOOD_DATABASE_UNAVAILABLE)
         catalog = self._nutrition_meal_library().product_catalog
+        if audit:
+            products = catalog.list_audited_products()
+            return {
+                "ok": True,
+                "products": products,
+                "notice": INCOMPLETE_PRODUCTS_NOTICE,
+            }
+        # One row past the page tells whether a next page exists (#5099).
+        valid = isinstance(offset, int) and not isinstance(offset, bool)
+        start = offset if valid and offset > 0 else 0
+        products = catalog.list_incomplete_products(
+            LIST_PAGE + 1, saturated_fat=saturated_fat, offset=start
+        )
         return {
             "ok": True,
-            "products": catalog.list_audited_products()
-            if audit
-            else catalog.list_incomplete_products(),
+            "products": products[:LIST_PAGE],
+            **(
+                {"more": True, "next_offset": start + LIST_PAGE}
+                if len(products) > LIST_PAGE
+                else {}
+            ),
             "notice": INCOMPLETE_PRODUCTS_NOTICE,
         }
 

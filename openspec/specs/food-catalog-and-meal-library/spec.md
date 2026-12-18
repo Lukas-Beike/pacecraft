@@ -547,7 +547,7 @@ The Coach SHALL list own products and stored database foods with empty core fiel
 
 #### Scenario: Incomplete products listed
 - **WHEN** the Coach lists incomplete products
-- **THEN** own products and stored database foods with empty core fields are returned with id, name, brand, EAN, basis, origin and their missing fields, and complete products are not.
+- **THEN** own products and stored database foods with empty core fields are returned with id, name, brand, EAN, basis, origin and their missing fields, and complete products are not; when the Coach asks for saturated fat, an empty saturated fat counts as a missing field too (#5099).
 
 #### Scenario: Only empty fields written
 - **WHEN** the Coach writes salt and fat into a product whose fat is already known
@@ -558,7 +558,7 @@ The Coach SHALL list own products and stored database foods with empty core fiel
 - **THEN** its receipt lists each product, field, value and origin, and whole-turn undo empties exactly those fields again.
 
 #### Scenario: Unknown or invalid input
-- **WHEN** a named product does not exist, a field is not a core field, or a value is not a finite number in range
+- **WHEN** a named product does not exist, a field is neither a core field nor saturated fat, or a value is not a finite number in range
 - **THEN** that item is rejected without writing it.
 
 Evidence: the surviving tests of the code this requirement names (the Coach dialogue tests went with the turn, #4404).
