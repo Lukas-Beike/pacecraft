@@ -276,21 +276,24 @@ def _expected_today(
     """The outlined row's expected day total, for today (a ``day`` after the
     windows) only; Garmin's row takes its own everyday mean, not M11's (Gitar,
     #3917). ``ahead`` is the next day: its row is today's without the parts
-    counted so far (#4591)."""
+    counted so far (#4591). Today's never lies below the row's total so far,
+    which Garmin's day with an unpriced session keeps (Fable, #5109)."""
     if day <= latest.end:
         return None
     device = outlined == DEVICE
     row = next((row for row in rows if row["source"] == outlined), None)
+    counted = None if ahead else (row or {}).get("total_kcal")
     if ahead and row and row["split"]:
         so_far = dict.fromkeys(("neat_kcal", "sport_kcal", "tef_kcal"), 0)
         row = {**row, "split": {**row["split"], **so_far}}
-    return expected_total_kcal(
+    value = expected_total_kcal(
         row,
         latest,
         planned_kcal,
         device,
         _device_split(*device_inputs, latest)[0] if device else None,
     )
+    return value if value is None or counted is None else max(value, counted)
 
 
 def _training_kcal(
@@ -1419,8 +1422,7 @@ def _energy_goal(
     basis = "day"
     if today:
         basis = "so_far" if expected is None else "expected"
-        # Never below the total so far (Garmin's day with an unpriced session).
-        total = max((k for k in (expected, total) if k is not None), default=None)
+        total = total if expected is None else expected
     eaten = round(day.intake_kcal or 0) if day else 0
     target = None if total is None else total + _GOAL_SIGN[kind] * effective
     return {
@@ -1533,7 +1535,7 @@ def _on_day(
 ) -> list[Mapping[str, Any]]:
     """The sessions that start on the local ``day``."""
     key = day.isoformat()
-    return [s for s in sessions if str(s.get("started_at_local") or "")[:10] == key]
+    return [s for s in sessions if str(s.get("started_at_local") or "").startswith(key)]
 
 
 def _day_window(inputs: EnergyInputs, latest: EnergyWindow, day: date) -> EnergyWindow:

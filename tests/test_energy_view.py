@@ -3098,17 +3098,24 @@ class ExpectedTotalTests(unittest.TestCase):
         )
         self.assertIsNone(expected_total_kcal({"split": split}, latest, 100.0, True))
 
-    def test_todays_goal_never_prices_below_the_total_so_far(self) -> None:
-        # Fable on #5109: Garmin's day with an unpriced session keeps its active
-        # kcal so far, which can exceed its expectation; the goal takes the more.
-        rows = [{"source": "device", "total_kcal": 3100}]
-        goal = energy_view_module._energy_goal
-        today = goal(rows, "device", LOSE, None, (self.TODAY, True, 2900), None)
-        assert today is not None
-        self.assertEqual(("expected", 3100, 2600), (today["basis"], today["total_kcal"], today["target_kcal"]))  # fmt: skip
-        above = goal(rows, "device", LOSE, None, (self.TODAY, True, 3300), None)
-        assert above is not None
-        self.assertEqual(2800, above["target_kcal"])
+    def test_todays_expectation_never_lies_below_the_total_so_far(self) -> None:
+        # Fable on #5109: a row whose total so far exceeds its parts' expectation
+        # (Garmin's day with an unpriced session keeps its active kcal) expects
+        # that total; tomorrow counts nothing so far. 1,800 rest + 250 steps +
+        # 250 digestion + 100 planned = 2,400.
+        split = {"resting_kcal": 1800, "neat_kcal": 0, "sport_kcal": 0, "tef_kcal": 0}
+        rows = [{"source": "katch_mcardle", "total_kcal": 3100, "split": split}]
+        latest = window(END, 2700.0, 1850.0)
+
+        def expected(total: int, ahead: bool = False) -> int | None:
+            return energy_view_module._expected_today(
+                [{**rows[0], "total_kcal": total}], "katch_mcardle", latest, 100.0,
+                ({}, []), self.TODAY, ahead,
+            )  # fmt: skip
+
+        self.assertEqual(3100, expected(3100))
+        self.assertEqual(2400, expected(2000))
+        self.assertEqual(2400, expected(3100, ahead=True))
 
     def test_an_unpriced_session_so_far_leaves_it_unknown(self) -> None:
         # Fable on #5109: a formula row's done session M11 cannot price is not

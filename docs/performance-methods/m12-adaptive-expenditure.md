@@ -395,7 +395,7 @@ bias that is the same on every day is not visible in the band.
 - "Datenbasis zu gering", with the reason.
 - "Geschätzter Verbrauch" instead of "Echter Verbrauch" for an unstable window, with "Unsicher vor allem: Wasser im Gewicht, die Wochen widersprechen sich" (#3614).
 - "Geschätzte Aufnahme aus Gewicht und Aktivität: ≈ X kcal am Tag (L–H) (erfasst bis D)", only without enough logged days; never as logged or eaten intake (#3604).
-- "Gewicht fällt X %/Woche · schneller als 1 %" and "Tag inkl. Plan ≈ N" (#3917), as notes; neither blocks or changes a goal.
+- "Gewicht fällt X %/Woche · schneller als 1 %" and "Tag inkl. Plan ≈ N" (#3917), as notes; neither blocks a goal, and today's "Offene Kalorien" price the latter (#5109).
 - "bei diesem Tempo ≈ X kg (± Y) am D · Wettkampf" (#4593), the 28-day line run to the next A competition, only with an energy goal and beside the energy availability and loss-rate notes where they apply.
 
 ## Forbidden statements

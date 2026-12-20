@@ -670,7 +670,7 @@ The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien"
 
 #### Scenario: The plan closed with drafts ahead
 - **WHEN** today has drafts ahead and an energy goal
-- **THEN** "Offene Kalorien" show the expected day end's target (#5109; "Offene Kalorien bis jetzt" with the target so far when it is unknown), the closed "Tag mit Plan" names "353 kcal über Ziel" (or "noch 400 kcal") and "Ziel geändert" when the target moved since planning, and opened it shows "Offene Kalorien mit Plan", "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile), with its own bar, orange over the target, above its tiles (#5085); without drafts or a known plan total the row reads "Offene Kalorien".
+- **THEN** "Offene Kalorien" show the expected day end's target (#5109), the closed "Tag mit Plan" names "353 kcal über Ziel" (or "noch 400 kcal") and "Ziel geändert" when the target moved since planning, and opened it shows "Offene Kalorien mit Plan", "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile), with its own bar, orange over the target, above its tiles (#5085).
 
 #### Scenario: Blocks keep their state
 - **WHEN** the athlete opens "Lebensmittelgruppen" and returns to the diary later

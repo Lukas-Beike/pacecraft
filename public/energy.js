@@ -150,13 +150,8 @@ async function saveMealCount(form) {
 
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
-// A day with a plan names a row on the total so far "bis jetzt" (#5069, #5109), as "Tag mit Plan" holds the row "mit Plan" (#5085).
-function energyPlanRow(read) {
-  const day = nutritionShownDay;
-  return day?.date === read.day && Boolean(day.drafts?.length && energyPlanGoal(day.plan));
-}
-
-function energyGoalStrip(read, plan = false) {
+// Today they price the same expected day end as "Tag mit Plan" (#5109), so they need no "bis jetzt".
+function energyGoalStrip(read) {
   const goal = read.goal;
   if (!goal) {
     // The dialog opens in place: the diary stays under it, and the card is priced again after the save (#3930).
@@ -174,7 +169,7 @@ function energyGoalStrip(read, plan = false) {
   const aimLabel = { expected: "Ziel heute ≈", so_far: "Ziel bis jetzt" }[basis] || "Ziel heute";
   const aim = [aimLabel, formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
   const reason = energyReasonText(goal);
-  const title = plan && basis === "so_far" ? "Offene Kalorien bis jetzt" : "Offene Kalorien";
+  const title = "Offene Kalorien";
   const label = reason ? h("span", "energy-goal-label", h("span", null, title), h("small", null, reason)) : h("span", null, title);
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
   const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
@@ -811,7 +806,7 @@ function energyDiaryCards() {
   const usage = energyRead.rows.find((item) => item.source === energyRead.outlined);
   const total = usage?.split && usage.total_kcal != null ? `Tag gesamt ${formatWhole(usage.total_kcal)} kcal` : "";
   return {
-    head: [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead, energyPlanRow(energyRead)), ...energyGuardNotes(energyRead), offered ? learned : null)],
+    head: [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), ...energyGuardNotes(energyRead), offered ? learned : null)],
     more: [
       diaryFold("energyUsage", "Energieverbrauch", total, energyUsage(energyRead), offered ? null : learned),
       energyWeekCard(energyRead),
