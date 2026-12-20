@@ -676,7 +676,7 @@ The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien"
 - **WHEN** the athlete opens "Lebensmittelgruppen" and returns to the diary later
 - **THEN** it is open again, and every block the athlete did not open is closed.
 
-Evidence: `public/energy.js::energyGoalStrip`, `public/energy.js::energyPlanRow`, `public/energy.js::energyPlanGoal`, `public/nutrition.js::nutritionPlanFold`, `public/energy.js::energyDiaryCards`, `public/components.js::diaryFold`; `tests/analysis-presentation.test.cjs`, `tests/nutrition-history.test.cjs`, `e2e/nutrition-drafts.spec.js`, `e2e/energy.spec.js`.
+Evidence: `public/energy.js::energyGoalStrip`, `public/energy.js::energyPlanGoal`, `public/nutrition.js::nutritionPlanFold`, `public/energy.js::energyDiaryCards`, `public/components.js::diaryFold`; `tests/analysis-presentation.test.cjs`, `tests/nutrition-history.test.cjs`, `e2e/nutrition-drafts.spec.js`, `e2e/energy.spec.js`.
 
 ### Requirement: Race fuelling plan
 The system SHALL store one race fuelling plan per race day (schema v37), written by the app's editor (`POST /api/nutrition/race-plan`) or by an MCP client with the Schreibend credential and scope `local_race_plan` (`save_race_fuelling_plan`), replacing that day's plan with a change-history entry and a receipt; undo restores the earlier plan or removes a new one (#4913). A plan holds name, start, duration, an optional g/h target and at most 60 steps.

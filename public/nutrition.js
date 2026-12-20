@@ -778,7 +778,7 @@ function renderNutritionDay(shown) {
   // same day drops the read here, so a day switch starts one read, not two.
   if (energyIntakeKey !== null && energyIntakeKey !== intake && JSON.parse(energyIntakeKey)[0] === day.date) resetEnergy();
   energyIntakeKey = intake;
-  // The energy card reads the day's plan for its row "mit Plan" (#5069).
+  // The shown day for the food groups' read and the meal templates.
   nutritionShownDay = day;
   renderDiaryEnergy();
   // Load and sync messages stay in the status line on top; an empty or future day says so below the
