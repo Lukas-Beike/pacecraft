@@ -3098,6 +3098,18 @@ class ExpectedTotalTests(unittest.TestCase):
         )
         self.assertIsNone(expected_total_kcal({"split": split}, latest, 100.0, True))
 
+    def test_todays_goal_never_prices_below_the_total_so_far(self) -> None:
+        # Fable on #5109: Garmin's day with an unpriced session keeps its active
+        # kcal so far, which can exceed its expectation; the goal takes the more.
+        rows = [{"source": "device", "total_kcal": 3100}]
+        goal = energy_view_module._energy_goal
+        today = goal(rows, "device", LOSE, None, (self.TODAY, True, 2900), None)
+        assert today is not None
+        self.assertEqual(("expected", 3100, 2600), (today["basis"], today["total_kcal"], today["target_kcal"]))  # fmt: skip
+        above = goal(rows, "device", LOSE, None, (self.TODAY, True, 3300), None)
+        assert above is not None
+        self.assertEqual(2800, above["target_kcal"])
+
     def test_an_unpriced_session_so_far_leaves_it_unknown(self) -> None:
         # Fable on #5109: a formula row's done session M11 cannot price is not
         # 0, so there is no expected total and the goal stays on the total so
@@ -3292,6 +3304,24 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(
             with_ride["expected_total_kcal"] - 500, with_ride["goal"]["target_kcal"]
         )
+
+    def test_the_read_passes_the_windows_sessions(self) -> None:
+        # Fable on #5109: today's read takes the sessions from the latest
+        # window's first day for Garmin's expected everyday; the day's values
+        # keep today's session only.
+        ranges: list[tuple[date, date]] = []
+        base = scenario_sources({"resting_kcal": 300.0}, [STRENGTH], 0)
+
+        def sessions(db: Any, start: date, end: date) -> Any:
+            ranges.append((start, end))
+            return base.sessions(db, start, end)
+
+        read_energy_view(
+            None, replace(base, sessions=sessions), SCENARIO_END, SCENARIO_TODAY
+        )
+        # The latest window holds 28 days up to yesterday.
+        first = SCENARIO_END - timedelta(days=27)
+        self.assertIn((first, SCENARIO_TODAY), ranges)
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
         # Through the reader: the done strength session costs more than its

@@ -1419,7 +1419,8 @@ def _energy_goal(
     basis = "day"
     if today:
         basis = "so_far" if expected is None else "expected"
-        total = total if expected is None else expected
+        # Never below the total so far (Garmin's day with an unpriced session).
+        total = max((k for k in (expected, total) if k is not None), default=None)
     eaten = round(day.intake_kcal or 0) if day else 0
     target = None if total is None else total + _GOAL_SIGN[kind] * effective
     return {
