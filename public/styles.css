@@ -1147,8 +1147,7 @@ textarea,
 .energy-parts li:not(.energy-total, .energy-expected, .energy-session)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
 .energy-parts li > :first-child { flex: 1; }
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
-.energy-note { color: var(--muted); }
-.energy-note { display: block; }
+.energy-note { display: block; color: var(--muted); }
 /* Verlauf's deficit card (#3548): hero, goal bar, the boxes with arrows, and the text. */
 .energy-deficit-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; }
 .energy-deficit-hero strong { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
