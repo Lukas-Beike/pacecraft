@@ -190,7 +190,7 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 ## Allowed statements
 
 - "Eigener Aktivitätsverbrauch (Netto, über dem Ruheumsatz): X kcal, Methode M11", with its band.
-- "Tag inkl. Plan ≈ X", today only, with the sport so far plus the planned units not yet done, costed from their planned duration as in the rule above (a session done today takes the first planned unit of its sport, #5110); today's "Offene Kalorien" price it, else the total so far (#5109).
+- "Tag inkl. Plan ≈ X", today only, with the sport so far plus the planned units not yet done, costed from their planned duration as in the rule above (a session done today takes the planned unit of its sport nearest its duration, #5110; unknown while the row cannot price it); today's "Offene Kalorien" price it, else the total so far (#5109).
 - Which method a session used (Minetti, Leistung, eigene Herzfrequenz-Kalibrierung, Keytel, MET).
 
 ## Forbidden statements

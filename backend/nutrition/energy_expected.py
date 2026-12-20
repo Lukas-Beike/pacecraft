@@ -65,14 +65,23 @@ def open_units(
     units: Sequence[Mapping[str, Any]], done: Sequence[Mapping[str, Any]]
 ) -> list[Mapping[str, Any]]:
     """The planned units the day's ``done`` sessions have not taken: each done
-    session, in start order, takes the first open unit of its sport, whose
-    measured cost then counts instead of the planned one (#5110)."""
+    session, in start order, takes the open unit of its sport nearest to its
+    duration (moving, else elapsed; without one the first), whose measured
+    cost then counts instead of the planned one (#5110)."""
     left = list(units)
     for session in done:
-        match = next((u for u in left if u.get("sport") == session.get("sport")), None)
-        if match is not None:
-            left.remove(match)
+        seconds = session.get("moving_duration_s") or session.get("elapsed_duration_s")
+        same = [u for u in left if u.get("sport") == session.get("sport")]
+        if same:
+            left.remove(min(same, key=lambda u: _distance(u, seconds)))
     return left
+
+
+def _distance(unit: Mapping[str, Any], seconds: float | None) -> float:
+    """How far a planned unit's duration lies from a done session's; 0
+    without either, so the first unit is taken."""
+    planned = unit.get("duration_s")
+    return abs(planned - seconds) if planned and seconds else 0.0
 
 
 def planned_net_kcal(

@@ -203,7 +203,7 @@ has none with `resting_missing` `no_recent_resting`), `expected_total_kcal`
 (today only, else null: the outlined source's total with the latest
 window's mean steps and digestion and the sport so far plus today's
 planned units not yet done, costed from their planned duration; a done
-session takes the first unit of its sport, #5110; null while a part is
+session takes the unit of its sport nearest its duration, #5110; null while a part is
 unknown),
 `energy_availability` (the 7-day mean of the intake less the sessions'
 net exercise energy per kg fat-free mass, `kcal_per_kg_ffm` over `days`
