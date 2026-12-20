@@ -14,6 +14,7 @@ import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 from backend.canonical.stored_sports import workout_sport_from_record
@@ -77,7 +78,7 @@ def open_units(
         seconds = session.get(keys[0]) or session.get(keys[1])
         same = [u for u in left if u.get("sport") == session.get("sport")]
         if same:
-            left.remove(min(same, key=lambda u: _distance(u, seconds)))
+            left.remove(min(same, key=partial(_distance, seconds=seconds)))
     return left
 
 
