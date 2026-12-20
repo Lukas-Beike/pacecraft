@@ -81,14 +81,14 @@ test("@responsive the diary shows Offene Kalorien and the outlined source's part
   const card = page.locator("#nutritionEnergy [data-energy]");
   await expect(card.locator(".energy-goal > p")).toHaveText("Offene Kalorien1.020 kcal");
   await expect(card.locator(".energy-goal progress")).toHaveAttribute("max", "2420");
-  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel bis jetzt 2.420 · Defizit 300"]);
+  await expect(card.locator(".energy-goal-items li")).toHaveText(["gegessen 1.400", "Ziel bis jetzt 2.420 + 300 Defizit"]);
   const usage = await openUsage(page);
   await expect(usage.locator(".energy-usage h3")).toHaveText("Verbrauch heute (Stand jetzt)");
   await expect(usage.locator(".energy-split [data-part]")).toHaveCount(5);
   await expect(usage.locator(".energy-parts li")).toHaveText([
     // #3719: Schritte & Treppen and Verdauung show the number only; the "i" names the time and the estimate.
     // #3723: the provisional learned everyday is named so and in the total, 1.700 + 250 + 220 + 350 + 200.
-    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag+220", "Sport350", "Verdauung200", /^Tag gesamt2\.720/,
+    "Ruhe1.700", "Schritte & Treppen250", "Übriger Alltag+220", "Sport350", "Verdauung200", /^Tag bislang2\.720/,
   ]);
   // #3478: the day total with its low–high span on one line below it, and no "±" left in the energy views.
   const shown = usage.locator(".energy-total .energy-span [aria-hidden]");
@@ -236,14 +236,14 @@ test("@responsive the wearable as outlined source names its label and its parts"
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
-// #3494, #3703: early morning today has no steps, sessions or meals yet; Tag gesamt is the rest so far.
+// #3494, #3703: early morning today has no steps, sessions or meals yet; Tag bislang is the rest so far (#5115).
 test("@responsive the early-morning card totals its rest and names the parts without data yet", async ({ page }) => {
   await shapeEnergy(page, (data) => ({ ...data, day_partial: true, outlined: "katch_mcardle", best: null, wellness: null, goal: null,
     rows: [...data.rows.filter((row) => row.source !== "katch_mcardle"),
       formulaRow("katch_mcardle", { resting_kcal: 1800, neat_kcal: 0, sport_kcal: 0, tef_kcal: 0 }, { total_kcal: 1800, pending_parts: ["neat", "sport", "tef"] })] }));
   await page.goto("/#nutrition/diary");
   const card = await openUsage(page);
-  await expect(card.locator(".energy-parts li")).toHaveText(["Ruhe1.800", "Schritte & Treppennoch keine Daten", "Sportnoch keine Daten", "Verdauungnoch keine Daten", /^Tag gesamt1\.800/]);
+  await expect(card.locator(".energy-parts li")).toHaveText(["Ruhe1.800", "Schritte & Treppennoch keine Daten", "Sportnoch keine Daten", "Verdauungnoch keine Daten", /^Tag bislang1\.800/]);
   await expectSource(card, "Quelle: Katch-McArdle");
   await expect(page.locator("#nutritionEnergy .energy-goal")).toHaveText("Ziel festlegen");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
@@ -632,7 +632,7 @@ test("@responsive the energy goal is set from the diary and priced there", async
       await expect(strip.locator("p")).toContainText("Offene Kalorien");
       // #5109: today's target is the expected day end, without one the total so far.
       const aim = read.goal.basis === "expected" ? "Ziel heute ≈" : "Ziel bis jetzt";
-      await expect(strip.locator("li").last()).toHaveText(new RegExp(`^${aim} [\\d.]+ · Defizit 500$`));
+      await expect(strip.locator("li").last()).toHaveText(new RegExp(`^${aim} [\\d.]+ \\+ 500 Defizit$`));
       await expect(strip.locator("progress")).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();

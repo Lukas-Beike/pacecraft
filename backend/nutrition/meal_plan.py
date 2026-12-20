@@ -1020,7 +1020,7 @@ def kcal_targets(
     view: Mapping[str, Any], days: Sequence[date]
 ) -> dict[date, dict[str, Any]]:
     """Each day's kcal target from today's energy view read with ``plan``: the
-    expected day total ("Tag inkl. Plan", as for tomorrow, #4591) with the
+    expected day total (today's "Tag gesamt", as for tomorrow, #4591) with the
     energy goal's change: for "lose" the day's deficit from its week's schedule
     with the protected days (#4580), else the set kcal."""
     planned = {
