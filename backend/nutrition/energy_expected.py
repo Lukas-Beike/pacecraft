@@ -105,7 +105,8 @@ def expected_total_kcal(
         return None
     neat = device_neat if device else latest.neat_kcal_raw
     tef = 0.0 if device else latest.tef_kcal
-    if neat is None or tef is None:
+    # A formula row's unpriced session so far is unknown, not 0 (Fable, #5109).
+    if neat is None or tef is None or (not device and split.get("sport_kcal") is None):
         return None
     learned = split.get("learned_kcal") or 0
     parts = (

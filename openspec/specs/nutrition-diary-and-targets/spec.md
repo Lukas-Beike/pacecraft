@@ -517,7 +517,7 @@ Each meal plan day and `check_meal_plan` SHALL give the day's fibre from known v
 Evidence: `backend/nutrition/meal_plan.py::fibre_check`; `tests/test_nutrition_meal_plan.py`; `tools/extract_bls.py`.
 
 ### Requirement: Today's past drafts
-For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; "Offene Kalorien" names "Ziel bis jetzt".
+For today, "Tag mit Plan", the plan pack and `check_meal_plan` SHALL count only drafts whose time is still ahead (an untimed draft is ahead) (#5032). A draft whose time has passed without "Gegessen" SHALL count nowhere, show greyed as "nicht übernommen" and still expire at the end of the day. The tiles SHALL name "Ziel ganzer Tag" and the distance; today "Offene Kalorien" name the same expected day end, "Ziel bis jetzt" only without one (#5109).
 
 #### Scenario: Logged by hand instead of taken over
 - **WHEN** at 12:00 today a meal of 2,000 kcal was logged by hand and the drafts of 08:00 (700 kcal) and 19:00 (900 kcal) stand

@@ -3050,7 +3050,7 @@ class ExpectedTotalTests(unittest.TestCase):
     def test_it_adds_the_usual_steps_digestion_and_the_planned_units(self) -> None:
         # Katch-McArdle's 1,839 rest, its provisional learned everyday +8, the
         # window's 250 steps and 250 digestion, and 177 planned (3.5 - 1 MET x
-        # 1,700 kcal/day x 1 h / 24): 2,524. The goal stays on the total so far.
+        # 1,700 kcal/day x 1 h / 24): 2,524, which today's goal prices (#5109).
         view = self.view(177.0)
         km = row(view, "katch_mcardle")
         self.assertEqual(2524, view["expected_total_kcal"])
@@ -3097,6 +3097,23 @@ class ExpectedTotalTests(unittest.TestCase):
             expected_total_kcal({"split": split}, latest, 100.0, True, 400.0),
         )
         self.assertIsNone(expected_total_kcal({"split": split}, latest, 100.0, True))
+
+    def test_an_unpriced_session_so_far_leaves_it_unknown(self) -> None:
+        # Fable on #5109: a formula row's done session M11 cannot price is not
+        # 0, so there is no expected total and the goal stays on the total so
+        # far; Garmin's row prices its sessions itself.
+        latest = window(END, 2700.0, 1850.0)
+        split = {
+            "resting_kcal": 1800,
+            "neat_kcal": 0,
+            "sport_kcal": None,
+            "tef_kcal": 0,
+        }
+        self.assertIsNone(expected_total_kcal({"split": split}, latest, 100.0, False))
+        self.assertEqual(
+            1800 + 400 + 100,
+            expected_total_kcal({"split": split}, latest, 100.0, True, 400.0),
+        )
 
     def test_the_plan_days_training_energy_takes_todays_logged_sport(self) -> None:
         # #4997: today's training energy is the planned net kcal or the sport
@@ -3238,6 +3255,42 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual("day", past["goal"]["basis"])
         self.assertEqual(
             row(past, "katch_mcardle")["total_kcal"] - 500, past["goal"]["target_kcal"]
+        )
+
+    def test_garmins_expected_everyday_leaves_out_the_windows_sessions(self) -> None:
+        # Fable on #5109: Garmin's 28-day everyday mean is its active kcal less
+        # its sessions, so the window's sessions reach it, not today's alone. A
+        # 1,145 kcal session on one of the 28 days (net of 1,440 resting per day
+        # over its hour: 1,085) lowers the mean by 1,085 / 28 = 38.75.
+        health = {
+            key: {**day, "active_kcal": 600.0}
+            for key, day in garmin(1440.0, 2700.0).items()
+        }
+        ride = {
+            "started_at_local": f"{END - timedelta(days=3)}T09:00:00",
+            "energy_kcal": 1145.0, "elapsed_duration_s": 3600.0,
+            "record_ids": {ProviderId.GARMIN.value: "g-ride"},
+        }  # fmt: skip
+
+        def expected(sessions: list[dict[str, Any]]) -> Any:
+            return energy_view(
+                inputs(), [window(END, 2700.0, 1850.0)], health, sessions,
+                day=self.TODAY, goal=LOSE, planned_kcal=(0.0, None),
+            )  # fmt: skip
+
+        alone, with_ride = expected([]), expected([ride])
+        # The ride is not today's: today's sport and day sessions stay empty.
+        self.assertEqual(
+            row(alone, "device")["split"], row(with_ride, "device")["split"]
+        )
+        self.assertEqual("device", alone["outlined"])
+        self.assertAlmostEqual(
+            alone["expected_total_kcal"] - 38.75,
+            with_ride["expected_total_kcal"],
+            delta=1,
+        )
+        self.assertEqual(
+            with_ride["expected_total_kcal"] - 500, with_ride["goal"]["target_kcal"]
         )
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:

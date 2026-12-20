@@ -703,6 +703,10 @@ def energy_view(
 ) -> dict[str, Any]:
     """The source rows of ``day``, each source's fit over the windows, and the basis.
 
+    ``sessions`` may reach back over the latest window: the day's own make the
+    day's values, and Garmin's expected everyday mean takes them all out of its
+    days' active kcal (#5109).
+
     ``race`` is the next A competition's day and name (#4593), given only with
     an energy goal set (``read_energy_view``); the 28-day deficit card projects
     the weight line to it.
@@ -739,6 +743,9 @@ def energy_view(
     }
     means, best, fit = _comparison(errors, windows)
     day_window = _day_window(inputs, latest, day or latest.end)
+    # Garmin's expected everyday leaves out the window's sessions (#5109).
+    device_inputs = (health, sessions)
+    sessions = _on_day(sessions, day_window.end)
     day_body = resolve_body(inputs, trend, day_window.end)
     device_prediction, device_rest = _device_day(
         health, day_window, day_window.end > latest.end
@@ -837,7 +844,7 @@ def energy_view(
         goal, ceiling, latest.end + timedelta(days=1), protected, gap
     )
     expected = _expected_today(
-        rows, outlined, latest, planned_kcal[0], (health, sessions), day_window.end
+        rows, outlined, latest, planned_kcal[0], device_inputs, day_window.end
     )
     return {
         "end": latest.end.isoformat(),
@@ -901,7 +908,7 @@ def energy_view(
             outlined,
             latest,
             planned_kcal[1],
-            (health, sessions),
+            device_inputs,
             day_window.end,
             True,
         ),
@@ -916,7 +923,7 @@ def energy_view(
                             outlined,
                             latest,
                             kcal,
-                            (health, sessions),
+                            device_inputs,
                             day_window.end,
                             n > 0,
                         ),
@@ -1520,6 +1527,14 @@ def _fat_share_view(store: StoredEnergy | None) -> dict[str, int | str] | None:
     }
 
 
+def _on_day(
+    sessions: Sequence[Mapping[str, Any]], day: date
+) -> list[Mapping[str, Any]]:
+    """The sessions that start on the local ``day``."""
+    key = day.isoformat()
+    return [s for s in sessions if str(s.get("started_at_local") or "")[:10] == key]
+
+
 def _day_window(inputs: EnergyInputs, latest: EnergyWindow, day: date) -> EnergyWindow:
     """``day`` as a one-day window for the source rows (#3395).
 
@@ -2022,7 +2037,10 @@ def read_energy_view(
         inputs,
         windows,
         health,
-        sources.sessions(db, day, day),
+        # From the latest window's first day, for Garmin's expected everyday (#5109).
+        sources.sessions(
+            db, min(day, windows[-1].end - timedelta(days=windows[-1].days - 1)), day
+        ),
         windows_bias(windows),
         body_missing=missing,
         day=day,

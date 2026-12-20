@@ -509,7 +509,7 @@ function energyUsage(read) {
   const drawn = parts.filter(([, part]) => !row.pending_parts?.includes(part));
   const bar = energySplitBar(row.split, drawn, parts.map(([, , label], index) => `${label} ${texts[index]}`).join(" · "));
   const total = h("li", { className: "energy-total" }, h("span", null, "Tag gesamt"), h("span", null, energyKcal(row.total_kcal, row.total_band_kcal)));
-  // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
+  // Today's total with the usual steps and digestion and the planned units (#3917); "Offene Kalorien" price it (#5109).
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
   return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])));
