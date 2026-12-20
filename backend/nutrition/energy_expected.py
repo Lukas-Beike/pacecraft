@@ -10,9 +10,11 @@ Minetti or heart rate). A unit that cannot be costed leaves the total unknown.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 from backend.canonical.stored_sports import workout_sport_from_record
@@ -61,6 +63,35 @@ def planned_inputs(units: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def open_units(
+    units: Sequence[Mapping[str, Any]], done: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """The planned units the day's ``done`` sessions have not taken: each done
+    session, in start order, takes the open unit of its sport nearest to its
+    duration (moving, strength elapsed as it is priced; without one the
+    first), whose measured cost then counts instead of the planned one (#5110)."""
+    left = list(units)
+    for session in done:
+        keys = ("moving_duration_s", "elapsed_duration_s")
+        if session.get("sport") in STRENGTH_SPORTS:
+            keys = keys[::-1]
+        seconds = session.get(keys[0]) or session.get(keys[1])
+        same = [u for u in left if u.get("sport") == session.get("sport")]
+        if same:
+            left.remove(min(same, key=partial(_distance, seconds=seconds)))
+    return left
+
+
+def _distance(unit: Mapping[str, Any], seconds: float | None) -> float:
+    """How far a planned unit's duration lies from a done session's: a unit
+    without one last, and 0 for every unit without the session's, so the
+    first is taken."""
+    planned = unit.get("duration_s")
+    if not seconds:
+        return 0.0
+    return abs(planned - seconds) if planned else math.inf
+
+
 def planned_net_kcal(
     units: Sequence[Mapping[str, Any]],
     rates: Mapping[str, float],
@@ -95,7 +126,8 @@ def expected_total_kcal(
     device_neat: float | None = None,
 ) -> int | None:
     """Today's expected total on the outlined ``row``: its resting energy and
-    everyday term, the 28-day mean steps and digestion and the planned units.
+    everyday term, the 28-day mean steps and digestion, and the sport so far
+    plus the units still open (``planned_kcal``, see ``open_units``, #5110).
     Garmin's row takes its own 28-day everyday mean (``device_neat``) and has
     no digestion part. Each part is at least what the row's split counts so
     far; ``_expected_today`` floors today's at the row's total (#5109). None
@@ -112,6 +144,6 @@ def expected_total_kcal(
     parts = (
         max(neat, split.get("neat_kcal") or 0),
         max(tef, split.get("tef_kcal") or 0),
-        max(planned_kcal, split.get("sport_kcal") or 0),
+        planned_kcal + (split.get("sport_kcal") or 0),
     )
     return round(split["resting_kcal"] + learned + sum(parts))
