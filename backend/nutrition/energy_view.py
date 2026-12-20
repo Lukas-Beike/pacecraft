@@ -63,6 +63,7 @@ from backend.nutrition.energy_balance import (
 )
 from backend.nutrition.energy_expected import (
     expected_total_kcal,
+    open_units,
     planned_net_kcal,
     usual_kcal_per_hour,
 )
@@ -303,12 +304,13 @@ def _training_kcal(
     today: bool,
 ) -> float | None:
     """A day's training energy for the meal plan's energy availability (#4997):
-    the planned units' net kcal, None when one is unpriced; today's at least the
-    sport counted so far, as the day's expected total takes it."""
+    the planned units' net kcal, None when one is unpriced; today's the sport
+    counted so far plus the units still open, as the day's expected total
+    takes it (#5110)."""
     if planned_kcal is None or not today:
         return planned_kcal
     row = next((r for r in rows if r["source"] == outlined), None)
-    return max(planned_kcal, ((row or {}).get("split") or {}).get("sport_kcal") or 0)
+    return planned_kcal + (((row or {}).get("split") or {}).get("sport_kcal") or 0)
 
 
 def _comparison(
@@ -2026,9 +2028,19 @@ def read_energy_view(
     rates = usual_kcal_per_hour(costs, end)
     # The meal plan reads today to today + 7 the same way (#4932, #4994).
     ahead_days = tuple(range(PLAN_DAYS)) if plan else (0, 1)
+    # Today's from the latest window's first day, for Garmin's expected
+    # everyday (#5109); a past day's its own.
+    first_day = windows[-1].end - timedelta(days=windows[-1].days - 1)
+    sessions = sources.sessions(db, first_day if day > end else day, day)
+    # A unit done today counts its measured cost instead of the planned (#5110).
+    done = {0: _on_day(sessions, day)}
     planned = tuple(
         planned_net_kcal(
-            sources.planned(db, day + timedelta(days=ahead)), rates, inputs.rmr_kcal
+            open_units(
+                sources.planned(db, day + timedelta(days=ahead)), done.get(ahead, ())
+            ),
+            rates,
+            inputs.rmr_kcal,
         )
         if day > end
         else None
@@ -2040,10 +2052,7 @@ def read_energy_view(
         inputs,
         windows,
         health,
-        # From the latest window's first day, for Garmin's expected everyday (#5109).
-        sources.sessions(
-            db, min(day, windows[-1].end - timedelta(days=windows[-1].days - 1)), day
-        ),
+        sessions,
         windows_bias(windows),
         body_missing=missing,
         day=day,

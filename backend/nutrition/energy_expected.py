@@ -61,6 +61,20 @@ def planned_inputs(units: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def open_units(
+    units: Sequence[Mapping[str, Any]], done: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """The planned units the day's ``done`` sessions have not taken: each done
+    session, in start order, takes the first open unit of its sport, whose
+    measured cost then counts instead of the planned one (#5110)."""
+    left = list(units)
+    for session in done:
+        match = next((u for u in left if u.get("sport") == session.get("sport")), None)
+        if match is not None:
+            left.remove(match)
+    return left
+
+
 def planned_net_kcal(
     units: Sequence[Mapping[str, Any]],
     rates: Mapping[str, float],
@@ -95,7 +109,8 @@ def expected_total_kcal(
     device_neat: float | None = None,
 ) -> int | None:
     """Today's expected total on the outlined ``row``: its resting energy and
-    everyday term, the 28-day mean steps and digestion and the planned units.
+    everyday term, the 28-day mean steps and digestion, and the sport so far
+    plus the units still open (``planned_kcal``, see ``open_units``, #5110).
     Garmin's row takes its own 28-day everyday mean (``device_neat``) and has
     no digestion part. Each part is at least what the row's split counts so
     far; ``_expected_today`` floors today's at the row's total (#5109). None
@@ -112,6 +127,6 @@ def expected_total_kcal(
     parts = (
         max(neat, split.get("neat_kcal") or 0),
         max(tef, split.get("tef_kcal") or 0),
-        max(planned_kcal, split.get("sport_kcal") or 0),
+        planned_kcal + (split.get("sport_kcal") or 0),
     )
     return round(split["resting_kcal"] + learned + sum(parts))
