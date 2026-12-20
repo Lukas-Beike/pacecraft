@@ -3364,6 +3364,20 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(alone, expected([short]), "done longer than planned")
         self.assertAlmostEqual(354, expected([short, long]) - alone, delta=1)
 
+    def test_an_unpriced_done_session_takes_no_planned_unit(self) -> None:
+        # Fable on #5110: an unknown sport so far cannot stand for the units it
+        # took, so while one of today's sessions is unpriced, by M11 or by
+        # Garmin, every unit keeps its planned cost.
+        today = SCENARIO_TODAY
+        cost = SessionCost(day=today, kcal=120.0, method="met", steps=0.0)
+        priced = energy_view_module._priced_done
+        self.assertEqual([STRENGTH], priced([STRENGTH], [cost], today))
+        self.assertEqual([], priced([STRENGTH], [replace(cost, kcal=None)], today))
+        no_garmin = {k: v for k, v in STRENGTH.items() if k != "energy_kcal"}
+        self.assertEqual([], priced([no_garmin], [cost], today))
+        other_day = replace(cost, day=SCENARIO_END, kcal=None)
+        self.assertEqual([STRENGTH], priced([STRENGTH], [cost, other_day], today))
+
     def test_open_units_pair_done_sessions_by_sport_in_order(self) -> None:
         run, strength, late_run = (
             {"sport": "run", "duration_s": 3600.0},

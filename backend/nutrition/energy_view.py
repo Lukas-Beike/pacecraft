@@ -70,6 +70,7 @@ from backend.nutrition.energy_expected import (
 from backend.nutrition.energy_guard import energy_notes, goal_projection
 from backend.nutrition.energy_inputs import (
     EnergySources,
+    SessionCost,
     learned_everyday,
     newest_resting,
     read_energy_inputs,
@@ -1540,6 +1541,17 @@ def _on_day(
     return [s for s in sessions if str(s.get("started_at_local") or "").startswith(key)]
 
 
+def _priced_done(
+    sessions: Sequence[Mapping[str, Any]], costs: Sequence[SessionCost], day: date
+) -> list[Mapping[str, Any]]:
+    """The sessions done on ``day`` that take their planned units (#5110):
+    none while one of them is unpriced, by M11 or by Garmin, as an unknown
+    sport so far would stand for the units it took (Fable on #5110)."""
+    done = _on_day(sessions, day)
+    m11 = all(cost.kcal is not None for cost in costs if cost.day == day)
+    return done if m11 and _garmin_sport(done, 0.0) is not None else []
+
+
 def _day_window(inputs: EnergyInputs, latest: EnergyWindow, day: date) -> EnergyWindow:
     """``day`` as a one-day window for the source rows (#3395).
 
@@ -2033,7 +2045,7 @@ def read_energy_view(
     first_day = windows[-1].end - timedelta(days=windows[-1].days - 1)
     sessions = sources.sessions(db, first_day if day > end else day, day)
     # A unit done today counts its measured cost instead of the planned (#5110).
-    done = {0: _on_day(sessions, day)}
+    done = {0: _priced_done(sessions, costs, day)}
     planned = tuple(
         planned_net_kcal(
             open_units(
