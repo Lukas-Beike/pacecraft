@@ -666,7 +666,7 @@ The diary SHALL list the weekly food-group floors of the plan week in the closed
 Evidence: `public/nutrition.js::nutritionGroupList`, `public/nutrition.js::nutritionFlagButton`, `public/nutrition-templates.js::openNutritionComposeFromDraft`; `backend/nutrition/meal_plan.py::draft_groups`, `backend/nutrition/catalog.py::_manual_group`; `tests/nutrition-history.test.cjs`, `tests/nutrition-lookup-status.test.cjs`, `tests/nutrition-meal-compose.test.cjs`, `tests/test_nutrition_meal_plan.py`, `e2e/nutrition-drafts.spec.js`, `e2e/nutrition.spec.js`.
 
 ### Requirement: The diary's order and its closed blocks
-The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien", the closed blocks "Tag mit Plan" (#5085), "Energieverbrauch", "Defizit der Woche" and "Zählt für dein Modell", the closed "Lebensmittelgruppen", the one-tap meals, the meals. A closed block SHALL keep its key value in its title row and remember on the device whether it was left open. No number, target or method changes.
+The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien", the closed blocks "Tag mit Plan" (#5085), "Energieverbrauch", "Defizit der Woche" and "Zählt für dein Modell", the closed "Lebensmittelgruppen", the one-tap meals, the meals. A closed block SHALL keep its key value in its title row ("Energieverbrauch" its title alone, #5115) and remember on the device whether it was left open. No number, target or method changes.
 
 #### Scenario: The plan closed with drafts ahead
 - **WHEN** today has drafts ahead and an energy goal

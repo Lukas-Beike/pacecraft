@@ -254,7 +254,7 @@ test("of two overlapping body re-reads only the newest answer is applied (#4378)
 test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#3547, #3703)", async () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
   const opened = [];
-  const { energyGoalStrip, energyGoalText, energyPlanGoal } = extractFunctions(["body-charts.js", "energy.js"], ["ENERGY_GOAL_NAMES", "energyGoalText", "energyProtectionText", "energyReasonText", "energyGoalStrip", "energyPlanGoal"], {
+  const { energyGoalStrip, energyGoalText, energyPlanGoal } = extractFunctions(["body-charts.js", "energy.js"], ["ENERGY_GOAL_NAMES", "energyGoalText", "energyGoalStrip", "energyPlanGoal"], {
     h, formatWhole: (v) => String(v), openEnergyGoalDialog: () => opened.push("dialog"),
     AppRouter: { navigate: async (route) => { opened.push(route); } },
   });
@@ -266,11 +266,11 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   assert.equal(strip.children[1].max, "1900");
   assert.equal(strip.children[1].value, "1200");
   // Exactly two short items: what was eaten and today's target with the goal's wording.
-  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 · Defizit 500"]);
+  assert.deepEqual(strip.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 + 500 Defizit"]);
   // Above the goal, a surplus goal and hold, which names no deficit or surplus.
   const over = energyGoalStrip({ day_partial: false, rows: [], goal: { ...goal, goal: "build", goal_kcal: 300, source: "device", target_kcal: 2700, eaten_kcal: 2900, remaining_kcal: -200 } });
   assert.equal(textOf(over.children[0]), "Offene Kalorien200 kcal über Ziel");
-  assert.deepEqual(over.children[2].children.map(textOf), ["gegessen 2900", "Ziel heute 2700 · Überschuss 300"]);
+  assert.deepEqual(over.children[2].children.map(textOf), ["gegessen 2900", "Ziel heute 2700 − 300 Überschuss"]);
   const hold = energyGoalStrip({ ...read, goal: { ...goal, goal: "hold", goal_kcal: 0, target_kcal: 2400, remaining_kcal: 1200 } });
   assert.deepEqual(hold.children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 2400"]);
   assert.equal(energyGoalStrip({ ...read, goal: { ...goal, source: null, total_kcal: null, target_kcal: null, remaining_kcal: null } }).dataset.energyGoal, "pending");
@@ -280,11 +280,11 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   // #5109: today's target is the expected day end, named by the goal's basis; a past day stays "Ziel heute".
   const expected = { ...read, goal: { ...goal, basis: "expected", total_kcal: 2750, target_kcal: 2250, remaining_kcal: 1050 } };
   assert.equal(textOf(energyGoalStrip(expected).children[0]), "Offene Kalorien1050 kcal");
-  assert.deepEqual(energyGoalStrip(expected).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute ≈ 2250 · Defizit 500"]);
+  assert.deepEqual(energyGoalStrip(expected).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute ≈ 2250 + 500 Defizit"]);
   const soFar = { ...read, goal: { ...goal, basis: "so_far" } };
-  assert.deepEqual(energyGoalStrip(soFar).children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 · Defizit 500"]);
+  assert.deepEqual(energyGoalStrip(soFar).children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 + 500 Defizit"]);
   const past = { day_partial: false, rows: [], goal: { ...goal, basis: "day" } };
-  assert.deepEqual(energyGoalStrip(past).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 · Defizit 500"]);
+  assert.deepEqual(energyGoalStrip(past).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 + 500 Defizit"]);
   const plan = (value) => ({ against_targets: { kcal: { value, target: 3400 } }, eaten: { kcal: 1400 }, proposed: { kcal: value - 1400 } });
   const ahead = energyPlanGoal(plan(2580));
   assert.equal(ahead.className, "energy-goal");
@@ -309,18 +309,11 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   assert.equal(energyGoalText({ energy_goal: "lose", energy_goal_kcal: "500" }), "Abnehmen, 500 kcal/Tag, Wochenausgleich");
   assert.equal(energyGoalText({ energy_goal: "build", energy_goal_kcal: "300" }), "Aufbauen, 300 kcal/Tag");
   assert.equal(energyGoalText({ energy_goal: "hold" }), "Halten");
-  // #4580: the reason sits as a small line under the label, lose goal only; the aim is the day's own deficit.
-  const label = (reason, effective, extra = {}) => energyGoalStrip({ ...read, ...extra, goal: { ...goal, effective_kcal: effective, reason } }).children[0].children[0];
-  assert.equal(textOf(label({ kind: "none" }, 500)), "Offene Kalorien");
-  assert.equal(label({ kind: "none" }, 500).children.length, 1, "no reason, no extra line");
-  assert.equal(textOf(label({ kind: "key_session_tomorrow", unit: { name: "Langer Lauf", sport: "run" } }, 0)), "Offene Kalorienkein Defizit · morgen Langer Lauf");
-  assert.equal(textOf(label({ kind: "competition", in_days: 2 }, 0)), "Offene Kalorienkein Defizit · Wettkampf in 2 Tagen");
-  assert.equal(textOf(label({ kind: "competition", in_days: 1 }, 0)), "Offene Kalorienkein Defizit · Wettkampf morgen");
-  assert.equal(textOf(label({ kind: "balance" }, 700)), "Offene Kalorien700 Defizit · Ausgleich");
-  assert.equal(textOf(label({ kind: "availability" }, 520)), "Offene Kalorien520 Defizit · gekappt");
-  assert.equal(label({ kind: "balance" }, 700).children[1].tag, "small");
-  const build = energyGoalStrip({ ...read, goal: { ...goal, goal: "build", reason: { kind: "balance" } } });
-  assert.equal(build.children[0].children[0].children.length, 1, "a build goal has no reason");
+  // #5115: no line under the label; a protected day (deficit 0) names no deficit in its aim.
+  const label = (reason, effective) => energyGoalStrip({ ...read, goal: { ...goal, effective_kcal: effective, reason } });
+  assert.equal(label({ kind: "balance" }, 700).children[0].children[0].children.length, 1, "no reason line");
+  assert.equal(textOf(label({ kind: "balance" }, 700).children[0].children[0]), "Offene Kalorien");
+  assert.deepEqual(label({ kind: "key_session_tomorrow", unit: { name: "Langer Lauf" } }, 0).children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900"]);
   // The hint for the shown day whose deficit puts the energy availability under 30; none otherwise.
   const week = { days: [{ date: "2026-12-01", below_30: true }, { date: "2026-12-02", below_30: false }, { date: "2026-12-03", below_30: null }] };
   const hint = (day) => energyGoalStrip({ ...read, day, goal: { ...goal, week } }).children[3];
@@ -482,7 +475,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energyTomorrowLine", "energySessionRow", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energySessionRow", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -490,7 +483,7 @@ const ENERGY_CARD_GLOBALS = (h) => ({
 
 test("the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)", () => {
   const { h } = extractFunctions("components.js", ["h", "SVG_NS", "svgNode"], { document: fakeDocument() });
-  const { energyUsage, energyGuardNotes, energyTomorrowLine, energyInfoItems, energyDeficitCard } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
+  const { energyUsage, energyGuardNotes, energyInfoItems, energyDeficitCard } = extractFunctions(["body-charts.js", "energy.js"], [...ENERGY_CARD_FUNCTIONS, ...DEFICIT_CARD_FUNCTIONS], ENERGY_CARD_GLOBALS(h));
   const split = { resting_kcal: 1839, neat_kcal: 250, sport_kcal: 350, tef_kcal: 250 };
   const read = {
     end: "2026-11-14", windows: ["2026-11-07", "2026-11-14"], best: "katch_mcardle", outlined: "katch_mcardle", day_partial: true,
@@ -511,43 +504,30 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(textOf(info), "i");
   assert.equal(info.dataset.popoverTarget, tooltip.id);
   assert.match(textOf(tooltip), /Ruhe aus deinen Daten ist ein Rest/);
-  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt, heute Tag inkl. Plan, − Gegessenes/);
+  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt − Gegessenes/);
   assert.doesNotMatch(textOf(tooltip), /Basis/);
   // #3478: a band shows as the estimate with its low–high span below, spoken as "zwischen … und … kcal".
   const span = (value, low, high) => `${value}${low}–${high}zwischen ${low} und ${high} kcal`;
   const [, bar, parts] = card.children;
-  assert.deepEqual(parts.children.map(textOf), ["Ruhe1839", "Schritte & Treppen250", "Sport350", "Verdauung250", `Tag gesamt${span(2689, 2462, 2916)}`]);
+  assert.deepEqual(parts.children.map(textOf), ["Ruhe1839", "Schritte & Treppen250", "Sport350", "Verdauung250", `Tag bislang${span(2689, 2462, 2916)}`]);
   assert.deepEqual([...bar.children].map((part) => part.dataset.part), ["resting", "neat", "sport", "tef"]);
   const hidden = parts.children.at(-1).descendants().filter((node) => node.attributes["aria-hidden"] === "true");
   assert.deepEqual(hidden.map(textOf), ["2462–2916"], "the visible span is read once, in words");
   // The source stands in the info text, not as a line under the rows (athlete decision, #4723).
   assert.equal(card.children.length, 3);
   assert.match(textOf(tooltip), /Quelle: Katch-McArdle · Formeln: Ruhe \+ eigene Aktivität \+ Verdauung/);
-  // #3917: today's expected total is its own row directly under "Tag gesamt", for today and when known only.
+  // #3917, #5115: today's expected total is its own row "Tag gesamt" directly under "Tag bislang", for today and
+  // when known only; a past day's whole total keeps "Tag gesamt".
   const expected = energyUsage({ ...read, expected_total_kcal: 3050 });
-  assert.deepEqual(expected.children[2].children.map(textOf).slice(-2), [`Tag gesamt${span(2689, 2462, 2916)}`, "Tag inkl. Plan≈ 3050"]);
+  assert.deepEqual(expected.children[2].children.map(textOf).slice(-2), [`Tag bislang${span(2689, 2462, 2916)}`, "Tag gesamt≈ 3050"]);
+  assert.equal(textOf(energyUsage({ ...read, day_partial: false }).children[2].children.at(-1).children[0]), "Tag gesamt");
   assert.equal(expected.children[2].children.at(-1).className, "energy-expected");
   assert.equal(expected.children[2].children.length, parts.children.length + 1);
   for (const unknown of [{ expected_total_kcal: null }, {}, { expected_total_kcal: 3050, day_partial: false }]) {
     assert.equal(energyUsage({ ...read, ...unknown }).children[2].children.length, parts.children.length, JSON.stringify(unknown));
   }
-  // #4591: tomorrow is one collapsed line after it, with its expected total; opened, the day's carbohydrate range;
-  // only for today and a known total.
-  const ahead = energyTomorrowLine;
-  const plan = { expected_total_kcal: 3120, carbs_g: [420, 700] };
-  const [line] = ahead(plan);
-  assert.equal(line.className, "energy-expected energy-tomorrow");
-  const [folded, ...opened] = line.children[0].children;
-  assert.equal(line.children[0].tag, "details");
-  assert.ok(!line.children[0].open, "collapsed");
-  assert.equal(textOf(folded), "Morgen inkl. Plan≈ 3120");
-  assert.deepEqual(opened.map(textOf), ["Kohlenhydrate420–700 g"]);
-  assert.deepEqual(ahead({ expected_total_kcal: 3120, carbs_g: null })[0].children[0].children.length, 1, "no range: the line only");
-  assert.deepEqual([ahead(null).length, ahead({ ...plan, expected_total_kcal: null }).length], [0, 0]);
-  // It comes with today's read and shows in its first paint, with no read of its own.
-  const withTomorrow = energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: plan }).children[2].children;
-  assert.deepEqual(withTomorrow.slice(-2).map((item) => item.className), ["energy-expected", "energy-expected energy-tomorrow"]);
-  assert.equal(energyUsage({ ...read, day_partial: false, tomorrow: plan }).children[2].children.length, parts.children.length, "a past day has none");
+  // #5115: tomorrow stays in the MCP read only; the card shows no line for it.
+  assert.equal(energyUsage({ ...read, expected_total_kcal: 3050, tomorrow: { expected_total_kcal: 3120 } }).children[2].children.length, parts.children.length + 1);
   // #3917: the notes stand under "Offene Kalorien" (#5069), not in the closed usage block, only past their line.
   const availability = { kcal_per_kg_ffm: 27, days: 6, floor_kcal_per_kg_ffm: 30, below: true };
   const loss = { pct_per_week: 1.3, limit_pct_per_week: 1, fast: true };
@@ -581,7 +561,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(neatButton.dataset.popoverTarget, neatInfo.id);
   // A kcal value is never negative, so a band wider than its value starts at 0.
   const wide = { ...read, rows: [{ ...read.rows[0], total_kcal: 120, total_band_kcal: 300 }] };
-  assert.equal(textOf(energyUsage(wide).children[2].children.at(-1)), `Tag gesamt${span(120, 0, 420)}`);
+  assert.equal(textOf(energyUsage(wide).children[2].children.at(-1)), `Tag bislang${span(120, 0, 420)}`);
   // #3100: with flagged meals, the clean-window total and the learned correction sit under the
   // 28-day deficit card in Verlauf (#3548); the per-entry bias joins the popover.
   const flagged = { days: 2, unflagged: { total_kcal: 2650, total_band_kcal: 130, end: "2026-10-24" }, corrected: { total_kcal: 2760, total_band_kcal: 160 }, bias_pct: 12, bias_band_pct: 9 };
@@ -606,11 +586,11 @@ test("the usage card names each part, its note and what has no data yet, with th
   const usage = (row, read = {}) => energyUsage({ day_partial: true, outlined: row.source, rows: [{ total_kcal: 3000, ...row }], basis: { complete_days: 1, days: 1 }, ...read });
   const lines = (card) => card.children[2].children.map(textOf);
   const cunningham = { source: "cunningham", split: split(1839, 220, 350, 250) };
-  assert.deepEqual(lines(usage(cunningham)), ["Ruhe1839", "Schritte & Treppen220", "Sport350", "Verdauung250", "Tag gesamt3000"], "no learned term, no Übriger Alltag row");
+  assert.deepEqual(lines(usage(cunningham)), ["Ruhe1839", "Schritte & Treppen220", "Sport350", "Verdauung250", "Tag bislang3000"], "no learned term, no Übriger Alltag row");
   // #3577, #3689: the learned term follows Schritte & Treppen, signed, and is its own bar segment and source line.
   const learned = { ...cunningham, split: split(1839, 220, 350, 250, { learned_kcal: 480 }) };
   const drawn = usage(learned);
-  assert.deepEqual(lines(drawn), ["Ruhe1839", "Schritte & Treppen220", "Übriger Alltag+480", "Sport350", "Verdauung250", "Tag gesamt3000"]);
+  assert.deepEqual(lines(drawn), ["Ruhe1839", "Schritte & Treppen220", "Übriger Alltag+480", "Sport350", "Verdauung250", "Tag bislang3000"]);
   assert.deepEqual([...drawn.children[1].children].map((part) => part.dataset.part), ["resting", "neat", "learned", "sport", "tef"]);
   assert.equal(drawn.children[1].children[0].style.width, `${(1839 / 3139) * 100}%`);
   assert.match(textOf(drawn.children[0].children[2]), /Quelle: Cunningham mit übrigem Alltag · Formeln/);

@@ -1097,8 +1097,6 @@ textarea,
 .energy-goal { display: grid; gap: 6px; margin: 0 0 14px; }
 .energy-goal > p { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; }
 .energy-goal strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.energy-goal-label { display: grid; gap: 1px; }
-.energy-goal-label small { color: var(--muted); font-size: .8rem; }
 /* "Defizit der Woche" (#4580): a bar per day up to the cap mark at 1.5 times the set deficit. */
 .energy-week { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .energy-week li { display: grid; grid-template-columns: 56px minmax(0, 1fr) 40px; align-items: center; gap: 0 10px; font-size: .9rem; }
@@ -1149,14 +1147,8 @@ textarea,
 .energy-parts li:not(.energy-total, .energy-expected, .energy-session)::before { content: ""; flex: none; width: 12px; height: 12px; margin-right: -4px; align-self: center; border-radius: 3px; background-color: var(--part-color); }
 .energy-parts li > :first-child { flex: 1; }
 .energy-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
-.energy-expected, .energy-note { color: var(--muted); }
+.energy-note { color: var(--muted); }
 .energy-note { display: block; }
-/* Tomorrow's line (#4591): the summary reads as a row of the list, opened its rows are the same pairs. */
-.energy-tomorrow details { text-align: left; }
-.energy-tomorrow summary, .energy-tomorrow details > div { justify-content: space-between; gap: 12px; }
-.analysis-chart-card .energy-tomorrow summary { color: inherit; font-size: inherit; }
-.energy-tomorrow details > div { display: flex; padding-block: 2px; }
-.energy-tomorrow details > div > :last-child { text-align: right; }
 /* Verlauf's deficit card (#3548): hero, goal bar, the boxes with arrows, and the text. */
 .energy-deficit-hero { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0 0 12px; }
 .energy-deficit-hero strong { font-size: 1.8rem; font-variant-numeric: tabular-nums; }
