@@ -59,7 +59,7 @@ test("@responsive a draft meal stands between the eaten meals and Gegessen takes
 });
 
 // #5032: today's draft past its time without "Gegessen" is greyed "nicht übernommen" and counts nowhere; the
-// tiles name the whole day's target and the distance to it, "Offene Kalorien" stays on the target so far.
+// tiles name the whole day's target and the distance to it.
 test("@responsive a past draft of today counts nowhere and the tiles name the whole-day target", async ({ page }) => {
   await page.route("**/api/nutrition/day**", async (route) => {
     const day = new URL(route.request().url()).searchParams.get("date") || await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
@@ -691,7 +691,7 @@ test("@responsive Wochenvorlagen save a week, ask before replacing it and plan i
   await expect(open).toBeHidden();
 });
 
-// #5069, #5085: "Offene Kalorien" say "bis jetzt" while drafts are ahead today; "Tag mit Plan" stands closed under
+// #5069, #5085: "Offene Kalorien" on the expected day end (#5109) need no "bis jetzt"; "Tag mit Plan" stands closed under
 // it with the row "mit Plan" inside, the food groups come closed above the meals, and each closed block stays as
 // the athlete left it.
 test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row mit Plan and the blocks keep their state", async ({ page }) => {
@@ -718,14 +718,14 @@ test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row 
     try {
       const response = await route.fetch();
       const data = await response.json();
-      await route.fulfill({ response, json: { ...data, day_partial: true, goal: { goal: "lose", goal_kcal: 300, effective_kcal: 300, source: "cunningham", total_kcal: 2720, target_kcal: 2420, eaten_kcal: 1400, remaining_kcal: 1020 } } });
+      await route.fulfill({ response, json: { ...data, day_partial: true, goal: { goal: "lose", goal_kcal: 300, effective_kcal: 300, source: "cunningham", basis: "expected", total_kcal: 3700, target_kcal: 3400, eaten_kcal: 1400, remaining_kcal: 2000 } } });
     } catch (error) {
       if (!/Response has been disposed|Target page, context or browser has been closed/.test(String(error))) throw error;
     }
   });
   await page.goto("/#nutrition/diary");
   const rows = page.locator("#nutritionEnergy .energy-goal > p, #nutritionPlan .energy-goal > p");
-  await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan820 kcal"]);
+  await expect(rows).toHaveText(["Offene Kalorien2.000 kcal", "Offene Kalorien mit Plan820 kcal"]);
   const plan = page.locator('#nutritionPlan details[data-fold="plan"]');
   await expect(plan).toHaveJSProperty("open", false);
   await expect(plan.locator("summary")).toHaveText("Tag mit Plannoch 820 kcal");
@@ -765,7 +765,7 @@ test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row 
   // The row follows the plan: a changed total moves it, no draft ahead takes it away with the plan.
   value = 3000;
   await page.evaluate(() => loadNutrition({ preserve: true }));
-  await expect(rows).toHaveText(["Offene Kalorien bis jetzt1.020 kcal", "Offene Kalorien mit Plan400 kcal"]);
+  await expect(rows).toHaveText(["Offene Kalorien2.000 kcal", "Offene Kalorien mit Plan400 kcal"]);
   await expect(ahead).not.toHaveClass(/is-over/);
   // The athlete's day (#5085): a plan over the whole day's target says so in its head, and its bar is orange,
   // not the colour of a reached target.
@@ -779,7 +779,7 @@ test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row 
   drafts = false;
   await page.evaluate(() => loadNutrition({ preserve: true }));
   await expect(page.locator("[data-energy-plan]")).toHaveCount(0);
-  await expect(rows).toHaveText(["Offene Kalorien1.020 kcal"]);
+  await expect(rows).toHaveText(["Offene Kalorien2.000 kcal"]);
   await expect(page.locator("#nutritionPlan .nutrition-plan")).toHaveCount(0);
   await expect(page.locator("#nutritionGroups details")).toHaveCount(0);
 });

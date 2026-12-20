@@ -276,21 +276,24 @@ def _expected_today(
     """The outlined row's expected day total, for today (a ``day`` after the
     windows) only; Garmin's row takes its own everyday mean, not M11's (Gitar,
     #3917). ``ahead`` is the next day: its row is today's without the parts
-    counted so far (#4591)."""
+    counted so far (#4591). Today's never lies below the row's total so far,
+    which Garmin's day with an unpriced session keeps (Fable, #5109)."""
     if day <= latest.end:
         return None
     device = outlined == DEVICE
     row = next((row for row in rows if row["source"] == outlined), None)
+    counted = None if ahead else (row or {}).get("total_kcal")
     if ahead and row and row["split"]:
         so_far = dict.fromkeys(("neat_kcal", "sport_kcal", "tef_kcal"), 0)
         row = {**row, "split": {**row["split"], **so_far}}
-    return expected_total_kcal(
+    value = expected_total_kcal(
         row,
         latest,
         planned_kcal,
         device,
         _device_split(*device_inputs, latest)[0] if device else None,
     )
+    return value if value is None or counted is None else max(value, counted)
 
 
 def _training_kcal(
@@ -703,6 +706,10 @@ def energy_view(
 ) -> dict[str, Any]:
     """The source rows of ``day``, each source's fit over the windows, and the basis.
 
+    ``sessions`` may reach back over the latest window: the day's own make the
+    day's values, and Garmin's expected everyday mean takes them all out of its
+    days' active kcal (#5109).
+
     ``race`` is the next A competition's day and name (#4593), given only with
     an energy goal set (``read_energy_view``); the 28-day deficit card projects
     the weight line to it.
@@ -739,6 +746,9 @@ def energy_view(
     }
     means, best, fit = _comparison(errors, windows)
     day_window = _day_window(inputs, latest, day or latest.end)
+    # Garmin's expected everyday leaves out the window's sessions (#5109).
+    device_inputs = (health, sessions)
+    sessions = _on_day(sessions, day_window.end)
     day_body = resolve_body(inputs, trend, day_window.end)
     device_prediction, device_rest = _device_day(
         health, day_window, day_window.end > latest.end
@@ -836,6 +846,9 @@ def energy_view(
     today_week = _week_schedule(
         goal, ceiling, latest.end + timedelta(days=1), protected, gap
     )
+    expected = _expected_today(
+        rows, outlined, latest, planned_kcal[0], device_inputs, day_window.end
+    )
     return {
         "end": latest.end.isoformat(),
         # The daily estimate's 12-week base (#3687), named "12-Wochen-Basis".
@@ -882,20 +895,23 @@ def energy_view(
         "own_window": _unmeasured(
             _own_window_row(shown, implausible, latest), shown, reference
         ),
+        # Today the goal prices the expected day end, else the total so far (#5109).
         "goal": _energy_goal(
-            rows, outlined, goal, inputs.days.get(day_window.end), day_window.end, week
+            rows,
+            outlined,
+            goal,
+            inputs.days.get(day_window.end),
+            (day_window.end, day_window.end > latest.end, expected),
+            week,
         ),
-        # Today's total with the usual steps and digestion and the planned
-        # units; it informs, "Ziel heute" stays on the total so far (#3917).
-        "expected_total_kcal": _expected_today(
-            rows, outlined, latest, planned_kcal[0], (health, sessions), day_window.end
-        ),
+        # Today's total with the usual steps and digestion and the planned units (#3917).
+        "expected_total_kcal": expected,
         "tomorrow_expected_total_kcal": _expected_today(
             rows,
             outlined,
             latest,
             planned_kcal[1],
-            (health, sessions),
+            device_inputs,
             day_window.end,
             True,
         ),
@@ -910,7 +926,7 @@ def energy_view(
                             outlined,
                             latest,
                             kcal,
-                            (health, sessions),
+                            device_inputs,
                             day_window.end,
                             n > 0,
                         ),
@@ -1384,22 +1400,29 @@ def _energy_goal(
     source: str | None,
     profile: Mapping[str, str] | None,
     day: DayInputs | None,
-    shown: date,
+    shown_day: tuple[date, bool, int | None],
     week: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """'Offene Kalorien' (#3547): the outlined source's day total (so far
-    today) with the goal's deficit or surplus, less what was eaten. The goal's
-    kcal stay as set; the shown day's own deficit and why come from the week's
-    schedule (#4580)."""
+    """'Offene Kalorien' (#3547): the outlined source's day total with the
+    goal's deficit or surplus, less what was eaten. ``shown_day`` is the day,
+    whether it is today and today's expected total: today prices the expected
+    day end, else, without one, the total so far (#5109); ``basis`` names it
+    (``expected``, ``so_far`` or ``day``). The goal's kcal stay as set; the
+    shown day's own deficit and why come from the week's schedule (#4580)."""
     kind, kcal = _set_goal(profile)
     if not kind:
         return None
+    shown, today, expected = shown_day
     entry = next(
         (d for d in (week or {}).get("days", ()) if d["date"] == shown.isoformat()),
         None,
     )
     effective = kcal if entry is None else entry["deficit_kcal"]
     total = next((r["total_kcal"] for r in rows if r["source"] == source), None)
+    basis = "day"
+    if today:
+        basis = "so_far" if expected is None else "expected"
+        total = total if expected is None else expected
     eaten = round(day.intake_kcal or 0) if day else 0
     target = None if total is None else total + _GOAL_SIGN[kind] * effective
     return {
@@ -1409,6 +1432,7 @@ def _energy_goal(
         "reason": {"kind": "none"} if entry is None else entry["reason"],
         "week": week,
         "source": source if total is not None else None,
+        "basis": basis,
         "total_kcal": total,
         "target_kcal": target,
         "eaten_kcal": eaten,
@@ -1504,6 +1528,14 @@ def _fat_share_view(store: StoredEnergy | None) -> dict[str, int | str] | None:
         "prior_source": store.fat_prior_source,
         "measured_pct": round(100 * store.measured_weight),
     }
+
+
+def _on_day(
+    sessions: Sequence[Mapping[str, Any]], day: date
+) -> list[Mapping[str, Any]]:
+    """The sessions that start on the local ``day``."""
+    key = day.isoformat()
+    return [s for s in sessions if str(s.get("started_at_local") or "").startswith(key)]
 
 
 def _day_window(inputs: EnergyInputs, latest: EnergyWindow, day: date) -> EnergyWindow:
@@ -2008,7 +2040,10 @@ def read_energy_view(
         inputs,
         windows,
         health,
-        sources.sessions(db, day, day),
+        # From the latest window's first day, for Garmin's expected everyday (#5109).
+        sources.sessions(
+            db, min(day, windows[-1].end - timedelta(days=windows[-1].days - 1)), day
+        ),
         windows_bias(windows),
         body_missing=missing,
         day=day,
