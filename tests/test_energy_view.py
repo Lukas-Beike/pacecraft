@@ -25,6 +25,7 @@ from backend.nutrition.energy_balance import (
 )
 from backend.nutrition.energy_expected import (
     expected_total_kcal,
+    open_units,
     planned_inputs,
     planned_net_kcal,
     usual_kcal_per_hour,
@@ -3081,10 +3082,11 @@ class ExpectedTotalTests(unittest.TestCase):
         split = {"resting_kcal": 1800, "neat_kcal": 0, "sport_kcal": 0, "tef_kcal": 0}
         usual = expected_total_kcal({"split": split}, latest, 100.0, False)
         assert usual is not None
-        # An unplanned 600 kcal ride, 400 everyday and 300 digestion so far.
+        # An unplanned 600 kcal ride, 400 everyday and 300 digestion so far; the
+        # 100 kcal unit still open adds to the ride (#5110).
         busy = {**split, "neat_kcal": 400, "sport_kcal": 600, "tef_kcal": 300}
         self.assertEqual(
-            usual + (400 - 250) + (600 - 100) + (300 - 250),
+            usual + (400 - 250) + 600 + (300 - 250),
             expected_total_kcal({"split": busy}, latest, 100.0, False),
         )
 
@@ -3135,16 +3137,16 @@ class ExpectedTotalTests(unittest.TestCase):
         )
 
     def test_the_plan_days_training_energy_takes_todays_logged_sport(self) -> None:
-        # #4997: today's training energy is the planned net kcal or the sport
-        # counted so far, whichever is more, as the expected total takes it; the
-        # other days stay planned only, an unpriced unit stays unknown.
+        # #4997, #5110: today's training energy is the sport counted so far plus
+        # the units still open, as the expected total takes it; the other days
+        # stay planned only, an unpriced unit stays unknown.
         rows = [
             {"source": "device", "split": {"sport_kcal": 50}},
             {"source": "katch_mcardle", "split": {"sport_kcal": 600}},
         ]
         training = energy_view_module._training_kcal
-        self.assertEqual(600, training(rows, "katch_mcardle", 177.0, True))
-        self.assertEqual(900.0, training(rows, "katch_mcardle", 900.0, True))
+        self.assertEqual(777.0, training(rows, "katch_mcardle", 177.0, True))
+        self.assertEqual(600.0, training(rows, "katch_mcardle", 0.0, True))
         self.assertEqual(177.0, training(rows, "katch_mcardle", 177.0, False))
         self.assertIsNone(training(rows, "katch_mcardle", None, True))
         self.assertEqual(177.0, training(rows, "own", 177.0, True))
@@ -3329,6 +3331,100 @@ class ExpectedTotalTests(unittest.TestCase):
         # The latest window holds 28 days up to yesterday.
         first = SCENARIO_END - timedelta(days=27)
         self.assertIn((first, SCENARIO_TODAY), ranges)
+        # A past day needs its own sessions only.
+        ranges.clear()
+        read_energy_view(
+            None, replace(base, sessions=sessions), SCENARIO_END, SCENARIO_END
+        )
+        self.assertIn((SCENARIO_END, SCENARIO_END), ranges)
+        self.assertNotIn((first, SCENARIO_END), ranges)
+
+    def test_a_done_session_takes_its_planned_units_place(self) -> None:
+        # #5110: today's 45 minute strength session takes the first planned
+        # strength unit, so its measured cost counts, shorter or longer than
+        # planned; a second unit stays open at its planned cost (2 h at the
+        # 1,700 kcal/day resting rate: 2.5 x 1,700 x 2 / 24 = 354 kcal).
+        def expected(units: list[dict[str, Any]]) -> Any:
+            source = replace(
+                scenario_sources(
+                    {"steps": 500.0, "floors": 0.0, "resting_kcal": 1200.0,
+                     "active_kcal": 120.0},
+                    [STRENGTH], 1,
+                ),
+                planned=lambda _db, _day: units,
+            )  # fmt: skip
+            view = read_energy_view(None, source, SCENARIO_END, SCENARIO_TODAY)
+            return view["expected_total_kcal"]
+
+        short = {"sport": "strength", "duration_s": 600.0}
+        long = {"sport": "strength", "duration_s": 7200.0}
+        alone = expected([])
+        self.assertIsNotNone(alone)
+        self.assertEqual(alone, expected([long]), "done shorter than planned")
+        self.assertEqual(alone, expected([short]), "done longer than planned")
+        self.assertAlmostEqual(354, expected([short, long]) - alone, delta=1)
+
+    def test_an_unpriced_done_session_leaves_todays_plan_unknown(self) -> None:
+        # Fable on #5110: the outlined row's unknown sport so far cannot stand
+        # for the units today's sessions took, so today's open units are then
+        # unknown; tomorrow and a day without sessions keep theirs.
+        plan = energy_view_module._priced_plan
+        rows = [
+            {"source": "device", "split": {"sport_kcal": None}},
+            {"source": "katch_mcardle", "split": {"sport_kcal": 600}},
+        ]
+        self.assertEqual(
+            (None, 250.0), plan((177.0, 250.0), rows, "device", [STRENGTH])
+        )
+        self.assertEqual((177.0, 250.0), plan((177.0, 250.0), rows, "katch_mcardle", [STRENGTH]))  # fmt: skip
+        self.assertEqual((177.0, 250.0), plan((177.0, 250.0), rows, "device", []))
+        # Through the view: Garmin's row without a sport so far has no expectation.
+        health = {
+            key: {**day, "active_kcal": 600.0}
+            for key, day in garmin(1440.0, 2700.0).items()
+        }
+        today = self.TODAY.isoformat()
+        unpriced = {**STRENGTH, "started_at_local": f"{today}T07:00:00"}
+        del unpriced["energy_kcal"]
+        view = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)],
+            {**health, today: {"resting_kcal": 600.0, "active_kcal": 300.0}},
+            [unpriced], day=self.TODAY, planned_kcal=(177.0, None),
+        )  # fmt: skip
+        self.assertEqual("device", view["outlined"])
+        self.assertIsNone(view["expected_total_kcal"])
+        rest = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)],
+            {**health, today: {"resting_kcal": 600.0, "active_kcal": 300.0}},
+            [], day=self.TODAY, planned_kcal=(177.0, None),
+        )  # fmt: skip
+        self.assertIsNotNone(rest["expected_total_kcal"], "without the session")
+
+    def test_open_units_pair_done_sessions_by_sport_in_order(self) -> None:
+        run, strength, late_run = (
+            {"sport": "run", "duration_s": 3600.0},
+            {"sport": "strength", "duration_s": 1800.0},
+            {"sport": "run", "duration_s": 5400.0},
+        )
+        done = [{"sport": "run"}, {"sport": "ride"}]
+        self.assertEqual(
+            [strength, late_run], open_units([run, strength, late_run], done)
+        )
+        self.assertEqual([run], open_units([run], []))
+        self.assertEqual([], open_units([], done))
+        # Fable on #5110: a 90 minute run done takes the 90 minute unit, not the
+        # first; the shorter one stays open.
+        long_done = [{"sport": "run", "moving_duration_s": 5300.0}]
+        self.assertEqual([run], open_units([run, late_run], long_done))
+        # A unit without a duration is taken last; strength pairs on its
+        # elapsed time, as it is priced (the fixture's 45 of 19 moving).
+        untimed = {"sport": "run", "duration_s": None}
+        self.assertEqual([untimed], open_units([untimed, run], long_done))
+        short_strength = {"sport": "strength", "duration_s": 1200.0}
+        long_strength = {"sport": "strength", "duration_s": 2700.0}
+        self.assertEqual(
+            [short_strength], open_units([short_strength, long_strength], [STRENGTH])
+        )
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
         # Through the reader: the done strength session costs more than its
