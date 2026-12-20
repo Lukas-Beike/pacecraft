@@ -3416,6 +3416,15 @@ class ExpectedTotalTests(unittest.TestCase):
         # first; the shorter one stays open.
         long_done = [{"sport": "run", "moving_duration_s": 5300.0}]
         self.assertEqual([run], open_units([run, late_run], long_done))
+        # A unit without a duration is taken last; strength pairs on its
+        # elapsed time, as it is priced (the fixture's 45 of 19 moving).
+        untimed = {"sport": "run", "duration_s": None}
+        self.assertEqual([untimed], open_units([untimed, run], long_done))
+        short_strength = {"sport": "strength", "duration_s": 1200.0}
+        long_strength = {"sport": "strength", "duration_s": 2700.0}
+        self.assertEqual(
+            [short_strength], open_units([short_strength, long_strength], [STRENGTH])
+        )
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
         # Through the reader: the done strength session costs more than its

@@ -10,6 +10,7 @@ Minetti or heart rate). A unit that cannot be costed leaves the total unknown.
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
@@ -66,11 +67,14 @@ def open_units(
 ) -> list[Mapping[str, Any]]:
     """The planned units the day's ``done`` sessions have not taken: each done
     session, in start order, takes the open unit of its sport nearest to its
-    duration (moving, else elapsed; without one the first), whose measured
-    cost then counts instead of the planned one (#5110)."""
+    duration (moving, strength elapsed as it is priced; without one the
+    first), whose measured cost then counts instead of the planned one (#5110)."""
     left = list(units)
     for session in done:
-        seconds = session.get("moving_duration_s") or session.get("elapsed_duration_s")
+        keys = ("moving_duration_s", "elapsed_duration_s")
+        if session.get("sport") in STRENGTH_SPORTS:
+            keys = keys[::-1]
+        seconds = session.get(keys[0]) or session.get(keys[1])
         same = [u for u in left if u.get("sport") == session.get("sport")]
         if same:
             left.remove(min(same, key=lambda u: _distance(u, seconds)))
@@ -78,10 +82,13 @@ def open_units(
 
 
 def _distance(unit: Mapping[str, Any], seconds: float | None) -> float:
-    """How far a planned unit's duration lies from a done session's; 0
-    without either, so the first unit is taken."""
+    """How far a planned unit's duration lies from a done session's: a unit
+    without one last, and 0 for every unit without the session's, so the
+    first is taken."""
     planned = unit.get("duration_s")
-    return abs(planned - seconds) if planned and seconds else 0.0
+    if not seconds:
+        return 0.0
+    return abs(planned - seconds) if planned else math.inf
 
 
 def planned_net_kcal(
