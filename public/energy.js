@@ -150,7 +150,7 @@ async function saveMealCount(form) {
 
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
-// A day with a plan names its row "bis jetzt" (#5069), as "Tag mit Plan" holds the row "mit Plan" (#5085).
+// A day with a plan names a row on the total so far "bis jetzt" (#5069, #5109), as "Tag mit Plan" holds the row "mit Plan" (#5085).
 function energyPlanRow(read) {
   const day = nutritionShownDay;
   return day?.date === read.day && Boolean(day.drafts?.length && energyPlanGoal(day.plan));
@@ -169,10 +169,12 @@ function energyGoalStrip(read, plan = false) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  // Today the target runs to now; "Tag mit Plan" names the whole day's (#5032).
-  const aim = [read.day_partial ? "Ziel bis jetzt" : "Ziel heute", formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
+  // Today the target is the expected day end, without one the total so far (#5109).
+  const basis = goal.basis ?? (read.day_partial ? "so_far" : "day");
+  const aimLabel = { expected: "Ziel heute ≈", so_far: "Ziel bis jetzt" }[basis] || "Ziel heute";
+  const aim = [aimLabel, formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
   const reason = energyReasonText(goal);
-  const title = plan ? "Offene Kalorien bis jetzt" : "Offene Kalorien";
+  const title = plan && basis === "so_far" ? "Offene Kalorien bis jetzt" : "Offene Kalorien";
   const label = reason ? h("span", "energy-goal-label", h("span", null, title), h("small", null, reason)) : h("span", null, title);
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
   const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
@@ -336,7 +338,7 @@ function energyBiasText(flagged) {
   return `Geschätzte Mahlzeiten wirken im Mittel ${formatWhole(Math.abs(flagged.bias_pct))} % ${direction} als erfasst (± ${formatWhole(flagged.bias_band_pct)} %)`;
 }
 
-const ENERGY_DAY_NOTE = "Verbrauch des gewählten Tages, heute bis jetzt, in kcal/Tag, der Quelle, die dein Gewicht am besten trifft (Vergleich im Verlauf); Sport 0 ohne Einheit, Verdauung nur mit erfassten Mahlzeiten; Offene Kalorien = Tag gesamt − Gegessenes; das Defizit des Zeitraums steht im Verlauf";
+const ENERGY_DAY_NOTE = "Verbrauch des gewählten Tages, heute bis jetzt, in kcal/Tag, der Quelle, die dein Gewicht am besten trifft (Vergleich im Verlauf); Sport 0 ohne Einheit, Verdauung nur mit erfassten Mahlzeiten; Offene Kalorien = Tag gesamt, heute Tag inkl. Plan, − Gegessenes; das Defizit des Zeitraums steht im Verlauf";
 
 // The same small info icon as the chart groups (Analyse › Laufen › Entwicklung, #3336).
 function energyInfoButton(label, text) {

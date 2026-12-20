@@ -277,9 +277,18 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   // Over the target the bar turns orange (#5085).
   assert.equal(over.className, "energy-goal is-over");
   assert.equal(strip.className, "energy-goal");
-  // #5069: with a plan the row says "bis jetzt"; the row "mit Plan" stands in the closed "Tag mit Plan" (#5085).
+  // #5069: with a plan the row on the total so far says "bis jetzt"; the row "mit Plan" stands in the closed "Tag mit Plan" (#5085).
   assert.equal(textOf(energyGoalStrip(read, true).children[0]), "Offene Kalorien bis jetzt700 kcal");
   assert.equal(textOf(energyGoalStrip(read, false).children[0]), "Offene Kalorien700 kcal", "without drafts as before");
+  // #5109: today's target is the expected day end, named by the goal's basis; a past day stays "Ziel heute".
+  const expected = { ...read, goal: { ...goal, basis: "expected", total_kcal: 2750, target_kcal: 2250, remaining_kcal: 1050 } };
+  assert.deepEqual(energyGoalStrip(expected).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute ≈ 2250 · Defizit 500"]);
+  assert.equal(textOf(energyGoalStrip(expected, true).children[0]), "Offene Kalorien1050 kcal", "drafts: no longer bis jetzt");
+  const soFar = { ...read, goal: { ...goal, basis: "so_far" } };
+  assert.equal(textOf(energyGoalStrip(soFar, true).children[0]), "Offene Kalorien bis jetzt700 kcal");
+  assert.deepEqual(energyGoalStrip(soFar).children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 · Defizit 500"]);
+  const past = { day_partial: false, rows: [], goal: { ...goal, basis: "day" } };
+  assert.deepEqual(energyGoalStrip(past).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 · Defizit 500"]);
   const plan = (value) => ({ against_targets: { kcal: { value, target: 3400 } }, eaten: { kcal: 1400 }, proposed: { kcal: value - 1400 } });
   const ahead = energyPlanGoal(plan(2580));
   assert.equal(ahead.className, "energy-goal");
@@ -506,7 +515,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(textOf(info), "i");
   assert.equal(info.dataset.popoverTarget, tooltip.id);
   assert.match(textOf(tooltip), /Ruhe aus deinen Daten ist ein Rest/);
-  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt − Gegessenes/);
+  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt, heute Tag inkl. Plan, − Gegessenes/);
   assert.doesNotMatch(textOf(tooltip), /Basis/);
   // #3478: a band shows as the estimate with its low–high span below, spoken as "zwischen … und … kcal".
   const span = (value, low, high) => `${value}${low}–${high}zwischen ${low} und ${high} kcal`;

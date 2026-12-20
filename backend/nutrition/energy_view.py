@@ -836,6 +836,9 @@ def energy_view(
     today_week = _week_schedule(
         goal, ceiling, latest.end + timedelta(days=1), protected, gap
     )
+    expected = _expected_today(
+        rows, outlined, latest, planned_kcal[0], (health, sessions), day_window.end
+    )
     return {
         "end": latest.end.isoformat(),
         # The daily estimate's 12-week base (#3687), named "12-Wochen-Basis".
@@ -882,14 +885,17 @@ def energy_view(
         "own_window": _unmeasured(
             _own_window_row(shown, implausible, latest), shown, reference
         ),
+        # Today the goal prices the expected day end, else the total so far (#5109).
         "goal": _energy_goal(
-            rows, outlined, goal, inputs.days.get(day_window.end), day_window.end, week
+            rows,
+            outlined,
+            goal,
+            inputs.days.get(day_window.end),
+            (day_window.end, day_window.end > latest.end, expected),
+            week,
         ),
-        # Today's total with the usual steps and digestion and the planned
-        # units; it informs, "Ziel heute" stays on the total so far (#3917).
-        "expected_total_kcal": _expected_today(
-            rows, outlined, latest, planned_kcal[0], (health, sessions), day_window.end
-        ),
+        # Today's total with the usual steps and digestion and the planned units (#3917).
+        "expected_total_kcal": expected,
         "tomorrow_expected_total_kcal": _expected_today(
             rows,
             outlined,
@@ -1384,22 +1390,29 @@ def _energy_goal(
     source: str | None,
     profile: Mapping[str, str] | None,
     day: DayInputs | None,
-    shown: date,
+    shown_day: tuple[date, bool, int | None],
     week: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """'Offene Kalorien' (#3547): the outlined source's day total (so far
-    today) with the goal's deficit or surplus, less what was eaten. The goal's
-    kcal stay as set; the shown day's own deficit and why come from the week's
-    schedule (#4580)."""
+    """'Offene Kalorien' (#3547): the outlined source's day total with the
+    goal's deficit or surplus, less what was eaten. ``shown_day`` is the day,
+    whether it is today and today's expected total: today prices the expected
+    day end, else, without one, the total so far (#5109); ``basis`` names it
+    (``expected``, ``so_far`` or ``day``). The goal's kcal stay as set; the
+    shown day's own deficit and why come from the week's schedule (#4580)."""
     kind, kcal = _set_goal(profile)
     if not kind:
         return None
+    shown, today, expected = shown_day
     entry = next(
         (d for d in (week or {}).get("days", ()) if d["date"] == shown.isoformat()),
         None,
     )
     effective = kcal if entry is None else entry["deficit_kcal"]
     total = next((r["total_kcal"] for r in rows if r["source"] == source), None)
+    basis = "day"
+    if today:
+        basis = "so_far" if expected is None else "expected"
+        total = total if expected is None else expected
     eaten = round(day.intake_kcal or 0) if day else 0
     target = None if total is None else total + _GOAL_SIGN[kind] * effective
     return {
@@ -1409,6 +1422,7 @@ def _energy_goal(
         "reason": {"kind": "none"} if entry is None else entry["reason"],
         "week": week,
         "source": source if total is not None else None,
+        "basis": basis,
         "total_kcal": total,
         "target_kcal": target,
         "eaten_kcal": eaten,

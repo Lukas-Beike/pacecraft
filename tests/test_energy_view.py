@@ -982,6 +982,7 @@ class EnergyGoalTests(unittest.TestCase):
                         "reason": {"kind": "none"},
                         "week": None,
                         "source": "katch_mcardle",
+                        "basis": "day",
                         "total_kcal": total,
                         "target_kcal": total + delta,
                         "eaten_kcal": 1200,
@@ -3206,15 +3207,64 @@ class ExpectedTotalTests(unittest.TestCase):
             [{"kind": "none"}] * 4, [d["reason"] for d in lose["plan_days"]]
         )
 
-    def test_the_goal_stays_on_the_total_so_far(self) -> None:
-        goal = {"energy_goal": "lose", "energy_goal_kcal": "500"}
-        before = self.view(None)
-        after = energy_view(
-            inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
-            goal=goal, planned_kcal=(177.0, None),
+    def test_todays_goal_prices_the_expected_day_end(self) -> None:
+        # #5109: today's target is the expected total less the deficit; without
+        # an expected total (an unpriced unit) the total so far, named in basis.
+        def goal(planned: float | None) -> Any:
+            return energy_view(
+                inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=self.TODAY,
+                goal=LOSE, planned_kcal=(planned, None),
+            )["goal"]  # fmt: skip
+
+        planned = goal(177.0)
+        self.assertEqual(
+            ("expected", 2524, 2024, 2024),
+            tuple(
+                planned[k]
+                for k in ("basis", "total_kcal", "target_kcal", "remaining_kcal")
+            ),
+        )
+        # The unit removed from the plan drops out again: a rest day's 2,347.
+        self.assertEqual(2347 - 500, goal(0.0)["target_kcal"])
+        so_far = goal(None)
+        so_far_total = row(self.view(None), "katch_mcardle")["total_kcal"]
+        self.assertEqual(("so_far", 1847), (so_far["basis"], so_far_total))
+        self.assertEqual(so_far_total - 500, so_far["target_kcal"])
+        # A past day keeps its own full total.
+        past = energy_view(
+            inputs(), [window(END, 2700.0, 1850.0)], garmin(), day=END,
+            goal=LOSE, planned_kcal=(177.0, None),
         )  # fmt: skip
-        target = after["goal"]["target_kcal"]
-        self.assertEqual(row(before, "katch_mcardle")["total_kcal"] - 500, target)
+        self.assertEqual("day", past["goal"]["basis"])
+        self.assertEqual(
+            row(past, "katch_mcardle")["total_kcal"] - 500, past["goal"]["target_kcal"]
+        )
+
+    def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
+        # Through the reader: the done strength session costs more than its
+        # 10 planned minutes, so the expected total and the target take the
+        # measured sport, as without the planned unit.
+        def read(units: list[dict[str, Any]]) -> Any:
+            source = replace(
+                scenario_sources(
+                    {"steps": 500.0, "floors": 0.0, "resting_kcal": 1200.0,
+                     "active_kcal": 120.0},
+                    [STRENGTH], 1,
+                ),
+                planned=lambda _db, _day: units,
+                profile=lambda: {"height_cm": "180", **LOSE},
+            )  # fmt: skip
+            return read_energy_view(None, source, SCENARIO_END, SCENARIO_TODAY)
+
+        short = read([{"sport": "strength", "duration_s": 600.0}])
+        outlined = row(short, short["outlined"])
+        sport = outlined["split"]["sport_kcal"]
+        self.assertGreater(sport, 30, "the measured sport beats 10 planned minutes")
+        self.assertEqual("expected", short["goal"]["basis"])
+        self.assertEqual(read([])["goal"]["target_kcal"], short["goal"]["target_kcal"])
+        self.assertEqual(
+            short["expected_total_kcal"] - 500, short["goal"]["target_kcal"]
+        )
 
 
 class PlannedUnitCostTests(unittest.TestCase):

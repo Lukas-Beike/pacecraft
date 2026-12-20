@@ -405,7 +405,7 @@ The system SHALL return `energy_expenditure` with every day read, and SHALL keep
 Evidence: `backend/performance/daily_health.py::daily_energy_expenditure`, `backend/http_api/nutrition.py::NutritionGetRoutes._day_summary`, `backend/nutrition/sync_status.py::NutritionSyncStatusService.get_week_summary`; `tests/test_nutrition_api_and_sync.py::test_get_day_route`, `tests/test_nutrition_api_and_sync.py::test_day_reference_failure_preserves_diary`, `tests/test_nutrition_api_and_sync.py::test_history_period_is_forwarded`, `tests/test_nutrition_meal_times.py::test_entry_route_returns_the_change_for_undo`.
 
 ### Requirement: The energy card guards the size of a deficit and shows the expected day total
-The energy card SHALL show two non-blocking notes as its last lines and, for today, an expected day total beside the total so far. "Ziel heute" and "Offene Kalorien" SHALL stay on the total so far.
+The energy card SHALL show two non-blocking notes as its last lines and, for today, an expected day total beside the total so far. Today "Offene Kalorien" SHALL price the expected day total and, without one, the total so far, the goal's `basis` naming which (#5109).
 
 #### Scenario: Energy availability below the floor
 - **WHEN** at least five of the last seven days are completely logged with priced sessions and a fat-free mass is known
@@ -417,7 +417,7 @@ The energy card SHALL show two non-blocking notes as its last lines and, for tod
 
 #### Scenario: Expected day total
 - **WHEN** today's read has every part known
-- **THEN** `expected_total_kcal` is the outlined source's resting energy and everyday term, plus the latest window's mean steps and digestion, plus today's planned units costed from their planned duration, and the card shows "Tag inkl. Plan ≈ N" directly under "Tag gesamt"; a past day, or an unknown part, shows no row. Evidence: `tests/test_energy_view.py::ExpectedTotalTests::test_it_adds_the_usual_steps_digestion_and_the_planned_units`, `tests/test_energy_view.py::ExpectedTotalTests::test_it_is_for_today_and_known_parts_only`, `tests/test_energy_view.py::ExpectedTotalTests::test_the_goal_stays_on_the_total_so_far`, `tests/test_energy_view.py::PlannedUnitCostTests::test_strength_takes_its_general_met_and_other_sports_their_own_rate`.
+- **THEN** `expected_total_kcal` is the outlined source's resting energy and everyday term, plus the latest window's mean steps and digestion, plus today's planned units costed from their planned duration, and the card shows "Tag inkl. Plan ≈ N" directly under "Tag gesamt"; a past day, or an unknown part, shows no row. Evidence: `tests/test_energy_view.py::ExpectedTotalTests::test_it_adds_the_usual_steps_digestion_and_the_planned_units`, `tests/test_energy_view.py::ExpectedTotalTests::test_it_is_for_today_and_known_parts_only`, `tests/test_energy_view.py::ExpectedTotalTests::test_todays_goal_prices_the_expected_day_end`, `tests/test_energy_view.py::ExpectedTotalTests::test_after_the_session_the_goal_takes_its_measured_sport`, `tests/test_energy_view.py::PlannedUnitCostTests::test_strength_takes_its_general_met_and_other_sports_their_own_rate`.
 
 Evidence: `backend/nutrition/energy_guard.py`, `backend/nutrition/energy_expected.py`; `tests/analysis-presentation.test.cjs::the diary's usage card draws the outlined source's parts, its day total and the info behind the small i (#3252, #3703)`.
 
@@ -670,7 +670,7 @@ The diary SHALL stand in this order (#5069): the day's totals, "Offene Kalorien"
 
 #### Scenario: The plan closed with drafts ahead
 - **WHEN** today has drafts ahead and an energy goal
-- **THEN** "Offene Kalorien bis jetzt" shows the target so far, the closed "Tag mit Plan" names "353 kcal über Ziel" (or "noch 400 kcal") and "Ziel geändert" when the target moved since planning, and opened it shows "Offene Kalorien mit Plan", "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile), with its own bar, orange over the target, above its tiles (#5085); without drafts or a known plan total the row reads "Offene Kalorien".
+- **THEN** "Offene Kalorien" show the expected day end's target (#5109; "Offene Kalorien bis jetzt" with the target so far when it is unknown), the closed "Tag mit Plan" names "353 kcal über Ziel" (or "noch 400 kcal") and "Ziel geändert" when the target moved since planning, and opened it shows "Offene Kalorien mit Plan", "Ziel ganzer Tag" less "gegessen + geplant" (the plan's Energie tile), with its own bar, orange over the target, above its tiles (#5085); without drafts or a known plan total the row reads "Offene Kalorien".
 
 #### Scenario: Blocks keep their state
 - **WHEN** the athlete opens "Lebensmittelgruppen" and returns to the diary later

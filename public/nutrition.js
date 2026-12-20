@@ -873,8 +873,8 @@ async function renderNutritionPlanGroups(day) {
 }
 
 // "Tag mit Plan" (#4978): what the day holds and plans (eaten + drafts) against its targets, as the MCP tool
-// check_meal_plan answers for the same day. The targets are the whole day's ("Offene Kalorien" keeps "bis
-// jetzt"), and each tile names the distance, "noch 400 kcal" or "1.777 kcal darüber" (#5032).
+// check_meal_plan answers for the same day. The targets are the whole day's, as today's "Offene Kalorien"
+// (#5109), and each tile names the distance, "noch 400 kcal" or "1.777 kcal darüber" (#5032).
 function nutritionPlanTiles(plan) {
   const grams = (value) => (value === null || value === undefined ? null : `${AppFormat.number(value, { digits: 0 })} g`);
   const against = (key) => plan.against_targets?.[key] || {};

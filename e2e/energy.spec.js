@@ -630,7 +630,9 @@ test("@responsive the energy goal is set from the diary and priced there", async
       await expect(strip).toHaveText("Noch kein Tagesverbrauch für dein Ziel");
     } else {
       await expect(strip.locator("p")).toContainText("Offene Kalorien");
-      await expect(strip.locator("li").last()).toHaveText(/^Ziel bis jetzt [\d.]+ · Defizit 500$/);
+      // #5109: today's target is the expected day end, without one the total so far.
+      const aim = read.goal.basis === "expected" ? "Ziel heute ≈" : "Ziel bis jetzt";
+      await expect(strip.locator("li").last()).toHaveText(new RegExp(`^${aim} [\\d.]+ · Defizit 500$`));
       await expect(strip.locator("progress")).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
