@@ -743,6 +743,8 @@ test("@responsive Tag mit Plan stands closed under Offene Kalorien with the row 
   const folds = page.locator("details.diary-fold");
   await expect(folds.first()).toBeAttached();
   expect(await folds.evaluateAll((nodes) => nodes.length > 1 && nodes.every((node) => !node.open))).toBe(true);
+  // #5115: "Energieverbrauch" names no day total in its title row.
+  await expect(page.locator('#nutritionEnergyMore details[data-fold="energyUsage"] > summary')).toHaveText("Energieverbrauch");
   const groups = page.locator("#nutritionGroups details");
   // The state is written when the block's toggle event fires, which comes after the click returns.
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("diaryFolds") || "{}").groups);

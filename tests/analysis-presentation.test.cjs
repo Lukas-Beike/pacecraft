@@ -504,7 +504,10 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(textOf(info), "i");
   assert.equal(info.dataset.popoverTarget, tooltip.id);
   assert.match(textOf(tooltip), /Ruhe aus deinen Daten ist ein Rest/);
-  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt − Gegessenes/);
+  // #5115: the total is named as the card names it: today without an expectation "Tag bislang".
+  assert.match(textOf(tooltip), /Offene Kalorien = Tag bislang − Gegessenes/);
+  const withExpected = energyUsage({ ...read, expected_total_kcal: 3050 }).children[0].children[2];
+  assert.match(textOf(withExpected), /Offene Kalorien = Tag gesamt − Gegessenes/);
   assert.doesNotMatch(textOf(tooltip), /Basis/);
   // #3478: a band shows as the estimate with its low–high span below, spoken as "zwischen … und … kcal".
   const span = (value, low, high) => `${value}${low}–${high}zwischen ${low} und ${high} kcal`;
@@ -1108,8 +1111,8 @@ test("a diary block is closed first and keeps the athlete's choice per block on 
   const groups = diaryFold("groups", "Lebensmittelgruppen", null, "Inhalt");
   assert.equal(groups.open, false, "closed by default");
   assert.equal(textOf(groups.children[0]), "Lebensmittelgruppen");
-  const usage = diaryFold("energyUsage", "Energieverbrauch", "Tag gesamt 2.214 kcal", "Inhalt");
-  assert.equal(textOf(usage.children[0]), "EnergieverbrauchTag gesamt 2.214 kcal", "closed, the key value stays visible");
+  const usage = diaryFold("energyWeek", "Defizit der Woche", "3.500 · Ø 500 pro Tag", "Inhalt");
+  assert.equal(textOf(usage.children[0]), "Defizit der Woche3.500 · Ø 500 pro Tag", "closed, the key value stays visible");
   groups.open = true;
   groups.fire("toggle");
   assert.equal(diaryFold("groups", "Lebensmittelgruppen", null).open, true, "opened stays opened on the next visit");

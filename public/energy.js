@@ -346,7 +346,9 @@ function energyInfoItems(read) {
   // The source's name stands here, not as a line under the rows; a learned term still on trial says so here (#4723).
   const source = [row?.split ? energySourceName(row) : "", `Formeln: Ruhe + eigene Aktivität + Verdauung · ${energyBodyText(body)}`].filter(Boolean).join(" · ");
   const trial = row?.split?.learned_provisional ? "vorläufig, bis ein Wert die Prüfung besteht" : "";
-  return [["Was", ENERGY_DAY_NOTE], ["Daten", `Aus deinen Daten: ${data}`],
+  // Today without an expectation the card's total is "Tag bislang" (#5115).
+  const total = read.day_partial && read.expected_total_kcal == null ? "Tag bislang" : "Tag gesamt";
+  return [["Was", ENERGY_DAY_NOTE.replace("Tag gesamt", total)],["Daten", `Aus deinen Daten: ${data}`],
     ["Quelle", source], ["Übriger Alltag", trial], ["Aktivität", activity], ["Unsicherheit", uncertainty]]
     .filter(([, text]) => text);
 }
