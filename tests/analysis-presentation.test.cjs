@@ -277,9 +277,14 @@ test("'Offene Kalorien' head the diary's energy card, else a link to the goal (#
   // Over the target the bar turns orange (#5085).
   assert.equal(over.className, "energy-goal is-over");
   assert.equal(strip.className, "energy-goal");
-  // #5069: with a plan the row says "bis jetzt"; the row "mit Plan" stands in the closed "Tag mit Plan" (#5085).
-  assert.equal(textOf(energyGoalStrip(read, true).children[0]), "Offene Kalorien bis jetzt700 kcal");
-  assert.equal(textOf(energyGoalStrip(read, false).children[0]), "Offene Kalorien700 kcal", "without drafts as before");
+  // #5109: today's target is the expected day end, named by the goal's basis; a past day stays "Ziel heute".
+  const expected = { ...read, goal: { ...goal, basis: "expected", total_kcal: 2750, target_kcal: 2250, remaining_kcal: 1050 } };
+  assert.equal(textOf(energyGoalStrip(expected).children[0]), "Offene Kalorien1050 kcal");
+  assert.deepEqual(energyGoalStrip(expected).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute ≈ 2250 · Defizit 500"]);
+  const soFar = { ...read, goal: { ...goal, basis: "so_far" } };
+  assert.deepEqual(energyGoalStrip(soFar).children[2].children.map(textOf), ["gegessen 1200", "Ziel bis jetzt 1900 · Defizit 500"]);
+  const past = { day_partial: false, rows: [], goal: { ...goal, basis: "day" } };
+  assert.deepEqual(energyGoalStrip(past).children[2].children.map(textOf), ["gegessen 1200", "Ziel heute 1900 · Defizit 500"]);
   const plan = (value) => ({ against_targets: { kcal: { value, target: 3400 } }, eaten: { kcal: 1400 }, proposed: { kcal: value - 1400 } });
   const ahead = energyPlanGoal(plan(2580));
   assert.equal(ahead.className, "energy-goal");
@@ -506,7 +511,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.equal(textOf(info), "i");
   assert.equal(info.dataset.popoverTarget, tooltip.id);
   assert.match(textOf(tooltip), /Ruhe aus deinen Daten ist ein Rest/);
-  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt − Gegessenes/);
+  assert.match(textOf(tooltip), /Offene Kalorien = Tag gesamt, heute Tag inkl. Plan, − Gegessenes/);
   assert.doesNotMatch(textOf(tooltip), /Basis/);
   // #3478: a band shows as the estimate with its low–high span below, spoken as "zwischen … und … kcal".
   const span = (value, low, high) => `${value}${low}–${high}zwischen ${low} und ${high} kcal`;
@@ -861,12 +866,9 @@ test("a diary render with the shown energy read keeps the card and its open popo
   const slot = new FakeElement("div");
   const more = new FakeElement("div");
   let built = 0;
-  // The plan row of the day (#5069): a changed plan builds the card again, an unchanged one keeps it.
-  let plan = { value: 2580, target: 3400 };
   const context = extractFunctions(["body-charts.js", "energy.js"], ["renderDiaryEnergy"], {
     document: { querySelector: (selector) => (selector === "#nutritionEnergy" ? slot : more) },
     energyDiaryCards: () => { built += 1; return { head: [new FakeElement("section")], more: [new FakeElement("details")] }; },
-    energyPlanRow: () => plan,
     energyRead: { rows: [], goal: { goal: "lose" } },
     // The same diary day as the read holds (#3395).
     energyReadDay: "2026-11-17",
@@ -879,12 +881,6 @@ test("a diary render with the shown energy read keeps the card and its open popo
   assert.equal(built, 1, "the same read is not rebuilt");
   assert.equal(slot.children[0], table, "the table node stays, so an open popover stays open");
   assert.equal(more.children[0], fold, "the blocks stay as they are");
-  plan = { value: 3000, target: 3400 };
-  context.renderDiaryEnergy();
-  assert.equal(built, 2, "a draft taken over changes the row mit Plan");
-  plan = null;
-  context.renderDiaryEnergy();
-  assert.equal(built, 3, "the last draft gone drops the row");
 });
 
 test("a body receipt puts the day back on undo and names each push's state (#3403, #4267)", () => {
@@ -1123,17 +1119,6 @@ test("the usage card lists each session under Sport, none for a day without one 
   assert.equal(120 + 173, split.sport_kcal);
   assert.equal(list(energyUsage({ ...read, day_sports: [] })).children.length, 5, "a day without a session has no sub-rows");
   assert.equal(list(energyUsage({ ...read, outlined: "device" })).children.length, 5, "Garmin's Sport is its own value, not the sum of the sessions");
-});
-
-test("Offene Kalorien say bis jetzt only with the same day's drafts and a known total and target (#5069, #5085)", () => {
-  const rowOf = (day, read = { day: "2026-12-15" }) => extractFunctions(["body-charts.js", "energy.js"], ["energyPlanRow", "energyPlanGoal"], { nutritionShownDay: day, h: () => ({}), formatWhole: String }).energyPlanRow(read);
-  const day = (kcal, extra = {}) => ({ date: "2026-12-15", drafts: [{ id: "d1" }], plan: { against_targets: { kcal }, eaten: { kcal: 1400 }, proposed: { kcal: 1180 } }, ...extra });
-  assert.equal(rowOf(day({ value: 2580, target: 3400 })), true);
-  assert.equal(rowOf(day({ value: 2580, target: 3400 }), { day: "2026-12-14" }), false, "another day's read");
-  assert.equal(rowOf(day({ value: 2580, target: 3400 }, { drafts: [] })), false, "no draft, no plan");
-  assert.equal(rowOf(day({ value: null, target: 3400 })), false, "an unknown total");
-  assert.equal(rowOf(day({ value: 2580, target: null })), false, "no target");
-  assert.equal(rowOf(null), false);
 });
 
 test("a diary block is closed first and keeps the athlete's choice per block on the device (#5069)", () => {

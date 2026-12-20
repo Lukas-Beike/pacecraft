@@ -279,7 +279,9 @@ of energy availability; null without a fat-free mass);
 `capped`, true when a day's cap, 1.5 times `goal_kcal` or the energy
 availability floor, held its deficit down so the week's deficit shrank;
 `mean_kcal`, the effective mean; #4580), `source` (`outlined`; null without its
-total), `total_kcal` (that row's `total_kcal` of `day`), `target_kcal`
+total), `basis` (#5109: `expected` today, `so_far` today without an
+`expected_total_kcal`, else `day`), `total_kcal` (with `expected` the
+`expected_total_kcal`, else that row's `total_kcal` of `day`), `target_kcal`
 (the total minus the day's deficit or plus the surplus), `eaten_kcal` (the
 day's logged kcal) and `remaining_kcal` (target minus eaten, negative
 above it; null without a total), and `deficit` (#3548; the latest

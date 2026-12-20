@@ -150,13 +150,8 @@ async function saveMealCount(form) {
 
 // "Offene Kalorien" (#3547, #3703) head the diary's energy card: the outlined source's day total
 // with the goal, less what was eaten; without a goal a link to the goal row in Körper.
-// A day with a plan names its row "bis jetzt" (#5069), as "Tag mit Plan" holds the row "mit Plan" (#5085).
-function energyPlanRow(read) {
-  const day = nutritionShownDay;
-  return day?.date === read.day && Boolean(day.drafts?.length && energyPlanGoal(day.plan));
-}
-
-function energyGoalStrip(read, plan = false) {
+// Today they price the same expected day end as "Tag mit Plan" (#5109), so they need no "bis jetzt".
+function energyGoalStrip(read) {
   const goal = read.goal;
   if (!goal) {
     // The dialog opens in place: the diary stays under it, and the card is priced again after the save (#3930).
@@ -169,10 +164,12 @@ function energyGoalStrip(read, plan = false) {
   const left = goal.remaining_kcal < 0 ? `${kcal(-goal.remaining_kcal)} über Ziel` : kcal(goal.remaining_kcal);
   const target = Math.max(goal.target_kcal, 1);
   const wording = { lose: "Defizit", build: "Überschuss" }[goal.goal];
-  // Today the target runs to now; "Tag mit Plan" names the whole day's (#5032).
-  const aim = [read.day_partial ? "Ziel bis jetzt" : "Ziel heute", formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
+  // Today the target is the expected day end, without one the total so far (#5109).
+  const basis = goal.basis ?? (read.day_partial ? "so_far" : "day");
+  const aimLabel = { expected: "Ziel heute ≈", so_far: "Ziel bis jetzt" }[basis] || "Ziel heute";
+  const aim = [aimLabel, formatWhole(goal.target_kcal), wording && `· ${wording} ${formatWhole(goal.effective_kcal ?? goal.goal_kcal)}`].filter(Boolean).join(" ");
   const reason = energyReasonText(goal);
-  const title = plan ? "Offene Kalorien bis jetzt" : "Offene Kalorien";
+  const title = "Offene Kalorien";
   const label = reason ? h("span", "energy-goal-label", h("span", null, title), h("small", null, reason)) : h("span", null, title);
   // The day's deficit puts its energy availability under 30 kcal/kg FFM (#4580); it only informs.
   const below = goal.week?.days?.find((day) => day.date === read.day)?.below_30;
@@ -336,7 +333,7 @@ function energyBiasText(flagged) {
   return `Geschätzte Mahlzeiten wirken im Mittel ${formatWhole(Math.abs(flagged.bias_pct))} % ${direction} als erfasst (± ${formatWhole(flagged.bias_band_pct)} %)`;
 }
 
-const ENERGY_DAY_NOTE = "Verbrauch des gewählten Tages, heute bis jetzt, in kcal/Tag, der Quelle, die dein Gewicht am besten trifft (Vergleich im Verlauf); Sport 0 ohne Einheit, Verdauung nur mit erfassten Mahlzeiten; Offene Kalorien = Tag gesamt − Gegessenes; das Defizit des Zeitraums steht im Verlauf";
+const ENERGY_DAY_NOTE = "Verbrauch des gewählten Tages, heute bis jetzt, in kcal/Tag, der Quelle, die dein Gewicht am besten trifft (Vergleich im Verlauf); Sport 0 ohne Einheit, Verdauung nur mit erfassten Mahlzeiten; Offene Kalorien = Tag gesamt, heute Tag inkl. Plan, − Gegessenes; das Defizit des Zeitraums steht im Verlauf";
 
 // The same small info icon as the chart groups (Analyse › Laufen › Entwicklung, #3336).
 function energyInfoButton(label, text) {
@@ -507,7 +504,7 @@ function energyUsage(read) {
   const drawn = parts.filter(([, part]) => !row.pending_parts?.includes(part));
   const bar = energySplitBar(row.split, drawn, parts.map(([, , label], index) => `${label} ${texts[index]}`).join(" · "));
   const total = h("li", { className: "energy-total" }, h("span", null, "Tag gesamt"), h("span", null, energyKcal(row.total_kcal, row.total_band_kcal)));
-  // Today's total with the usual steps and digestion and the planned units (#3917); it only informs.
+  // Today's total with the usual steps and digestion and the planned units (#3917); "Offene Kalorien" price it (#5109).
   const expected = read.day_partial && read.expected_total_kcal != null
     ? [h("li", { className: "energy-expected" }, h("span", null, "Tag inkl. Plan"), h("span", null, `≈ ${formatWhole(read.expected_total_kcal)}`))] : [];
   return h("div", { className: "energy-usage" }, head, bar, h("ul", "energy-parts", ...items, total, ...expected, ...(read.day_partial ? energyTomorrowLine(read.tomorrow) : [])));
@@ -809,7 +806,7 @@ function energyDiaryCards() {
   const usage = energyRead.rows.find((item) => item.source === energyRead.outlined);
   const total = usage?.split && usage.total_kcal != null ? `Tag gesamt ${formatWhole(usage.total_kcal)} kcal` : "";
   return {
-    head: [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead, energyPlanRow(energyRead)), ...energyGuardNotes(energyRead), offered ? learned : null)],
+    head: [h("section", { className: "analysis-chart-card", dataset: { energy: "" } }, energyGoalStrip(energyRead), ...energyGuardNotes(energyRead), offered ? learned : null)],
     more: [
       diaryFold("energyUsage", "Energieverbrauch", total, energyUsage(energyRead), offered ? null : learned),
       energyWeekCard(energyRead),

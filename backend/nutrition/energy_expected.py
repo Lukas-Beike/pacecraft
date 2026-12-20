@@ -97,15 +97,16 @@ def expected_total_kcal(
     """Today's expected total on the outlined ``row``: its resting energy and
     everyday term, the 28-day mean steps and digestion and the planned units.
     Garmin's row takes its own 28-day everyday mean (``device_neat``) and has
-    no digestion part. Each part is at least what the row counts so far, so the
-    expectation never lies below the total so far. None where any part is
-    unknown."""
+    no digestion part. Each part is at least what the row's split counts so
+    far; ``_expected_today`` floors today's at the row's total (#5109). None
+    where any part is unknown."""
     split = (row or {}).get("split")
     if split is None or split["resting_kcal"] is None or planned_kcal is None:
         return None
     neat = device_neat if device else latest.neat_kcal_raw
     tef = 0.0 if device else latest.tef_kcal
-    if neat is None or tef is None:
+    # A formula row's unpriced session so far is unknown, not 0 (Fable, #5109).
+    if neat is None or tef is None or (not device and split.get("sport_kcal") is None):
         return None
     learned = split.get("learned_kcal") or 0
     parts = (
