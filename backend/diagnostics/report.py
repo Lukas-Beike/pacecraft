@@ -124,7 +124,7 @@ class DiagnosticReportService:
     def _get_value(self, db: Any, key: str) -> str | None:
         return self._deps.key_values.get(db, key)
 
-    def _database_counts(self, db: Any) -> dict[str, int]:
+    def _database_counts(self, db: Any) -> dict[str, Any]:
         def count(table: str) -> int:
             return db.execute(f"SELECT COUNT(*) AS count FROM {table}").fetchone()[
                 "count"
