@@ -3,7 +3,8 @@
 Resting energy and the everyday term as the row already shows them, the usual
 steps and digestion as the latest window's 28-day means, and today's planned
 units costed from their planned duration with the M11 method of their sport:
-strength by its general MET, any other sport by the athlete's own mean net
+strength by its general MET (without a planned duration for the mean elapsed
+time of the 28 days' strength sessions, #5128), any other sport by the athlete's own mean net
 kcal per hour of that sport over the last 28 days, priced by M11 for it (power,
 Minetti or heart rate). A unit that cannot be costed leaves the total unknown.
 """
@@ -41,6 +42,21 @@ def usual_kcal_per_hour(costs: Sequence[SessionCost], end: date) -> dict[str, fl
             kcal[cost.sport] += cost.kcal
             seconds[cost.sport] += cost.duration_s
     return {sport: kcal[sport] * SECONDS_PER_HOUR / seconds[sport] for sport in seconds}
+
+
+def usual_strength_s(costs: Sequence[SessionCost], end: date) -> float | None:
+    """The mean elapsed seconds of the strength sessions in the 28 days ending
+    on ``end``, priced or not (#5128); None without one."""
+    first = end - timedelta(days=WINDOW_DAYS - 1)
+    seconds = [
+        cost.duration_s
+        for cost in costs
+        if cost.sport in STRENGTH_SPORTS
+        and cost.duration_s is not None
+        and cost.duration_s > 0
+        and first <= cost.day <= end
+    ]
+    return sum(seconds) / len(seconds) if seconds else None
 
 
 def planned_inputs(units: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -96,13 +112,17 @@ def planned_net_kcal(
     units: Sequence[Mapping[str, Any]],
     rates: Mapping[str, float],
     rmr_kcal: float | None,
+    strength_s: float | None = None,
 ) -> float | None:
     """The planned units' net kcal; 0 without units, None when one has no
-    duration or no way to cost its sport."""
+    duration or no way to cost its sport. A strength unit without a duration
+    takes ``strength_s``, the usual one (``usual_strength_s``, #5128)."""
     total = 0.0
     for unit in units:
         seconds = unit.get("duration_s")
         sport = str(unit.get("sport") or "")
+        if sport in STRENGTH_SPORTS and not seconds:
+            seconds = strength_s
         if not isinstance(seconds, (int, float)) or seconds <= 0:
             return None
         if sport in STRENGTH_SPORTS:
