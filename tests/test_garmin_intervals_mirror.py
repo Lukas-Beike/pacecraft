@@ -49,12 +49,16 @@ class FakeSyncState:
 
     def __init__(self) -> None:
         self.limited_at: datetime | None = None
+        self.limited_until: datetime | None = None
         self.allowed = True
         self.failures: list[tuple[str, BaseException]] = []
         self.successes: list[str] = []
 
     def last_rate_limit(self) -> datetime | None:
         return self.limited_at
+
+    def rate_limit_until(self) -> datetime | None:
+        return self.limited_until
 
     def capability_allowed(self, source: str) -> bool:
         return self.allowed
@@ -477,19 +481,37 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.mirror.mirror()
         self.assertEqual(2, self.sessions)
 
-    def test_the_sdk_core_waits_out_garmins_pauses_and_without_tokens(self):
-        for pause in ("rate_limit", "capability", "no_tokens"):
+    def test_the_sdk_core_waits_out_its_pauses_and_without_tokens(self):
+        # The SDK core's own pauses: the Personal API values still go out.
+        for pause in ("recent_rate_limit", "capability", "no_tokens"):
             with self.subTest(pause=pause):
                 self.setUp()
-                self.state.limited_at = (
-                    self.now - timedelta(minutes=5) if pause == "rate_limit" else None
-                )
+                if pause == "recent_rate_limit":
+                    self.state.limited_at = self.now - timedelta(minutes=5)
                 self.state.allowed = pause != "capability"
                 self.sdk_ready = pause != "no_tokens"
                 self.mirror.mirror()
                 self.assertEqual(0, self.sessions)
                 self.assertEqual(47, self.written()["GarminSleepHR"])
                 self.assertEqual({}, self.read(summarize_garmin_mirror)["failed"])
+
+    def test_garmins_account_wide_pause_holds_every_read(self):
+        # Review #5132: no Personal API or SDK call while the pause holds; the
+        # day's kept SDK values are still written; the backfill stays open.
+        self.mirror.mirror()
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM kv WHERE key = ?", (BACKFILL_KEY,))
+            db.execute("DELETE FROM remote_links")
+        self.intervals.puts.clear()
+        self.personal.calls.clear()
+        sessions = self.sessions
+        self.state.limited_until = self.now + timedelta(hours=1)
+        self.mirror.mirror()
+        self.assertEqual([], self.personal.calls)
+        self.assertEqual(sessions, self.sessions)
+        self.assertEqual(71, self.written()["GarminTrainingReadiness"])
+        self.assertNotIn("GarminSleepHR", self.written())
+        self.assertIsNone(self.kv(BACKFILL_KEY))
 
     def test_a_rate_limit_stops_the_reads_at_once(self):
         # The SDK: the first 429 ends the core and counts toward the pause.
@@ -509,6 +531,8 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertFalse(any(c.startswith("hrv:") for c in self.personal.calls))
         self.assertEqual(0, self.sessions)
         self.assertIsNone(self.kv(BACKFILL_KEY))
+        # The Personal API's rate limit starts the capability ladder too.
+        self.assertEqual([CAPABILITY_SOURCE], [s for s, _ in self.state.failures])
 
     def test_the_backfill_repeats_until_every_family_and_field_succeeded(self):
         self.personal.fail_hrv = True
@@ -566,6 +590,28 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         report = self.read(summarize_garmin_mirror)
         self.assertEqual(0, report["pending_days"])
         self.assertEqual(14, report["days_dropped"])
+
+    def test_a_registered_field_deleted_in_intervals_is_created_again(self):
+        self.mirror.mirror()
+        old = next(
+            i for i in self.intervals.items if i["content"]["code"] == "GarminSleepHR"
+        )
+        self.intervals.items.remove(old)
+        self.intervals.posts.clear()
+        self.intervals.puts.clear()
+        self.personal.get_daily_sleep = Mock(return_value={"avgHeartRate": 50})
+        self.mirror.mirror()
+        self.assertEqual(
+            ["GarminSleepHR"], [p["content"]["code"] for p in self.intervals.posts]
+        )
+        self.assertEqual("PRIVATE", self.intervals.posts[0]["visibility"])
+        registry = json.loads(self.kv(REGISTRY_KEY))
+        self.assertNotEqual(old["id"], registry["GarminSleepHR"]["id"])
+        self.assertEqual(50, self.written()["GarminSleepHR"])
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual(
+            (0, 0), (report["field_mismatches"], report["field_collisions"])
+        )
 
     def test_a_restore_keeps_the_live_field_registry(self):
         self.mirror.mirror()

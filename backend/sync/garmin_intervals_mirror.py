@@ -11,17 +11,19 @@ the SDK in its place, and a small read-only SDK core that only resumes stored
 SDK tokens (never an e-mail and password login), at most once a local day from
 ``SDK_FROM_HOUR`` (after the morning readiness), never while Garmin's rate-limit
 pause or this source's capability pause holds; its values are kept for the day
-(``SDK_KEY``). A rate limit or a rejected login stops the reads at once; an SDK
-failure leaves only its fields empty and counts toward the capability pause
-(``CAPABILITY_SOURCE``).
+(``SDK_KEY``). While Garmin's account-wide rate-limit pause holds nothing is
+read. A rate limit or a rejected login stops the reads at once; an SDK failure
+or a Personal API rate limit leaves only those fields empty and counts toward
+the capability pause (``CAPABILITY_SOURCE``).
 
 Fields: ``FIELDS`` names, codes and describes each one. A field is created once a value has been
 seen (``IntervalsClient.create_garmin_field``: private, create-only). Before
 creating, the athlete's custom items are read: a code already there that the
 registry (``REGISTRY_KEY``: code -> item id and type) does not hold is a
 collision, counted and never adopted. Before each write the registered items
-are read again; one no longer private, of another code or type, copied or gone
-is skipped (a mismatch).
+are read again; one no longer private, of another code or type or copied is
+skipped (a mismatch); one deleted whose code no item holds leaves the registry
+and is created again.
 
 Writes: a day's values in its registered fields only
 (``IntervalsClient.put_garmin_wellness``); a missing value is left out, never
@@ -59,7 +61,11 @@ from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, RemoteLin
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository
 from backend.errors import AppError, public_error_contract
-from backend.providers.garmin_capability import NOT_FOUND, capability_failure_class
+from backend.providers.garmin_capability import (
+    NOT_FOUND,
+    RATE_LIMITED,
+    capability_failure_class,
+)
 from backend.providers.garmin_intervals_fields import (
     FIELDS,
     SDK_FAMILIES,
@@ -180,11 +186,7 @@ class GarminIntervalsMirror:
         span = WINDOW_DAYS if backfilled else BACKFILL_DAYS
         days = [(today - timedelta(days=n)).isoformat() for n in range(span)][::-1]
         values: dict[str, dict[str, Any]] = {day: {} for day in days}
-        halted = False
-        try:
-            read_personal_values(personal, values, self._fail)
-        except GarminReadHalted:
-            halted = True  # Garmin limits the key: no further call this run
+        halted = self._read_personal(personal, values)
         self._add_sdk_values(values, today.isoformat(), halted)
         wanted = {code for day in values.values() for code in day}
         client = self._intervals()
@@ -199,6 +201,22 @@ class GarminIntervalsMirror:
             with self._database().unit_of_work() as db:
                 self._key_values.set(db, BACKFILL_KEY, today.isoformat())
         return written
+
+    def _read_personal(self, personal: Any, values: dict[str, dict[str, Any]]) -> bool:
+        """Read the Personal API families; True when Garmin holds the reads:
+        its account-wide rate-limit pause (nothing is read; the kept SDK values
+        are still written), or a rate limit or rejected key met now (a rate
+        limit starts the capability ladder)."""
+        if self._sync_state.rate_limit_until() is not None:
+            return True
+        try:
+            read_personal_values(personal, values, self._fail)
+        except GarminReadHalted as stop:
+            cause = stop.__cause__
+            if cause and capability_failure_class(cause) == RATE_LIMITED:
+                self._capability(cause)
+            return True
+        return False
 
     def _incomplete(self) -> bool:
         """Whether a Personal API family or a field creation failed this run; a
@@ -316,6 +334,20 @@ class GarminIntervalsMirror:
             for item in by_id.values()
             if isinstance(item.get("content"), dict)
         }
+        # A registered field deleted in Intervals.icu whose code no item holds
+        # leaves the registry, so it is created again (still create-only).
+        gone = {
+            code
+            for code, entry in registry.items()
+            if code not in taken
+            and not (isinstance(entry, dict) and entry.get("id") in by_id)
+        }
+        if gone:
+            registry = {c: e for c, e in registry.items() if c not in gone}
+            with self._database().unit_of_work() as db:
+                self._key_values.set(
+                    db, REGISTRY_KEY, json.dumps(registry, sort_keys=True)
+                )
         own = {
             code
             for code, entry in registry.items()
