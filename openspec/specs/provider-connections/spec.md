@@ -138,7 +138,7 @@ The system SHALL read the Garmin activity list, daily summaries and weigh-ins th
 
 #### Scenario: Key never logs the SDK in
 - **WHEN** a key is configured
-- **THEN** a refresh reads only through the key and never logs the SDK in; the SDK login serves the body writes alone, and a failed or missing login there ends in the push's own outcome, not in a refresh failure.
+- **THEN** a refresh reads only through the key and never logs the SDK in; the SDK login serves the body writes and, resumed from stored tokens only (never an e-mail and password login), the Intervals.icu mirror's read-only SDK core (#5132), and a failed or missing login there ends in the push's or the mirror's own outcome, not in a refresh failure.
 
 #### Scenario: One token for the process
 - **WHEN** several jobs read through the Personal API with the same key
@@ -488,7 +488,7 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 
 #### Scenario: The Garmin mirror
 - **WHEN** a Garmin refresh job completes with an Intervals.icu API key and athlete id and a Garmin Personal API key
-- **THEN** the Garmin values of the last 3 days (the first run 14) are read from the Personal API only and, with an SDK login, the read-only SDK core; a `Garmin...` field is created once (`POST /athlete/{id}/custom-item`, always `PRIVATE`, exactly type, visibility, name, description and content) after a value for it was seen and only when no custom item holds its code, and a day's values go only into registered fields that are still private, uncopied and of their code and type (`PUT /athlete/{id}/wellness/{date}`); a missing value is left out, a text is a word of a fixed list or a time, an unchanged day is not sent, a failed day is retried by the housekeeping pass, and no standard, nutrition or other field is written.
+- **THEN** the Garmin values of the last 3 days (the first run 14, repeated until every Personal API family was read and every wanted field created) are read from the Personal API only and, from stored SDK tokens, the read-only SDK core at most once a local day from 09:00, each call paced; nothing is read during Garmin's account-wide rate-limit pause, the SDK core waits out its capability pause, and a 429 or rejected login ends the reads and counts toward that pause; a `Garmin...` field is created once (`POST /athlete/{id}/custom-item`, always `PRIVATE`, exactly type, visibility, name, description and content) after a value for it was seen and only when no custom item holds its code, and a day's values go only into registered fields that are still private, uncopied and of their code and type (`PUT /athlete/{id}/wellness/{date}`); a missing value is left out, a text is a word of a fixed list or a time, an unchanged day is not sent, a failed day is retried by the housekeeping pass newest first and dropped when rejected for good or pending over 14 days, a registered field deleted in Intervals.icu whose code no item holds is created again, a restore keeps the live field registry, and no standard, nutrition or other field is written.
 
 #### Scenario: A completed restore
 - **WHEN** a database restore has completed
