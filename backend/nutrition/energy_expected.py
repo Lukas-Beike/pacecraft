@@ -59,6 +59,19 @@ def usual_strength_s(costs: Sequence[SessionCost], end: date) -> float | None:
     return sum(seconds) / len(seconds) if seconds else None
 
 
+def timed_units(
+    units: Sequence[Mapping[str, Any]], strength_s: float | None
+) -> list[Mapping[str, Any]]:
+    """The units with a strength unit's missing duration set to the usual one
+    (``usual_strength_s``), so pairing and pricing see the same (#5128)."""
+    return [
+        {**unit, "duration_s": strength_s}
+        if unit.get("sport") in STRENGTH_SPORTS and not unit.get("duration_s")
+        else unit
+        for unit in units
+    ]
+
+
 def planned_inputs(units: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The planned units' sport and planned duration in seconds, without the
     locally deleted ones."""
@@ -112,17 +125,13 @@ def planned_net_kcal(
     units: Sequence[Mapping[str, Any]],
     rates: Mapping[str, float],
     rmr_kcal: float | None,
-    strength_s: float | None = None,
 ) -> float | None:
     """The planned units' net kcal; 0 without units, None when one has no
-    duration or no way to cost its sport. A strength unit without a duration
-    takes ``strength_s``, the usual one (``usual_strength_s``, #5128)."""
+    duration or no way to cost its sport."""
     total = 0.0
     for unit in units:
         seconds = unit.get("duration_s")
         sport = str(unit.get("sport") or "")
-        if sport in STRENGTH_SPORTS and not seconds:
-            seconds = strength_s
         if not isinstance(seconds, (int, float)) or seconds <= 0:
             return None
         if sport in STRENGTH_SPORTS:

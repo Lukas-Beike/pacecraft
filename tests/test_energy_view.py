@@ -28,6 +28,7 @@ from backend.nutrition.energy_expected import (
     open_units,
     planned_inputs,
     planned_net_kcal,
+    timed_units,
     usual_kcal_per_hour,
     usual_strength_s,
 )
@@ -3426,6 +3427,15 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(
             [short_strength], open_units([short_strength, long_strength], [STRENGTH])
         )
+        # Fable on #5128: an untimed strength unit pairs at the usual duration,
+        # so the 45 minute session takes it, not the 20 minute unit.
+        untimed_strength = {"sport": "strength", "duration_s": None}
+        self.assertEqual(
+            [short_strength],
+            open_units(
+                timed_units([short_strength, untimed_strength], 2700.0), [STRENGTH]
+            ),
+        )
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
         # Through the reader: the done strength session costs more than its
@@ -3496,9 +3506,10 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertIsNone(alone["tomorrow_expected_total_kcal"])
         self.assertEqual("so_far", alone["goal"]["basis"])
         # Done today, the session takes the unit's place: no double count.
+        done = read([], [*history, STRENGTH])["expected_total_kcal"]
+        self.assertIsNotNone(done)
         self.assertEqual(
-            read([], [*history, STRENGTH])["expected_total_kcal"],
-            read([untimed], [*history, STRENGTH])["expected_total_kcal"],
+            done, read([untimed], [*history, STRENGTH])["expected_total_kcal"]
         )
 
 
@@ -3536,12 +3547,20 @@ class PlannedUnitCostTests(unittest.TestCase):
         untimed = {"sport": "strength", "duration_s": None}
         self.assertAlmostEqual(
             1077.0833,
-            planned_net_kcal([ride, untimed], {"ride": 600.0}, 1700.0, 3600.0) or 0.0,
+            planned_net_kcal(
+                timed_units([ride, untimed], 3600.0), {"ride": 600.0}, 1700.0
+            )
+            or 0.0,
             places=3,
         )
-        self.assertIsNone(planned_net_kcal([ride, untimed], {"ride": 600.0}, 1700.0))
-        self.assertAlmostEqual(
-            177.0833, planned_net_kcal([strength], {}, 1700.0, 600.0) or 0.0, places=3
+        self.assertIsNone(
+            planned_net_kcal(
+                timed_units([ride, untimed], None), {"ride": 600.0}, 1700.0
+            )
+        )
+        untimed_ride = {"sport": "ride", "duration_s": None}
+        self.assertEqual(
+            [strength, untimed_ride], timed_units([strength, untimed_ride], 600.0)
         )
 
     def test_the_day_s_units_carry_sport_and_seconds_without_deleted_ones(self) -> None:
