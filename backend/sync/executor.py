@@ -278,9 +278,16 @@ class WahooWeightPushOwner(Protocol):
     def retry_pending(self) -> str | None: ...
 
 
+class GarminIntervalsMirrorOwner(Protocol):
+    """Mirrors recent Garmin values into Intervals.icu fields (#5132)."""
+
+    def mirror(self) -> int: ...
+
+
 class GarminJobAdapter:
     """Run the Garmin sync owner; a finished refresh retries the pending
-    body writes (#3403) and a pending Wahoo profile weight (#3559, #4866)."""
+    body writes (#3403) and a pending Wahoo profile weight (#3559, #4866), then
+    mirrors the recent Garmin values to Intervals.icu (#5132)."""
 
     def __init__(
         self,
@@ -288,10 +295,12 @@ class GarminJobAdapter:
         jobs: GarminSyncJobOwner,
         body_push: GarminBodyPushOwner | None = None,
         weight_push: WahooWeightPushOwner | None = None,
+        intervals_mirror: GarminIntervalsMirrorOwner | None = None,
     ) -> None:
         self._jobs = jobs
         self._body_push = body_push
         self._weight_push = weight_push
+        self._intervals_mirror = intervals_mirror
 
     def execute(
         self,
@@ -306,6 +315,8 @@ class GarminJobAdapter:
             self._body_push.retry_pending()
         if job_type == "refresh" and self._weight_push is not None:
             self._weight_push.retry_pending()
+        if job_type == "refresh" and self._intervals_mirror is not None:
+            self._intervals_mirror.mirror()
         return result
 
 

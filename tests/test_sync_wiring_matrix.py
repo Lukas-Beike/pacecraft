@@ -132,6 +132,10 @@ class _Service:
         """The Garmin refresh retries pending body writes (#3403); the double has none."""
         return 0
 
+    def mirror(self) -> int:
+        """The Garmin refresh mirrors values to Intervals.icu (#5132); none here."""
+        return 0
+
     def sync_approved(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {**self._hit(), "synced_dates": []}
 
@@ -227,6 +231,7 @@ class Harness:
                 sync_service=lambda: self.garmin,
                 fixture_loader=lambda: no_fixture,
                 body_push_service=lambda: service("garmin.body"),
+                intervals_mirror=lambda: service("garmin.intervals_mirror"),
                 wellness_history_service=lambda: service("garmin.wellness"),
             ),
             # A Garmin refresh also retries a pending Wahoo weight (#3559).
