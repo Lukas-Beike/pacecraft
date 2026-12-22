@@ -65,7 +65,9 @@ from backend.nutrition.energy_expected import (
     expected_total_kcal,
     open_units,
     planned_net_kcal,
+    timed_units,
     usual_kcal_per_hour,
+    usual_strength_s,
 )
 from backend.nutrition.energy_guard import energy_notes, goal_projection
 from backend.nutrition.energy_inputs import (
@@ -2042,6 +2044,8 @@ def read_energy_view(
     # Today's planned units priced by the sports' own 28 days (#3917).
     # Tomorrow's too, with the same rates (#4591).
     rates = usual_kcal_per_hour(costs, end)
+    # A strength unit without a duration takes the usual one (#5128).
+    strength_s = usual_strength_s(costs, end)
     # The meal plan reads today to today + 7 the same way (#4932, #4994).
     ahead_days = tuple(range(PLAN_DAYS)) if plan else (0, 1)
     # Today's from the latest window's first day, for Garmin's expected
@@ -2053,7 +2057,10 @@ def read_energy_view(
     planned = tuple(
         planned_net_kcal(
             open_units(
-                sources.planned(db, day + timedelta(days=ahead)), done.get(ahead, ())
+                timed_units(
+                    sources.planned(db, day + timedelta(days=ahead)), strength_s
+                ),
+                done.get(ahead, ()),
             ),
             rates,
             inputs.rmr_kcal,
