@@ -14,7 +14,9 @@ pause or this source's capability pause holds; its values are kept for the day
 (``SDK_KEY``). While Garmin's account-wide rate-limit pause holds nothing is
 read. A rate limit or a rejected login stops the reads at once; an SDK failure
 or a Personal API rate limit leaves only those fields empty and counts toward
-the capability pause (``CAPABILITY_SOURCE``).
+the capability pause (``CAPABILITY_SOURCE`` for the SDK core,
+``PERSONAL_CAPABILITY_SOURCE`` for the Personal API reads, each cleared by its
+own success).
 
 Fields: ``FIELDS`` names, codes and describes each one. A field is created once a value has been
 seen (``IntervalsClient.create_garmin_field``: private, create-only). Before
@@ -94,6 +96,9 @@ RETRY_DAYS: Final = 14
 SDK_FROM_HOUR: Final = 9
 # Capability source of the SDK core: three rate limits in a row pause it.
 CAPABILITY_SOURCE: Final = "intervals_mirror"
+# Capability source of the Personal API reads: a read that ends clears it, so
+# rate limits apart from each other never climb Garmin's ladder.
+PERSONAL_CAPABILITY_SOURCE: Final = "intervals_mirror_personal"
 # Error classes Intervals.icu gives a write it will never accept.
 _REJECTED: Final = frozenset(
     {
@@ -214,8 +219,9 @@ class GarminIntervalsMirror:
         except GarminReadHalted as stop:
             cause = stop.__cause__
             if cause and capability_failure_class(cause) == RATE_LIMITED:
-                self._capability(cause)
+                self._capability(PERSONAL_CAPABILITY_SOURCE, cause)
             return True
+        self._capability(PERSONAL_CAPABILITY_SOURCE, None)
         return False
 
     def _incomplete(self) -> bool:
@@ -250,12 +256,12 @@ class GarminIntervalsMirror:
             try:
                 with self._sdk_session() as sdk:
                     read_sdk_values(sdk, fresh, today, self._fail)
-                self._capability(None)
+                self._capability(CAPABILITY_SOURCE, None)
             except GarminReadHalted as stop:
-                self._capability(stop.__cause__)
+                self._capability(CAPABILITY_SOURCE, stop.__cause__)
             except Exception as error:  # noqa: BLE001 - only the SDK fields stay empty
                 self._fail("sdk_session", error)
-                self._capability(error)
+                self._capability(CAPABILITY_SOURCE, error)
             for day, found in fresh.items():
                 cached[day] = {**cached.get(day, {}), **found}
             with self._database().unit_of_work() as db:
@@ -278,13 +284,14 @@ class GarminIntervalsMirror:
                 return True
         return not self._sync_state.capability_allowed(CAPABILITY_SOURCE)
 
-    def _capability(self, error: BaseException | None) -> None:
-        """Tell Garmin's capability state how the SDK core ended."""
+    def _capability(self, source: str, error: BaseException | None) -> None:
+        """Tell Garmin's capability state how the SDK core or the Personal API
+        reads (``source``) ended."""
         try:
             if error is None:
-                self._sync_state.record_capability_success(CAPABILITY_SOURCE)
+                self._sync_state.record_capability_success(source)
             else:
-                self._sync_state.record_capability_failure(CAPABILITY_SOURCE, error)
+                self._sync_state.record_capability_failure(source, error)
         except Exception:  # noqa: BLE001 - keep the run's outcome
             _LOGGER.warning(
                 "Garmin Intervals mirror state not recorded",
@@ -396,9 +403,12 @@ class GarminIntervalsMirror:
     ) -> str:
         """Bring one day in line: ``sent``, ``unchanged``, ``pending`` (retried
         later) or ``dropped`` (Intervals.icu rejects it for good)."""
-        fingerprint = _fingerprint(fields)
         with self._database().reader() as db:
             link = self._links.get(db, KIND, day, INTERVALS)
+            registry = self._json(db, REGISTRY_KEY)
+        # The field ids count too: a field created again is filled again.
+        ids = {code: (registry.get(code) or {}).get("id") for code in fields}
+        fingerprint = _fingerprint({"fields": fields, "ids": ids})
         if (
             link is not None
             and link.sync_state is RemoteLinkState.SYNCED

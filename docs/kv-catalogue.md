@@ -16,7 +16,7 @@ read. A new key needs no entry: it appears here when its write is added.
   `profile` is only set when absent.
 
 <!-- BEGIN GENERATED KEYS -->
-164 keys and 14 key patterns; `<value>` stands for a value the code computes.
+165 keys and 14 key patterns; `<value>` stands for a value the code computes.
 
 | Key | Written by | Deleted by | Export | Reset at start | Purge |
 | --- | --- | --- | --- | --- | --- |
@@ -61,6 +61,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_capability_body_push` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_illness_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_intervals_mirror` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
+| `garmin_capability_intervals_mirror_personal` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_nutrition_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_sleep_push` | - | backend/db/migrations.py:_v36_rows<br>backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |
 | `garmin_capability_wellness_backfill_<value>` | backend/sync/garmin.py:GarminSyncStateService.record_capability_failure<br>backend/sync/garmin.py:GarminSyncStateService.record_capability_success | backend/providers/garmin_capability.py:clear_capability_state | yes | - | - |

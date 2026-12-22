@@ -9,6 +9,7 @@ the pinned SDK; values are synthetic.
 from __future__ import annotations
 
 import json
+import logging
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,7 @@ from backend.sync.garmin_intervals_mirror import (
     INTERVALS,
     KIND,
     PENDING_KEY,
+    PERSONAL_CAPABILITY_SOURCE,
     REGISTRY_KEY,
     GarminIntervalsMirror,
     keep_registry_after_restore,
@@ -53,6 +55,10 @@ class FakeSyncState:
         self.allowed = True
         self.failures: list[tuple[str, BaseException]] = []
         self.successes: list[str] = []
+        # Each source's streak of failures in a row, as the ladder counts it,
+        # and the step each failure reached.
+        self.streaks: dict[str, int] = {}
+        self.steps: list[tuple[str, int]] = []
 
     def last_rate_limit(self) -> datetime | None:
         return self.limited_at
@@ -65,9 +71,12 @@ class FakeSyncState:
 
     def record_capability_failure(self, source: str, error: BaseException) -> None:
         self.failures.append((source, error))
+        self.streaks[source] = self.streaks.get(source, 0) + 1
+        self.steps.append((source, self.streaks[source]))
 
     def record_capability_success(self, source: str) -> None:
         self.successes.append(source)
+        self.streaks.pop(source, None)
 
 
 class FakePersonal:
@@ -476,7 +485,7 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertEqual(1, self.sessions)
         self.assertEqual(71, self.written()["GarminTrainingReadiness"])
         self.assertEqual(1, len([d for d, _ in self.intervals.puts if d == TODAY]))
-        self.assertEqual([CAPABILITY_SOURCE], self.state.successes)
+        self.assertEqual(1, self.state.successes.count(CAPABILITY_SOURCE))
         self.now = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
         self.mirror.mirror()
         self.assertEqual(2, self.sessions)
@@ -531,8 +540,27 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertFalse(any(c.startswith("hrv:") for c in self.personal.calls))
         self.assertEqual(0, self.sessions)
         self.assertIsNone(self.kv(BACKFILL_KEY))
-        # The Personal API's rate limit starts the capability ladder too.
-        self.assertEqual([CAPABILITY_SOURCE], [s for s, _ in self.state.failures])
+        # The Personal API's rate limit starts its own capability ladder.
+        self.assertEqual(
+            [PERSONAL_CAPABILITY_SOURCE], [s for s, _ in self.state.failures]
+        )
+
+    def test_personal_rate_limits_apart_never_climb_the_ladder(self):
+        # Review #5132: a Personal API read that ends clears its own streak, so a
+        # 429, a good run and a 429 both stay on the first ladder step.
+        self.sdk_ready = False
+        for limited in (True, False, True):
+            self.personal.limit_sleep = limited
+            self.now += timedelta(hours=1)
+            with self.assertLogs("intervals_coach", "WARNING") as logs:
+                self.mirror.mirror()
+                logging.getLogger("intervals_coach").warning("marker")
+            self.assertNotIn(SECRET, "\n".join(logs.output))
+        self.assertEqual(
+            [(PERSONAL_CAPABILITY_SOURCE, 1), (PERSONAL_CAPABILITY_SOURCE, 1)],
+            self.state.steps,
+        )
+        self.assertNotIn(CAPABILITY_SOURCE, self.state.successes)
 
     def test_the_backfill_repeats_until_every_family_and_field_succeeded(self):
         self.personal.fail_hrv = True
@@ -612,6 +640,22 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertEqual(
             (0, 0), (report["field_mismatches"], report["field_collisions"])
         )
+
+    def test_a_field_created_again_is_refilled_on_unchanged_days(self):
+        # Review #5132: the fingerprint holds the field ids, so the new field
+        # gets the values the old one held, though no value changed.
+        self.mirror.mirror()
+        self.intervals.items = [
+            i for i in self.intervals.items if i["content"]["code"] != "GarminSleepHR"
+        ]
+        self.intervals.puts.clear()
+        self.now = datetime(2026, 12, 22, 18, 0, tzinfo=UTC)
+        self.mirror.mirror()
+        self.assertEqual(3, len(self.intervals.puts))
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual([], self.intervals.puts)
 
     def test_a_restore_keeps_the_live_field_registry(self):
         self.mirror.mirror()
