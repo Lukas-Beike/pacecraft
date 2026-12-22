@@ -5,11 +5,12 @@
 path it mirrors, converted to the field's unit. Texts are Garmin's own words
 from fixed lists (or a formatted time); anything else is left out.
 
-``read_garmin_values`` reads the Personal API families (one day's summary and
-sleep, HRV and cycling VO2max over the window) from the Personal client only,
-never through the SDK, and the read-only SDK core (readiness and training status
-per day; race predictions, lactate threshold and cycling FTP, Garmin's latest
-values, on today only) through the existing SDK session. Key names follow
+``read_personal_values`` reads the Personal API families (one day's summary
+and sleep, HRV and cycling VO2max over the window) from the Personal client
+only, never through the SDK; ``read_sdk_values`` the read-only SDK core
+(readiness and training status per day; race predictions, lactate threshold and
+cycling FTP, Garmin's latest values, on today only) from an open session, paced
+like the Personal key. A rate limit or a rejected login stops either at once. Key names follow
 Garmin's Personal API spec and the pinned ``garminconnect`` 0.3.22.
 """
 
@@ -17,14 +18,16 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import date
 from functools import partial
 from typing import Any, Final
 
+from backend.providers.garmin_capability import RATE_LIMITED, capability_failure_class
+from backend.providers.garmin_personal import PERSONAL_PACER
+
 _PERSONAL: Final = "Personal API"
 _SDK: Final = "unofficial SDK"
+_SDK_AUTH_ERROR: Final = "GarminConnectAuthenticationError"
 
 # Fixed text lists: anything else is left out (Garmin's own words, never codes).
 HRV_STATUSES: Final = frozenset({"POOR", "LOW", "UNBALANCED", "BALANCED"})
@@ -245,49 +248,71 @@ _ONE: Final[dict[str, Callable[[Any], Any]]] = {
 }
 
 
-def read_garmin_values(
-    personal: Any,
-    sdk_session: Callable[[], AbstractContextManager[Any]] | None,
-    days: list[date],
-    today: date,
-    fail: Callable[[str, BaseException], None],
-) -> dict[str, dict[str, Any]]:
-    """Each day's mirrored values: the Personal API families from ``personal``
-    only, the SDK core through ``sdk_session`` when given. A failed family is
-    told to ``fail`` (its step and the error) and leaves only its fields empty."""
-    values: dict[str, dict[str, Any]] = {day.isoformat(): {} for day in days}
-    first, last = days[0].isoformat(), days[-1].isoformat()
+class GarminReadHalted(Exception):
+    """Garmin limited the account or rejected the login: the reads stop."""
 
+
+def _halts(error: BaseException) -> bool:
+    """A rate limit or a rejected login: every further call would fail too."""
+    if capability_failure_class(error) == RATE_LIMITED:
+        return True
+    status = getattr(error, "status", None) or getattr(error, "upstream_status", None)
+    return status in {401, 403} or type(error).__name__ == _SDK_AUTH_ERROR
+
+
+def _taker(
+    values: dict[str, dict[str, Any]],
+    fail: Callable[[str, BaseException], None],
+    pace: Callable[[], None] | None = None,
+) -> Callable[..., None]:
     def take(family: str, read: Callable[[], Any], day: str | None = None) -> None:
-        """One Garmin answer: a single day's record, or dated rows."""
+        """One Garmin answer: a single day's record, or dated rows. A failed
+        family stays empty; a rate limit or rejected login stops the reads."""
         try:
+            if pace is not None:
+                pace()
             rows = read() if day is None else [(day, _ONE.get(family, _same)(read()))]
             for dated, payload in rows:
                 if dated in values:
                     values[dated].update(values_of(family, payload))
-        except Exception as error:  # noqa: BLE001 - only this family stays empty
+        except Exception as error:  # only this family stays empty
             fail(f"read_{family}", error)
+            if _halts(error):
+                raise GarminReadHalted from error
 
-    for day in values:
+    return take
+
+
+def read_personal_values(
+    personal: Any,
+    values: dict[str, dict[str, Any]],
+    fail: Callable[[str, BaseException], None],
+) -> None:
+    """Fill each day of ``values`` (ISO day -> code -> value, ascending) from the
+    Personal API families, from ``personal`` only. A failed family is told to
+    ``fail`` (its step and the error); ``GarminReadHalted`` ends the reads."""
+    take = _taker(values, fail)
+    days = list(values)
+    for day in days:
         take("usersummary", partial(personal.get_user_summary, day), day)
         take("dailySleep", partial(personal.get_daily_sleep, day), day)
+    first, last = days[0], days[-1]
     take("hrvSummary", lambda: _hrv_rows(personal.get_hrv_range(first, last)))
     take("maxmet", lambda: _maxmet_rows(personal.get_max_metrics_range(first, last)))
-    if sdk_session is not None:
-        try:
-            with sdk_session() as sdk:
-                for day in values:
-                    take(
-                        "readiness",
-                        partial(sdk.get_morning_training_readiness, day),
-                        day,
-                    )
-                    take("trainingStatus", partial(sdk.get_training_status, day), day)
-                # Garmin's latest values: they belong to today only.
-                now = today.isoformat()
-                take("race", sdk.get_race_predictions, now)
-                take("lt", sdk.get_lactate_threshold, now)
-                take("ftp", sdk.get_cycling_ftp, now)
-        except Exception as error:  # noqa: BLE001 - only the SDK fields stay empty
-            fail("sdk_session", error)
-    return values
+
+
+def read_sdk_values(
+    sdk: Any,
+    values: dict[str, dict[str, Any]],
+    today: str,
+    fail: Callable[[str, BaseException], None],
+) -> None:
+    """Fill ``values`` from the read-only SDK core of an open session, each call
+    behind the Personal key's pacer; Garmin's latest values go to ``today``."""
+    take = _taker(values, fail, PERSONAL_PACER.wait)
+    for day in list(values):
+        take("readiness", partial(sdk.get_morning_training_readiness, day), day)
+        take("trainingStatus", partial(sdk.get_training_status, day), day)
+    take("race", sdk.get_race_predictions, today)
+    take("lt", sdk.get_lactate_threshold, today)
+    take("ftp", sdk.get_cycling_ftp, today)

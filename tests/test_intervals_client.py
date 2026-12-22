@@ -287,6 +287,7 @@ class IntervalsClientTests(unittest.TestCase):
             {**created, "visibility": "PUBLIC"},
             {**created, "type": "ACTIVITY_FIELD"},
             {**created, "content": {"code": "GarminOther"}},
+            {**created, "content": {"code": "GarminSleepHR", "type": "text"}},
             {**created, "from_id": 7},  # copied from another athlete
             {**created, "id": None},
             None,

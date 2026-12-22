@@ -92,6 +92,19 @@ def _datetime_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _resumable(
+    tokens: Any, fixture: Any, factory: Any, write_ready: Callable[[], bool]
+) -> bool:
+    """The mirror's SDK core (#5132): stored SDK tokens, never a fixture."""
+    return (
+        tokens is not None
+        and tokens.connected()
+        and fixture.path() is None
+        and factory.available()
+        and write_ready()
+    )
+
+
 def _intervals_configured(config: Any) -> bool:
     return bool(config.intervals_api_key and config.intervals_athlete_id)
 
@@ -193,8 +206,13 @@ def build_garmin(
             ctx.provider_transport.intervals_client,
             lambda: _intervals_configured(ctx.config()),
             change_personal_client,
-            write_session(),
-            sdk_write_ready_now,
+            GarminSdkWriteSession(
+                remote_reader(), fixture_loader(), tokens, resume_only=True
+            ),
+            lambda: _resumable(
+                tokens, fixture_loader(), client_factory(), sdk_write_ready_now
+            ),
+            sync_state_service(),
             ctx.clock.now,
         )
 

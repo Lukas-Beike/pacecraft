@@ -302,7 +302,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # by field code, failures by step and error class (#5132).
     "garmin_intervals_mirror": re.compile(
         r"fields_registered|fields_created|field_collisions|field_mismatches"
-        r"|days_written|synced_days|pending_days|backfill_done"
+        r"|days_written|days_dropped|synced_days|pending_days|backfill_done"
         r"|filled\.Garmin[A-Za-z0-9]+|failed\.[a-z][A-Za-z0-9_:]*"
     ),
     "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),

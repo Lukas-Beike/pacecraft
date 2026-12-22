@@ -11,28 +11,59 @@ from __future__ import annotations
 import json
 import unittest
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from support import temp_database
 
 from backend.canonical.vocabulary import RemoteLinkState
 from backend.db.remote_links import RemoteLinkRepository
 from backend.errors import AppError
+from backend.providers import garmin_intervals_fields
 from backend.providers.garmin_intervals_fields import FIELDS
 from backend.providers.intervals_client import IntervalsClient
 from backend.sync.garmin_intervals_mirror import (
     BACKFILL_KEY,
+    CAPABILITY_SOURCE,
     INTERVALS,
     KIND,
+    PENDING_KEY,
     REGISTRY_KEY,
     GarminIntervalsMirror,
+    keep_registry_after_restore,
+    registry_before_restore,
     summarize_garmin_mirror,
 )
 
 TODAY = "2026-12-22"
 SECRET = "fake-provider-text-77"
+
+
+def rate_limited() -> AppError:
+    return AppError(429, SECRET, reason="rate_limited")
+
+
+class FakeSyncState:
+    """Garmin's rate-limit and capability pauses, as GarminSyncStateService."""
+
+    def __init__(self) -> None:
+        self.limited_at: datetime | None = None
+        self.allowed = True
+        self.failures: list[tuple[str, BaseException]] = []
+        self.successes: list[str] = []
+
+    def last_rate_limit(self) -> datetime | None:
+        return self.limited_at
+
+    def capability_allowed(self, source: str) -> bool:
+        return self.allowed
+
+    def record_capability_failure(self, source: str, error: BaseException) -> None:
+        self.failures.append((source, error))
+
+    def record_capability_success(self, source: str) -> None:
+        self.successes.append(source)
 
 
 class FakePersonal:
@@ -41,6 +72,8 @@ class FakePersonal:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.fail_hrv = False
+        self.fail_maxmet: Exception | None = None
+        self.limit_sleep = False
 
     def get_user_summary(self, day: str) -> dict[str, Any]:
         self.calls.append(f"summary:{day}")
@@ -58,6 +91,8 @@ class FakePersonal:
 
     def get_daily_sleep(self, day: str) -> dict[str, Any]:
         self.calls.append(f"sleep:{day}")
+        if self.limit_sleep:
+            raise rate_limited()
         return {
             "calendarDate": day,
             "deepSleepSeconds": 5400,  # 90 minutes
@@ -88,11 +123,20 @@ class FakePersonal:
 
     def get_max_metrics_range(self, start: str, end: str) -> list[dict[str, Any]]:
         self.calls.append(f"maxmet:{start}:{end}")
+        if self.fail_maxmet is not None:
+            raise self.fail_maxmet
         return [{"cycling": {"calendarDate": TODAY, "vo2MaxPreciseValue": 58.34}}]
 
 
 class FakeSdk:
+    def __init__(self) -> None:
+        self.readiness_calls = 0
+        self.limited = False
+
     def get_morning_training_readiness(self, day: str) -> dict[str, Any]:
+        self.readiness_calls += 1
+        if self.limited:
+            raise rate_limited()
         return {"calendarDate": day, "score": 71, "level": "HIGH", "recoveryTime": 690}
 
     def get_training_status(self, day: str) -> dict[str, Any]:
@@ -165,6 +209,14 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         )()
         self.client = IntervalsClient(config, request=self.intervals)
         self.configured = True
+        self.state = FakeSyncState()
+        self.sdk = FakeSdk()
+        self.sessions = 0
+        # SDK calls share the Personal key's pacer; the test does not wait.
+        self.pacer = Mock()
+        pacing = patch.object(garmin_intervals_fields, "PERSONAL_PACER", self.pacer)
+        pacing.start()
+        self.addCleanup(pacing.stop)
         self.mirror = GarminIntervalsMirror(
             lambda: self.manager,
             lambda: self.client,
@@ -172,14 +224,16 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
             lambda: self.personal,
             self.session,
             lambda: self.sdk_ready,
+            self.state,
             lambda: self.now,
         )
 
     @contextmanager
     def session(self):
+        self.sessions += 1
         if self.sdk_fails:
             raise AppError(409, SECRET, reason="garmin_sdk_required")
-        yield FakeSdk()
+        yield self.sdk
 
     def read(self, work: Any) -> Any:
         with self.manager.reader() as db:
@@ -404,6 +458,136 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertEqual([], self.intervals.puts)
         self.assertEqual([], self.intervals.posts)
         self.assertEqual({}, self.read(summarize_garmin_mirror)["failed"])
+
+    def test_the_sdk_core_runs_once_a_local_day_from_the_morning_hour(self):
+        # Review #5132: no SDK login per refresh; its values are kept for the day.
+        self.now = datetime(2026, 12, 22, 7, 0, tzinfo=UTC)
+        self.mirror.mirror()
+        self.assertEqual(0, self.sessions)
+        self.assertNotIn("GarminTrainingReadiness", self.written())
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.mirror.mirror()
+        self.assertEqual(1, self.sessions)
+        self.assertEqual(71, self.written()["GarminTrainingReadiness"])
+        self.assertEqual(1, len([d for d, _ in self.intervals.puts if d == TODAY]))
+        self.assertEqual([CAPABILITY_SOURCE], self.state.successes)
+        self.now = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
+        self.mirror.mirror()
+        self.assertEqual(2, self.sessions)
+
+    def test_the_sdk_core_waits_out_garmins_pauses_and_without_tokens(self):
+        for pause in ("rate_limit", "capability", "no_tokens"):
+            with self.subTest(pause=pause):
+                self.setUp()
+                self.state.limited_at = (
+                    self.now - timedelta(minutes=5) if pause == "rate_limit" else None
+                )
+                self.state.allowed = pause != "capability"
+                self.sdk_ready = pause != "no_tokens"
+                self.mirror.mirror()
+                self.assertEqual(0, self.sessions)
+                self.assertEqual(47, self.written()["GarminSleepHR"])
+                self.assertEqual({}, self.read(summarize_garmin_mirror)["failed"])
+
+    def test_a_rate_limit_stops_the_reads_at_once(self):
+        # The SDK: the first 429 ends the core and counts toward the pause.
+        self.sdk.limited = True
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(1, self.sdk.readiness_calls)
+        self.assertEqual(1, self.pacer.wait.call_count)
+        self.assertEqual([CAPABILITY_SOURCE], [s for s, _ in self.state.failures])
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+        # The Personal API: a 429 ends its reads and the SDK core is not opened.
+        self.setUp()
+        self.personal.limit_sleep = True
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(1, sum(c.startswith("sleep:") for c in self.personal.calls))
+        self.assertFalse(any(c.startswith("hrv:") for c in self.personal.calls))
+        self.assertEqual(0, self.sessions)
+        self.assertIsNone(self.kv(BACKFILL_KEY))
+
+    def test_the_backfill_repeats_until_every_family_and_field_succeeded(self):
+        self.personal.fail_hrv = True
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertIsNone(self.kv(BACKFILL_KEY))
+        self.personal.fail_hrv = False
+        self.personal.calls.clear()
+        self.mirror.mirror()
+        self.assertIn("hrv:2026-12-09:2026-12-22", self.personal.calls)
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        # A family Garmin does not serve (HTTP 404) counts as read.
+        self.setUp()
+        self.personal.fail_maxmet = AppError(
+            502, SECRET, reason="upstream_not_found", upstream_status=404
+        )
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+
+    def test_a_retry_tick_keeps_the_collision_list(self):
+        self.intervals.items.append(
+            {
+                "id": 7,
+                "type": "INPUT_FIELD",
+                "visibility": "PRIVATE",
+                "content": {"code": "GarminSleepHR", "type": "numeric"},
+            }
+        )
+        self.intervals.fail_put = AppError(503, SECRET, reason="upstream_unavailable")
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.intervals.fail_put = None
+        self.mirror.retry_pending()
+        self.assertEqual(1, self.read(summarize_garmin_mirror)["field_collisions"])
+
+    def test_pending_days_are_bounded_newest_first_and_rejections_dropped(self):
+        self.intervals.fail_put = AppError(503, SECRET, reason="upstream_unavailable")
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        # A permanent rejection drops the day and the tick goes on to the next.
+        self.intervals.fail_put = AppError(502, SECRET, reason="upstream_rejected")
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.assertEqual(5, self.mirror.retry_pending())
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual(5, report["days_dropped"])
+        self.assertEqual(9, report["pending_days"])
+        dropped = {"2026-12-22", "2026-12-21", "2026-12-20", "2026-12-19", "2026-12-18"}
+        self.assertFalse(dropped & set(json.loads(self.kv(PENDING_KEY))))
+        # Days older than the bound are dropped without a request.
+        self.intervals.fail_put = None
+        self.now = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)
+        self.mirror.retry_pending()
+        self.assertEqual([], self.intervals.puts)
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual(0, report["pending_days"])
+        self.assertEqual(14, report["days_dropped"])
+
+    def test_a_restore_keeps_the_live_field_registry(self):
+        self.mirror.mirror()
+        live = registry_before_restore(self.manager)
+        self.assertIn("GarminSleepHR", live)
+        # The restored backup predates the fields.
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM kv WHERE key = ?", (REGISTRY_KEY,))
+        keep_registry_after_restore(self.manager, live, lambda: TODAY)
+        self.intervals.posts.clear()
+        self.intervals.puts.clear()
+        self.now = datetime(2026, 12, 22, 18, 0, tzinfo=UTC)
+        self.mirror.mirror()
+        self.assertEqual([], self.intervals.posts)
+        self.assertEqual(0, self.read(summarize_garmin_mirror)["field_collisions"])
+        # Each kept entry is checked again: a field turned to text is skipped.
+        for item in self.intervals.items:
+            if item["content"]["code"] == "GarminSleepHR":
+                item["content"] = {**item["content"], "type": "text"}
+        self.personal.get_daily_sleep = Mock(return_value={"avgHeartRate": 50})
+        self.mirror.mirror()
+        self.assertEqual(1, self.read(summarize_garmin_mirror)["field_mismatches"])
 
 
 if __name__ == "__main__":

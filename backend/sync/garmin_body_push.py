@@ -643,12 +643,22 @@ class GarminSdkWriteSession:
     """Open one authenticated SDK client under Garmin's shared lock.
 
     Refreshed tokens are written back after the run, whatever its outcome.
+    ``resume_only`` (the Intervals.icu mirror's reads, #5132) needs stored
+    tokens and never logs in with e-mail and password.
     """
 
-    def __init__(self, reader: Any, fixture_loader: Any, tokens: Any) -> None:
+    def __init__(
+        self,
+        reader: Any,
+        fixture_loader: Any,
+        tokens: Any,
+        *,
+        resume_only: bool = False,
+    ) -> None:
         self._reader = reader
         self._fixture_loader = fixture_loader
         self._tokens = tokens
+        self._resume_only = resume_only
 
     @contextmanager
     def __call__(self) -> Iterator[Any]:
@@ -660,10 +670,14 @@ class GarminSdkWriteSession:
                 reason="garmin_busy",
             )
         try:
-            if self._fixture_loader.path() is not None:
+            if self._fixture_loader.path() is not None or (
+                self._resume_only and not (self._tokens and self._tokens.connected())
+            ):
                 raise AppError(409, SDK_REQUIRED_MESSAGE, reason="garmin_sdk_required")
             client, login_argument = self._reader._authenticated_client(
-                lambda _service, _operation, call, _details: call(), for_write=True
+                lambda _service, _operation, call, _details: call(),
+                for_write=True,
+                resume_only=self._resume_only,
             )
             sdk = client.sdk if isinstance(client, GarminTransportClient) else client
             if sdk is None:

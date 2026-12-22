@@ -138,7 +138,7 @@ class IntervalsApiClient:
             self._headers,
             service="intervals",
         )
-        if not own_garmin_field(created, code):
+        if not own_garmin_field(created, code, value_type):
             raise AppError(502, "Invalid Intervals.icu custom field")
         return created
 
@@ -193,15 +193,16 @@ def _garmin(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
-def own_garmin_field(item: Any, code: str) -> bool:
-    """Whether a custom item is Pacecraft's own private wellness field ``code``,
-    never one copied from another athlete (#5132)."""
+def own_garmin_field(item: Any, code: str, value_type: str) -> bool:
+    """Whether a custom item is Pacecraft's own private wellness field ``code``
+    of ``value_type``, never one copied from another athlete (#5132)."""
     if not isinstance(item, dict) or not isinstance(item.get("content"), dict):
         return False
     return (
         isinstance(item.get("id"), int)
         and not isinstance(item.get("id"), bool)
         and item["content"].get("code") == code
+        and item["content"].get("type") == value_type
         and item.get("type") == GARMIN_FIELD_ITEM_TYPE
         and item.get("visibility") == "PRIVATE"
         and item.get("from_id") is None
