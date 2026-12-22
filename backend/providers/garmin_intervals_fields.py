@@ -310,7 +310,7 @@ def read_sdk_values(
     """Fill ``values`` from the read-only SDK core of an open session, each call
     behind the Personal key's pacer; Garmin's latest values go to ``today``."""
     take = _taker(values, fail, PERSONAL_PACER.wait)
-    for day in list(values):
+    for day in values:
         take("readiness", partial(sdk.get_morning_training_readiness, day), day)
         take("trainingStatus", partial(sdk.get_training_status, day), day)
     take("race", sdk.get_race_predictions, today)
