@@ -28,7 +28,9 @@ from backend.nutrition.energy_expected import (
     open_units,
     planned_inputs,
     planned_net_kcal,
+    timed_units,
     usual_kcal_per_hour,
+    usual_strength_s,
 )
 from backend.nutrition.energy_inputs import (
     EnergySources,
@@ -3425,6 +3427,15 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(
             [short_strength], open_units([short_strength, long_strength], [STRENGTH])
         )
+        # Fable on #5128: an untimed strength unit pairs at the usual duration,
+        # so the 45 minute session takes it, not the 20 minute unit.
+        untimed_strength = {"sport": "strength", "duration_s": None}
+        self.assertEqual(
+            [short_strength],
+            open_units(
+                timed_units([short_strength, untimed_strength], 2700.0), [STRENGTH]
+            ),
+        )
 
     def test_after_the_session_the_goal_takes_its_measured_sport(self) -> None:
         # Through the reader: the done strength session costs more than its
@@ -3450,6 +3461,55 @@ class ExpectedTotalTests(unittest.TestCase):
         self.assertEqual(read([])["goal"]["target_kcal"], short["goal"]["target_kcal"])
         self.assertEqual(
             short["expected_total_kcal"] - 500, short["goal"]["target_kcal"]
+        )
+
+    def test_a_strength_unit_without_a_duration_takes_the_usual_one(self) -> None:
+        # #5128: Intervals' strength units carry no duration; they take the
+        # mean elapsed time of the 28 days' strength sessions, here 30 and 60
+        # minutes: 2.5 x 1,700 x 2,700 / 86,400 = 133 kcal. A 40 day old one
+        # does not count; without one in 28 days the unit stays unknown.
+        def past(days_back: int, minutes: float) -> dict[str, Any]:
+            start = SCENARIO_END - timedelta(days=days_back)
+            return {
+                **STRENGTH, "started_at_local": f"{start}T17:00:00",
+                "elapsed_duration_s": minutes * 60.0,
+                "record_ids": {ProviderId.GARMIN.value: f"g-{days_back}"},
+            }  # fmt: skip
+
+        def read(units: list[dict[str, Any]], sessions: list[dict[str, Any]]) -> Any:
+            source = replace(
+                scenario_sources({"resting_kcal": 300.0}, sessions, 0),
+                planned=lambda _db, _day: units,
+                profile=lambda: {"height_cm": "180", **LOSE},
+            )
+            return read_energy_view(None, source, SCENARIO_END, SCENARIO_TODAY)
+
+        history = [past(3, 30.0), past(10, 60.0), past(40, 120.0)]
+        untimed = {"sport": "strength", "duration_s": None}
+        rest, plan = read([], history), read([untimed], history)
+        self.assertEqual("expected", plan["goal"]["basis"])
+        self.assertAlmostEqual(
+            133, plan["expected_total_kcal"] - rest["expected_total_kcal"], delta=1
+        )
+        self.assertAlmostEqual(
+            133,
+            plan["tomorrow_expected_total_kcal"] - rest["tomorrow_expected_total_kcal"],
+            delta=1,
+        )
+        # A planned duration is kept: an hour is 177 kcal.
+        hour = read([{"sport": "strength", "duration_s": 3600.0}], history)
+        self.assertAlmostEqual(
+            177, hour["expected_total_kcal"] - rest["expected_total_kcal"], delta=1
+        )
+        alone = read([untimed], [past(40, 120.0)])
+        self.assertIsNone(alone["expected_total_kcal"])
+        self.assertIsNone(alone["tomorrow_expected_total_kcal"])
+        self.assertEqual("so_far", alone["goal"]["basis"])
+        # Done today, the session takes the unit's place: no double count.
+        done = read([], [*history, STRENGTH])["expected_total_kcal"]
+        self.assertIsNotNone(done)
+        self.assertEqual(
+            done, read([untimed], [*history, STRENGTH])["expected_total_kcal"]
         )
 
 
@@ -3481,6 +3541,26 @@ class PlannedUnitCostTests(unittest.TestCase):
             planned_net_kcal(
                 [{"sport": "ride", "duration_s": None}], {"ride": 600.0}, 1700.0
             )
+        )
+        # #5128: a strength unit without a duration takes the usual one beside
+        # a timed ride; without a usual one the total stays unknown.
+        untimed = {"sport": "strength", "duration_s": None}
+        self.assertAlmostEqual(
+            1077.0833,
+            planned_net_kcal(
+                timed_units([ride, untimed], 3600.0), {"ride": 600.0}, 1700.0
+            )
+            or 0.0,
+            places=3,
+        )
+        self.assertIsNone(
+            planned_net_kcal(
+                timed_units([ride, untimed], None), {"ride": 600.0}, 1700.0
+            )
+        )
+        untimed_ride = {"sport": "ride", "duration_s": None}
+        self.assertEqual(
+            [strength, untimed_ride], timed_units([strength, untimed_ride], 600.0)
         )
 
     def test_the_day_s_units_carry_sport_and_seconds_without_deleted_ones(self) -> None:
@@ -3517,6 +3597,24 @@ class PlannedUnitCostTests(unittest.TestCase):
         rates = usual_kcal_per_hour(costs, END)
         self.assertEqual(["ride"], list(rates))
         self.assertAlmostEqual(685.7143, rates["ride"], places=3)
+
+    def test_the_usual_strength_duration_is_the_28_days_mean(self) -> None:
+        def cost(days_back: int, seconds: float | None, sport: str = "strength") -> Any:
+            return SessionCost(
+                END - timedelta(days=days_back), None, "unknown", 0.0,
+                sport=sport, duration_s=seconds,
+            )  # fmt: skip
+
+        self.assertIsNone(usual_strength_s([], END))
+        costs = [
+            cost(0, 1800.0),
+            cost(27, 3600.0),  # unpriced still counts
+            cost(28, 9000.0),  # older than 28 days
+            cost(1, None),
+            cost(2, 0.0),
+            cost(3, 7200.0, "ride"),
+        ]
+        self.assertEqual(2700.0, usual_strength_s(costs, END))
 
 
 if __name__ == "__main__":

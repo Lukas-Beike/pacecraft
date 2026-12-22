@@ -185,7 +185,7 @@ formula rows' everyday energy runs low. M12's own row names that remainder
 | TEF protein / carbohydrate / fat | 0.25 / 0.10 / 0.015 | source | R65 midpoints |
 | EPOC share | 0.06 | source | R66 low end |
 | Exercise energy of the energy availability | the day's session net cost, already net of the resting energy over each session's duration | source | R78 (exercise energy expenditure); a day with an unpriced session has none (#3917) |
-| Planned unit cost | strength: (MET − 1) × RMR × planned duration at the general MET; any other sport: planned duration × the athlete's own mean net kcal per hour of that sport over the last 28 days, priced by its M11 method | product assumption | the expected day total of the diary (#3917); a sport without own priced sessions has no cost and leaves the total unknown |
+| Planned unit cost | strength: (MET − 1) × RMR × planned duration at the general MET, a unit without one taking the mean elapsed time of the strength sessions of the last 28 days (none in 28 days: no cost, #5128); any other sport: planned duration × the athlete's own mean net kcal per hour of that sport over the last 28 days, priced by its M11 method | product assumption | the expected day total of the diary (#3917); a sport without own priced sessions has no cost and leaves the total unknown |
 
 ## Allowed statements
 
