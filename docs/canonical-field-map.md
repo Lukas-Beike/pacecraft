@@ -18,7 +18,7 @@ How every provider field reaches the canonical model, read from the code of this
 |---|---|---|
 | Garmin | Input. The activity list summaries (the thin `garmin_activities` feed), the daily summaries and the weigh-ins. The Personal API (key) serves the families it can; the SDK serves the rest and the body writes. | `garmin_*` modules |
 | Wahoo | Connection and the profile weight write only; no activity or threshold is read or mapped. | none |
-| Intervals.icu | Read-only calendar window for the energy model (`providers/intervals_calendar.py`, planned units and competition days, no canonical record); nothing writes to it. | none |
+| Intervals.icu | Read-only calendar window for the energy model (`providers/intervals_calendar.py`, planned units and competition days, no canonical record). Written only by the diary's nutrition totals and the Garmin mirror (`sync/garmin_intervals_mirror.py`, #5132), which copies Garmin values into its own fields without a canonical record. | none |
 | Local | Values the athlete enters: weights, body fats and skinfolds. | listed in "Locally derived records" |
 
 ## Source precedence for observations
@@ -473,6 +473,7 @@ Kind of local entity that a provider-neutral remote link refers to.
 | `nutrition_day` | |
 | `lifestyle_illness` | |
 | `sleep_schedule` | |
+| `garmin_wellness_day` | |
 
 ### `RemoteLinkState`
 

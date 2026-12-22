@@ -670,6 +670,8 @@ class RemoteEntityKind(StrEnum):
     LIFESTYLE_ILLNESS = "lifestyle_illness"
     # The planned bedtime's sleep times in Garmin's user settings (#4802).
     SLEEP_SCHEDULE = "sleep_schedule"
+    # One day's Garmin values in Pacecraft's own Intervals.icu fields (#5132).
+    GARMIN_WELLNESS_DAY = "garmin_wellness_day"
 
 
 class RemoteLinkState(StrEnum):

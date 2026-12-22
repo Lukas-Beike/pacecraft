@@ -81,7 +81,8 @@ class DiagnosticsGetRoutes:
         `database`, `energy_balance`, `nutrition_expenditure_gaps`, the
         `garmin_*` sections (`garmin_errors`, `garmin_day_steps`,
         `garmin_daily_calories`, `garmin_summary_keys`, `garmin_body_push`,
-        `garmin_change_check`, `garmin_calls`), `wahoo_weight_push`,
+        `garmin_change_check`, `garmin_calls`, `garmin_intervals_mirror`),
+        `intervals_nutrition_push`, `wahoo_weight_push`,
         `push_notifications`, `mcp`, `logs` (recent warnings, errors
         and INFO entries), `debug_capture` (status and captured request and
         response shapes) and `note`. A section that cannot be built is

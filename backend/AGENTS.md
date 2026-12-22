@@ -19,7 +19,7 @@ Never import or indirectly reach `server.py` globals.
 
 For Coach changes trace schema, authorization, dispatcher, durable effect, receipt,
 and HTTP/UI refresh. Preserve local authority, source/freshness labels, session/CSRF
-and maintenance boundaries. Intervals.icu gets nutrition totals only.
+and maintenance boundaries. Intervals.icu writes: root AGENTS.md.
 Use temporary storage and mocked providers; never weaken SQLCipher startup.
 
 Validate focused tests, architecture guards, syntax, and CI-equivalent Ruff/mypy

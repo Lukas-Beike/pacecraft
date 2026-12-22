@@ -39,6 +39,10 @@ from backend.db.bootstrap import apply_startup_invariants
 from backend.db.schema import configure_cipher, database_schema_is_current
 from backend.runtime import clock as runtime_clock
 from backend.runtime import maintenance as runtime_maintenance
+from backend.sync.garmin_intervals_mirror import (
+    keep_registry_after_restore,
+    registry_before_restore,
+)
 from backend.sync.state import settle_interrupted_sync_state
 from backend.sync.worker import shared_sync_job_wake_event
 
@@ -101,10 +105,19 @@ def build_backup(ctx: AppContext) -> BackupServices:
         )
 
     def nutrition_resend() -> Callable[[], Any]:
-        # Before the swap: the days only the replaced diary holds (#4876).
+        # Before the swap: the days only the replaced diary holds (#4876), and
+        # the Garmin mirror's live field registry (#5132).
         push = ctx.nutrition.intervals_push()
         replaced = push.days_before_restore()
-        return lambda: push.resend_after_restore(replaced)
+        registry = registry_before_restore(ctx.database())
+
+        def after_restore() -> None:
+            push.resend_after_restore(replaced)
+            keep_registry_after_restore(
+                ctx.database(), registry, lambda: runtime_clock.utc_now()
+            )
+
+        return after_restore
 
     def restore_service() -> DatabaseRestoreService:
         return DatabaseRestoreService(

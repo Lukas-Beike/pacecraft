@@ -388,6 +388,21 @@ class GarminPersonalClient:
             {"includeAll": "true"},
         )
 
+    # -- the Garmin mirror to Intervals.icu (#5132), Personal API only ------------
+    # Not in ``PERSONAL_METHODS``: the mirror reads them from this client only,
+    # never through the SDK.
+
+    def get_daily_sleep(self, cdate: str) -> Any:
+        return self._get("/sleep-service/sleep/dailySleep", {"date": _day(cdate)})
+
+    def get_hrv_range(self, start: str, end: str) -> Any:
+        return self._get(f"/hrv-service/hrv/daily/{_day(start)}/{_day(end)}")
+
+    def get_max_metrics_range(self, start: str, end: str) -> Any:
+        return self._get(
+            f"/metrics-service/metrics/maxmet/daily/{_day(start)}/{_day(end)}"
+        )
+
     # -- raw reads of the once-a-day set (#4800) ---------------------------------
     # No response shape is recorded for these paths; each answer is kept as it is.
     # A 404 reads as no answer (None).
@@ -407,7 +422,13 @@ def _counted(name: str, method: Callable[..., Any]) -> Callable[..., Any]:
     return counted
 
 
-for _name in (*PERSONAL_METHODS, "newest_activity_ids"):
+for _name in (
+    *PERSONAL_METHODS,
+    "newest_activity_ids",
+    "get_daily_sleep",
+    "get_hrv_range",
+    "get_max_metrics_range",
+):
     setattr(
         GarminPersonalClient,
         _name,

@@ -5,7 +5,8 @@ application context when it is built, so credentials saved in the app apply to
 the next call without a restart. Each call returns a fresh service except the
 process-wide change check, whose cadence state and 24-hour Personal API token
 must outlive each loop pass. Pacecraft reads what the energy and body model
-needs and writes only the weights and body fats (#4866).
+needs and writes only the weights and body fats (#4866); it mirrors recovery
+values into its own Intervals.icu fields (#5132).
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from backend.sync import garmin, garmin_service
 from backend.sync.garmin_body_push import GarminBodyPushService, GarminSdkWriteSession
 from backend.sync.garmin_call_counts import GarminCallCounts
 from backend.sync.garmin_change_check import GarminChangeCheck
+from backend.sync.garmin_intervals_mirror import GarminIntervalsMirror
 from backend.sync.garmin_personal_status import sdk_write_ready
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_service import (
@@ -66,6 +68,8 @@ class GarminServices:
     projection_service: Callable[[], GarminProjectionService]
     # Counts one Garmin call (transport, method) for the diagnostics (#4765).
     record_call: Callable[[str, str], None]
+    # Mirrors recovery values into Pacecraft's own Intervals.icu fields (#5132).
+    intervals_mirror: Callable[[], GarminIntervalsMirror]
 
 
 @contextmanager
@@ -86,6 +90,23 @@ def _non_blocking_garmin_guard(coordination: GarminSyncCoordination) -> Iterator
 
 def _datetime_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _resumable(
+    tokens: Any, fixture: Any, factory: Any, write_ready: Callable[[], bool]
+) -> bool:
+    """The mirror's SDK core (#5132): stored SDK tokens, never a fixture."""
+    return (
+        tokens is not None
+        and tokens.connected()
+        and fixture.path() is None
+        and factory.available()
+        and write_ready()
+    )
+
+
+def _intervals_configured(config: Any) -> bool:
+    return bool(config.intervals_api_key and config.intervals_athlete_id)
 
 
 def build_garmin(
@@ -176,6 +197,23 @@ def build_garmin(
             skinfolds.body_fat_on,
             sdk_write_ready_now,
             _datetime_now,
+        )
+
+    def intervals_mirror() -> GarminIntervalsMirror:
+        """The Garmin values' Intervals.icu mirror; it opens no connection yet."""
+        return GarminIntervalsMirror(
+            ctx.database,
+            ctx.provider_transport.intervals_client,
+            lambda: _intervals_configured(ctx.config()),
+            change_personal_client,
+            GarminSdkWriteSession(
+                remote_reader(), fixture_loader(), tokens, resume_only=True
+            ),
+            lambda: _resumable(
+                tokens, fixture_loader(), client_factory(), sdk_write_ready_now
+            ),
+            sync_state_service(),
+            ctx.clock.now,
         )
 
     # One counter for the process: it adds in memory and writes once a minute.
@@ -339,4 +377,5 @@ def build_garmin(
         wellness_history_service,
         projection_service,
         record_call,
+        intervals_mirror,
     )

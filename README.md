@@ -1,6 +1,6 @@
 # Fuelcraft
 
-Nutrition, body values and energy balance for one athlete. Fuelcraft is a private, mobile-first PWA that keeps a food diary, products and saved meals, weight, body fat and skinfolds, and an energy model that prices each day from the athlete's Garmin activities, in an encrypted local database. Coaching runs in the athlete's MCP client ([privacy](docs/operations.md)). Training lives in Intervals.icu: Fuelcraft reads its calendar for the next days and writes only each diary day's totals (kcal, carbohydrates, protein, fat) to its wellness record, and sends nothing but weight and body fat to Garmin and the profile weight to Wahoo ([every call](docs/provider-endpoints.md)).
+Nutrition, body values and energy balance for one athlete. Fuelcraft is a private, mobile-first PWA that keeps a food diary, products and saved meals, weight, body fat and skinfolds, and an energy model that prices each day from the athlete's Garmin activities, in an encrypted local database. Coaching runs in the athlete's MCP client ([privacy](docs/operations.md)). Training lives in Intervals.icu: Fuelcraft reads its calendar for the next days and writes only each diary day's totals (kcal, carbohydrates, protein, fat) to its wellness record and Garmin recovery values into its own private `Garmin…` wellness fields, and sends nothing but weight and body fat to Garmin and the profile weight to Wahoo ([every call](docs/provider-endpoints.md)).
 
 It is standalone software for a trusted LAN or private VPN (WireGuard, Tailscale). Never expose it directly to the internet; use an authenticated TLS reverse proxy if it must be reachable from outside.
 
@@ -37,7 +37,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
 | `APP_PASSWORD` | none, required | Login password (12+ characters) and SQLCipher key. |
-| `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu calendar (planned sessions and races, read) and the diary days' nutrition totals (written). |
+| `INTERVALS_API_KEY`, `INTERVALS_ATHLETE_ID` | none, `0` | Intervals.icu calendar (planned sessions and races, read), the diary days' nutrition totals and the Garmin values in Fuelcraft's own `Garmin…` wellness fields (written). |
 | `GARMIN_PERSONAL_API_KEY` | none | Official read-only Garmin Personal API key. |
 | `GARMIN_PERSONAL_API_KEY_EXPIRES` | none | Key expiry date (`YYYY-MM-DD`) for the renewal warning. |
 | `GARMIN_EMAIL`, `GARMIN_PASSWORD` | none | Fallback for the optional unofficial Garmin login (weight and body fat writes). |
@@ -63,7 +63,7 @@ Set variables in the container environment or a root `.env`; `DATA_DIR` and `TZ`
 | :--- | :--- | :--- |
 | Garmin | Input: the activity list (summaries), the daily summaries and the weigh-ins through the Personal API key. Output: weight and body fat only. | [Garmin](docs/setup.md#garmin-authentication--mfa-setup) |
 | Wahoo | Connection and the profile weight write; no activities are read. | [Wahoo](docs/setup.md#wahoo-connection) |
-| Intervals.icu | Calendar for the next days (read); each diary day's kcal and macro totals go to its wellness record, nothing else is written. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
+| Intervals.icu | Calendar for the next days (read); each diary day's kcal and macro totals go to its wellness record, and Garmin recovery values (with a Garmin Personal API key) into private `Garmin…` wellness fields Fuelcraft creates itself; nothing else is written. | [Credentials](docs/setup.md#provider-credentials-in-the-app) |
 | Yazio, Open Food Facts | Optional product and food lookup. | [Synchronization](docs/synchronization.md) |
 | MCP clients | The nutrition, body and profile tools, playbooks and the meal-logging skill for Claude Desktop, Claude Code or any MCP client on the private network. "Lesend" reads; "Schreibend" adds local writes and the named deletes; every other delete and the full resync stay in the app. | [MCP clients](docs/setup.md#mcp-clients) |
 

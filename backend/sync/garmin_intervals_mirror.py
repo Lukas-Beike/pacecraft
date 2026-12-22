@@ -1,0 +1,620 @@
+"""Mirror Garmin recovery values into Pacecraft's own Intervals.icu fields (#5132).
+
+The athlete's coach reads Intervals.icu through its MCP connector; Garmin values
+Intervals.icu does not hold reach it as private custom wellness fields that
+Pacecraft creates once and writes after each Garmin refresh (athlete,
+2026-12-22). Intervals.icu standard fields, other sources' fields and the
+nutrition totals are never touched.
+
+Reads (``providers/garmin_intervals_fields.py``): the Personal API only, never
+the SDK in its place, and a small read-only SDK core that only resumes stored
+SDK tokens (never an e-mail and password login), at most once a local day from
+``SDK_FROM_HOUR`` (after the morning readiness), never while Garmin's rate-limit
+pause or this source's capability pause holds; its values are kept for the day
+(``SDK_KEY``). While Garmin's account-wide rate-limit pause holds nothing is
+read. A rate limit or a rejected login stops the reads at once; an SDK failure
+or a Personal API rate limit leaves only those fields empty and counts toward
+the capability pause (``CAPABILITY_SOURCE`` for the SDK core,
+``PERSONAL_CAPABILITY_SOURCE`` for the Personal API reads, each cleared by its
+own success).
+
+Fields: ``FIELDS`` names, codes and describes each one. A field is created once a value has been
+seen (``IntervalsClient.create_garmin_field``: private, create-only). Before
+creating, the athlete's custom items are read: a code already there that the
+registry (``REGISTRY_KEY``: code -> item id and type) does not hold is a
+collision, counted and never adopted. Before each write the registered items
+are read again; one no longer private, of another code or type or copied is
+skipped (a mismatch); one deleted whose code no item holds leaves the registry
+and is created again.
+
+Writes: a day's values in its registered fields only
+(``IntervalsClient.put_garmin_wellness``); a missing value is left out, never
+sent as 0 or null, and a text is a word of a fixed list or a time. The day's
+link (``remote_links``, entity ``garmin_wellness_day``) holds the fingerprint of
+what Intervals.icu holds, so an unchanged day sends nothing. A failed write
+keeps the day's values pending (``PENDING_KEY``) for the five-minute
+housekeeping tick, newest first; a day Intervals.icu rejects for good (a
+client error) or older than ``RETRY_DAYS`` is dropped. Each Garmin refresh
+mirrors the last ``WINDOW_DAYS`` days; the first run backfills
+``BACKFILL_DAYS``, repeated until a run read every Personal API family (a
+missing family, HTTP 404, counts as read) and created every field it wanted.
+Nothing runs without the Intervals.icu API key and athlete id and the Garmin
+Personal API key. A restore keeps the live registry (``registry_before_restore``,
+``keep_registry_after_restore``): a field created after the backup stays known.
+
+Diagnostics (``COUNTS_KEY``) hold counts only: fields created, collisions and
+mismatches, days written, how often each field was filled, failures by source
+and error class. Never a value and never provider text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import threading
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
+
+from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, RemoteLinkState
+from backend.db.remote_links import RemoteLink, RemoteLinkRepository
+from backend.db.repositories import KeyValueRepository
+from backend.errors import AppError, public_error_contract
+from backend.providers.garmin_capability import (
+    NOT_FOUND,
+    RATE_LIMITED,
+    capability_failure_class,
+)
+from backend.providers.garmin_intervals_fields import (
+    FIELDS,
+    SDK_FAMILIES,
+    GarminReadHalted,
+    read_personal_values,
+    read_sdk_values,
+)
+from backend.providers.intervals import GARMIN_FIELD_ITEM_TYPE, own_garmin_field
+from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
+from backend.sync.refresh import sync_job_error_class
+
+INTERVALS: Final = ProviderId.INTERVALS.value
+KIND: Final = RemoteEntityKind.GARMIN_WELLNESS_DAY
+REGISTRY_KEY: Final = "garmin_intervals_fields"
+COUNTS_KEY: Final = "garmin_intervals_mirror_counts"
+PENDING_KEY: Final = "garmin_intervals_mirror_pending"
+BACKFILL_KEY: Final = "garmin_intervals_mirror_backfill_done"
+WINDOW_DAYS: Final = 3
+BACKFILL_DAYS: Final = 14
+SDK_KEY: Final = "garmin_intervals_mirror_sdk"
+RETRY_BATCH: Final = 5
+# A pending day older than this is dropped, not retried.
+RETRY_DAYS: Final = 14
+# The SDK core runs once a local day, on the first refresh from this hour, so
+# the morning readiness is there.
+SDK_FROM_HOUR: Final = 9
+# Capability source of the SDK core: three rate limits in a row pause it.
+CAPABILITY_SOURCE: Final = "intervals_mirror"
+# Capability source of the Personal API reads: a read that ends clears it, so
+# rate limits apart from each other never climb Garmin's ladder.
+PERSONAL_CAPABILITY_SOURCE: Final = "intervals_mirror_personal"
+# Error classes Intervals.icu gives a write it will never accept.
+_REJECTED: Final = frozenset(
+    {
+        "upstream_rejected",
+        "upstream_not_found",
+        "client_error",
+        "training_writes_stopped",
+    }
+)
+_CODES: Final = {field.code: field for field in FIELDS}
+SENT, UNCHANGED, PENDING, DROPPED = "sent", "unchanged", "pending", "dropped"
+_LOGGER = logging.getLogger("intervals_coach")
+_RUN_LOCK = threading.Lock()
+_ERROR_CLASS: Final = re.compile(r"[a-z][A-Za-z0-9_:]{0,59}")
+
+
+def _error_class(error: BaseException) -> str:
+    error_class = (
+        public_error_contract(error)[1]
+        if isinstance(error, AppError)
+        else sync_job_error_class(error)
+    )
+    return error_class if _ERROR_CLASS.fullmatch(error_class) else "other"
+
+
+def _fingerprint(fields: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
+
+
+class GarminIntervalsMirror:
+    """Mirror recent Garmin values into Pacecraft's own Intervals.icu fields."""
+
+    def __init__(
+        self,
+        database_manager: Callable[[], Any],
+        intervals: Callable[[], Any],
+        intervals_configured: Callable[[], bool],
+        personal: Callable[[], Any],
+        sdk_session: Callable[[], AbstractContextManager[Any]],
+        sdk_ready: Callable[[], bool],
+        sync_state: Any,
+        now: Callable[[], datetime],
+    ) -> None:
+        self._database = database_manager
+        self._intervals = intervals
+        self._intervals_configured = intervals_configured
+        self._personal = personal
+        self._sdk_session = sdk_session
+        self._sdk_ready = sdk_ready
+        # ``GarminSyncStateService``: Garmin's rate-limit and capability pauses.
+        self._sync_state = sync_state
+        self._now = now
+        # This run's failures (step, error), for the backfill decision.
+        self._errors: list[tuple[str, BaseException]] = []
+        self._links = RemoteLinkRepository()
+        self._key_values = KeyValueRepository(lambda: self._now().isoformat())
+
+    # -- the refresh run ----------------------------------------------------
+
+    def mirror(self) -> int:
+        """After a Garmin refresh: mirror the last days; returns days written.
+        Never raises, so the refresh's own outcome stands."""
+        return self._guarded(self._mirror)
+
+    def retry_pending(self) -> int:
+        """The housekeeping tick: resend the days whose write failed."""
+        return self._guarded(self._retry)
+
+    def _guarded(self, run: Callable[[], int]) -> int:
+        if not _RUN_LOCK.acquire(blocking=False):
+            return 0
+        try:
+            if not self._intervals_configured():
+                return 0
+            return run()
+        except Exception as error:  # noqa: BLE001 - a local fault; text never kept
+            self._fail("run", error)
+            return 0
+        finally:
+            _RUN_LOCK.release()
+
+    def _mirror(self) -> int:
+        personal = self._personal()
+        if personal is None:
+            return 0
+        self._errors = []
+        with self._database().reader() as db:
+            backfilled = self._key_values.get(db, BACKFILL_KEY) is not None
+        today = self._now().date()
+        span = WINDOW_DAYS if backfilled else BACKFILL_DAYS
+        days = [(today - timedelta(days=n)).isoformat() for n in range(span)][::-1]
+        values: dict[str, dict[str, Any]] = {day: {} for day in days}
+        halted = self._read_personal(personal, values)
+        self._add_sdk_values(values, today.isoformat(), halted)
+        wanted = {code for day in values.values() for code in day}
+        client = self._intervals()
+        registered = self._fields(client, wanted, note_collisions=True)
+        written = 0
+        for day in days:
+            fields = {c: v for c, v in values[day].items() if c in registered}
+            outcome = self._write(client, day, fields, registered) if fields else None
+            if outcome in {SENT, UNCHANGED}:
+                written += 1
+        if not backfilled and not halted and not self._incomplete():
+            with self._database().unit_of_work() as db:
+                self._key_values.set(db, BACKFILL_KEY, today.isoformat())
+        return written
+
+    def _read_personal(self, personal: Any, values: dict[str, dict[str, Any]]) -> bool:
+        """Read the Personal API families; True when Garmin holds the reads:
+        its account-wide rate-limit pause (nothing is read; the kept SDK values
+        are still written), or a rate limit or rejected key met now (a rate
+        limit starts the capability ladder)."""
+        if self._sync_state.rate_limit_until() is not None:
+            return True
+        try:
+            read_personal_values(personal, values, self._fail)
+        except GarminReadHalted as stop:
+            cause = stop.__cause__
+            if cause and capability_failure_class(cause) == RATE_LIMITED:
+                self._capability(PERSONAL_CAPABILITY_SOURCE, cause)
+            return True
+        self._capability(PERSONAL_CAPABILITY_SOURCE, None)
+        return False
+
+    def _incomplete(self) -> bool:
+        """Whether a Personal API family or a field creation failed this run; a
+        family Garmin does not serve (HTTP 404) counts as read."""
+        return any(
+            step == "create"
+            or (
+                step.startswith("read_")
+                and step[5:] not in SDK_FAMILIES
+                and capability_failure_class(error) != NOT_FOUND
+            )
+            for step, error in self._errors
+        )
+
+    def _add_sdk_values(
+        self, values: dict[str, dict[str, Any]], today: str, halted: bool
+    ) -> None:
+        """Add the SDK core's values: read once a local day from
+        ``SDK_FROM_HOUR``, else the day's kept ones."""
+        with self._database().reader() as db:
+            kept = self._json(db, SDK_KEY)
+        stored = kept.get("values")
+        cached: dict[str, dict[str, Any]] = {
+            day: found
+            for day, found in (stored.items() if isinstance(stored, dict) else [])
+            if day in values and isinstance(found, dict)
+        }
+        due = kept.get("day") != today and self._now().hour >= SDK_FROM_HOUR
+        if due and not halted and self._sdk_ready() and not self._sdk_paused():
+            fresh: dict[str, dict[str, Any]] = {day: {} for day in values}
+            try:
+                with self._sdk_session() as sdk:
+                    read_sdk_values(sdk, fresh, today, self._fail)
+                self._capability(CAPABILITY_SOURCE, None)
+            except GarminReadHalted as stop:
+                self._capability(CAPABILITY_SOURCE, stop.__cause__)
+            except Exception as error:  # noqa: BLE001 - only the SDK fields stay empty
+                self._fail("sdk_session", error)
+                self._capability(CAPABILITY_SOURCE, error)
+            for day, found in fresh.items():
+                cached[day] = {**cached.get(day, {}), **found}
+            with self._database().unit_of_work() as db:
+                self._key_values.set(
+                    db,
+                    SDK_KEY,
+                    json.dumps({"day": today, "values": cached}, sort_keys=True),
+                )
+        for day, found in cached.items():
+            values[day].update(found)
+
+    def _sdk_paused(self) -> bool:
+        """Garmin's rate-limit pause or this source's capability pause."""
+        limited = self._sync_state.last_rate_limit()
+        if limited is not None:
+            if limited.tzinfo is None:
+                limited = limited.replace(tzinfo=UTC)
+            pause = timedelta(seconds=GARMIN_CAPABILITY_PAUSE_SECONDS)
+            if self._now() - limited < pause:
+                return True
+        return not self._sync_state.capability_allowed(CAPABILITY_SOURCE)
+
+    def _capability(self, source: str, error: BaseException | None) -> None:
+        """Tell Garmin's capability state how the SDK core or the Personal API
+        reads (``source``) ended."""
+        try:
+            if error is None:
+                self._sync_state.record_capability_success(source)
+            else:
+                self._sync_state.record_capability_failure(source, error)
+        except Exception:  # noqa: BLE001 - keep the run's outcome
+            _LOGGER.warning(
+                "Garmin Intervals mirror state not recorded",
+                extra={"event": "garmin_intervals_mirror_error"},
+            )
+
+    def _retry(self) -> int:
+        with self._database().reader() as db:
+            pending = self._json(db, PENDING_KEY)
+        if not pending:
+            return 0
+        oldest = (self._now().date() - timedelta(days=RETRY_DAYS)).isoformat()
+        for day in [day for day in pending if day < oldest]:
+            self._settle(day, None, None)
+            self._count("days_dropped")
+        days = sorted((day for day in pending if day >= oldest), reverse=True)
+        if not days:
+            return 0
+        client = self._intervals()
+        registered = self._fields(client, set())
+        tried = 0
+        for day in days[:RETRY_BATCH]:
+            tried += 1
+            fields = pending[day] if isinstance(pending[day], dict) else {}
+            fields = {c: v for c, v in fields.items() if c in registered}
+            if not fields:
+                self._settle(day, None, None)
+            elif self._write(client, day, fields, registered) == PENDING:
+                break  # the service is failing: the next tick tries again
+        return tried
+
+    # -- Intervals.icu fields -----------------------------------------------
+
+    def _fields(
+        self, client: Any, wanted: set[str], *, note_collisions: bool = False
+    ) -> frozenset[str]:
+        """The registered fields still Pacecraft's own, after creating the
+        wanted ones not yet registered. A code another item holds aborts."""
+        items = client.list_custom_items()
+        if not isinstance(items, list):
+            raise AppError(502, "Invalid Intervals.icu custom items")
+        with self._database().reader() as db:
+            registry = self._json(db, REGISTRY_KEY)
+        by_id = {item.get("id"): item for item in items if isinstance(item, dict)}
+        taken = {
+            item["content"].get("code")
+            for item in by_id.values()
+            if isinstance(item.get("content"), dict)
+        }
+        # A registered field deleted in Intervals.icu whose code no item holds
+        # leaves the registry, so it is created again (still create-only).
+        gone = {
+            code
+            for code, entry in registry.items()
+            if code not in taken
+            and not (isinstance(entry, dict) and entry.get("id") in by_id)
+        }
+        if gone:
+            registry = {c: e for c, e in registry.items() if c not in gone}
+            with self._database().unit_of_work() as db:
+                self._key_values.set(
+                    db, REGISTRY_KEY, json.dumps(registry, sort_keys=True)
+                )
+        own = {
+            code
+            for code, entry in registry.items()
+            if isinstance(entry, dict)
+            and code in _CODES
+            and own_garmin_field(
+                by_id.get(entry.get("id")), code, _CODES[code].value_type
+            )
+        }
+        self._note("mismatched_codes", set(registry) - own)
+        collisions = set()
+        for field in FIELDS:
+            if field.code not in wanted or field.code in registry:
+                continue
+            if field.code in taken:
+                collisions.add(field.code)
+                continue
+            try:
+                created = client.create_garmin_field(
+                    name=field.name,
+                    description=field.description,
+                    code=field.code,
+                    value_type=field.value_type,
+                )
+            except Exception as error:  # noqa: BLE001 - provider boundary
+                self._fail("create", error)
+                continue
+            registry[field.code] = {
+                "id": created["id"],
+                "type": GARMIN_FIELD_ITEM_TYPE,
+            }
+            with self._database().unit_of_work() as db:
+                self._key_values.set(
+                    db, REGISTRY_KEY, json.dumps(registry, sort_keys=True)
+                )
+                self._bump(db, "fields_created")
+            own.add(field.code)
+        if note_collisions:
+            self._note("collision_codes", collisions)
+        return frozenset(own)
+
+    # -- Intervals.icu writes -------------------------------------------------
+
+    def _write(
+        self, client: Any, day: str, fields: dict[str, Any], registered: frozenset[str]
+    ) -> str:
+        """Bring one day in line: ``sent``, ``unchanged``, ``pending`` (retried
+        later) or ``dropped`` (Intervals.icu rejects it for good)."""
+        with self._database().reader() as db:
+            link = self._links.get(db, KIND, day, INTERVALS)
+            registry = self._json(db, REGISTRY_KEY)
+        # The field ids count too: a field created again is filled again.
+        ids = {code: (registry.get(code) or {}).get("id") for code in fields}
+        fingerprint = _fingerprint({"fields": fields, "ids": ids})
+        if (
+            link is not None
+            and link.sync_state is RemoteLinkState.SYNCED
+            and link.baseline_hash == fingerprint
+        ):
+            self._settle(day, None, None)
+            return UNCHANGED
+        try:
+            client.put_garmin_wellness(day, fields, registered)
+        except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
+            self._fail("write", error)
+            if _error_class(error) in _REJECTED:
+                self._settle(day, None, None)
+                self._count("days_dropped")
+                return DROPPED
+            self._settle(day, None, fields)
+            return PENDING
+        self._settle(day, fingerprint, None, written=fields)
+        return SENT
+
+    def _settle(
+        self,
+        day: str,
+        sent: str | None,
+        pending: dict[str, Any] | None,
+        *,
+        written: dict[str, Any] | None = None,
+    ) -> None:
+        """Keep a day's outcome: its link, its pending values, the counts."""
+        with self._database().unit_of_work() as db:
+            queue = self._json(db, PENDING_KEY)
+            if pending is not None:
+                queue[day] = pending
+            else:
+                queue.pop(day, None)
+            self._key_values.set(db, PENDING_KEY, json.dumps(queue, sort_keys=True))
+            link = self._links.get(db, KIND, day, INTERVALS)
+            if link is not None or sent is not None or pending is not None:
+                self._links.upsert(db, self._link(day, link, sent, pending is not None))
+            if written is not None:
+                self._count_written(db, written)
+
+    def _link(
+        self, day: str, link: RemoteLink | None, sent: str | None, failed: bool
+    ) -> RemoteLink:
+        """The day's link: synced with what was sent, else as it was (pending
+        after a failure)."""
+        if sent is not None:
+            return RemoteLink(
+                KIND,
+                day,
+                INTERVALS,
+                RemoteLinkState.SYNCED,
+                remote_id=day,
+                baseline_hash=sent,
+                last_synced_at=self._now().isoformat(),
+            )
+        return RemoteLink(
+            KIND,
+            day,
+            INTERVALS,
+            RemoteLinkState.PENDING if failed else RemoteLinkState.SYNCED,
+            remote_id=day,
+            baseline_hash=link.baseline_hash if link else None,
+            last_synced_at=link.last_synced_at if link else None,
+        )
+
+    def _count_written(self, db: Any, written: dict[str, Any]) -> None:
+        """One day written, and each of its fields filled once more."""
+        counts = self._json(db, COUNTS_KEY)
+        counts["days_written"] = int(counts.get("days_written") or 0) + 1
+        filled = counts.get("filled")
+        filled = filled if isinstance(filled, dict) else {}
+        for code in written:
+            filled[code] = int(filled.get(code) or 0) + 1
+        counts["filled"] = filled
+        self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+    # -- counts -------------------------------------------------------------
+
+    def _json(self, db: Any, key: str) -> dict[str, Any]:
+        try:
+            value = json.loads(self._key_values.get(db, key) or "{}")
+        except TypeError, ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _bump(self, db: Any, name: str) -> None:
+        counts = self._json(db, COUNTS_KEY)
+        counts[name] = int(counts.get(name) or 0) + 1
+        self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+    def _count(self, name: str) -> None:
+        with self._database().unit_of_work() as db:
+            self._bump(db, name)
+
+    def _note(self, name: str, codes: set[str]) -> None:
+        """Keep the current set of codes for a problem (fixed field codes only)."""
+        with self._database().unit_of_work() as db:
+            counts = self._json(db, COUNTS_KEY)
+            counts[name] = sorted(code for code in codes if isinstance(code, str))
+            self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+    def _fail(self, step: str, error: BaseException) -> None:
+        self._errors.append((step, error))
+        name = f"{step}:{_error_class(error)}"
+        _LOGGER.warning(
+            "Garmin Intervals mirror step failed",
+            extra={
+                "event": "garmin_intervals_mirror_error",
+                "context": {"error_class": name},
+            },
+        )
+        with self._database().unit_of_work() as db:
+            counts = self._json(db, COUNTS_KEY)
+            failed = counts.get("failed")
+            failed = failed if isinstance(failed, dict) else {}
+            failed[name] = int(failed.get(name) or 0) + 1
+            counts["failed"] = failed
+            self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+
+def registry_before_restore(database_manager: Any) -> dict[str, Any]:
+    """The live field registry, read before a restore replaces the database."""
+    try:
+        with database_manager.reader() as db:
+            value = json.loads(
+                KeyValueRepository(lambda: "").get(db, REGISTRY_KEY) or "{}"
+            )
+        return value if isinstance(value, dict) else {}
+    except Exception:  # noqa: BLE001 - never stops a restore
+        _LOGGER.warning(
+            "Garmin Intervals registry unreadable before restore",
+            extra={"event": "garmin_intervals_mirror_error"},
+        )
+        return {}
+
+
+def keep_registry_after_restore(
+    database_manager: Any, live: dict[str, Any], now: Callable[[], str]
+) -> None:
+    """Carry the live registry into the restored database: a field created
+    after the backup stays Pacecraft's own instead of a lasting collision. Each
+    entry is checked again (``own_garmin_field``) before the next write. Never
+    raises: the restore is complete."""
+    try:
+        if not live:
+            return
+        key_values = KeyValueRepository(now)
+        with database_manager.unit_of_work() as db:
+            try:
+                restored = json.loads(key_values.get(db, REGISTRY_KEY) or "{}")
+            except TypeError, ValueError:
+                restored = {}
+            merged = {**(restored if isinstance(restored, dict) else {}), **live}
+            key_values.set(db, REGISTRY_KEY, json.dumps(merged, sort_keys=True))
+    except Exception:  # noqa: BLE001 - the restore is already done
+        _LOGGER.warning(
+            "Garmin Intervals registry not kept after restore",
+            extra={"event": "garmin_intervals_mirror_error"},
+        )
+
+
+def summarize_garmin_mirror(db: Any) -> dict[str, Any]:
+    """Counts only (#5132): fields registered, created, colliding and mismatched;
+    days written, synced and pending; fills per field; failures by step and
+    error class. No value, no date and no Intervals.icu or Garmin text."""
+    key_values = KeyValueRepository(lambda: "")
+
+    def stored(key: str) -> dict[str, Any]:
+        try:
+            value = json.loads(key_values.get(db, key) or "{}")
+        except TypeError, ValueError:
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    counts = stored(COUNTS_KEY)
+    codes = {field.code for field in FIELDS}
+
+    def numbers(name: str, allowed: Callable[[str], bool]) -> dict[str, int]:
+        value = counts.get(name)
+        pairs = value.items() if isinstance(value, dict) else []
+        return {
+            str(key): count
+            for key, count in pairs
+            if allowed(str(key)) and isinstance(count, int)
+        }
+
+    def known_code(key: str) -> bool:
+        return key in codes
+
+    def error_class(key: str) -> bool:
+        return _ERROR_CLASS.fullmatch(key) is not None
+
+    links = RemoteLinkRepository().list_for_provider(db, INTERVALS, KIND)
+    pending = sum(1 for link in links if link.sync_state is RemoteLinkState.PENDING)
+    return {
+        "fields_registered": len(stored(REGISTRY_KEY)),
+        "fields_created": int(counts.get("fields_created") or 0),
+        "field_collisions": len(counts.get("collision_codes") or []),
+        "field_mismatches": len(counts.get("mismatched_codes") or []),
+        "days_written": int(counts.get("days_written") or 0),
+        "days_dropped": int(counts.get("days_dropped") or 0),
+        "synced_days": len(links) - pending,
+        "pending_days": pending,
+        "filled": numbers("filled", known_code),
+        "failed": numbers("failed", error_class),
+        "backfill_done": key_values.get(db, BACKFILL_KEY) is not None,
+    }
