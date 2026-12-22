@@ -107,6 +107,8 @@ class FakePersonalApi:
                     }
                 ]
             }
+        if path.startswith(("/sleep-service/", "/hrv-service/", "/metrics-service/")):
+            return {"calendarDate": DAY}
         raise HTTPError(path, 404, "Not Found", Message(), io.BytesIO())
 
     def data_paths(self) -> list[str]:
@@ -238,6 +240,10 @@ class PersonalClientTests(unittest.TestCase):
         client.get_daily_summaries(DAY, DAY)
         client.get_user_summary(DAY)
         client.get_weigh_ins(DAY, DAY)
+        # The Garmin mirror's reads (#5132), Personal API paths of Garmin's spec.
+        client.get_daily_sleep(DAY)
+        client.get_hrv_range(DAY, "2026-11-05")
+        client.get_max_metrics_range(DAY, "2026-11-05")
 
         self.assertEqual(
             api.data_paths(),
@@ -247,8 +253,12 @@ class PersonalClientTests(unittest.TestCase):
                 "/usersummary-service/v2/dailysummaries",
                 "/usersummary-service/usersummary/daily",
                 f"/weight-service/weight/range/{DAY}/{DAY}",
+                "/sleep-service/sleep/dailySleep",
+                f"/hrv-service/hrv/daily/{DAY}/2026-11-05",
+                f"/metrics-service/metrics/maxmet/daily/{DAY}/2026-11-05",
             ],
         )
+        self.assertEqual({"date": [DAY]}, api.requests[-3][2])
         self.assertEqual(PERSONAL_BASE_URL, "https://personal.connectapi.garmin.com")
 
     def test_ranges_are_split_into_the_personal_api_day_limits(self) -> None:

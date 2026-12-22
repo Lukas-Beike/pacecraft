@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from collections.abc import Callable, Mapping
 from datetime import date
 from typing import Any
@@ -15,14 +16,22 @@ from backend.errors import AppError
 JsonGetter = Callable[[str, dict[str, Any]], Any]
 ErrorFactory = Callable[[str], Exception]
 INTERVALS_API_BASE_URL = "https://intervals.icu/api/v1"
-# Pacecraft sends no training to Intervals.icu (#4866): it reads, and writes one
-# thing, a day's nutrition totals (#4867).
+# Pacecraft sends no training to Intervals.icu (#4866): it reads, and writes a
+# day's nutrition totals (#4867) and the Garmin mirror's own private custom
+# wellness fields and their values (#5132).
 TRAINING_WRITES_STOPPED = "Fuelcraft sendet kein Training an Intervals.icu."
 # The only fields of the one allowed write: kcal consumed, carbohydrates,
 # protein and total fat of a day's wellness record (Intervals.icu API docs).
 NUTRITION_WELLNESS_FIELDS = frozenset(
     {"kcalConsumed", "carbohydrates", "protein", "fatTotal"}
 )
+# The Garmin mirror (athlete, 2026-12-22, #5132): Pacecraft writes only into the
+# private custom wellness fields it created itself, each coded ``Garmin...``.
+GARMIN_FIELD_CODE = re.compile(r"Garmin[A-Z][A-Za-z0-9]*")
+GARMIN_FIELD_ITEM_TYPE = "INPUT_FIELD"
+GARMIN_FIELD_VALUE_TYPES = frozenset({"numeric", "text"})
+# A mirrored text is a Garmin status word (``BALANCED``) or a time (``1:23:45``).
+GARMIN_FIELD_TEXT = re.compile(r"[A-Z][A-Z_]{0,31}|\d{1,2}(?::[0-5]\d){1,2}")
 
 
 class IntervalsApiClient:
@@ -97,6 +106,70 @@ class IntervalsApiClient:
             service="intervals",
         )
 
+    def create_garmin_field(
+        self,
+        athlete_id: str,
+        *,
+        name: str,
+        description: str,
+        code: str,
+        value_type: str,
+    ) -> dict[str, Any]:
+        """Create one private ``Garmin...`` custom wellness field (#5132), never
+        an update or a delete. Returns the created item once Intervals.icu
+        confirms it is private, of this code and of the wellness field type."""
+        if (
+            not GARMIN_FIELD_CODE.fullmatch(code)
+            or value_type not in GARMIN_FIELD_VALUE_TYPES
+            or not name.startswith("Garmin ")
+        ):
+            raise _training_writes_stopped()
+        path = f"/athlete/{quote(athlete_id, safe='')}/custom-item"
+        created = self._request(
+            "POST",
+            self._url(path, None),
+            {
+                "type": GARMIN_FIELD_ITEM_TYPE,
+                "visibility": "PRIVATE",
+                "name": name,
+                "description": description,
+                "content": {"code": code, "type": value_type},
+            },
+            self._headers,
+            service="intervals",
+        )
+        if not own_garmin_field(created, code, value_type):
+            raise AppError(502, "Invalid Intervals.icu custom field")
+        return created
+
+    def put_garmin_wellness(
+        self,
+        athlete_id: str,
+        day: str,
+        fields: Mapping[str, Any],
+        registered: frozenset[str],
+    ) -> Any:
+        """PUT a day's mirrored Garmin values (#5132): only registered,
+        self-created ``Garmin...`` codes with a number or an allowlisted text.
+        Intervals.icu changes only the fields sent, so no other value moves."""
+        if not fields or not all(
+            key in registered and GARMIN_FIELD_CODE.fullmatch(key) and _garmin(value)
+            for key, value in fields.items()
+        ):
+            raise _training_writes_stopped()
+        try:
+            day = date.fromisoformat(day).isoformat()
+        except ValueError:
+            raise _training_writes_stopped() from None
+        path = f"/athlete/{quote(athlete_id, safe='')}/wellness/{day}"
+        return self._request(
+            "PUT",
+            self._url(path, None),
+            {"id": day, **fields},
+            self._headers,
+            service="intervals",
+        )
+
     # Every other non-GET request is refused before it leaves (#4866): whatever
     # it names, Pacecraft sends no training to Intervals.icu.
     def post(self, *_args: Any, **_kwargs: Any) -> Any:
@@ -111,6 +184,30 @@ class IntervalsApiClient:
 
 def _training_writes_stopped() -> AppError:
     return AppError(409, TRAINING_WRITES_STOPPED, reason="training_writes_stopped")
+
+
+def _garmin(value: Any) -> bool:
+    """A mirrored value: a number, or a status word or time (never a free text)."""
+    if isinstance(value, str):
+        return GARMIN_FIELD_TEXT.fullmatch(value) is not None
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def own_garmin_field(item: Any, code: str, value_type: str) -> bool:
+    """Whether a custom item is Pacecraft's own private wellness field ``code``
+    of ``value_type``, never one copied from another athlete (#5132)."""
+    if not isinstance(item, dict) or not isinstance(item.get("content"), dict):
+        return False
+    return (
+        isinstance(item.get("id"), int)
+        and not isinstance(item.get("id"), bool)
+        and item["content"].get("code") == code
+        and item["content"].get("type") == value_type
+        and item.get("type") == GARMIN_FIELD_ITEM_TYPE
+        and item.get("visibility") == "PRIVATE"
+        and item.get("from_id") is None
+        and item.get("from_athlete") is None
+    )
 
 
 def _fetch_page(

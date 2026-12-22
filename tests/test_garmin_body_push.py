@@ -638,6 +638,46 @@ class GarminSdkWriteSessionTests(unittest.TestCase):
         )
         return weights.save({"date": DAY.isoformat(), "kg": 80})["remote"], sdk, state
 
+    def test_a_resume_only_session_never_logs_in_with_the_password(self):
+        # #5132: the Intervals.icu mirror's SDK reads resume stored tokens only.
+        factory = unittest.mock.Mock()
+        factory.available.return_value = True
+        factory.create.return_value = _LoggedInSdk()
+        reader = GarminRemoteReader(
+            make_config(
+                garmin_email="athlete@example.invalid",
+                garmin_password="synthetic",
+                garmin_tokenstore="missing-tokenstore",
+                garmin_personal_api_key="synthetic-personal-key",
+            ),
+            factory,
+            unittest.mock.Mock(),
+            unittest.mock.Mock(),
+            lambda value: value,
+            unittest.mock.Mock(),
+            lambda: NOW.isoformat(),
+            lambda: DAY,
+            date(2000, 1, 1),
+            90,
+            -1,
+        )
+        tokens = unittest.mock.Mock()
+        tokens.connected.return_value = False
+        session = GarminSdkWriteSession(
+            reader, SimpleNamespace(path=lambda: None), tokens, resume_only=True
+        )
+        with self.assertRaises(AppError) as refused, session():
+            pass
+        self.assertEqual("garmin_sdk_required", refused.exception.reason)
+        factory.create.assert_not_called()
+        tokens.connected.return_value = True
+        with (
+            unittest.mock.patch.object(garmin_body_push, "_persist_garmin_tokens"),
+            session(),
+        ):
+            pass
+        factory.create.assert_called_once_with(None, None, return_on_mfa=True)
+
     def test_a_personal_api_key_does_not_stop_the_body_write(self):
         # The reads use the key; the body write needs the SDK login beside it.
         for key in ("synthetic-personal-key", ""):

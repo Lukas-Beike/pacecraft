@@ -1,9 +1,10 @@
 """The Intervals.icu client (#4866, #4867).
 
 Pacecraft sends no training to Intervals.icu: every write method refuses before
-a request leaves (``IntervalsApiClient``), so only reads (the connection check
-and the calendar read) and the one named write, a day's nutrition totals,
-reach the service.
+a request leaves (``IntervalsApiClient``), so only reads (the connection check,
+the calendar read, the custom field list) and the named writes reach the
+service: a day's nutrition totals (#4867), and the Garmin mirror's own private
+custom wellness fields and their values (#5132).
 """
 
 from __future__ import annotations
@@ -86,6 +87,33 @@ class IntervalsClient:
         with self._operation():
             return self._api.put_nutrition_totals(
                 self.config.intervals_athlete_id, day, fields
+            )
+
+    def list_custom_items(self) -> Any:
+        """The athlete's custom items (fields, charts), read only."""
+        athlete = quote(self.config.intervals_athlete_id, safe="")
+        return self.get(f"/athlete/{athlete}/custom-item")
+
+    def create_garmin_field(
+        self, *, name: str, description: str, code: str, value_type: str
+    ) -> dict[str, Any]:
+        """Create one private ``Garmin...`` custom wellness field (#5132)."""
+        with self._operation():
+            return self._api.create_garmin_field(
+                self.config.intervals_athlete_id,
+                name=name,
+                description=description,
+                code=code,
+                value_type=value_type,
+            )
+
+    def put_garmin_wellness(
+        self, day: str, fields: dict[str, Any], registered: frozenset[str]
+    ) -> Any:
+        """A day's mirrored Garmin values in its own registered fields (#5132)."""
+        with self._operation():
+            return self._api.put_garmin_wellness(
+                self.config.intervals_athlete_id, day, fields, registered
             )
 
     def local_today(self):

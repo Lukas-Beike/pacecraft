@@ -49,6 +49,7 @@ from backend.sync.garmin import (
 )
 from backend.sync.garmin_body_push import summarize_body_push
 from backend.sync.garmin_call_counts import summarize_calls
+from backend.sync.garmin_intervals_mirror import summarize_garmin_mirror
 from backend.sync.garmin_projection_service import GarminProjectionService
 from backend.sync.garmin_summary_keys import summarize_summary_keys
 from backend.sync.garmin_wellness_history import summarize_daily_calories
@@ -391,6 +392,12 @@ class DiagnosticReportService:
                 "intervals_nutrition_push": section(
                     "intervals_nutrition_push",
                     lambda: summarize_nutrition_push(db),
+                ),
+                # Garmin values in Pacecraft's own Intervals.icu fields, counts
+                # only (#5132).
+                "garmin_intervals_mirror": section(
+                    "garmin_intervals_mirror",
+                    lambda: summarize_garmin_mirror(db),
                 ),
                 # MCP use, budgets and skill version, counts only (#4401).
                 "mcp": section("mcp", lambda: _mcp_summary(deps, db)),

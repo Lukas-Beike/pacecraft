@@ -55,6 +55,7 @@ def build_sync_job_execution(
             weight_push=(
                 None if ctx.wahoo is None else ctx.wahoo.weight_push_service()
             ),
+            intervals_mirror=ctx.garmin.intervals_mirror(),
         )
 
     def executor() -> sync_executor.SyncJobExecutor:
