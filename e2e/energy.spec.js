@@ -271,19 +271,24 @@ test("@responsive the energy card follows the diary date: sport per day, today b
   await page.route("**/api/body/energy*", async (route) => {
     const day = new URL(route.request().url()).searchParams.get("date");
     asked.push(day);
-    const response = await route.fetch();
-    const data = await response.json();
-    const today = await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
-    // A session only on the day before today.
-    const sport = day === today ? 0 : 418;
-    for (const row of data.rows) {
-      if (row.source !== "katch_mcardle" && row.source !== "cunningham") continue;
-      Object.assign(row, { resting_kcal: 1700, resting_band_kcal: 200, total_kcal: 1950 + sport, total_band_kcal: 210, pending_parts: [],
-        split: { resting_kcal: 1700, neat_kcal: 250, sport_kcal: sport, tef_kcal: null, shared: {} } });
+    // A read whose page went away needs no answer (#5095, as #3449).
+    try {
+      const response = await route.fetch();
+      const data = await response.json();
+      const today = await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
+      // A session only on the day before today.
+      const sport = day === today ? 0 : 418;
+      for (const row of data.rows) {
+        if (row.source !== "katch_mcardle" && row.source !== "cunningham") continue;
+        Object.assign(row, { resting_kcal: 1700, resting_band_kcal: 200, total_kcal: 1950 + sport, total_band_kcal: 210, pending_parts: [],
+          split: { resting_kcal: 1700, neat_kcal: 250, sport_kcal: sport, tef_kcal: null, shared: {} } });
+      }
+      // #3530: today's Garmin day summary ends at 12:18, before nothing synced later.
+      const wellness = day === today ? { as_of: "12:18", behind: false } : null;
+      await route.fulfill({ response, json: { ...data, day, day_partial: day === today, outlined: "katch_mcardle", best: null, skinfold_missing: null, wellness } });
+    } catch (error) {
+      if (!GONE.test(String(error))) throw error;
     }
-    // #3530: today's Garmin day summary ends at 12:18, before nothing synced later.
-    const wellness = day === today ? { as_of: "12:18", behind: false } : null;
-    await route.fulfill({ response, json: { ...data, day, day_partial: day === today, outlined: "katch_mcardle", best: null, skinfold_missing: null, wellness } });
   });
   await page.goto("/#nutrition/diary");
   const card = await openUsage(page);

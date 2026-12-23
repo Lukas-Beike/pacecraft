@@ -13,11 +13,16 @@ const FAKE_AUTHORIZE_URL = "https://wahoo.example.test/oauth/authorize?state=fix
 
 async function withWahooState(page, wahoo, extra = {}) {
   await page.route("**/api/bootstrap*", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    body.wahoo = wahoo;
-    Object.assign(body, extra(body));
-    await route.fulfill({ response, json: body });
+    // A read still in flight when the page goes away needs no answer (#5095, as #3449).
+    try {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.wahoo = wahoo;
+      Object.assign(body, extra(body));
+      await route.fulfill({ response, json: body });
+    } catch (error) {
+      if (!/Response has been disposed|Target page, context or browser has been closed/.test(String(error))) throw error;
+    }
   });
 }
 
