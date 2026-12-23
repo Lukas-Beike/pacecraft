@@ -38,6 +38,7 @@ from backend.nutrition.energy_inputs import (
     read_energy_inputs,
 )
 from backend.nutrition.energy_view import (
+    day_steps,
     days_before,
     energy_goal_check,
     energy_view,
@@ -2872,6 +2873,27 @@ class EnergyDayScenarioTests(unittest.TestCase):
             row(caught, "katch_mcardle")["split"]["neat_kcal"],
             row(late, "katch_mcardle")["split"]["neat_kcal"],
         )
+
+    def test_the_read_carries_the_shown_day_s_own_steps_and_floors(self) -> None:
+        # #5160: the stored summary's steps and floors, sessions included,
+        # for today and a past day; a missing one is left out, a 0 kept.
+        summary = {"steps": 7000.0, "floors": 4.0, "resting_kcal": 1100.0,
+                   "active_kcal": 400.0, "wellness_end_min": 1040.0}  # fmt: skip
+        today = day_scenario(summary, [STRENGTH], 1)
+        self.assertEqual({"steps": 7000, "floors": 4}, today["day_steps"])
+        past = day_scenario(None, [], 0, yesterday={**summary, "steps": 8123.4,
+                            "wellness_end_min": 1440.0})  # fmt: skip
+        self.assertEqual({"steps": 8123, "floors": 4}, past["day_steps"])
+        for stored, shown in (
+            ({"floors": 4.0}, {"floors": 4}),
+            ({"steps": 7000.0}, {"steps": 7000}),
+            ({"steps": 0.0, "floors": 0.0}, {"steps": 0, "floors": 0}),
+            ({}, None),
+            ({"steps": True, "floors": "4"}, None),
+        ):
+            with self.subTest(stored=stored):
+                self.assertEqual(shown, day_steps(stored))
+        self.assertIsNone(day_scenario(None, [], 1)["day_steps"])
 
     def test_the_own_row_is_the_day_not_the_28_day_mean(self) -> None:
         # #3531: its day parts are the formula rows', its rest the window's.

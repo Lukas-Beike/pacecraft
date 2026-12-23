@@ -475,7 +475,7 @@ test("Verlauf's deficit card: hero, goal marker, boxes and text agree, measured 
   assert.equal(energyDeficitCard({ rows, deficit: null }), null);
 });
 
-const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energySessionRow", "energyUsage"];
+const ENERGY_CARD_FUNCTIONS = ["ENERGY_INSUFFICIENT", "ENERGY_STEP_SOURCES", "ENERGY_PARTS", "ENERGY_LEARNED", "energyRowParts", "FIT_SOURCE_NAMES", "energyFitSigned", "energyKcalRange", "energyKcalSpan", "energyKcal", "energyNeatInputs", "energyBodyText", "energyInfoItems", "energyBiasText", "energyInfoId", "ENERGY_DAY_NOTE", "energyInfoButton", "energyStandNote", "energyTefNote", "energyInfo", "energySplitValue", "energyPartText", "energySplitBar", "energySourceName", "energyGuardNotes", "energySessionRow", "energyStepsRow", "energyUsage"];
 const ENERGY_CARD_GLOBALS = (h) => ({
   bindAnalysisPopover: (button, info) => { button.dataset.popoverTarget = info.id; },
   h, formatWhole: (v) => String(v), dateLabel: (v) => v, analysisValue: (v, unit) => `${v} ${unit}`, AppFormat: require("../public/format.js"),
@@ -559,7 +559,7 @@ test("the diary's usage card draws the outlined source's parts, its day total an
   assert.deepEqual(plain(energyInfoItems(read).map(([what]) => what)), ["Was", "Daten", "Quelle", "Unsicherheit"], "a short list, no activity line without NEAT's inputs");
   assert.deepEqual(plain(energyInfoItems(withNeat).map(([what]) => what)), ["Was", "Daten", "Quelle", "Aktivität", "Unsicherheit"]);
   const [, neatButton, neatInfo] = energyUsage(withNeat).children[0].children;
-  assert.match(textOf(neatInfo), /Aktivität: Schritte & Treppen aus 14200 Schritten\/Tag, davon 3100 in Einheiten abgezogen, Schrittlänge 0.78 m \(aus Körpergröße\), 9.5 Etagen ohne Einheiten/);
+  assert.match(textOf(neatInfo), /Aktivität: Schritte & Treppen aus 14200 Schritten\/Tag, davon 3100 in Einheiten abgezogen, Schrittlänge 0.78 m \(aus Körpergröße\), 9.5 Stockwerke ohne Einheiten/);
   assert.equal(neatInfo.children[0].className, "energy-info-list", "the explanation is a list");
   assert.equal(neatButton.dataset.popoverTarget, neatInfo.id);
   // A kcal value is never negative, so a band wider than its value starts at 0.
@@ -622,6 +622,19 @@ test("the usage card names each part, its note and what has no data yet, with th
   assert.match(info(waiting), /Stand 12:18, Garmin hängt hinterher/);
   assert.equal(lines(usage(device, { wellness: { as_of: "12:18", behind: true } }))[1], "Schritte & Treppen610 · Stand 12:18");
   assert.equal(lines(usage({ ...device, pending_parts: ["neat"] }, { wellness: null }))[1], "Schritte & Treppennoch keine Daten");
+  // #5160: the day's steps and floors in one muted line under the row, nothing in the kcal column;
+  // a missing value is left out, a reported 0 shown, and the line stays while the kcal are pending.
+  const stepsLine = (card) => [...card.children[2].children].find((item) => item.dataset.energySteps !== undefined);
+  const both = usage(device, { day_steps: { steps: 19735, floors: 12 } });
+  // This harness formats without grouping; the browser check covers "19.735".
+  assert.equal(lines(both)[2], "19735 Schritte · 12 Stockwerke");
+  assert.equal(stepsLine(both).children.length, 1);
+  assert.equal(stepsLine(both).className, "energy-session");
+  assert.equal(lines(usage(device, { day_steps: { steps: 1, floors: 1 } }))[2], "1 Schritt · 1 Stockwerk");
+  assert.equal(lines(usage(device, { day_steps: { steps: 4200 } }))[2], "4200 Schritte");
+  assert.equal(lines(usage(device, { day_steps: { floors: 0 } }))[2], "0 Stockwerke");
+  assert.equal(stepsLine(usage(device, { day_steps: null })), undefined);
+  assert.equal(lines(usage({ ...device, pending_parts: ["neat"] }, { day_steps: { steps: 300 } }))[2], "300 Schritte");
   // #3784: the bar draws no segment for a part whose row says "noch keine Daten", and spreads only
   // the counted parts; its spoken label still names the pending one.
   const segments = [...waiting.children[1].children];

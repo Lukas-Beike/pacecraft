@@ -262,6 +262,44 @@ test("@responsive a summary ending inside a session shows the steps so far with 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
+// #5160 (layout A): the day's steps and floors in one muted line under Schritte & Treppen, nothing in the kcal column.
+test("@responsive the day's steps and floors stand in one line under Schritte & Treppen", async ({ page }) => {
+  let steps = { steps: 19735, floors: 12 };
+  let pending = [];
+  await shapeEnergy(page, (data) => ({ ...data, day_partial: true, outlined: "katch_mcardle", best: null, goal: null, wellness: null, day_steps: steps,
+    rows: [...data.rows.filter((row) => row.source !== "katch_mcardle"),
+      formulaRow("katch_mcardle", { resting_kcal: 2206, neat_kcal: 615, sport_kcal: 260, tef_kcal: 417 }, { total_kcal: 3498, pending_parts: pending })] }));
+  await page.goto("/#nutrition/diary");
+  const card = await openUsage(page);
+  const line = card.locator(".energy-parts [data-energy-steps]");
+  await expect(card.locator(".energy-parts [data-part='neat']")).toHaveText("Schritte & Treppen615");
+  await expect(line).toHaveText("19.735 Schritte · 12 Stockwerke");
+  await expect(line.locator("span")).toHaveCount(1);
+  // Left, under the row's name, like the session rows under Sport.
+  await expect(line.locator("span")).toHaveCSS("text-align", "left");
+  const [name, text] = await Promise.all([card.locator(".energy-parts [data-part='neat'] > span").first().boundingBox(), line.locator("span").boundingBox()]);
+  expect(Math.abs(name.x - text.x)).toBeLessThan(12);
+  // Directly under the row, before the next part.
+  await expect(card.locator(".energy-parts [data-part='neat'] + li")).toHaveAttribute("data-energy-steps", "");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+  // For the PR's screenshot review against layout A (#5160).
+  await card.screenshot({ path: test.info().outputPath("Schritte-Stockwerke.png") });
+  // One value only, none, and the line while the kcal are pending.
+  for (const [shown, text] of [[{ floors: 12 }, "12 Stockwerke"], [null, null]]) {
+    steps = shown;
+    await page.reload();
+    const fresh = await openUsage(page);
+    if (text) await expect(fresh.locator(".energy-parts [data-energy-steps]")).toHaveText(text);
+    else await expect(fresh.locator(".energy-parts [data-energy-steps]")).toHaveCount(0);
+  }
+  steps = { steps: 300 };
+  pending = ["neat"];
+  await page.reload();
+  const waiting = await openUsage(page);
+  await expect(waiting.locator(".energy-parts [data-part='neat']")).toHaveText("Schritte & Treppennoch keine Daten");
+  await expect(waiting.locator(".energy-parts [data-energy-steps]")).toHaveText("300 Schritte");
+});
+
 // #4946: a strength session and a run show as two rows under Sport whose kcal add up to it.
 test("@responsive the energy card lists each session under Sport, adding up to the Sport row", async ({ page }) => {
   await shapeEnergy(page, (data) => ({ ...data, day_partial: false, outlined: "katch_mcardle", best: null, wellness: null, goal: null,

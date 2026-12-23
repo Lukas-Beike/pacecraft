@@ -32,6 +32,7 @@ from backend.sync.garmin_intervals_mirror import (
     PENDING_KEY,
     PERSONAL_CAPABILITY_SOURCE,
     REGISTRY_KEY,
+    SDK_KEY,
     GarminIntervalsMirror,
     keep_registry_after_restore,
     registry_before_restore,
@@ -144,6 +145,7 @@ class FakePersonal:
 class FakeSdk:
     def __init__(self) -> None:
         self.readiness_calls = 0
+        self.race_calls = 0
         self.limited = False
 
     def get_morning_training_readiness(self, day: str) -> dict[str, Any]:
@@ -171,6 +173,7 @@ class FakeSdk:
         }
 
     def get_race_predictions(self) -> dict[str, Any]:
+        self.race_calls += 1
         return {
             "time5K": 1265,
             "time10K": 2650,
@@ -489,16 +492,106 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.mirror.mirror()
         self.assertEqual(0, self.sessions)
         self.assertNotIn("GarminTrainingReadiness", self.written())
+        # Before the hour the backfill waits for the SDK days (#5142).
+        self.assertIsNone(self.kv(BACKFILL_KEY))
         self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
         self.intervals.puts.clear()
         self.mirror.mirror()
         self.mirror.mirror()
         self.assertEqual(1, self.sessions)
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
         self.assertEqual(71, self.written()["GarminTrainingReadiness"])
         self.assertEqual(1, len([d for d, _ in self.intervals.puts if d == TODAY]))
         self.assertEqual(1, self.state.successes.count(CAPABILITY_SOURCE))
         self.now = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
         self.mirror.mirror()
+        self.assertEqual(2, self.sessions)
+
+    def test_a_backfill_after_the_days_window_reads_the_sdk_days_it_lacks(self):
+        # #5142, the 3.0.41 live state: the day's SDK core already ran for the
+        # 3-day window when an adoption reopened the backfill. The backfill
+        # reads only the 11 days it lacks, writes them, and a backfill reopened
+        # again sends nothing for its unchanged days.
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        with self.manager.unit_of_work() as db:
+            self.mirror._key_values.set(db, BACKFILL_KEY, TODAY)
+        self.mirror.mirror()
+        self.assertEqual((1, 3), (self.sessions, self.sdk.readiness_calls))
+
+        def reopen() -> None:
+            with self.manager.unit_of_work() as db:
+                self.mirror._key_values.delete(db, BACKFILL_KEY)
+
+        reopen()
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual((2, 14), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.assertEqual(14, len(json.loads(self.kv(SDK_KEY))["read"]))
+        reopen()
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual((2, 14), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual([], self.intervals.puts)
+        # The same-day read asks no race, LT or FTP: today is not among its days.
+        self.assertEqual(1, self.sdk.race_calls)
+
+    def test_a_closed_backfill_from_before_reopens_once_for_its_sdk_days(self):
+        # #5142, 3.0.41 after a full refresh: the backfill closed while the SDK
+        # cache (no read days) held only the 3-day window. It reopens once,
+        # reads only the 11 days it lacks, and never again.
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        kept = {
+            day: {"GarminTrainingReadiness": 70}
+            for day in ("2026-12-20", "2026-12-21", TODAY)
+        }
+        with self.manager.unit_of_work() as db:
+            self.mirror._key_values.set(
+                db, SDK_KEY, json.dumps({"day": TODAY, "values": kept})
+            )
+            self.mirror._key_values.set(db, BACKFILL_KEY, TODAY)
+        self.mirror.mirror()
+        self.assertEqual((1, 11), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual(0, self.sdk.race_calls)
+        self.assertEqual(70, self.written()["GarminTrainingReadiness"])
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual((1, 11), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual([], self.intervals.puts)
+        # Without a usable SDK the reopened backfill closes and stays closed.
+        self.setUp()
+        self.sdk_ready = False
+        with self.manager.unit_of_work() as db:
+            self.mirror._key_values.set(
+                db, SDK_KEY, json.dumps({"day": TODAY, "values": kept})
+            )
+            self.mirror._key_values.set(db, BACKFILL_KEY, TODAY)
+        self.mirror.mirror()
+        self.assertEqual(14, len(self.intervals.puts))
+        self.intervals.puts.clear()
+        self.personal.calls.clear()
+        self.mirror.mirror()
+        self.assertEqual(3, sum(c.startswith("sleep:") for c in self.personal.calls))
+        self.assertEqual([], self.intervals.puts)
+
+    def test_a_failed_sdk_read_is_not_retried_the_same_day(self):
+        # #5142: a session error at 09:30 opens no second session that day.
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        self.sdk_fails = True
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        # The backfill closes: a failed read does not hold it.
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.now = datetime(2026, 12, 22, 10, 30, tzinfo=UTC)
+        self.mirror.mirror()
+        self.assertEqual(1, self.sessions)
+        self.now = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
         self.assertEqual(2, self.sessions)
 
     def test_the_sdk_core_waits_out_its_pauses_and_without_tokens(self):
