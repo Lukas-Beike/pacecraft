@@ -138,8 +138,14 @@ class IntervalsApiClient:
             self._headers,
             service="intervals",
         )
-        if not own_garmin_field(created, code, value_type):
-            raise AppError(502, "Invalid Intervals.icu custom field")
+        problem = garmin_field_problem(
+            created, code, value_type, athlete_id, sent_private=True
+        )
+        if problem is not None:
+            # The failed check by its fixed name, never the answer (#5136).
+            raise AppError(
+                502, "Invalid Intervals.icu custom field", reason=f"not_own_{problem}"
+            )
         return created
 
     def put_garmin_wellness(
@@ -193,21 +199,79 @@ def _garmin(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
-def own_garmin_field(item: Any, code: str, value_type: str) -> bool:
-    """Whether a custom item is Pacecraft's own private wellness field ``code``
-    of ``value_type``, never one copied from another athlete (#5132)."""
-    if not isinstance(item, dict) or not isinstance(item.get("content"), dict):
-        return False
-    return (
-        isinstance(item.get("id"), int)
-        and not isinstance(item.get("id"), bool)
-        and item["content"].get("code") == code
-        and item["content"].get("type") == value_type
-        and item.get("type") == GARMIN_FIELD_ITEM_TYPE
-        and item.get("visibility") == "PRIVATE"
-        and item.get("from_id") is None
-        and item.get("from_athlete") is None
+# The athlete id Intervals.icu reads as "the API key's athlete".
+_KEY_ATHLETE = "0"
+
+
+def athlete_key(value: Any) -> str:
+    """An athlete id as compared: trimmed, otherwise exact (Intervals.icu has
+    plain numeric and ``i``-prefixed ids as different athletes)."""
+    return str(value).strip()
+
+
+def _own_athlete(value: Any, athlete_id: str) -> bool:
+    """An athlete id that is absent, or the configured one (any, when the
+    configuration names the key's athlete as ``0``)."""
+    if value is None or not str(value).strip():
+        return True
+    return athlete_key(athlete_id) == _KEY_ATHLETE or (
+        athlete_key(value) == athlete_key(athlete_id)
     )
+
+
+def _private(visibility: Any, sent_private: bool) -> bool:
+    if visibility is None:
+        return sent_private  # a create answer may leave out what was sent
+    return isinstance(visibility, str) and visibility.upper() == "PRIVATE"
+
+
+def _not_copied(item: dict[str, Any], athlete_id: str) -> str | None:
+    """``from_id`` or ``from_athlete`` when the item was copied from another
+    athlete's item; an own item has no source, ``0`` or an empty one."""
+    if item.get("from_id") not in (None, 0) or isinstance(item.get("from_id"), bool):
+        return "from_id"
+    source = item.get("from_athlete")
+    # An own item may also carry an empty source record whose fields are all null.
+    if source is None or (
+        isinstance(source, dict)
+        and not any(value not in (None, "") for value in source.values())
+    ):
+        return None
+    own = athlete_key(athlete_id)
+    if isinstance(source, dict) and source.get("id") and own != _KEY_ATHLETE:
+        return None if athlete_key(source["id"]) == own else "from_athlete"
+    return "from_athlete"
+
+
+def garmin_field_problem(
+    item: Any,
+    code: str,
+    value_type: str,
+    athlete_id: str,
+    *,
+    sent_private: bool = False,
+) -> str | None:
+    """Why a custom item is not Pacecraft's own private wellness field ``code``
+    of ``value_type`` (#5132), as one fixed check name, or None when it is.
+    Accepts each shape Intervals.icu gives its own item (#5136): ``from_id`` 0,
+    an empty ``from_athlete``, the visibility in any case or, in the answer to a
+    create that sent ``PRIVATE``, left out. Refuses a copied, shared or other
+    athlete's item and another type, code or content type."""
+    if not isinstance(item, dict) or not isinstance(item.get("content"), dict):
+        return "shape"
+    checks = (
+        (
+            "id",
+            isinstance(item.get("id"), int) and not isinstance(item.get("id"), bool),
+        ),
+        ("type", item.get("type") == GARMIN_FIELD_ITEM_TYPE),
+        ("code", item["content"].get("code") == code),
+        ("content_type", item["content"].get("type") == value_type),
+        ("visibility", _private(item.get("visibility"), sent_private)),
+        ("athlete", _own_athlete(item.get("athlete_id"), athlete_id)),
+    )
+    failed = next((name for name, passed in checks if not passed), None)
+    return failed or _not_copied(item, athlete_id)
 
 
 def _fetch_page(

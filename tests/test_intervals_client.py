@@ -16,6 +16,7 @@ from backend.providers.intervals import (
     NUTRITION_WELLNESS_FIELDS,
     TRAINING_WRITES_STOPPED,
     IntervalsApiClient,
+    garmin_field_problem,
 )
 from backend.providers.intervals_client import IntervalsClient
 
@@ -252,12 +253,24 @@ class IntervalsClientTests(unittest.TestCase):
             (),
             {"intervals_api_key": "key", "intervals_athlete_id": "a-1"},
         )()
+        # The 16 fields of the OpenAPI NewCustomItem, as a create answers.
         created = {
             "id": 41,
+            "athlete_id": "a-1",
             "type": "INPUT_FIELD",
             "visibility": "PRIVATE",
             "name": "Garmin Sleeping HR (bpm)",
+            "description": "Source: Garmin Connect.",
+            "image": None,
             "content": {"code": "GarminSleepHR", "type": "numeric"},
+            "usage_count": 0,
+            "index": 0,
+            "hide_script": False,
+            "hidden_by_id": None,
+            "updated": "2026-12-23T01:17:00Z",
+            "from_athlete": None,
+            "from_id": None,
+            "required_items_created": [],
         }
         request = Mock(return_value=created)
         client = IntervalsClient(config, request=request)
@@ -283,19 +296,77 @@ class IntervalsClientTests(unittest.TestCase):
             ),
             args[:3],
         )
+        # #5136: each shape Intervals.icu may give its own new item.
+        without_visibility = {k: v for k, v in created.items() if k != "visibility"}
         for answer in (
-            {**created, "visibility": "PUBLIC"},
-            {**created, "type": "ACTIVITY_FIELD"},
-            {**created, "content": {"code": "GarminOther"}},
-            {**created, "content": {"code": "GarminSleepHR", "type": "text"}},
-            {**created, "from_id": 7},  # copied from another athlete
-            {**created, "id": None},
-            None,
+            {**created, "from_id": 0},
+            {**created, "from_athlete": {}},
+            {**created, "from_athlete": {"id": None, "name": None}},
+            {**created, "from_athlete": {"id": "a-1", "name": "Athlete"}},
+            {**created, "visibility": "private"},
+            without_visibility,
+            {k: v for k, v in created.items() if k not in {"from_id", "from_athlete"}},
+            {**created, "athlete_id": None},
         ):
+            request.return_value = answer
+            self.assertEqual(answer, client.create_garmin_field(**item))
+        # Each refusal names its failed check, never the answer (#5136).
+        refusals: tuple[tuple[Any, str], ...] = (
+            ({**created, "visibility": "PUBLIC"}, "visibility"),
+            ({**created, "visibility": "FOLLOWERS"}, "visibility"),
+            ({**created, "type": "ACTIVITY_FIELD"}, "type"),
+            ({**created, "content": {"code": "GarminOther"}}, "code"),
+            (
+                {**created, "content": {"code": "GarminSleepHR", "type": "text"}},
+                "content_type",
+            ),
+            ({**created, "from_id": 7}, "from_id"),  # copied from another item
+            ({**created, "from_id": True}, "from_id"),  # not a number
+            ({**created, "from_id": False}, "from_id"),
+            ({**created, "from_id": "0"}, "from_id"),
+            ({**created, "from_athlete": {"id": "i999"}}, "from_athlete"),
+            ({**created, "from_athlete": "i999"}, "from_athlete"),
+            (
+                {**created, "from_athlete": {"id": None, "name": "Other"}},
+                "from_athlete",
+            ),
+            ({**created, "athlete_id": "i999"}, "athlete"),
+            ({**created, "id": None}, "id"),
+            (None, "shape"),
+        )
+        for answer, check in refusals:
             request.return_value = answer
             with self.assertRaises(AppError) as error:
                 client.create_garmin_field(**item)
-            self.assertEqual(502, error.exception.status)
+            self.assertEqual(
+                (502, f"not_own_{check}"),
+                (error.exception.status, error.exception.reason),
+            )
+        # Athlete ids compare trimmed and otherwise exactly: Intervals.icu has
+        # "123" and "i123" as different athletes; a configured "0" (the key's
+        # athlete) accepts any athlete id (#5136).
+        own = {**created, "athlete_id": "i123", "from_athlete": {"id": " i123 "}}
+        for configured, listed, problem in (
+            ("i123", own, None),
+            (" i123 ", own, None),
+            ("123", own, "athlete"),
+            ("i123", {**own, "athlete_id": "i124"}, "athlete"),
+            ("i123", {**own, "from_athlete": {"id": "i124"}}, "from_athlete"),
+            ("0", {**own, "from_athlete": None, "athlete_id": "i999"}, None),
+            ("0", own, "from_athlete"),
+        ):
+            with self.subTest(configured=configured, item=listed["athlete_id"]):
+                self.assertEqual(
+                    problem,
+                    garmin_field_problem(
+                        listed, "GarminSleepHR", "numeric", configured
+                    ),
+                )
+        # Only a create answer may leave the visibility out; a listed item may not.
+        self.assertEqual(
+            "visibility",
+            garmin_field_problem(without_visibility, "GarminSleepHR", "numeric", "a-1"),
+        )
         request.reset_mock()
         for bad in (
             {"code": "SleepHR"},

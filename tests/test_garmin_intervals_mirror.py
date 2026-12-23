@@ -194,6 +194,10 @@ class FakeIntervals:
         self.posts: list[dict[str, Any]] = []
         self.puts: list[tuple[str, dict[str, Any]]] = []
         self.fail_put: Exception | None = None
+        # How a create answers beside the item (#5136): Intervals.icu's own
+        # defaults, and the keys it may leave out.
+        self.answer_extra: dict[str, Any] = {}
+        self.answer_without: set[str] = set()
 
     def __call__(self, method: str, url: str, body: Any = None, *_a: Any, **_k: Any):
         if method == "GET":
@@ -202,7 +206,8 @@ class FakeIntervals:
             self.posts.append(body)
             item = {**body, "id": 100 + len(self.posts), "athlete_id": "i1"}
             self.items.append(item)
-            return item
+            answer = {**item, **self.answer_extra}
+            return {k: v for k, v in answer.items() if k not in self.answer_without}
         if self.fail_put is not None:
             raise self.fail_put
         self.puts.append((url.rsplit("/", 1)[1], body))
@@ -653,6 +658,11 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.mirror.mirror()
         self.assertEqual(3, len(self.intervals.puts))
         self.assertEqual(47, self.written()["GarminSleepHR"])
+        # The new field reopens the backfill (#5136): its older 11 days follow.
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual(11, len(self.intervals.puts))
+        self.assertEqual(47, self.written("2026-12-09")["GarminSleepHR"])
         self.intervals.puts.clear()
         self.mirror.mirror()
         self.assertEqual([], self.intervals.puts)
@@ -678,6 +688,141 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.personal.get_daily_sleep = Mock(return_value={"avgHeartRate": 50})
         self.mirror.mirror()
         self.assertEqual(1, self.read(summarize_garmin_mirror)["field_mismatches"])
+
+    def test_a_create_answer_in_intervals_own_shape_is_registered(self):
+        # #5136: the live answer of 3.0.37 (``from_id`` 0, an empty
+        # ``from_athlete``, no visibility) is Pacecraft's own new field.
+        self.intervals.answer_extra = {"from_id": 0, "from_athlete": {}}
+        self.intervals.answer_without = {"visibility"}
+        self.mirror.mirror()
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual(
+            (30, 30, {}),
+            (report["fields_registered"], report["fields_created"], report["failed"]),
+        )
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+        # A copied answer is refused under the name of its failed check.
+        self.setUp()
+        self.intervals.answer_extra = {"from_id": 9}
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(
+            {"create:not_own_from_id": 30}, self.read(summarize_garmin_mirror)["failed"]
+        )
+        self.assertEqual([], self.intervals.puts)
+
+    def test_lost_creates_are_adopted_and_nothing_else(self):
+        # #5136: the items whose create answer was refused stay in Intervals.icu
+        # (listed with ``from_id`` 0 and an empty ``from_athlete``); they are
+        # adopted, not created twice.
+        def orphan(field: Any, number: int, **changes: Any) -> dict[str, Any]:
+            return {
+                "id": 1381689 + number,
+                "athlete_id": "i1",
+                "type": "INPUT_FIELD",
+                "visibility": "PRIVATE",
+                "name": field.name,
+                "description": field.description,
+                "content": {"code": field.code, "type": field.value_type},
+                "from_id": 0,
+                "from_athlete": {},
+                **changes,
+            }
+
+        self.intervals.items = [orphan(f, n) for n, f in enumerate(FIELDS)]
+        self.mirror.mirror()
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual([], self.intervals.posts)
+        self.assertEqual((30, 0), (report["fields_adopted"], report["fields_created"]))
+        self.assertEqual(
+            (0, 0), (report["field_collisions"], report["field_mismatches"])
+        )
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+        registry = json.loads(self.kv(REGISTRY_KEY))
+        sleep_hr = next(n for n, f in enumerate(FIELDS) if f.code == "GarminSleepHR")
+        self.assertEqual(1381689 + sleep_hr, registry["GarminSleepHR"]["id"])
+        # Anything that is not Pacecraft's own lost create stays a collision.
+        field = FIELDS[sleep_hr]
+        for refused, reason in (
+            ([orphan(field, 0, from_id=4711)], "not_own_from_id"),  # copied
+            ([orphan(field, 0, visibility="PUBLIC")], "not_own_visibility"),
+            ([orphan(field, 0, description="My own sleeping HR")], "description"),
+            ([orphan(field, 0, athlete_id="i999")], "not_own_athlete"),
+            ([orphan(field, 0, from_athlete={"id": "i999"})], "not_own_from_athlete"),
+            ([orphan(field, 0), orphan(field, 1)], "duplicate"),  # held twice
+            ([orphan(field, 0, type="ACTIVITY_FIELD")], "not_own_type"),
+            (
+                [orphan(field, 0, content={"code": field.code, "type": "text"})],
+                "not_own_content_type",
+            ),
+            # Only a create answer may leave the visibility out, never a listed item.
+            (
+                [{k: v for k, v in orphan(field, 0).items() if k != "visibility"}],
+                "not_own_visibility",
+            ),
+        ):
+            with self.subTest(refused=refused[0].get("description")):
+                self.setUp()
+                self.intervals.items = refused
+                self.mirror.mirror()
+                report = self.read(summarize_garmin_mirror)
+                self.assertEqual(
+                    (0, 1), (report["fields_adopted"], report["field_collisions"])
+                )
+                # The refusal is visible by its fixed reason, counts only.
+                self.assertEqual(
+                    {f"collision:{reason}": 1}, report["collisions_by_reason"]
+                )
+                self.assertNotIn("GarminSleepHR", json.loads(self.kv(REGISTRY_KEY)))
+                self.assertNotIn("GarminSleepHR", self.written())
+                self.assertNotIn(
+                    "GarminSleepHR",
+                    [p["content"]["code"] for p in self.intervals.posts],
+                )
+
+    def test_a_refused_create_is_adopted_by_the_next_run(self):
+        # #5136 replayed: 3.0.37 refused each create answer although Intervals.icu
+        # kept the item; the next run adopts the listed item and posts nothing.
+        self.intervals.answer_extra = {"from_id": 7}
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(30, len(self.intervals.posts))
+        self.assertEqual([], self.intervals.puts)
+        self.intervals.answer_extra = {}
+        self.now = datetime(2026, 12, 22, 18, 0, tzinfo=UTC)
+        self.mirror.mirror()
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual(30, len(self.intervals.posts))
+        self.assertEqual(
+            (30, 0), (report["fields_adopted"], report["field_collisions"])
+        )
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+
+    def test_an_adopted_field_reopens_the_backfill(self):
+        # #5136: under 3.0.37 the backfill mark may be set with nothing written;
+        # an adopted (or created) field reopens it, so its 14 days are filled.
+        self.mirror.mirror()
+        registry = json.loads(self.kv(REGISTRY_KEY))
+        with self.manager.unit_of_work() as db:
+            db.execute("DELETE FROM kv WHERE key = ?", (REGISTRY_KEY,))
+            db.execute("DELETE FROM remote_links")
+        for item in self.intervals.items:
+            item["from_id"] = 0
+        self.assertIsNotNone(self.kv(BACKFILL_KEY))
+        self.intervals.puts.clear()
+        self.personal.calls.clear()
+        self.now = datetime(2026, 12, 22, 18, 0, tzinfo=UTC)
+        self.mirror.mirror()  # adopts every field within the 3-day window
+        self.assertEqual(3, len(self.intervals.puts))
+        self.assertIsNone(self.kv(BACKFILL_KEY))
+        self.assertEqual(registry, json.loads(self.kv(REGISTRY_KEY)))
+        self.personal.calls.clear()
+        self.intervals.puts.clear()
+        self.mirror.mirror()  # the full span, the 3 days already sent stay unsent
+        self.assertIn("hrv:2026-12-09:2026-12-22", self.personal.calls)
+        self.assertEqual(11, len(self.intervals.puts))
+        self.assertNotIn(TODAY, [day for day, _ in self.intervals.puts])
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
 
 
 if __name__ == "__main__":
