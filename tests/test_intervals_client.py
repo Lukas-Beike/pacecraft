@@ -272,7 +272,13 @@ class IntervalsClientTests(unittest.TestCase):
             "from_id": None,
             "required_items_created": [],
         }
+        # A GET reads the athlete record (#5146); a POST answers the create.
         request = Mock(return_value=created)
+        request.side_effect = lambda method, *_a, **_k: (
+            {"id": "a-1", "name": "Athlete"}
+            if method == "GET"
+            else request.return_value
+        )
         client = IntervalsClient(config, request=request)
         item = {
             "name": "Garmin Sleeping HR (bpm)",
@@ -328,7 +334,7 @@ class IntervalsClientTests(unittest.TestCase):
             ({**created, "from_athlete": "i999"}, "from_athlete"),
             (
                 {**created, "from_athlete": {"id": None, "name": "Other"}},
-                "from_athlete",
+                "from_athlete_no_id",
             ),
             ({**created, "athlete_id": "i999"}, "athlete"),
             ({**created, "id": None}, "id"),
@@ -379,6 +385,40 @@ class IntervalsClientTests(unittest.TestCase):
                 client.create_garmin_field(**{**item, **bad})
             self.assertEqual("training_writes_stopped", error.exception.reason)
         request.assert_not_called()
+
+    def test_the_own_athlete_id_is_read_as_intervals_spells_it(self) -> None:
+        # #5146: a configured "0" (the key's athlete) or "123" resolves to the
+        # id the athlete record carries; only that id is kept, read once.
+        for configured, record, expected in (
+            ("0", {"id": "i123", "name": "Athlete", "email": "x"}, "i123"),
+            (" 123 ", {"id": "i123"}, "i123"),
+        ):
+            config = type(
+                "ConfigStub",
+                (),
+                {"intervals_api_key": "key", "intervals_athlete_id": configured},
+            )()
+            request = Mock(return_value=record)
+            client = IntervalsClient(config, request=request)
+            self.assertEqual(expected, client.own_athlete_id())
+            self.assertEqual(expected, client.own_athlete_id())
+            request.assert_called_once()
+            method, url = request.call_args.args[:2]
+            self.assertEqual(
+                ("GET", f"https://intervals.icu/api/v1/athlete/{configured.strip()}"),
+                (method, url),
+            )
+        # A record without a usable id stops the run instead of comparing to it.
+        unusable: tuple[Any, ...] = ({"id": "0"}, {"id": 123}, {}, [], None)
+        for answer in unusable:
+            config = type(
+                "ConfigStub",
+                (),
+                {"intervals_api_key": "key", "intervals_athlete_id": "0"},
+            )()
+            client = IntervalsClient(config, request=Mock(return_value=answer))
+            with self.subTest(answer=answer), self.assertRaises(AppError):
+                client.own_athlete_id()
 
 
 if __name__ == "__main__":
