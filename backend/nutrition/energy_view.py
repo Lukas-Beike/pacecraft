@@ -1786,12 +1786,11 @@ def _so_far(
     if not today:
         return window, (["neat"] if day.unfinished else [], [])
     # A summary that ends before a session starts counts its steps up to its
-    # end, without that session (#4457), shown with its stand. One that ends
-    # inside a session holds part of it, and fewer day steps than the held
-    # sessions' own mean it lags behind (#3530): its everyday has not arrived.
-    behind = any(
-        summary_holds(session_span(s), garmin_day) is None for s in sessions
-    ) or (day.steps is not None and day.session_steps > day.steps)
+    # end, without that session (#4457), shown with its stand; one that ends
+    # inside a session counts them without that session's share up to its end
+    # (athlete, #5153). Fewer day steps than the held sessions' own mean it
+    # lags behind (#3530): its everyday has not arrived.
+    behind = day.steps is not None and day.session_steps > day.steps
     absent = {
         "neat": (window.neat_kcal_raw is None and day.steps is None) or behind,
         "sport": window.sport_kcal_raw is None and not sessions,

@@ -194,6 +194,21 @@ def summary_holds(
     return False if span[0] >= end else None
 
 
+def summary_share(span: tuple[float, float] | None, health: Mapping[str, Any]) -> float:
+    """The share of a session Garmin's day summary holds (#5153): all of one
+    it holds, none of one that starts after its end, and of one spanning its
+    end the time up to it over the session's duration (an estimate until the
+    next summary). A complete day's summary holds all of its sessions, one
+    crossing midnight too (Fable on #5154)."""
+    if complete_garmin_day(health):
+        return 1.0
+    held = summary_holds(span, health)
+    if held is not None or span is None:
+        return 1.0 if held is not False else 0.0
+    start, stop = span
+    return (float(health["wellness_end_min"]) - start) / (stop - start)
+
+
 # Net kcal and method of a session from its mean HR, duration, mass and day.
 type HeartRateCost = Callable[
     [float, float, float | None, date], tuple[float, str] | None
@@ -1325,10 +1340,11 @@ def _day_inputs(
     steps, floors = _number(health.get("steps")), _number(health.get("floors"))
     mass = weight_on(trend, day)
     # A session that starts after the summary's wellness end is not in its
-    # steps and floors yet, so it leaves none of them (#4457).
-    held = [c for c in today if summary_holds(c.span, health) is not False]
-    session_steps = sum(c.steps for c in held)
-    climb = sum(c.climb_m for c in held)
+    # steps and floors yet, so it leaves none of them (#4457); one spanning
+    # that end leaves the share up to it (#5153).
+    shares = [(c, summary_share(c.span, health)) for c in today]
+    session_steps = sum(c.steps * share for c, share in shares)
+    climb = sum(c.climb_m * share for c, share in shares)
     neat = (
         energy.neat_net_kcal(mass, steps, session_steps, step_m, floors or 0.0, climb)
         if steps is not None and step_m and mass
