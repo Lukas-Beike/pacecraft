@@ -308,11 +308,14 @@ def read_sdk_values(
     fail: Callable[[str, BaseException], None],
 ) -> None:
     """Fill ``values`` from the read-only SDK core of an open session, each call
-    behind the Personal key's pacer; Garmin's latest values go to ``today``."""
+    behind the Personal key's pacer; Garmin's latest values go to ``today``,
+    asked only when ``today`` is one of the days (#5142)."""
     take = _taker(values, fail, PERSONAL_PACER.wait)
     for day in values:
         take("readiness", partial(sdk.get_morning_training_readiness, day), day)
         take("trainingStatus", partial(sdk.get_training_status, day), day)
+    if today not in values:
+        return
     take("race", sdk.get_race_predictions, today)
     take("lt", sdk.get_lactate_threshold, today)
     take("ftp", sdk.get_cycling_ftp, today)

@@ -196,6 +196,7 @@ class GarminIntervalsMirror:
         if personal is None:
             return 0
         self._errors = []
+        self._reopen_for_sdk_days()
         with self._database().reader() as db:
             backfilled = self._key_values.get(db, BACKFILL_KEY) is not None
         today = self._now().date()
@@ -254,31 +255,54 @@ class GarminIntervalsMirror:
         """Add the SDK core's values, kept for ``BACKFILL_DAYS`` (#5142): read
         once a local day from ``SDK_FROM_HOUR`` for the span, and on a later
         run of the day for the span's days it has not read yet (a backfill
-        after the day's window). False while the span has unread days that
-        only the hour keeps it from reading, so the backfill stays open."""
+        after the day's window). A day asked today is not asked again that day,
+        whatever the answer, so a failed read opens no session per refresh.
+        False while the span has unread days that only the hour keeps it from
+        reading, so the backfill stays open."""
         with self._database().reader() as db:
             kept = self._json(db, SDK_KEY)
         cached, read = _kept_sdk(kept, today)
         new_day = kept.get("day") != today
-        unread = [day for day in values if day not in read]
-        due = self._now().hour >= SDK_FROM_HOUR and (new_day or bool(unread))
+        tried = set() if new_day else _days(kept.get("tried"))
+        unread = [day for day in values if day not in read | tried]
+        after_hour = self._now().hour >= SDK_FROM_HOUR
         usable = not halted and self._sdk_ready() and not self._sdk_paused()
-        if due and usable:
+        if after_hour and usable and (new_day or unread):
             fresh: dict[str, dict[str, Any]] = {
                 day: {} for day in (values if new_day else unread)
             }
             done = self._read_sdk(fresh, today)
             read |= set(fresh) if done else set()
             cached.update({d: {**cached.get(d, {}), **v} for d, v in fresh.items()})
-            kept = {"day": today, "values": cached, "read": sorted(read)}
+            kept = {
+                "day": today,
+                "values": cached,
+                "read": sorted(read),
+                "tried": sorted(tried | set(fresh)),
+            }
             with self._database().unit_of_work() as db:
                 self._key_values.set(db, SDK_KEY, json.dumps(kept, sort_keys=True))
         for day in values.keys() & cached.keys():
             values[day].update(cached[day])
         # Only the hour holds the backfill: a read that failed is counted and
         # does not keep the span's Personal API reads going.
-        waiting = self._now().hour < SDK_FROM_HOUR and usable
-        return not (waiting and any(day not in read for day in values))
+        return after_hour or not usable or all(day in read for day in values)
+
+    def _reopen_for_sdk_days(self) -> None:
+        """Once (#5142): a cache from before it, without its read days and
+        with fewer kept days than the backfill span, reopens a closed
+        backfill, so the SDK days it never kept are filled; the cache then
+        names its read days and never reopens it again."""
+        with self._database().reader() as db:
+            kept = self._json(db, SDK_KEY)
+        if "values" not in kept or "read" in kept:
+            return
+        stored = kept["values"] if isinstance(kept["values"], dict) else {}
+        migrated = {**kept, "read": sorted(_days(list(stored)))}
+        with self._database().unit_of_work() as db:
+            self._key_values.set(db, SDK_KEY, json.dumps(migrated, sort_keys=True))
+            if len(stored) < BACKFILL_DAYS:
+                self._key_values.delete(db, BACKFILL_KEY)
 
     def _read_sdk(self, fresh: dict[str, dict[str, Any]], today: str) -> bool:
         """One SDK core read into ``fresh``; True when it completed (a failed
@@ -614,8 +638,15 @@ def _kept_sdk(
         if isinstance(day, str) and day >= oldest and isinstance(found, dict)
     }
     listed = kept.get("read")
-    days = listed if isinstance(listed, list) else list(cached)
-    return cached, {day for day in days if isinstance(day, str) and day >= oldest}
+    days = _days(listed if isinstance(listed, list) else list(cached))
+    return cached, {day for day in days if day >= oldest}
+
+
+def _days(listed: Any) -> set[str]:
+    """The ISO days of a kept list; anything else is none."""
+    if not isinstance(listed, list):
+        return set()
+    return {day for day in listed if isinstance(day, str)}
 
 
 def _by_code(items: Iterable[dict[str, Any]]) -> dict[Any, list[dict[str, Any]]]:
