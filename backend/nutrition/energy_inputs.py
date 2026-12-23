@@ -198,7 +198,10 @@ def summary_share(span: tuple[float, float] | None, health: Mapping[str, Any]) -
     """The share of a session Garmin's day summary holds (#5153): all of one
     it holds, none of one that starts after its end, and of one spanning its
     end the time up to it over the session's duration (an estimate until the
-    next summary)."""
+    next summary). A complete day's summary holds all of its sessions, one
+    crossing midnight too (Fable on #5154)."""
+    if complete_garmin_day(health):
+        return 1.0
     held = summary_holds(span, health)
     if held is not None or span is None:
         return 1.0 if held is not False else 0.0
