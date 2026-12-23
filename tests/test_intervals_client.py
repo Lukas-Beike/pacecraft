@@ -301,6 +301,7 @@ class IntervalsClientTests(unittest.TestCase):
         for answer in (
             {**created, "from_id": 0},
             {**created, "from_athlete": {}},
+            {**created, "from_athlete": {"id": None, "name": None}},
             {**created, "from_athlete": {"id": "a-1", "name": "Athlete"}},
             {**created, "visibility": "private"},
             without_visibility,
@@ -322,6 +323,10 @@ class IntervalsClientTests(unittest.TestCase):
             ({**created, "from_id": 7}, "from_id"),  # copied from another item
             ({**created, "from_athlete": {"id": "i999"}}, "from_athlete"),
             ({**created, "from_athlete": "i999"}, "from_athlete"),
+            (
+                {**created, "from_athlete": {"id": None, "name": "Other"}},
+                "from_athlete",
+            ),
             ({**created, "athlete_id": "i999"}, "athlete"),
             ({**created, "id": None}, "id"),
             (None, "shape"),
