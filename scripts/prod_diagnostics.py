@@ -301,7 +301,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     # Garmin values in Pacecraft's own Intervals.icu fields, counts only: fills
     # by field code, failures by step and error class (#5132).
     "garmin_intervals_mirror": re.compile(
-        r"fields_registered|fields_created|field_collisions|field_mismatches"
+        r"fields_registered|fields_created|fields_adopted|field_collisions"
+        r"|field_mismatches"
         r"|days_written|days_dropped|synced_days|pending_days|backfill_done"
         r"|filled\.Garmin[A-Za-z0-9]+|failed\.[a-z][A-Za-z0-9_:]*"
     ),

@@ -22,7 +22,10 @@ Fields: ``FIELDS`` names, codes and describes each one. A field is created once 
 seen (``IntervalsClient.create_garmin_field``: private, create-only). Before
 creating, the athlete's custom items are read: a code already there that the
 registry (``REGISTRY_KEY``: code -> item id and type) does not hold is a
-collision, counted and never adopted. Before each write the registered items
+collision, counted and never written; the one exception (#5136) adopts the
+only item of the code when it is Pacecraft's own lost create: its own private,
+uncopied wellness field of this athlete with the exact description
+(``_adoptable``). Before each write the registered items
 are read again; one no longer private, of another code or type or copied is
 skipped (a mismatch); one deleted whose code no item holds leaves the registry
 and is created again.
@@ -54,7 +57,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
@@ -72,10 +75,11 @@ from backend.providers.garmin_intervals_fields import (
     FIELDS,
     SDK_FAMILIES,
     GarminReadHalted,
+    MirrorField,
     read_personal_values,
     read_sdk_values,
 )
-from backend.providers.intervals import GARMIN_FIELD_ITEM_TYPE, own_garmin_field
+from backend.providers.intervals import GARMIN_FIELD_ITEM_TYPE, garmin_field_problem
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
 from backend.sync.refresh import sync_job_error_class
 
@@ -336,65 +340,82 @@ class GarminIntervalsMirror:
         with self._database().reader() as db:
             registry = self._json(db, REGISTRY_KEY)
         by_id = {item.get("id"): item for item in items if isinstance(item, dict)}
-        taken = {
-            item["content"].get("code")
-            for item in by_id.values()
-            if isinstance(item.get("content"), dict)
-        }
-        # A registered field deleted in Intervals.icu whose code no item holds
-        # leaves the registry, so it is created again (still create-only).
-        gone = {
-            code
-            for code, entry in registry.items()
-            if code not in taken
-            and not (isinstance(entry, dict) and entry.get("id") in by_id)
-        }
-        if gone:
-            registry = {c: e for c, e in registry.items() if c not in gone}
-            with self._database().unit_of_work() as db:
-                self._key_values.set(
-                    db, REGISTRY_KEY, json.dumps(registry, sort_keys=True)
-                )
+        holders = _by_code(by_id.values())
+        taken = set(holders)
+        athlete = str(client.config.intervals_athlete_id)
+        registry = self._drop_gone(registry, by_id, taken)
         own = {
             code
             for code, entry in registry.items()
             if isinstance(entry, dict)
             and code in _CODES
-            and own_garmin_field(
-                by_id.get(entry.get("id")), code, _CODES[code].value_type
+            and garmin_field_problem(
+                by_id.get(entry.get("id")), code, _CODES[code].value_type, athlete
             )
+            is None
         }
         self._note("mismatched_codes", set(registry) - own)
         collisions = set()
         for field in FIELDS:
             if field.code not in wanted or field.code in registry:
                 continue
-            if field.code in taken:
+            if field.code not in taken:
+                if self._create(client, field, registry):
+                    own.add(field.code)
+                continue
+            found = _adoptable(field, holders[field.code], athlete)
+            if found is None:
                 collisions.add(field.code)
                 continue
-            try:
-                created = client.create_garmin_field(
-                    name=field.name,
-                    description=field.description,
-                    code=field.code,
-                    value_type=field.value_type,
-                )
-            except Exception as error:  # noqa: BLE001 - provider boundary
-                self._fail("create", error)
-                continue
-            registry[field.code] = {
-                "id": created["id"],
-                "type": GARMIN_FIELD_ITEM_TYPE,
-            }
-            with self._database().unit_of_work() as db:
-                self._key_values.set(
-                    db, REGISTRY_KEY, json.dumps(registry, sort_keys=True)
-                )
-                self._bump(db, "fields_created")
+            self._register(registry, field.code, found, "fields_adopted")
             own.add(field.code)
         if note_collisions:
             self._note("collision_codes", collisions)
         return frozenset(own)
+
+    def _drop_gone(
+        self, registry: dict[str, Any], by_id: dict[Any, Any], taken: set[Any]
+    ) -> dict[str, Any]:
+        """A registered field deleted in Intervals.icu whose code no item holds
+        leaves the registry, so it is created again (still create-only)."""
+        gone = {
+            code
+            for code, entry in registry.items()
+            if code not in taken
+            and not (isinstance(entry, dict) and entry.get("id") in by_id)
+        }
+        if not gone:
+            return registry
+        kept = {code: entry for code, entry in registry.items() if code not in gone}
+        with self._database().unit_of_work() as db:
+            self._key_values.set(db, REGISTRY_KEY, json.dumps(kept, sort_keys=True))
+        return kept
+
+    def _create(
+        self, client: Any, field: MirrorField, registry: dict[str, Any]
+    ) -> bool:
+        """Create one field and register it; False when the create failed."""
+        try:
+            created = client.create_garmin_field(
+                name=field.name,
+                description=field.description,
+                code=field.code,
+                value_type=field.value_type,
+            )
+        except Exception as error:  # noqa: BLE001 - provider boundary
+            self._fail("create", error)
+            return False
+        self._register(registry, field.code, created, "fields_created")
+        return True
+
+    def _register(
+        self, registry: dict[str, Any], code: str, item: dict[str, Any], count: str
+    ) -> None:
+        """Keep a field Pacecraft created or adopted: its id and type."""
+        registry[code] = {"id": item["id"], "type": GARMIN_FIELD_ITEM_TYPE}
+        with self._database().unit_of_work() as db:
+            self._key_values.set(db, REGISTRY_KEY, json.dumps(registry, sort_keys=True))
+            self._bump(db, count)
 
     # -- Intervals.icu writes -------------------------------------------------
 
@@ -531,6 +552,30 @@ class GarminIntervalsMirror:
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
 
 
+def _by_code(items: Iterable[dict[str, Any]]) -> dict[Any, list[dict[str, Any]]]:
+    """The custom items holding each code (Intervals.icu allows one twice)."""
+    holders: dict[Any, list[dict[str, Any]]] = {}
+    for item in items:
+        if isinstance(item.get("content"), dict):
+            holders.setdefault(item["content"].get("code"), []).append(item)
+    return holders
+
+
+def _adoptable(
+    field: MirrorField, holders: list[dict[str, Any]], athlete: str
+) -> dict[str, Any] | None:
+    """The one existing item an unregistered code may be adopted from (#5136):
+    Pacecraft's own create whose answer was lost. It must be the only item of
+    the code, pass the ownership check (wellness field, private, not copied,
+    this athlete, code and content type) and carry Pacecraft's exact
+    description; anything else stays a collision."""
+    if len(holders) != 1:
+        return None
+    item = holders[0]
+    owned = garmin_field_problem(item, field.code, field.value_type, athlete) is None
+    return item if owned and item.get("description") == field.description else None
+
+
 def registry_before_restore(database_manager: Any) -> dict[str, Any]:
     """The live field registry, read before a restore replaces the database."""
     try:
@@ -552,7 +597,7 @@ def keep_registry_after_restore(
 ) -> None:
     """Carry the live registry into the restored database: a field created
     after the backup stays Pacecraft's own instead of a lasting collision. Each
-    entry is checked again (``own_garmin_field``) before the next write. Never
+    entry is checked again (``garmin_field_problem``) before the next write. Never
     raises: the restore is complete."""
     try:
         if not live:
@@ -608,6 +653,7 @@ def summarize_garmin_mirror(db: Any) -> dict[str, Any]:
     return {
         "fields_registered": len(stored(REGISTRY_KEY)),
         "fields_created": int(counts.get("fields_created") or 0),
+        "fields_adopted": int(counts.get("fields_adopted") or 0),
         "field_collisions": len(counts.get("collision_codes") or []),
         "field_mismatches": len(counts.get("mismatched_codes") or []),
         "days_written": int(counts.get("days_written") or 0),
