@@ -176,6 +176,15 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def day_steps(garmin_day: Mapping[str, Any]) -> dict[str, int] | None:
+    """A day's steps and floors as its stored Garmin summary reports them,
+    sessions included (#5160): each only when reported (a 0 too), None
+    without either. Everyday's kcal stay net of the sessions."""
+    found = {key: _round(_number(garmin_day.get(key))) for key in ("steps", "floors")}
+    kept = {key: value for key, value in found.items() if value is not None}
+    return kept or None
+
+
 def _garmin_sport(
     sessions: Sequence[Mapping[str, Any]], resting: float
 ) -> float | None:
@@ -960,6 +969,8 @@ def energy_view(
         },
         # Where Garmin's day summary of the shown day stands (#3530).
         "wellness": stand,
+        # The shown day's steps and floors as Garmin reports them (#5160).
+        "day_steps": day_steps(health.get(day_window.end.isoformat(), {})),
         "deficit": _deficit(
             latest,
             predictions[DEVICE][-1][2],

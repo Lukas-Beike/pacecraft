@@ -302,7 +302,7 @@ function energyNeatInputs(neat) {
   if (!neat) return "";
   const parts = [`Schritte & Treppen aus ${formatWhole(neat.steps_per_day)} Schritten/Tag, davon ${formatWhole(neat.session_steps_per_day)} in Einheiten abgezogen`];
   if (neat.step_length_m != null) parts.push(`Schrittlänge ${analysisValue(neat.step_length_m, "m")} (${ENERGY_STEP_SOURCES[neat.step_length_source] || neat.step_length_source})`);
-  if (neat.floors_per_day != null) parts.push(`${analysisValue(neat.floors_per_day, "Etagen")} ohne Einheiten`);
+  if (neat.floors_per_day != null) parts.push(`${analysisValue(neat.floors_per_day, "Stockwerke")} ohne Einheiten`);
   return parts.join(", ");
 }
 
@@ -481,6 +481,16 @@ function energySessionRow(session) {
   return h("li", { className: "energy-session" }, h("span", null, name), h("span", null, session.kcal == null ? "–" : formatWhole(session.kcal)));
 }
 
+// "19.735 Schritte · 12 Stockwerke": the day's own as Garmin reports them, sessions included;
+// a missing value is left out, a reported 0 shown, and the right column stays the kcal's (#5160).
+function energyStepsRow(day) {
+  const count = (value, one, many) => `${formatWhole(value)} ${value === 1 ? one : many}`;
+  const parts = [];
+  if (day?.steps != null) parts.push(count(day.steps, "Schritt", "Schritte"));
+  if (day?.floors != null) parts.push(count(day.floors, "Stockwerk", "Stockwerke"));
+  return parts.length ? [h("li", { className: "energy-session", dataset: { energySteps: "" } }, h("span", null, parts.join(" · ")))] : [];
+}
+
 // The diary's "Verbrauch" (#3703): the outlined source only, as a stacked bar and a row per part,
 // then the day total with its band; the comparison of all sources is Verlauf's.
 function energyUsage(read) {
@@ -492,7 +502,7 @@ function energyUsage(read) {
   // Under Sport one row per session, the prices summed into it; Garmin's own Sport is not their sum (#4946).
   const sessions = row.source === "device" ? [] : (read.day_sports || []);
   const items = parts.flatMap(([, part, label], index) => [h("li", { dataset: { part } }, h("span", null, label), h("span", null, texts[index])),
-    ...(part === "sport" ? sessions.map(energySessionRow) : [])]);
+    ...(part === "neat" ? energyStepsRow(read.day_steps) : []), ...(part === "sport" ? sessions.map(energySessionRow) : [])]);
   // A part whose data has not arrived says so in its row and draws no segment (#3784).
   const drawn = parts.filter(([, part]) => !row.pending_parts?.includes(part));
   const bar = energySplitBar(row.split, drawn, parts.map(([, , label], index) => `${label} ${texts[index]}`).join(" · "));
