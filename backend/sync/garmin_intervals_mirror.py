@@ -79,7 +79,12 @@ from backend.providers.garmin_intervals_fields import (
     read_personal_values,
     read_sdk_values,
 )
-from backend.providers.intervals import GARMIN_FIELD_ITEM_TYPE, garmin_field_problem
+from backend.providers.intervals import (
+    GARMIN_FIELD_ITEM_TYPE,
+    SOURCE_KEY_CLASSES,
+    garmin_field_problem,
+    source_key_classes,
+)
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
 from backend.sync.refresh import sync_job_error_class
 
@@ -342,7 +347,7 @@ class GarminIntervalsMirror:
         by_id = {item.get("id"): item for item in items if isinstance(item, dict)}
         holders = _by_code(by_id.values())
         taken = set(holders)
-        athlete = client.own_athlete_id()
+        athlete = client.own_athlete()
         registry = self._drop_gone(registry, by_id, taken)
         own = {
             code
@@ -371,7 +376,12 @@ class GarminIntervalsMirror:
             own.add(field.code)
         if note_collisions:
             self._note("collision_codes", set(collisions))
-            self._note_reasons(collisions)
+            sources = [
+                source_key_classes(holders[code][0], athlete)
+                for code, reason in collisions.items()
+                if reason.startswith("not_own_from_athlete")
+            ]
+            self._note_reasons(collisions, sources)
         return frozenset(own)
 
     def _drop_gone(
@@ -537,17 +547,25 @@ class GarminIntervalsMirror:
             counts[name] = sorted(code for code in codes if isinstance(code, str))
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
 
-    def _note_reasons(self, collisions: dict[str, str]) -> None:
+    def _note_reasons(
+        self, collisions: dict[str, str], sources: list[list[str]]
+    ) -> None:
         """Keep why each colliding code was not adopted: counts by a fixed
         reason (``collision:duplicate``, ``collision:description`` or
-        ``collision:not_own_<check>``), never a value."""
+        ``collision:not_own_<check>``) and, for a refused ``from_athlete``,
+        the classes of its filled keys (#5151); never a value."""
         reasons: dict[str, int] = {}
         for reason in collisions.values():
             name = f"collision:{reason}"
             reasons[name] = reasons.get(name, 0) + 1
+        keys: dict[str, int] = {}
+        for found in sources:
+            for name in found:
+                keys[name] = keys.get(name, 0) + 1
         with self._database().unit_of_work() as db:
             counts = self._json(db, COUNTS_KEY)
             counts["collision_reasons"] = reasons
+            counts["collision_source_keys"] = keys
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
 
     def _fail(self, step: str, error: BaseException) -> None:
@@ -579,7 +597,7 @@ def _by_code(items: Iterable[dict[str, Any]]) -> dict[Any, list[dict[str, Any]]]
 
 
 def _adoptable(
-    field: MirrorField, holders: list[dict[str, Any]], athlete: str
+    field: MirrorField, holders: list[dict[str, Any]], athlete: dict[str, str]
 ) -> tuple[dict[str, Any] | None, str]:
     """The one existing item an unregistered code may be adopted from (#5136):
     Pacecraft's own create whose answer was lost. It must be the only item of
@@ -678,6 +696,9 @@ def summarize_garmin_mirror(db: Any) -> dict[str, Any]:
         "fields_adopted": int(counts.get("fields_adopted") or 0),
         "field_collisions": len(counts.get("collision_codes") or []),
         "collisions_by_reason": numbers("collision_reasons", error_class),
+        "collision_source_keys": numbers(
+            "collision_source_keys", SOURCE_KEY_CLASSES.__contains__
+        ),
         "field_mismatches": len(counts.get("mismatched_codes") or []),
         "days_written": int(counts.get("days_written") or 0),
         "days_dropped": int(counts.get("days_dropped") or 0),

@@ -17,6 +17,7 @@ from backend.providers.intervals import (
     TRAINING_WRITES_STOPPED,
     IntervalsApiClient,
     garmin_field_problem,
+    source_key_classes,
 )
 from backend.providers.intervals_client import IntervalsClient
 
@@ -309,6 +310,9 @@ class IntervalsClientTests(unittest.TestCase):
             {**created, "from_athlete": {}},
             {**created, "from_athlete": {"id": None, "name": None}},
             {**created, "from_athlete": {"id": "a-1", "name": "Athlete"}},
+            # #5151: an id-less record that names no one but the own athlete.
+            {**created, "from_athlete": {"timezone": "Europe/Berlin", "sex": "M"}},
+            {**created, "from_athlete": {"id": None, "name": " Athlete "}},
             {**created, "visibility": "private"},
             without_visibility,
             {k: v for k, v in created.items() if k not in {"from_id", "from_athlete"}},
@@ -336,6 +340,15 @@ class IntervalsClientTests(unittest.TestCase):
                 {**created, "from_athlete": {"id": None, "name": "Other"}},
                 "from_athlete_no_id",
             ),
+            (
+                {**created, "from_athlete": {"email": "x@example.org"}},
+                "from_athlete_no_id",
+            ),
+            ({**created, "from_athlete": {"unpublished": "1"}}, "from_athlete_no_id"),
+            (
+                {**created, "from_id": 5, "from_athlete": {"timezone": "UTC"}},
+                "from_id",
+            ),
             ({**created, "athlete_id": "i999"}, "athlete"),
             ({**created, "id": None}, "id"),
             (None, "shape"),
@@ -349,8 +362,8 @@ class IntervalsClientTests(unittest.TestCase):
                 (error.exception.status, error.exception.reason),
             )
         # Athlete ids compare trimmed and otherwise exactly: Intervals.icu has
-        # "123" and "i123" as different athletes; a configured "0" (the key's
-        # athlete) accepts any athlete id (#5136).
+        # "123" and "i123" as different athletes; "0" is no wildcard any more,
+        # the client resolves it first (#5136, #5149).
         own = {**created, "athlete_id": "i123", "from_athlete": {"id": " i123 "}}
         for configured, listed, problem in (
             ("i123", own, None),
@@ -358,8 +371,8 @@ class IntervalsClientTests(unittest.TestCase):
             ("123", own, "athlete"),
             ("i123", {**own, "athlete_id": "i124"}, "athlete"),
             ("i123", {**own, "from_athlete": {"id": "i124"}}, "from_athlete"),
-            ("0", {**own, "from_athlete": None, "athlete_id": "i999"}, None),
-            ("0", own, "from_athlete"),
+            ("0", {**own, "from_athlete": None, "athlete_id": "i999"}, "athlete"),
+            ("0", own, "athlete"),
         ):
             with self.subTest(configured=configured, item=listed["athlete_id"]):
                 self.assertEqual(
@@ -408,8 +421,35 @@ class IntervalsClientTests(unittest.TestCase):
                 ("GET", f"https://intervals.icu/api/v1/athlete/{configured.strip()}"),
                 (method, url),
             )
-        # A record without a usable id stops the run instead of comparing to it.
-        unusable: tuple[Any, ...] = ({"id": "0"}, {"id": 123}, {}, [], None)
+        # The naming values are kept for the ownership check (#5151).
+        self.assertEqual(
+            {"id": "i123", "name": "Athlete", "email": "x"},
+            IntervalsClient(
+                type(
+                    "ConfigStub",
+                    (),
+                    {"intervals_api_key": "key", "intervals_athlete_id": "0"},
+                )(),
+                request=Mock(
+                    return_value={
+                        "id": "i123",
+                        "name": "Athlete",
+                        "email": "x",
+                        "sex": "M",
+                    }
+                ),
+            ).own_athlete(),
+        )
+        # A record without a usable id stops the run instead of comparing to it,
+        # under its own error class (#5149); so does a failed read.
+        unusable: tuple[Any, ...] = (
+            {"id": "0"},
+            {"id": " "},
+            {"id": 123},
+            {},
+            [],
+            None,
+        )
         for answer in unusable:
             config = type(
                 "ConfigStub",
@@ -417,8 +457,36 @@ class IntervalsClientTests(unittest.TestCase):
                 {"intervals_api_key": "key", "intervals_athlete_id": "0"},
             )()
             client = IntervalsClient(config, request=Mock(return_value=answer))
-            with self.subTest(answer=answer), self.assertRaises(AppError):
+            with self.subTest(answer=answer), self.assertRaises(AppError) as error:
                 client.own_athlete_id()
+            self.assertEqual("athlete_id_unusable", error.exception.reason)
+        failing = IntervalsClient(
+            type(
+                "ConfigStub",
+                (),
+                {"intervals_api_key": "key", "intervals_athlete_id": "0"},
+            )(),
+            request=Mock(side_effect=AppError(503, "Unavailable")),
+        )
+        with self.assertRaises(AppError) as error:
+            failing.own_athlete_id()
+        self.assertEqual(503, error.exception.status)
+        self.assertEqual(
+            ["email_differs", "name", "other", "timezone"],
+            source_key_classes(
+                {
+                    "from_athlete": {
+                        "name": "A",
+                        "email": "b",
+                        "timezone": "UTC",
+                        "x": "1",
+                        "bio": None,
+                        "website": "",
+                    }
+                },
+                {"id": "i1", "name": "A"},
+            ),
+        )
 
 
 if __name__ == "__main__":

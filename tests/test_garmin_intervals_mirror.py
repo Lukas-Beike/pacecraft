@@ -198,10 +198,14 @@ class FakeIntervals:
         # defaults, and the keys it may leave out.
         self.answer_extra: dict[str, Any] = {}
         self.answer_without: set[str] = set()
+        self.athlete: Any = {"id": "i1", "name": "Athlete", "timezone": "UTC"}
 
     def __call__(self, method: str, url: str, body: Any = None, *_a: Any, **_k: Any):
         if method == "GET" and not url.endswith("/custom-item"):
-            return {"id": "i1", "name": "Athlete"}  # the athlete record (#5146)
+            # The athlete record (#5146), or its failure (#5149).
+            if isinstance(self.athlete, Exception):
+                raise self.athlete
+            return self.athlete
         if method == "GET":
             return list(self.items)
         if method == "POST":
@@ -788,7 +792,7 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         # owner; the id read from the athlete record makes them own.
         self.client.config.intervals_athlete_id = "0"
 
-        def listed(field: Any, number: int, source: str) -> dict[str, Any]:
+        def listed(field: Any, number: int, source: Any) -> dict[str, Any]:
             return {
                 "id": 1381689 + number,
                 "athlete_id": "i1",
@@ -798,29 +802,102 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
                 "description": field.description,
                 "content": {"code": field.code, "type": field.value_type},
                 "from_id": 0,
-                "from_athlete": {"id": source, "name": "Athlete"},
+                "from_athlete": source,
             }
 
-        self.intervals.items = [listed(f, n, "i1") for n, f in enumerate(FIELDS)]
-        self.mirror.mirror()
-        report = self.read(summarize_garmin_mirror)
-        self.assertEqual([], self.intervals.posts)
-        self.assertEqual(
-            (30, 0), (report["fields_adopted"], report["field_collisions"])
-        )
-        self.assertEqual(47, self.written()["GarminSleepHR"])
-        # Another athlete as source, or the configured id spelled otherwise
-        # than Intervals.icu's own, stays refused.
-        for source in ("i2", "1"):
+        # #5151, the 3.0.39 live shape: an id-less record with filled values
+        # that name no one but the own athlete (the keys are inferred).
+        for source in (
+            {"id": "i1", "name": "Athlete"},
+            {"id": None, "name": "Athlete", "timezone": "Europe/Berlin"},
+            {"sex": "M", "country": "DE", "bio": ""},
+        ):
+            with self.subTest(source=source):
+                self.setUp()
+                self.client.config.intervals_athlete_id = "0"
+                self.intervals.items = [
+                    listed(f, n, source) for n, f in enumerate(FIELDS)
+                ]
+                self.mirror.mirror()
+                report = self.read(summarize_garmin_mirror)
+                self.assertEqual([], self.intervals.posts)
+                self.assertEqual(
+                    (30, 0), (report["fields_adopted"], report["field_collisions"])
+                )
+                self.assertEqual(47, self.written()["GarminSleepHR"])
+        # Another athlete as source, the configured id spelled otherwise than
+        # Intervals.icu's own, a foreign name or a key outside the published
+        # schema stays refused; only the classes of its filled keys are kept.
+        for source, reason, keys in (
+            ({"id": "i2"}, "from_athlete", {"id_differs": 1}),
+            ({"id": "1"}, "from_athlete", {"id_differs": 1}),
+            ({"id": None, "name": "Other"}, "from_athlete_no_id", {"name_differs": 1}),
+            (
+                {"email": "a@example.org", "timezone": "UTC"},
+                "from_athlete_no_id",
+                {"email_differs": 1, "timezone": 1},
+            ),
+            ({"unpublished": "x"}, "from_athlete_no_id", {"other": 1}),
+        ):
             with self.subTest(source=source):
                 self.setUp()
                 self.client.config.intervals_athlete_id = "0"
                 self.intervals.items = [listed(FIELDS[0], 0, source)]
                 self.mirror.mirror()
+                report = self.read(summarize_garmin_mirror)
                 self.assertEqual(
-                    {"collision:not_own_from_athlete": 1},
-                    self.read(summarize_garmin_mirror)["collisions_by_reason"],
+                    {f"collision:not_own_{reason}": 1}, report["collisions_by_reason"]
                 )
+                self.assertEqual(keys, report["collision_source_keys"])
+                self.assertNotIn(FIELDS[0].code, self.written())
+                self.assertNotIn(
+                    FIELDS[0].code, [p["content"]["code"] for p in self.intervals.posts]
+                )
+        # A copied item stays refused whatever its source record holds.
+        self.setUp()
+        self.intervals.items = [
+            {**listed(FIELDS[0], 0, {"timezone": "UTC"}), "from_id": 4711}
+        ]
+        self.mirror.mirror()
+        self.assertEqual(
+            {"collision:not_own_from_id": 1},
+            self.read(summarize_garmin_mirror)["collisions_by_reason"],
+        )
+
+    def test_an_unusable_athlete_record_stops_the_run(self):
+        # #5149: without the own athlete's id the run fails closed: no create,
+        # no adoption, no write, counted by its error class.
+        orphans = [
+            {
+                "id": 1381689 + n,
+                "athlete_id": "i1",
+                "type": "INPUT_FIELD",
+                "visibility": "PRIVATE",
+                "name": f.name,
+                "description": f.description,
+                "content": {"code": f.code, "type": f.value_type},
+                "from_id": 0,
+                "from_athlete": {},
+            }
+            for n, f in enumerate(FIELDS)
+        ]
+        for athlete, error_class in (
+            ({"id": "0"}, "run:athlete_id_unusable"),
+            (AppError(503, SECRET), "run:request_failed"),
+        ):
+            for items in (orphans, []):
+                with self.subTest(error_class=error_class, listed=len(items)):
+                    self.setUp()
+                    self.intervals.athlete = athlete
+                    self.intervals.items = list(items)
+                    with self.assertLogs("intervals_coach", "WARNING"):
+                        self.mirror.mirror()
+                    report = self.read(summarize_garmin_mirror)
+                    self.assertEqual(
+                        ([], []), (self.intervals.posts, self.intervals.puts)
+                    )
+                    self.assertEqual(0, report["fields_registered"])
+                    self.assertEqual({error_class: 1}, report["failed"])
 
     def test_a_refused_create_is_adopted_by_the_next_run(self):
         # #5136 replayed: 3.0.37 refused each create answer although Intervals.icu

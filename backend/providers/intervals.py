@@ -110,6 +110,7 @@ class IntervalsApiClient:
         self,
         athlete_id: str,
         *,
+        owner: Mapping[str, str] | None = None,
         name: str,
         description: str,
         code: str,
@@ -139,7 +140,7 @@ class IntervalsApiClient:
             service="intervals",
         )
         problem = garmin_field_problem(
-            created, code, value_type, athlete_id, sent_private=True
+            created, code, value_type, owner or athlete_id, sent_private=True
         )
         if problem is not None:
             # The failed check by its fixed name, never the answer (#5136).
@@ -199,8 +200,17 @@ def _garmin(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
-# The athlete id Intervals.icu reads as "the API key's athlete".
-_KEY_ATHLETE = "0"
+# ``from_athlete`` is an ``AthleteSearchResult`` (Intervals.icu OpenAPI, on
+# ``CustomItem`` and ``NewCustomItem``; every property a string). These keys name
+# an athlete and must match the own athlete's record; the others only describe
+# one. A key outside the published schema is refused (#5151).
+SOURCE_NAMING_KEYS = ("id", "name", "email", "profile_medium", "website", "bio")
+SOURCE_DESCRIBING_KEYS = ("sex", "city", "state", "country", "timezone")
+# The fixed names a refused source record's filled keys are counted under.
+SOURCE_KEY_CLASSES = frozenset(
+    {*SOURCE_NAMING_KEYS, *SOURCE_DESCRIBING_KEYS, "other"}
+    | {f"{key}_differs" for key in SOURCE_NAMING_KEYS}
+)
 
 
 def athlete_key(value: Any) -> str:
@@ -209,14 +219,47 @@ def athlete_key(value: Any) -> str:
     return str(value).strip()
 
 
+def own_athlete_source(record: Mapping[str, Any]) -> dict[str, str]:
+    """The own athlete's naming values (``SOURCE_NAMING_KEYS``) from its
+    athlete record, trimmed; held in memory for the ownership check only."""
+    return {
+        key: value.strip()
+        for key in SOURCE_NAMING_KEYS
+        if isinstance(value := record.get(key), str) and value.strip()
+    }
+
+
 def _own_athlete(value: Any, athlete_id: str) -> bool:
-    """An athlete id that is absent, or the configured one (any, when the
-    configuration names the key's athlete as ``0``)."""
+    """An athlete id that is absent, or exactly the own athlete's id."""
     if value is None or not str(value).strip():
         return True
-    return athlete_key(athlete_id) == _KEY_ATHLETE or (
-        athlete_key(value) == athlete_key(athlete_id)
-    )
+    return athlete_key(value) == athlete_key(athlete_id)
+
+
+def _filled(value: Any) -> bool:
+    return value is not None and value != "" and value != [] and value != {}
+
+
+def source_key_classes(item: Any, owner: Mapping[str, str]) -> list[str]:
+    """The filled keys of an item's ``from_athlete`` record by fixed class
+    (#5151): a describing key by its name, a naming key by its name or, when
+    its value is not the own athlete's, ``<key>_differs``, anything else
+    ``other``. Key names only, never a value."""
+    source = item.get("from_athlete") if isinstance(item, dict) else None
+    if not isinstance(source, dict):
+        return []
+    classes = set()
+    for key, value in source.items():
+        if not _filled(value):
+            continue
+        if key in SOURCE_DESCRIBING_KEYS:
+            classes.add(key)
+        elif key in SOURCE_NAMING_KEYS:
+            own = isinstance(value, str) and value.strip() == owner.get(key)
+            classes.add(key if own else f"{key}_differs")
+        else:
+            classes.add("other")
+    return sorted(classes)
 
 
 def _private(visibility: Any, sent_private: bool) -> bool:
@@ -225,42 +268,42 @@ def _private(visibility: Any, sent_private: bool) -> bool:
     return isinstance(visibility, str) and visibility.upper() == "PRIVATE"
 
 
-def _not_copied(item: dict[str, Any], athlete_id: str) -> str | None:
+def _not_copied(item: dict[str, Any], owner: Mapping[str, str]) -> str | None:
     """``from_id`` or ``from_athlete`` when the item was copied from another
-    athlete's item; an own item has no source, ``0`` or an empty one."""
+    athlete's item. An own item has ``from_id`` absent or 0 and a source
+    record that is absent or names no one but the own athlete (#5151): each
+    filled naming key equal to the own athlete's, describing keys free."""
     if item.get("from_id") not in (None, 0) or isinstance(item.get("from_id"), bool):
         return "from_id"
     source = item.get("from_athlete")
-    # An own item may also carry an empty source record whose fields are all null.
-    if source is None or (
-        isinstance(source, dict)
-        and not any(value not in (None, "") for value in source.values())
-    ):
+    if source is None:
         return None
     if not isinstance(source, dict):
         return "from_athlete"
-    if not source.get("id"):
-        return "from_athlete_no_id"  # a source record naming no athlete
-    own = athlete_key(athlete_id)
-    if own != _KEY_ATHLETE and athlete_key(source["id"]) == own:
-        return None
-    return "from_athlete"
+    classes = source_key_classes(item, owner)
+    if any(c == "other" or c.endswith("_differs") for c in classes):
+        return "from_athlete" if _filled(source.get("id")) else "from_athlete_no_id"
+    return None
 
 
 def garmin_field_problem(
     item: Any,
     code: str,
     value_type: str,
-    athlete_id: str,
+    athlete: str | Mapping[str, str],
     *,
     sent_private: bool = False,
 ) -> str | None:
     """Why a custom item is not Pacecraft's own private wellness field ``code``
     of ``value_type`` (#5132), as one fixed check name, or None when it is.
-    Accepts each shape Intervals.icu gives its own item (#5136): ``from_id`` 0,
-    an empty ``from_athlete``, the visibility in any case or, in the answer to a
-    create that sent ``PRIVATE``, left out. Refuses a copied, shared or other
-    athlete's item and another type, code or content type."""
+    ``athlete`` is the own athlete's id, or its naming values with ``id``.
+    Accepts each shape Intervals.icu gives its own item (#5136, #5151):
+    ``from_id`` 0, a ``from_athlete`` naming no one but the own athlete, the
+    visibility in any case or, in the answer to a create that sent
+    ``PRIVATE``, left out. Refuses a copied, shared or other athlete's item and
+    another type, code or content type."""
+    owner = {"id": athlete_key(athlete)} if isinstance(athlete, str) else athlete
+    athlete_id = owner.get("id", "")
     if not isinstance(item, dict) or not isinstance(item.get("content"), dict):
         return "shape"
     checks = (
@@ -275,7 +318,7 @@ def garmin_field_problem(
         ("athlete", _own_athlete(item.get("athlete_id"), athlete_id)),
     )
     failed = next((name for name, passed in checks if not passed), None)
-    return failed or _not_copied(item, athlete_id)
+    return failed or _not_copied(item, owner)
 
 
 def _fetch_page(
