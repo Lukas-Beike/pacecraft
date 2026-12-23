@@ -450,6 +450,27 @@ class EnergyInputsReaderTests(unittest.TestCase):
             inputs, _ = read_energy_inputs(None, sources(health=health), DAY1, DAY3)
             with self.subTest(end=end):
                 self.assertEqual(whole, inputs.days[DAY1])
+        # A session crossing midnight on a complete day leaves all its steps,
+        # not a time share (Fable on #5154): 23:30 for 60 minutes, 6,000 steps.
+        late = {"id": "late", "sport": "run", "started_at_local": f"{DAY1}T23:30:00",
+                "moving_duration_s": 3600.0, "elapsed_duration_s": 3600.0,
+                "distance_m": 6000.0, "steps": 6000.0}  # fmt: skip
+        unnamed: dict[str, dict[str, Any]] = {
+            **HEALTH,
+            DAY1.isoformat(): {**HEALTH["2026-10-01"], "wellness_end_min": None},
+        }
+        base, _ = read_energy_inputs(
+            None, sources(health=unnamed, sessions=[late]), DAY1, DAY3
+        )
+        midnight: dict[str, dict[str, Any]] = {
+            **HEALTH,
+            DAY1.isoformat(): {**HEALTH["2026-10-01"], "wellness_end_min": 1440.0},
+        }
+        crossing, _ = read_energy_inputs(
+            None, sources(health=midnight, sessions=[late]), DAY1, DAY3
+        )
+        self.assertEqual(6000.0, crossing.days[DAY1].session_steps)
+        self.assertEqual(base.days[DAY1], crossing.days[DAY1])
 
     def test_run_grade_is_its_total_ascent_over_its_distance(self) -> None:
         # Athlete F1 (#4866): the activity list's total ascent as one grade.
