@@ -2831,13 +2831,41 @@ class EnergyDayScenarioTests(unittest.TestCase):
                     item["total_kcal"],
                     delta=1,
                 )
-        # Ending at 17:20, inside the 17:00-17:45 session, it holds part of
-        # it: everyday stays pending in every row, as before (#3530).
-        inside = day_scenario({**summary, "wellness_end_min": 1040.0}, [STRENGTH], 1)
-        self.assertTrue(inside["wellness"]["behind"])
-        for source in (*FORMULAS, "device"):
+        # Ending at 17:20, inside the 17:00-17:45 session, it holds 20 of its
+        # 45 minutes (athlete, #5153): the formula rows and the own row count
+        # the day's steps so far less that share of the session's 1,500, i.e.
+        # 1,500 x 20 / 45 = 666.7, as on a day of 6,333.3 steps without it.
+        inside_end = {**summary, "wellness_end_min": 1040.0}
+        inside = day_scenario(inside_end, [STRENGTH], 1)
+        alike = day_scenario({**summary, "steps": 7000.0 - 1500.0 * 20 / 45}, [], 1)
+        self.assertEqual({"as_of": "17:20", "behind": True}, inside["wellness"])
+        for source in (*FORMULAS, "own"):
+            item = row(inside, source)
             with self.subTest(source=source, phase="inside"):
-                self.assertIn("neat", row(inside, source)["pending_parts"])
+                self.assertNotIn("neat", item["pending_parts"])
+                self.assertEqual(
+                    row(alike, source)["split"]["neat_kcal"], item["split"]["neat_kcal"]
+                )
+                self.assertLess(
+                    item["split"]["neat_kcal"], row(alone, source)["split"]["neat_kcal"]
+                )
+        # Garmin's active kcal hold an unknown part of the session's: its
+        # everyday stays pending.
+        self.assertIn("neat", row(inside, "device")["pending_parts"])
+        # A strength session without recorded steps leaves all day steps.
+        stepless = {k: v for k, v in STRENGTH.items() if k != "steps"}
+        quiet = day_scenario(inside_end, [stepless], 1)
+        for source in FORMULAS:
+            with self.subTest(source=source, phase="stepless"):
+                self.assertEqual(
+                    row(alone, source)["split"]["neat_kcal"],
+                    row(quiet, source)["split"]["neat_kcal"],
+                )
+        # Fewer day steps than the share to take out: still pending (#3530).
+        few = day_scenario({**inside_end, "steps": 600.0}, [STRENGTH], 1)
+        for source in (*FORMULAS, "device"):
+            with self.subTest(source=source, phase="few"):
+                self.assertIn("neat", row(few, source)["pending_parts"])
         # Once the summary passes the session, the session's steps leave it.
         caught = day_scenario({**summary, "wellness_end_min": 1100.0}, [STRENGTH], 1)
         self.assertLess(

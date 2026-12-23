@@ -249,6 +249,19 @@ test("@responsive the early-morning card totals its rest and names the parts wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
 });
 
+// #5153: Garmin's day summary ends inside a session; the steps so far count and the row names the stand.
+test("@responsive a summary ending inside a session shows the steps so far with its stand", async ({ page }) => {
+  await shapeEnergy(page, (data) => ({ ...data, day_partial: true, outlined: "katch_mcardle", best: null, goal: null,
+    wellness: { as_of: "14:37", behind: true },
+    rows: [...data.rows.filter((row) => row.source !== "katch_mcardle"),
+      formulaRow("katch_mcardle", { resting_kcal: 1800, neat_kcal: 420, sport_kcal: 250, tef_kcal: 300 }, { total_kcal: 2770, pending_parts: [] })] }));
+  await page.goto("/#nutrition/diary");
+  const card = await openUsage(page);
+  await expect(card.locator(".energy-parts [data-part='neat']")).toHaveText("Schritte & Treppen420 · Stand 14:37");
+  await expect(card.locator(".energy-parts")).not.toContainText("noch keine Daten");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
+});
+
 // #4946: a strength session and a run show as two rows under Sport whose kcal add up to it.
 test("@responsive the energy card lists each session under Sport, adding up to the Sport row", async ({ page }) => {
   await shapeEnergy(page, (data) => ({ ...data, day_partial: false, outlined: "katch_mcardle", best: null, wellness: null, goal: null,
