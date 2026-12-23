@@ -531,6 +531,31 @@ class ProdChecksTests(unittest.TestCase):
             ],
         )
 
+    def test_the_mirror_section_prints_the_refused_source_key_classes(self):
+        # #5151: every fixed class of a refused from_athlete key prints, and
+        # nothing else under it (no unpublished key name, no value).
+        from backend.providers.intervals import SOURCE_KEY_CLASSES
+
+        self.assertEqual(SOURCE_KEY_CLASSES, set(prod_diagnostics.SOURCE_KEY_NAMES))
+        mirror = prod_diagnostics.SECTION_FIELDS["garmin_intervals_mirror"]
+        for name in SOURCE_KEY_CLASSES:
+            self.assertTrue(mirror.fullmatch(f"collision_source_keys.{name}"), name)
+        for name in ("icu_secret", "other", "name_x", "Name", "other_texts"):
+            self.assertFalse(mirror.fullmatch(f"collision_source_keys.{name}"), name)
+        lines = prod_diagnostics.section_lines(
+            {
+                "garmin_intervals_mirror": {
+                    "collision_source_keys": {"name_differs": 31, "icu_secret": 1}
+                }
+            },
+            "garmin_intervals_mirror",
+        )
+        self.assertIn(
+            ("info", "garmin_intervals_mirror.collision_source_keys.name_differs 31"),
+            lines,
+        )
+        self.assertNotIn("icu_secret", repr(lines))
+
     def test_field_names_allow_exact_names_and_their_patterns(self):
         # #4467: an allow-list of exact names, not one long regular expression.
         allowed = prod_diagnostics.FieldNames(
