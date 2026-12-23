@@ -200,6 +200,8 @@ class FakeIntervals:
         self.answer_without: set[str] = set()
 
     def __call__(self, method: str, url: str, body: Any = None, *_a: Any, **_k: Any):
+        if method == "GET" and not url.endswith("/custom-item"):
+            return {"id": "i1", "name": "Athlete"}  # the athlete record (#5146)
         if method == "GET":
             return list(self.items)
         if method == "POST":
@@ -778,6 +780,46 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
                 self.assertNotIn(
                     "GarminSleepHR",
                     [p["content"]["code"] for p in self.intervals.posts],
+                )
+
+    def test_items_naming_the_own_athlete_as_source_are_adopted(self):
+        # #5146, the 3.0.38 live shape: the athlete is configured as "0" and
+        # Intervals.icu lists each own item with ``from_athlete`` naming its
+        # owner; the id read from the athlete record makes them own.
+        self.client.config.intervals_athlete_id = "0"
+
+        def listed(field: Any, number: int, source: str) -> dict[str, Any]:
+            return {
+                "id": 1381689 + number,
+                "athlete_id": "i1",
+                "type": "INPUT_FIELD",
+                "visibility": "PRIVATE",
+                "name": field.name,
+                "description": field.description,
+                "content": {"code": field.code, "type": field.value_type},
+                "from_id": 0,
+                "from_athlete": {"id": source, "name": "Athlete"},
+            }
+
+        self.intervals.items = [listed(f, n, "i1") for n, f in enumerate(FIELDS)]
+        self.mirror.mirror()
+        report = self.read(summarize_garmin_mirror)
+        self.assertEqual([], self.intervals.posts)
+        self.assertEqual(
+            (30, 0), (report["fields_adopted"], report["field_collisions"])
+        )
+        self.assertEqual(47, self.written()["GarminSleepHR"])
+        # Another athlete as source, or the configured id spelled otherwise
+        # than Intervals.icu's own, stays refused.
+        for source in ("i2", "1"):
+            with self.subTest(source=source):
+                self.setUp()
+                self.client.config.intervals_athlete_id = "0"
+                self.intervals.items = [listed(FIELDS[0], 0, source)]
+                self.mirror.mirror()
+                self.assertEqual(
+                    {"collision:not_own_from_athlete": 1},
+                    self.read(summarize_garmin_mirror)["collisions_by_reason"],
                 )
 
     def test_a_refused_create_is_adopted_by_the_next_run(self):

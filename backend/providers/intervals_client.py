@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import quote
 
 from backend.config import Config
+from backend.errors import AppError
 from backend.providers.intervals import IntervalsApiClient
 from backend.runtime.clock import local_now
 from backend.runtime.ports import ProviderOperation
@@ -34,6 +35,7 @@ class IntervalsClient:
         self.config = config
         self._now = now
         self._operation = operation or (lambda: nullcontext())
+        self._own_athlete: tuple[str, str] | None = None
         self._api = IntervalsApiClient(
             api_key=self.config.intervals_api_key,
             request=lambda *args, **kwargs: request(*args, **kwargs),
@@ -94,13 +96,27 @@ class IntervalsClient:
         athlete = quote(self.config.intervals_athlete_id, safe="")
         return self.get(f"/athlete/{athlete}/custom-item")
 
+    def own_athlete_id(self) -> str:
+        """The configured athlete's id as Intervals.icu spells it (#5146), read
+        from the athlete record (only its ``id`` is kept): a configured ``0``
+        or a differently written id resolves to the one its items carry."""
+        configured = str(self.config.intervals_athlete_id).strip()
+        if self._own_athlete is None or self._own_athlete[0] != configured:
+            record = self.get(f"/athlete/{quote(configured, safe='')}")
+            found = record.get("id") if isinstance(record, dict) else None
+            if not isinstance(found, str) or found.strip() in {"", "0"}:
+                raise AppError(502, "Invalid Intervals.icu athlete")
+            self._own_athlete = (configured, found.strip())
+        return self._own_athlete[1]
+
     def create_garmin_field(
         self, *, name: str, description: str, code: str, value_type: str
     ) -> dict[str, Any]:
         """Create one private ``Garmin...`` custom wellness field (#5132)."""
+        athlete = self.own_athlete_id()
         with self._operation():
             return self._api.create_garmin_field(
-                self.config.intervals_athlete_id,
+                athlete,
                 name=name,
                 description=description,
                 code=code,

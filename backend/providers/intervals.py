@@ -237,9 +237,13 @@ def _not_copied(item: dict[str, Any], athlete_id: str) -> str | None:
         and not any(value not in (None, "") for value in source.values())
     ):
         return None
+    if not isinstance(source, dict):
+        return "from_athlete"
+    if not source.get("id"):
+        return "from_athlete_no_id"  # a source record naming no athlete
     own = athlete_key(athlete_id)
-    if isinstance(source, dict) and source.get("id") and own != _KEY_ATHLETE:
-        return None if athlete_key(source["id"]) == own else "from_athlete"
+    if own != _KEY_ATHLETE and athlete_key(source["id"]) == own:
+        return None
     return "from_athlete"
 
 

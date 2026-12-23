@@ -342,7 +342,7 @@ class GarminIntervalsMirror:
         by_id = {item.get("id"): item for item in items if isinstance(item, dict)}
         holders = _by_code(by_id.values())
         taken = set(holders)
-        athlete = str(client.config.intervals_athlete_id)
+        athlete = client.own_athlete_id()
         registry = self._drop_gone(registry, by_id, taken)
         own = {
             code
