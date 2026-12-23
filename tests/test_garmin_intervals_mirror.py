@@ -32,6 +32,7 @@ from backend.sync.garmin_intervals_mirror import (
     PENDING_KEY,
     PERSONAL_CAPABILITY_SOURCE,
     REGISTRY_KEY,
+    SDK_KEY,
     GarminIntervalsMirror,
     keep_registry_after_restore,
     registry_before_restore,
@@ -489,17 +490,64 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.mirror.mirror()
         self.assertEqual(0, self.sessions)
         self.assertNotIn("GarminTrainingReadiness", self.written())
+        # Before the hour the backfill waits for the SDK days (#5142).
+        self.assertIsNone(self.kv(BACKFILL_KEY))
         self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
         self.intervals.puts.clear()
         self.mirror.mirror()
         self.mirror.mirror()
         self.assertEqual(1, self.sessions)
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
         self.assertEqual(71, self.written()["GarminTrainingReadiness"])
         self.assertEqual(1, len([d for d, _ in self.intervals.puts if d == TODAY]))
         self.assertEqual(1, self.state.successes.count(CAPABILITY_SOURCE))
         self.now = datetime(2026, 12, 23, 9, 30, tzinfo=UTC)
         self.mirror.mirror()
         self.assertEqual(2, self.sessions)
+
+    def test_a_backfill_after_the_days_window_reads_the_sdk_days_it_lacks(self):
+        # #5142, the 3.0.41 live state: the day's SDK core already ran for the
+        # 3-day window when an adoption reopened the backfill. The backfill
+        # reads only the 11 days it lacks, writes them, and a backfill reopened
+        # again sends nothing for its unchanged days.
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        with self.manager.unit_of_work() as db:
+            self.mirror._key_values.set(db, BACKFILL_KEY, TODAY)
+        self.mirror.mirror()
+        self.assertEqual((1, 3), (self.sessions, self.sdk.readiness_calls))
+
+        def reopen() -> None:
+            with self.manager.unit_of_work() as db:
+                self.mirror._key_values.delete(db, BACKFILL_KEY)
+
+        reopen()
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual((2, 14), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
+        self.assertEqual(TODAY, self.kv(BACKFILL_KEY))
+        self.assertEqual(14, len(json.loads(self.kv(SDK_KEY))["read"]))
+        reopen()
+        self.intervals.puts.clear()
+        self.mirror.mirror()
+        self.assertEqual((2, 14), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual([], self.intervals.puts)
+        # A cache from before #5142 counts its kept days as read.
+        self.setUp()
+        self.now = datetime(2026, 12, 22, 9, 30, tzinfo=UTC)
+        kept = {
+            day: {"GarminTrainingReadiness": 70}
+            for day in ("2026-12-20", "2026-12-21", TODAY)
+        }
+        with self.manager.unit_of_work() as db:
+            self.mirror._key_values.set(
+                db, SDK_KEY, json.dumps({"day": TODAY, "values": kept})
+            )
+        self.mirror.mirror()
+        self.assertEqual((1, 11), (self.sessions, self.sdk.readiness_calls))
+        self.assertEqual(70, self.written()["GarminTrainingReadiness"])
+        self.assertEqual(71, self.written("2026-12-09")["GarminTrainingReadiness"])
 
     def test_the_sdk_core_waits_out_its_pauses_and_without_tokens(self):
         # The SDK core's own pauses: the Personal API values still go out.

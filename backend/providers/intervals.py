@@ -284,7 +284,8 @@ def source_key_classes(item: Any, owner: Mapping[str, str]) -> list[str]:
     classes = set()
     for key, value in filled.items():
         if key in SOURCE_DESCRIBING_KEYS or (key == _AVATAR and not named):
-            classes.add(key)
+            # The schema's values are texts; any other kind is refused (#5152).
+            classes.add(key if isinstance(value, str) else _other_class(value))
         elif key in SOURCE_NAMING_KEYS:
             classes.add(_naming_class(key, value, owner))
         else:

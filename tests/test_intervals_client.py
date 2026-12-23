@@ -485,6 +485,10 @@ class IntervalsClientTests(unittest.TestCase):
             ({"email": "b"}, ["email_own_empty"], "from_athlete_no_id"),
             ({"website": "x"}, ["website_differs"], "from_athlete_no_id"),
             ({"name": 7}, ["name_not_text"], "from_athlete_no_id"),
+            # A describing key or a lone avatar must be a text too (#5152).
+            ({"timezone": 1}, ["other_number"], "from_athlete_no_id"),
+            ({"sex": True}, ["other_flag"], "from_athlete_no_id"),
+            ({"profile_medium": {"url": "x"}}, ["other_nested"], "from_athlete_no_id"),
             ({"id": "i2"}, ["id_differs"], "from_athlete"),
             (
                 {"x": "1", "y": 2, "z": True, "w": {"a": 1}},
