@@ -271,8 +271,16 @@ test("@responsive the energy card follows the diary date: sport per day, today b
   await page.route("**/api/body/energy*", async (route) => {
     const day = new URL(route.request().url()).searchParams.get("date");
     asked.push(day);
-    const response = await route.fetch();
-    const data = await response.json();
+    let response;
+    let data;
+    try {
+      response = await route.fetch();
+      data = await response.json();
+    } catch (error) {
+      // A read whose page went away needs no answer (#5095, as #3449).
+      if (GONE.test(String(error))) return;
+      throw error;
+    }
     const today = await page.evaluate(() => timezoneDateKey(state.data?.profile?.timezone, new Date()));
     // A session only on the day before today.
     const sport = day === today ? 0 : 418;

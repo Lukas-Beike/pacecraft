@@ -113,9 +113,14 @@ test("@responsive an estimate is added to a composed meal and logged flagged as 
 test("@responsive + Mahlzeit logs a searched food or a saved meal on the shown day", async ({ page }) => {
   let empty = true;
   await page.route("**/api/nutrition/day**", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    await route.fulfill({ response, json: empty ? { ...json, entries: [], entry_count: 0 } : json });
+    // The test reloads: a read still in flight then needs no answer (#5095, as #3449).
+    try {
+      const response = await route.fetch();
+      const json = await response.json();
+      await route.fulfill({ response, json: empty ? { ...json, entries: [], entry_count: 0 } : json });
+    } catch (error) {
+      if (!/Response has been disposed|Target page, context or browser has been closed/.test(String(error))) throw error;
+    }
   });
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#nutritionEmptyDay")).toHaveText("Noch keine Mahlzeiten erfasst.");
