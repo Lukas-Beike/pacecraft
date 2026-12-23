@@ -204,10 +204,9 @@ _KEY_ATHLETE = "0"
 
 
 def athlete_key(value: Any) -> str:
-    """An athlete id as compared: trimmed, without the optional leading ``i``
-    (Intervals.icu writes ``i123``; a configuration may say ``123``)."""
-    text = str(value).strip()
-    return text[1:] if text[:1] in {"i", "I"} else text
+    """An athlete id as compared: trimmed, otherwise exact (Intervals.icu has
+    plain numeric and ``i``-prefixed ids as different athletes)."""
+    return str(value).strip()
 
 
 def _own_athlete(value: Any, athlete_id: str) -> bool:

@@ -72,7 +72,7 @@ read. A new key needs no entry: it appears here when its write is added.
 | `garmin_full_resync_status` | backend/sync/state.py:settle_interrupted_sync_state | - | no | - | - |
 | `garmin_illness_push_counts` | - | backend/db/migrations.py:_v36_rows | yes | - | - |
 | `garmin_intervals_fields` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._drop_gone<br>backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._register<br>backend/sync/garmin_intervals_mirror.py:keep_registry_after_restore | - | yes | - | - |
-| `garmin_intervals_mirror_backfill_done` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._mirror | - | yes | - | - |
+| `garmin_intervals_mirror_backfill_done` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._mirror | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._register | yes | - | - |
 | `garmin_intervals_mirror_counts` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._bump<br>backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._count_written<br>backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._fail<br>backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._note<br>backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._note_reasons | - | yes | - | - |
 | `garmin_intervals_mirror_pending` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._settle | - | yes | - | - |
 | `garmin_intervals_mirror_sdk` | backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror._add_sdk_values | - | yes | - | - |

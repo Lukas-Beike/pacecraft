@@ -321,6 +321,9 @@ class IntervalsClientTests(unittest.TestCase):
                 "content_type",
             ),
             ({**created, "from_id": 7}, "from_id"),  # copied from another item
+            ({**created, "from_id": True}, "from_id"),  # not a number
+            ({**created, "from_id": False}, "from_id"),
+            ({**created, "from_id": "0"}, "from_id"),
             ({**created, "from_athlete": {"id": "i999"}}, "from_athlete"),
             ({**created, "from_athlete": "i999"}, "from_athlete"),
             (
@@ -339,14 +342,16 @@ class IntervalsClientTests(unittest.TestCase):
                 (502, f"not_own_{check}"),
                 (error.exception.status, error.exception.reason),
             )
-        # Athlete ids compare without whitespace and the optional leading "i";
-        # a configured "0" (the key's athlete) accepts any (#5136).
-        own = {**created, "athlete_id": "i123", "from_athlete": {"id": " I123 "}}
+        # Athlete ids compare trimmed and otherwise exactly: Intervals.icu has
+        # "123" and "i123" as different athletes; a configured "0" (the key's
+        # athlete) accepts any athlete id (#5136).
+        own = {**created, "athlete_id": "i123", "from_athlete": {"id": " i123 "}}
         for configured, listed, problem in (
-            ("123", own, None),
-            (" i123", {**own, "athlete_id": "123"}, None),
-            ("123", {**own, "athlete_id": "i124"}, "athlete"),
-            ("123", {**own, "from_athlete": {"id": "i124"}}, "from_athlete"),
+            ("i123", own, None),
+            (" i123 ", own, None),
+            ("123", own, "athlete"),
+            ("i123", {**own, "athlete_id": "i124"}, "athlete"),
+            ("i123", {**own, "from_athlete": {"id": "i124"}}, "from_athlete"),
             ("0", {**own, "from_athlete": None, "athlete_id": "i999"}, None),
             ("0", own, "from_athlete"),
         ):

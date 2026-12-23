@@ -412,10 +412,13 @@ class GarminIntervalsMirror:
     def _register(
         self, registry: dict[str, Any], code: str, item: dict[str, Any], count: str
     ) -> None:
-        """Keep a field Pacecraft created or adopted: its id and type."""
+        """Keep a field Pacecraft created or adopted: its id and type. A new
+        field reopens the backfill, so the next refresh fills its last
+        ``BACKFILL_DAYS`` (unchanged days stay unsent by their fingerprints)."""
         registry[code] = {"id": item["id"], "type": GARMIN_FIELD_ITEM_TYPE}
         with self._database().unit_of_work() as db:
             self._key_values.set(db, REGISTRY_KEY, json.dumps(registry, sort_keys=True))
+            self._key_values.delete(db, BACKFILL_KEY)
             self._bump(db, count)
 
     # -- Intervals.icu writes -------------------------------------------------
