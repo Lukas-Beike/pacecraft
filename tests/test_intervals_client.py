@@ -14,6 +14,7 @@ from backend.nutrition.wiring import intervals_calendar
 from backend.providers import http as provider_http
 from backend.providers.intervals import (
     NUTRITION_WELLNESS_FIELDS,
+    SOURCE_KEY_CLASSES,
     TRAINING_WRITES_STOPPED,
     IntervalsApiClient,
     garmin_field_problem,
@@ -413,8 +414,8 @@ class IntervalsClientTests(unittest.TestCase):
             )()
             request = Mock(return_value=record)
             client = IntervalsClient(config, request=request)
-            self.assertEqual(expected, client.own_athlete_id())
-            self.assertEqual(expected, client.own_athlete_id())
+            self.assertEqual(expected, client.own_athlete()["id"])
+            self.assertEqual(expected, client.own_athlete()["id"])
             request.assert_called_once()
             method, url = request.call_args.args[:2]
             self.assertEqual(
@@ -458,7 +459,7 @@ class IntervalsClientTests(unittest.TestCase):
             )()
             client = IntervalsClient(config, request=Mock(return_value=answer))
             with self.subTest(answer=answer), self.assertRaises(AppError) as error:
-                client.own_athlete_id()
+                client.own_athlete()["id"]
             self.assertEqual("athlete_id_unusable", error.exception.reason)
         failing = IntervalsClient(
             type(
@@ -469,24 +470,54 @@ class IntervalsClientTests(unittest.TestCase):
             request=Mock(side_effect=AppError(503, "Unavailable")),
         )
         with self.assertRaises(AppError) as error:
-            failing.own_athlete_id()
+            failing.own_athlete()
         self.assertEqual(503, error.exception.status)
-        self.assertEqual(
-            ["email_differs", "name", "other", "timezone"],
-            source_key_classes(
-                {
-                    "from_athlete": {
-                        "name": "A",
-                        "email": "b",
-                        "timezone": "UTC",
-                        "x": "1",
-                        "bio": None,
-                        "website": "",
-                    }
-                },
-                {"id": "i1", "name": "A"},
+        # #5151: each filled key by a fixed class, never a value or an
+        # unpublished key's name; blank texts are empty.
+        owner = {"id": "i1", "name": "A", "website": "w"}
+        for source, classes, problem in (
+            (
+                {"name": " A ", "timezone": "UTC", "bio": None, "website": " "},
+                ["name", "timezone"],
+                None,
             ),
-        )
+            ({"id": None, "name": " "}, [], None),
+            ({"email": "b"}, ["email_own_empty"], "from_athlete_no_id"),
+            ({"website": "x"}, ["website_differs"], "from_athlete_no_id"),
+            ({"name": 7}, ["name_not_text"], "from_athlete_no_id"),
+            ({"id": "i2"}, ["id_differs"], "from_athlete"),
+            (
+                {"x": "1", "y": 2, "z": True, "w": {"a": 1}},
+                ["other_flag", "other_nested", "other_number", "other_text"],
+                "from_athlete_no_id",
+            ),
+            # An avatar alone names no one; beside a naming key it is compared.
+            (
+                {"profile_medium": "https://x/avatar.png", "sex": "M"},
+                ["profile_medium", "sex"],
+                None,
+            ),
+            (
+                {"name": "A", "profile_medium": "https://x/avatar.png"},
+                ["name", "profile_medium_own_empty"],
+                "from_athlete_no_id",
+            ),
+        ):
+            listed = {
+                "id": 41,
+                "type": "INPUT_FIELD",
+                "visibility": "PRIVATE",
+                "content": {"code": "GarminSleepHR", "type": "numeric"},
+                "from_id": 0,
+                "from_athlete": source,
+            }
+            with self.subTest(source=source):
+                self.assertEqual(classes, source_key_classes(listed, owner))
+                self.assertEqual(
+                    problem,
+                    garmin_field_problem(listed, "GarminSleepHR", "numeric", owner),
+                )
+                self.assertLessEqual(set(classes), SOURCE_KEY_CLASSES)
 
 
 if __name__ == "__main__":

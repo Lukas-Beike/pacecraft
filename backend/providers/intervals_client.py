@@ -113,10 +113,6 @@ class IntervalsClient:
             self._own_athlete = (configured, owner)
         return dict(self._own_athlete[1])
 
-    def own_athlete_id(self) -> str:
-        """The configured athlete's id as Intervals.icu spells it (#5146)."""
-        return self.own_athlete()["id"]
-
     def create_garmin_field(
         self, *, name: str, description: str, code: str, value_type: str
     ) -> dict[str, Any]:

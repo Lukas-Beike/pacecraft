@@ -811,6 +811,8 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
             {"id": "i1", "name": "Athlete"},
             {"id": None, "name": "Athlete", "timezone": "Europe/Berlin"},
             {"sex": "M", "country": "DE", "bio": ""},
+            # A blank name and a default avatar name no one (#5151).
+            {"id": None, "name": " ", "profile_medium": "https://x/a.png"},
         ):
             with self.subTest(source=source):
                 self.setUp()
@@ -835,9 +837,9 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
             (
                 {"email": "a@example.org", "timezone": "UTC"},
                 "from_athlete_no_id",
-                {"email_differs": 1, "timezone": 1},
+                {"email_own_empty": 1, "timezone": 1},
             ),
-            ({"unpublished": "x"}, "from_athlete_no_id", {"other": 1}),
+            ({"unpublished": "x"}, "from_athlete_no_id", {"other_text": 1}),
         ):
             with self.subTest(source=source):
                 self.setUp()
@@ -898,6 +900,21 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
                     )
                     self.assertEqual(0, report["fields_registered"])
                     self.assertEqual({error_class: 1}, report["failed"])
+        # With a populated registry a failed athlete read writes nothing and
+        # leaves the registry as it was.
+        self.setUp()
+        self.intervals.items = list(orphans)
+        self.mirror.mirror()
+        registry = self.kv(REGISTRY_KEY)
+        self.assertEqual(30, len(json.loads(registry)))
+        sent = (len(self.intervals.posts), len(self.intervals.puts))
+        self.now = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+        self.client = IntervalsClient(self.client.config, request=self.intervals)
+        self.intervals.athlete = AppError(503, SECRET)
+        with self.assertLogs("intervals_coach", "WARNING"):
+            self.mirror.mirror()
+        self.assertEqual(sent, (len(self.intervals.posts), len(self.intervals.puts)))
+        self.assertEqual(registry, self.kv(REGISTRY_KEY))
 
     def test_a_refused_create_is_adopted_by_the_next_run(self):
         # #5136 replayed: 3.0.37 refused each create answer although Intervals.icu

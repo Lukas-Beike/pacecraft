@@ -81,6 +81,19 @@ SUMMARY_KEY_FIELDS = (
     r"observations\.[a-z0-9_]+",
     r"keys\.[a-z]+\.[A-Za-z0-9_.]+",
 )
+# The fixed classes of a refused Intervals.icu source record's keys, as the
+# mirror counts them (#5151, SOURCE_KEY_CLASSES in backend/providers/intervals.py).
+_NAMING = ("id", "name", "email", "profile_medium", "website", "bio")
+SOURCE_KEY_NAMES = (
+    *_NAMING,
+    *(
+        f"{key}_{why}"
+        for key in _NAMING
+        for why in ("not_text", "own_empty", "differs")
+    ),
+    *("sex", "city", "state", "country", "timezone"),
+    *("other_text", "other_number", "other_flag", "other_nested"),
+)
 # MCP use, budgets and skill version, counts only (#4401).
 MCP_FIELDS = (
     r"status",
@@ -300,7 +313,8 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
     ),
     # Garmin values in Pacecraft's own Intervals.icu fields, counts only: fills
     # by field code, failures by step and error class (#5132), collisions by
-    # their fixed reason (#5136).
+    # their fixed reason (#5136), a refused source record's keys by their
+    # fixed class (#5151).
     "garmin_intervals_mirror": Either(
         (
             FieldNames(
@@ -312,6 +326,7 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
                 )
             ),
             re.compile(r"collisions_by_reason\.collision:[a-z_]+"),
+            FieldNames(_under("collision_source_keys", *SOURCE_KEY_NAMES)),
             re.compile(r"filled\.Garmin[A-Za-z0-9]+|failed\.[a-z][A-Za-z0-9_:]*"),
         )
     ),
