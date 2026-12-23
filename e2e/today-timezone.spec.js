@@ -11,26 +11,28 @@ const ZONE_KEY = "coach-athlete-timezone";
 
 // Every day-dependent read, in arrival order: its area and its date, null where the server picks the day.
 // The bootstrap waits for `release`, so a page can be looked at before the athlete's profile arrived.
-// `settled` waits until no profile read is still being answered: a reload meanwhile disposes the
-// fetched response before its body is read (#5077).
+// The profile reads are answered from bodies taken before the page starts: a read the handler fetched
+// through its route loses the response whenever the page reloads or closes meanwhile, and the page
+// starts reads of its own at any time (sync poll, #5077, #5095).
 async function startNearBerlinMidnight(page, { storedZone }) {
   const reads = [];
   let release;
-  let answering = 0;
   const held = new Promise((resolve) => { release = resolve; });
+  const bodies = new Map();
+  for (const path of ["/api/bootstrap?local=1", "/api/profile"]) {
+    const body = await (await page.request.get(path)).json();
+    bodies.set(path, { ...body, profile: { ...body.profile, timezone: "Europe/Berlin" } });
+  }
   await page.clock.install({ time: new Date(`${UTC_DAY}T23:30:00Z`) });
   await page.addInitScript(([key, zone]) => {
     if (zone) localStorage.setItem(key, zone); else localStorage.removeItem(key);
   }, [ZONE_KEY, storedZone]);
   await page.route("**/api/state/events*", (route) => route.abort());
   const berlin = async (route) => {
-    answering += 1;
-    try {
-      const body = await (await route.fetch()).json();
-      await route.fulfill({ json: { ...body, profile: { ...body.profile, timezone: "Europe/Berlin" } } });
-    } finally {
-      answering -= 1;
-    }
+    const url = new URL(route.request().url());
+    const body = bodies.get(url.pathname + url.search);
+    if (!body) throw new Error(`unexpected profile read ${url.pathname}${url.search}`);
+    await route.fulfill({ json: body });
   };
   await page.route("**/api/bootstrap**", async (route) => { await held; await berlin(route); });
   await page.route("**/api/profile", berlin);
@@ -45,8 +47,7 @@ async function startNearBerlinMidnight(page, { storedZone }) {
       } });
     });
   }
-  const settled = () => expect.poll(() => answering).toBe(0);
-  return { reads, release, settled };
+  return { reads, release };
 }
 
 async function expectOnlyAthleteDay(page, reads) {
@@ -79,12 +80,11 @@ test("a fresh start reads no day before the profile arrives, then only the athle
 });
 
 test("a stored snapshot with the profile shows and reads only the athlete's day from the first render @responsive", async ({ page }) => {
-  const { reads, release, settled } = await startNearBerlinMidnight(page, { storedZone: "Europe/Berlin" });
+  const { reads, release } = await startNearBerlinMidnight(page, { storedZone: "Europe/Berlin" });
   release();
   await page.goto("/#nutrition/diary");
   await expect(page.locator("#appShell")).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(JSON.parse(localStorage.getItem("coach-state-snapshot") || "null")?.data?.profile))).toBe(true);
-  await settled();
   reads.length = 0;
   await page.reload();
   await expectOnlyAthleteDay(page, reads);
