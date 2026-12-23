@@ -355,7 +355,7 @@ class GarminIntervalsMirror:
             is None
         }
         self._note("mismatched_codes", set(registry) - own)
-        collisions = set()
+        collisions: dict[str, str] = {}
         for field in FIELDS:
             if field.code not in wanted or field.code in registry:
                 continue
@@ -363,14 +363,15 @@ class GarminIntervalsMirror:
                 if self._create(client, field, registry):
                     own.add(field.code)
                 continue
-            found = _adoptable(field, holders[field.code], athlete)
+            found, reason = _adoptable(field, holders[field.code], athlete)
             if found is None:
-                collisions.add(field.code)
+                collisions[field.code] = reason
                 continue
             self._register(registry, field.code, found, "fields_adopted")
             own.add(field.code)
         if note_collisions:
-            self._note("collision_codes", collisions)
+            self._note("collision_codes", set(collisions))
+            self._note_reasons(collisions)
         return frozenset(own)
 
     def _drop_gone(
@@ -533,6 +534,19 @@ class GarminIntervalsMirror:
             counts[name] = sorted(code for code in codes if isinstance(code, str))
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
 
+    def _note_reasons(self, collisions: dict[str, str]) -> None:
+        """Keep why each colliding code was not adopted: counts by a fixed
+        reason (``collision:duplicate``, ``collision:description`` or
+        ``collision:not_own_<check>``), never a value."""
+        reasons: dict[str, int] = {}
+        for reason in collisions.values():
+            name = f"collision:{reason}"
+            reasons[name] = reasons.get(name, 0) + 1
+        with self._database().unit_of_work() as db:
+            counts = self._json(db, COUNTS_KEY)
+            counts["collision_reasons"] = reasons
+            self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
     def _fail(self, step: str, error: BaseException) -> None:
         self._errors.append((step, error))
         name = f"{step}:{_error_class(error)}"
@@ -563,17 +577,22 @@ def _by_code(items: Iterable[dict[str, Any]]) -> dict[Any, list[dict[str, Any]]]
 
 def _adoptable(
     field: MirrorField, holders: list[dict[str, Any]], athlete: str
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, str]:
     """The one existing item an unregistered code may be adopted from (#5136):
     Pacecraft's own create whose answer was lost. It must be the only item of
     the code, pass the ownership check (wellness field, private, not copied,
     this athlete, code and content type) and carry Pacecraft's exact
-    description; anything else stays a collision."""
+    description; anything else stays a collision, with the fixed reason it
+    failed (``duplicate``, ``not_own_<check>`` or ``description``)."""
     if len(holders) != 1:
-        return None
+        return None, "duplicate"
     item = holders[0]
-    owned = garmin_field_problem(item, field.code, field.value_type, athlete) is None
-    return item if owned and item.get("description") == field.description else None
+    problem = garmin_field_problem(item, field.code, field.value_type, athlete)
+    if problem is not None:
+        return None, f"not_own_{problem}"
+    if item.get("description") != field.description:
+        return None, "description"
+    return item, ""
 
 
 def registry_before_restore(database_manager: Any) -> dict[str, Any]:
@@ -655,6 +674,7 @@ def summarize_garmin_mirror(db: Any) -> dict[str, Any]:
         "fields_created": int(counts.get("fields_created") or 0),
         "fields_adopted": int(counts.get("fields_adopted") or 0),
         "field_collisions": len(counts.get("collision_codes") or []),
+        "collisions_by_reason": numbers("collision_reasons", error_class),
         "field_mismatches": len(counts.get("mismatched_codes") or []),
         "days_written": int(counts.get("days_written") or 0),
         "days_dropped": int(counts.get("days_dropped") or 0),

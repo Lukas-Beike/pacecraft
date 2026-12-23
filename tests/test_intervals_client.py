@@ -334,6 +334,24 @@ class IntervalsClientTests(unittest.TestCase):
                 (502, f"not_own_{check}"),
                 (error.exception.status, error.exception.reason),
             )
+        # Athlete ids compare without whitespace and the optional leading "i";
+        # a configured "0" (the key's athlete) accepts any (#5136).
+        own = {**created, "athlete_id": "i123", "from_athlete": {"id": " I123 "}}
+        for configured, listed, problem in (
+            ("123", own, None),
+            (" i123", {**own, "athlete_id": "123"}, None),
+            ("123", {**own, "athlete_id": "i124"}, "athlete"),
+            ("123", {**own, "from_athlete": {"id": "i124"}}, "from_athlete"),
+            ("0", {**own, "from_athlete": None, "athlete_id": "i999"}, None),
+            ("0", own, "from_athlete"),
+        ):
+            with self.subTest(configured=configured, item=listed["athlete_id"]):
+                self.assertEqual(
+                    problem,
+                    garmin_field_problem(
+                        listed, "GarminSleepHR", "numeric", configured
+                    ),
+                )
         # Only a create answer may leave the visibility out; a listed item may not.
         self.assertEqual(
             "visibility",

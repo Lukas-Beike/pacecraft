@@ -299,12 +299,21 @@ SECTION_FIELDS: dict[str, re.Pattern[str] | FieldNames | Either] = {
         r"sent|retried|synced_days|pending_days|backfill_done|failed\.[a-z][a-z0-9_]*"
     ),
     # Garmin values in Pacecraft's own Intervals.icu fields, counts only: fills
-    # by field code, failures by step and error class (#5132).
-    "garmin_intervals_mirror": re.compile(
-        r"fields_registered|fields_created|fields_adopted|field_collisions"
-        r"|field_mismatches"
-        r"|days_written|days_dropped|synced_days|pending_days|backfill_done"
-        r"|filled\.Garmin[A-Za-z0-9]+|failed\.[a-z][A-Za-z0-9_:]*"
+    # by field code, failures by step and error class (#5132), collisions by
+    # their fixed reason (#5136).
+    "garmin_intervals_mirror": Either(
+        (
+            FieldNames(
+                (
+                    *["fields_registered", "fields_created", "fields_adopted"],
+                    *["field_collisions", "field_mismatches", "days_written"],
+                    *["days_dropped", "synced_days", "pending_days"],
+                    "backfill_done",
+                )
+            ),
+            re.compile(r"collisions_by_reason\.collision:[a-z_]+"),
+            re.compile(r"filled\.Garmin[A-Za-z0-9]+|failed\.[a-z][A-Za-z0-9_:]*"),
+        )
     ),
     "garmin_summary_keys": re.compile("|".join(SUMMARY_KEY_FIELDS)),
     # The Wahoo profile-weight write, counts only (#3559), and why the last push

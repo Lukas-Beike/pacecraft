@@ -738,13 +738,13 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
         self.assertEqual(1381689 + sleep_hr, registry["GarminSleepHR"]["id"])
         # Anything that is not Pacecraft's own lost create stays a collision.
         field = FIELDS[sleep_hr]
-        for refused in (
-            [orphan(field, 0, from_id=4711)],  # copied
-            [orphan(field, 0, visibility="PUBLIC")],  # shared
-            [orphan(field, 0, description="My own sleeping heart rate")],
-            [orphan(field, 0, athlete_id="i999")],  # another athlete
-            [orphan(field, 0, from_athlete={"id": "i999"})],
-            [orphan(field, 0), orphan(field, 1)],  # the code held twice
+        for refused, reason in (
+            ([orphan(field, 0, from_id=4711)], "not_own_from_id"),  # copied
+            ([orphan(field, 0, visibility="PUBLIC")], "not_own_visibility"),
+            ([orphan(field, 0, description="My own sleeping HR")], "description"),
+            ([orphan(field, 0, athlete_id="i999")], "not_own_athlete"),
+            ([orphan(field, 0, from_athlete={"id": "i999"})], "not_own_from_athlete"),
+            ([orphan(field, 0), orphan(field, 1)], "duplicate"),  # held twice
         ):
             with self.subTest(refused=refused[0].get("description")):
                 self.setUp()
@@ -753,6 +753,10 @@ class GarminIntervalsMirrorTests(unittest.TestCase):
                 report = self.read(summarize_garmin_mirror)
                 self.assertEqual(
                     (0, 1), (report["fields_adopted"], report["field_collisions"])
+                )
+                # The refusal is visible by its fixed reason, counts only.
+                self.assertEqual(
+                    {f"collision:{reason}": 1}, report["collisions_by_reason"]
                 )
                 self.assertNotIn("GarminSleepHR", json.loads(self.kv(REGISTRY_KEY)))
                 self.assertNotIn("GarminSleepHR", self.written())

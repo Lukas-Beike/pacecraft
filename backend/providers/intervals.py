@@ -203,10 +203,21 @@ def _garmin(value: Any) -> bool:
 _KEY_ATHLETE = "0"
 
 
+def athlete_key(value: Any) -> str:
+    """An athlete id as compared: trimmed, without the optional leading ``i``
+    (Intervals.icu writes ``i123``; a configuration may say ``123``)."""
+    text = str(value).strip()
+    return text[1:] if text[:1] in {"i", "I"} else text
+
+
 def _own_athlete(value: Any, athlete_id: str) -> bool:
     """An athlete id that is absent, or the configured one (any, when the
     configuration names the key's athlete as ``0``)."""
-    return value in (None, "") or athlete_id == _KEY_ATHLETE or str(value) == athlete_id
+    if value is None or not str(value).strip():
+        return True
+    return athlete_key(athlete_id) == _KEY_ATHLETE or (
+        athlete_key(value) == athlete_key(athlete_id)
+    )
 
 
 def _private(visibility: Any, sent_private: bool) -> bool:
@@ -223,8 +234,9 @@ def _not_copied(item: dict[str, Any], athlete_id: str) -> str | None:
     source = item.get("from_athlete")
     if source in (None, {}):
         return None
-    if isinstance(source, dict) and source.get("id") and athlete_id != _KEY_ATHLETE:
-        return None if str(source["id"]) == athlete_id else "from_athlete"
+    own = athlete_key(athlete_id)
+    if isinstance(source, dict) and source.get("id") and own != _KEY_ATHLETE:
+        return None if athlete_key(source["id"]) == own else "from_athlete"
     return "from_athlete"
 
 
