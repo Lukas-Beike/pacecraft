@@ -10,8 +10,10 @@ Reads (``providers/garmin_intervals_fields.py``): the Personal API only, never
 the SDK in its place, and a small read-only SDK core that only resumes stored
 SDK tokens (never an e-mail and password login), at most once a local day from
 ``SDK_FROM_HOUR`` (after the morning readiness), never while Garmin's rate-limit
-pause or this source's capability pause holds; its values are kept for the day
-(``SDK_KEY``). While Garmin's account-wide rate-limit pause holds nothing is
+pause or this source's capability pause holds; its values are kept for
+``BACKFILL_DAYS`` with the days it read (``SDK_KEY``), and a backfill later in
+the day reads the days it lacks (#5142); before that hour a backfill stays
+open. While Garmin's account-wide rate-limit pause holds nothing is
 read. A rate limit or a rejected login stops the reads at once; an SDK failure
 or a Personal API rate limit leaves only those fields empty and counts toward
 the capability pause (``CAPABILITY_SOURCE`` for the SDK core,
@@ -59,7 +61,7 @@ import re
 import threading
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 
 from backend.canonical.vocabulary import ProviderId, RemoteEntityKind, RemoteLinkState
@@ -194,6 +196,7 @@ class GarminIntervalsMirror:
         if personal is None:
             return 0
         self._errors = []
+        self._reopen_for_sdk_days()
         with self._database().reader() as db:
             backfilled = self._key_values.get(db, BACKFILL_KEY) is not None
         today = self._now().date()
@@ -201,7 +204,7 @@ class GarminIntervalsMirror:
         days = [(today - timedelta(days=n)).isoformat() for n in range(span)][::-1]
         values: dict[str, dict[str, Any]] = {day: {} for day in days}
         halted = self._read_personal(personal, values)
-        self._add_sdk_values(values, today.isoformat(), halted)
+        sdk_covered = self._add_sdk_values(values, today.isoformat(), halted)
         wanted = {code for day in values.values() for code in day}
         client = self._intervals()
         registered = self._fields(client, wanted, note_collisions=True)
@@ -211,7 +214,7 @@ class GarminIntervalsMirror:
             outcome = self._write(client, day, fields, registered) if fields else None
             if outcome in {SENT, UNCHANGED}:
                 written += 1
-        if not backfilled and not halted and not self._incomplete():
+        if not backfilled and not halted and sdk_covered and not self._incomplete():
             with self._database().unit_of_work() as db:
                 self._key_values.set(db, BACKFILL_KEY, today.isoformat())
         return written
@@ -248,39 +251,74 @@ class GarminIntervalsMirror:
 
     def _add_sdk_values(
         self, values: dict[str, dict[str, Any]], today: str, halted: bool
-    ) -> None:
-        """Add the SDK core's values: read once a local day from
-        ``SDK_FROM_HOUR``, else the day's kept ones."""
+    ) -> bool:
+        """Add the SDK core's values, kept for ``BACKFILL_DAYS`` (#5142): read
+        once a local day from ``SDK_FROM_HOUR`` for the span, and on a later
+        run of the day for the span's days it has not read yet (a backfill
+        after the day's window). A day asked today is not asked again that day,
+        whatever the answer, so a failed read opens no session per refresh.
+        False while the span has unread days that only the hour keeps it from
+        reading, so the backfill stays open."""
         with self._database().reader() as db:
             kept = self._json(db, SDK_KEY)
-        stored = kept.get("values")
-        cached: dict[str, dict[str, Any]] = {
-            day: found
-            for day, found in (stored.items() if isinstance(stored, dict) else [])
-            if day in values and isinstance(found, dict)
-        }
-        due = kept.get("day") != today and self._now().hour >= SDK_FROM_HOUR
-        if due and not halted and self._sdk_ready() and not self._sdk_paused():
-            fresh: dict[str, dict[str, Any]] = {day: {} for day in values}
-            try:
-                with self._sdk_session() as sdk:
-                    read_sdk_values(sdk, fresh, today, self._fail)
-                self._capability(CAPABILITY_SOURCE, None)
-            except GarminReadHalted as stop:
-                self._capability(CAPABILITY_SOURCE, stop.__cause__)
-            except Exception as error:  # noqa: BLE001 - only the SDK fields stay empty
-                self._fail("sdk_session", error)
-                self._capability(CAPABILITY_SOURCE, error)
-            for day, found in fresh.items():
-                cached[day] = {**cached.get(day, {}), **found}
+        cached, read = _kept_sdk(kept, today)
+        new_day = kept.get("day") != today
+        tried = set() if new_day else _days(kept.get("tried"))
+        unread = [day for day in values if day not in read | tried]
+        after_hour = self._now().hour >= SDK_FROM_HOUR
+        usable = not halted and self._sdk_ready() and not self._sdk_paused()
+        if after_hour and usable and (new_day or unread):
+            fresh: dict[str, dict[str, Any]] = {
+                day: {} for day in (values if new_day else unread)
+            }
+            done = self._read_sdk(fresh, today)
+            read |= set(fresh) if done else set()
+            cached.update({d: {**cached.get(d, {}), **v} for d, v in fresh.items()})
+            kept = {
+                "day": today,
+                "values": cached,
+                "read": sorted(read),
+                "tried": sorted(tried | set(fresh)),
+            }
             with self._database().unit_of_work() as db:
-                self._key_values.set(
-                    db,
-                    SDK_KEY,
-                    json.dumps({"day": today, "values": cached}, sort_keys=True),
-                )
-        for day, found in cached.items():
-            values[day].update(found)
+                self._key_values.set(db, SDK_KEY, json.dumps(kept, sort_keys=True))
+        for day in values.keys() & cached.keys():
+            values[day].update(cached[day])
+        # Only the hour holds the backfill: a read that failed is counted and
+        # does not keep the span's Personal API reads going.
+        return after_hour or not usable or all(day in read for day in values)
+
+    def _reopen_for_sdk_days(self) -> None:
+        """Once (#5142): a cache from before it, without its read days and
+        with fewer kept days than the backfill span, reopens a closed
+        backfill, so the SDK days it never kept are filled; the cache then
+        names its read days and never reopens it again."""
+        with self._database().reader() as db:
+            kept = self._json(db, SDK_KEY)
+        if "values" not in kept or "read" in kept:
+            return
+        stored = kept["values"] if isinstance(kept["values"], dict) else {}
+        migrated = {**kept, "read": sorted(_days(list(stored)))}
+        with self._database().unit_of_work() as db:
+            self._key_values.set(db, SDK_KEY, json.dumps(migrated, sort_keys=True))
+            if len(stored) < BACKFILL_DAYS:
+                self._key_values.delete(db, BACKFILL_KEY)
+
+    def _read_sdk(self, fresh: dict[str, dict[str, Any]], today: str) -> bool:
+        """One SDK core read into ``fresh``; True when it completed (a failed
+        family stays empty), told to the capability state either way."""
+        try:
+            with self._sdk_session() as sdk:
+                read_sdk_values(sdk, fresh, today, self._fail)
+        except GarminReadHalted as stop:
+            self._capability(CAPABILITY_SOURCE, stop.__cause__)
+            return False
+        except Exception as error:  # noqa: BLE001 - only the SDK fields stay empty
+            self._fail("sdk_session", error)
+            self._capability(CAPABILITY_SOURCE, error)
+            return False
+        self._capability(CAPABILITY_SOURCE, None)
+        return True
 
     def _sdk_paused(self) -> bool:
         """Garmin's rate-limit pause or this source's capability pause."""
@@ -585,6 +623,30 @@ class GarminIntervalsMirror:
             failed[name] = int(failed.get(name) or 0) + 1
             counts["failed"] = failed
             self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
+
+
+def _kept_sdk(
+    kept: dict[str, Any], today: str
+) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    """The SDK core's kept values and read days of the last ``BACKFILL_DAYS``
+    (#5142); a cache from before names no read days, so its kept days count."""
+    oldest = (date.fromisoformat(today) - timedelta(days=BACKFILL_DAYS - 1)).isoformat()
+    stored = kept.get("values")
+    cached: dict[str, dict[str, Any]] = {
+        day: found
+        for day, found in (stored.items() if isinstance(stored, dict) else [])
+        if isinstance(day, str) and day >= oldest and isinstance(found, dict)
+    }
+    listed = kept.get("read")
+    days = _days(listed if isinstance(listed, list) else list(cached))
+    return cached, {day for day in days if day >= oldest}
+
+
+def _days(listed: Any) -> set[str]:
+    """The ISO days of a kept list; anything else is none."""
+    if not isinstance(listed, list):
+        return set()
+    return {day for day in listed if isinstance(day, str)}
 
 
 def _by_code(items: Iterable[dict[str, Any]]) -> dict[Any, list[dict[str, Any]]]:
