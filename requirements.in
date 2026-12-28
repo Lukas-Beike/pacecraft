@@ -1,4 +1,4 @@
-garminconnect==0.3.22
+garminconnect==0.3.23
 curl_cffi==0.17.1
 sqlcipher3==0.7.0
 tzdata==2026.6
