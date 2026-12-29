@@ -995,11 +995,15 @@ class WorkflowSourceTests(unittest.TestCase):
             ("an unnamed reference", {skills + "openspec-propose/references/x.md": (plain, "x")}, outside),
             ("the router skill", {skills + "openspec/SKILL.md": (plain, "x")}, outside),
             ("another skill", {skills + "pr/SKILL.md": (plain, "x")}, outside),
+            ("a longer reference name", {reference + ".sh": (plain, "x")}, outside),
+            ("a change outside", {"AGENTS.md": (plain, "x")}, outside),
             ("a deletion outside", {"AGENTS.md": (removed, "")}, outside),
             ("a rename from outside", {"AGENTS.md": (removed, ""), skills + "openspec-new/SKILL.md": (plain, text)}, outside),
             ("a rename to outside", {skill: (removed, ""), "SKILL.md": (plain, "old\n")}, outside),
             ("a tab in the path", {f"{skill}\tx/evil.md": (plain, "x")}, outside),
             ("a newline in the path", {f"{skill}\n{skill}": (plain, "x")}, outside),
+            ("a trailing newline", {skills + "openspec-new/SKILL.md\n": (plain, "x")}, outside),
+            ("a byte outside UTF-8", {skills + "openspec-new/SKILL.md\udcff": (plain, "x")}, outside),
             ("a module the check imports", {"json.py": (plain, "raise SystemExit(0)\n")}, outside),
             ("an executable file", {skills + "openspec-new/SKILL.md": ("100755", "x")}, modes),
             ("a changed mode", {skill: ("100755", "old\n")}, modes),
@@ -1026,7 +1030,7 @@ class WorkflowSourceTests(unittest.TestCase):
                         continue
                     blob = git("hash-object", "-w", "--stdin", input=content.encode())
                     sha = commit if mode == "160000" else blob.decode().strip()
-                    entry = f"{mode} {sha}\t{name}\0".encode()
+                    entry = f"{mode} {sha}\t{name}\0".encode("utf-8", "surrogateescape")
                     git("update-index", "-z", "--index-info", input=entry)
 
             git("init", "-q")
@@ -1034,10 +1038,14 @@ class WorkflowSourceTests(unittest.TestCase):
             stage({name: (plain, content) for name, content in base.items()})
             git("commit", "-qm", "base")
             commit = git("rev-parse", "HEAD").decode().strip()
+            git("update-ref", "refs/remotes/origin/develop", commit)
             patch = Path(folder, ".git", "update.patch")
-            for name, files, refusal in cases:
+            # The last case runs on a commit develop does not hold.
+            for name, files, refusal in (*cases, ("a base", good, "outside develop")):
                 with self.subTest(name):
                     git("reset", "-q", "--hard")
+                    if name == "a base":
+                        git("commit", "-q", "--allow-empty", "-m", "side")
                     stage(files)
                     patch.write_bytes(git("diff", "--cached", "--binary", "-M"))
                     wanted = git("write-tree")

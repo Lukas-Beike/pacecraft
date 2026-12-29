@@ -97,6 +97,11 @@ jobs:
           PATCH: ${{ runner.temp }}/openspec-update/openspec-update.patch
         run: |
           set -euo pipefail
+          # The base comes from the job that ran the CLI: only a develop commit.
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/develop; then
+            echo "openspec update names a base commit outside develop." >&2
+            exit 1
+          fi
           # Into the index only, so no file of the patch takes part in its check.
           git apply --cached "$PATCH"
           python3 -I - <<'PY'
