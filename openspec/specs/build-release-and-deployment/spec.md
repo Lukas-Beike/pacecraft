@@ -398,7 +398,7 @@ Evidence: `.github/dependabot.yml`; `.github/workflows/auto-rebase-squash.yml`. 
 A daily workflow (04:30 UTC, or manual) SHALL run `openspec update` with the locked CLI on `develop` in a job without write credentials, and a second job SHALL publish the resulting patch as a pull request only when every changed path is a generated OpenSpec skill.
 
 #### Scenario: Patch touches other files
-- **WHEN** the patch changes a path other than `.agents/skills/.openspec-target` or `.agents/skills/openspec-<name>/SKILL.md`, changes a file mode or adds a symbolic link
+- **WHEN** the patch changes a path other than `.agents/skills/.openspec-target`, `.agents/skills/openspec-<name>/SKILL.md`, the reference files `create-change.md` and `project-recovery.md` of `openspec-explore` (each named by exact path after a review, #5176) or the generated skills' sizes in `tests/fixtures/quality_baseline.json`, changes a file mode or adds a symbolic link
 - **THEN** the publish job fails and nothing is pushed
 
 #### Scenario: Skills changed
