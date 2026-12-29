@@ -97,23 +97,44 @@ jobs:
           PATCH: ${{ runner.temp }}/openspec-update/openspec-update.patch
         run: |
           set -euo pipefail
-          # A new reference file is read before its exact path is added (#5176).
-          allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md|openspec-explore/references/(create-change|project-recovery)\.md)|tests/fixtures/quality_baseline\.json)$'
-          outside="$(git apply --numstat -z "$PATCH" | tr '\0' '\n' | cut -f3 | grep -Ev "$allowed" | grep -v '^$' || true)"
-          if [[ -n "$outside" ]]; then
-            echo "openspec update changed files outside the generated skills:" >&2
-            echo "$outside" >&2
-            exit 1
-          fi
-          if git apply --summary "$PATCH" | grep -E 'mode change|120000'; then
-            echo "openspec update changed file modes or added symlinks." >&2
-            exit 1
-          fi
-          git apply --index "$PATCH"
-          # The baseline may change only in the generated skills' sizes (#4107).
-          python3 - <<'PY'
+          # Into the index only, so no file of the patch takes part in its check.
+          git apply --cached "$PATCH"
+          python3 -I - <<'PY'
           import json, re, subprocess
           path = "tests/fixtures/quality_baseline.json"
+          # A new reference file is read before its exact path is added (#5176).
+          allowed = {path, ".agents/skills/.openspec-target"} | {
+              f".agents/skills/{name}"
+              for name in """
+              openspec-apply-change/references/context-and-guidance.md
+              openspec-apply-change/references/project-recovery.md
+              openspec-archive-change/references/context-and-guidance.md
+              openspec-archive-change/references/missing-main-spec.md
+              openspec-archive-change/references/project-recovery.md
+              openspec-explore/references/create-change.md
+              openspec-explore/references/project-recovery.md
+              openspec-propose/references/lifecycle-actions.md
+              openspec-propose/references/list-workflows.md
+              openspec-propose/references/older-cli.md
+              openspec-propose/references/project-recovery.md
+              openspec-sync-specs/references/named-delta-paths.md
+              openspec-sync-specs/references/project-recovery.md
+              openspec-sync-specs/references/retire-capability.md
+              openspec-update-change/references/new-glob-file.md
+              openspec-update-change/references/project-recovery.md
+              """.split()
+          }
+          # The staged result, not the patch text (#5178): a rename shows as its
+          # deletion and its addition, and every entry is a plain file.
+          raw = subprocess.run(["git", "diff-index", "--cached", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD"], capture_output=True, check=True)
+          entries = raw.stdout.decode("utf-8", "replace").split("\0")[:-1]
+          for entry, name in zip(entries[::2], entries[1::2], strict=True):
+              old, new, *_, status = entry.lstrip(":").split()
+              if name not in allowed and not re.fullmatch(r"\.agents/skills/openspec-[a-z0-9-]+/SKILL\.md", name):
+                  raise SystemExit(f"openspec update changed a file outside the generated skills: {name!r}")
+              if (status, old, new) not in {("A", "000000", "100644"), ("M", "100644", "100644"), ("D", "100644", "000000")}:
+                  raise SystemExit(f"openspec update changed file modes or added a link: {name!r}")
+          # The baseline may change only in the generated skills' sizes (#4107).
           def read(ref):
               shown = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True, check=True)
               return json.loads(shown.stdout)

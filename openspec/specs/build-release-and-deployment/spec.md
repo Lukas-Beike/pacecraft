@@ -398,7 +398,7 @@ Evidence: `.github/dependabot.yml`; `.github/workflows/auto-rebase-squash.yml`. 
 A daily workflow (04:30 UTC, or manual) SHALL run `openspec update` with the locked CLI on `develop` in a job without write credentials, and a second job SHALL publish the resulting patch as a pull request only when every changed path is a generated OpenSpec skill.
 
 #### Scenario: Patch touches other files
-- **WHEN** the patch changes a path other than `.agents/skills/.openspec-target`, `.agents/skills/openspec-<name>/SKILL.md`, the reference files `create-change.md` and `project-recovery.md` of `openspec-explore` (each named by exact path after a review, #5176) or the generated skills' sizes in `tests/fixtures/quality_baseline.json`, changes a file mode or adds a symbolic link
+- **WHEN** the staged patch, read without rename detection, adds, changes or deletes a path other than `.agents/skills/.openspec-target`, `.agents/skills/openspec-<name>/SKILL.md`, a reference file of an `openspec-*` skill that the workflow names by exact path after a review (#5176, #5179) or the generated skills' sizes in `tests/fixtures/quality_baseline.json`, or holds an entry that is not a plain file of mode 100644 (an executable, a changed mode, a symbolic link, a submodule, #5178)
 - **THEN** the publish job fails and nothing is pushed
 
 #### Scenario: Skills changed
@@ -413,7 +413,7 @@ A daily workflow (04:30 UTC, or manual) SHALL run `openspec update` with the loc
 - **WHEN** regeneration produces no difference
 - **THEN** the publish job does not run
 
-Evidence: `.github/workflows/openspec-update.yml` (`regenerate`, `publish`). Tests: `tests/test_ci_contracts.py::test_openspec_update_runs_pinned_cli_before_any_write_token`.
+Evidence: `.github/workflows/openspec-update.yml` (`regenerate`, `publish`). Tests: `tests/test_ci_contracts.py::test_openspec_update_runs_pinned_cli_before_any_write_token`, `tests/test_ci_contracts.py::test_openspec_update_publishes_only_the_generated_files`.
 
 ### Requirement: Disposable demo and fixture containers cannot replace the athlete's container
 
