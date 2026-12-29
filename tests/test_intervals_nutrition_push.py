@@ -77,7 +77,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.client = FakeClient()
         self.configured = True
         self.athlete_id = "a-1"
-        self.deferred:list[Any] | None = None
+        self.deferred: list[Any] | None = None
         self.push = IntervalsNutritionPush(
             lambda: self.manager,
             lambda: self.client,
