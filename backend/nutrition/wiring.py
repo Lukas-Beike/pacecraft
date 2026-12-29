@@ -454,13 +454,16 @@ def build_nutrition(
             off_drift=lambda: product_refresh.drift(),
         )
 
+    # One for the process: it remembers the days Intervals.icu rejected (#5175).
+    nutrition_push = IntervalsNutritionPush(
+        lambda: ctx.database(),
+        lambda: ctx.provider_transport.intervals_client(),
+        lambda: intervals_configured(ctx),
+        lambda: ctx.clock.now(),
+    )
+
     def intervals_push() -> IntervalsNutritionPush:
-        return IntervalsNutritionPush(
-            ctx.database,
-            ctx.provider_transport.intervals_client,
-            lambda: intervals_configured(ctx),
-            ctx.clock.now,
-        )
+        return nutrition_push
 
     def diary_service() -> NutritionDiaryService:
         return NutritionDiaryService(

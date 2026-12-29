@@ -8,8 +8,9 @@ exactly those four fields, one endpoint). No single meal and no other wellness
 field is ever sent.
 
 The write is idempotent: a PUT replaces the day's four values, so a resend is
-harmless. A day whose diary became empty is written as zeros, so no stale
-totals stay behind; a day that was never sent and has no entries sends nothing.
+harmless. A day whose totals became all zero (its diary emptied) is cleared, all
+four fields ``NUTRITION_CLEAR`` (#5175), so no stale totals stay behind; a day
+that was never sent and has no totals sends nothing.
 
 The day's link (``remote_links``, entity ``nutrition_day``, local id = ISO day,
 remote id = the same day) holds what Intervals.icu holds (``baseline_hash``).
@@ -17,11 +18,14 @@ Each diary change, also an undo, marks the day pending inside the diary's own
 transaction, so a restart or a failed request never loses it; a save then pushes
 after the commit on its own thread. A failure leaves the day pending, and the
 five-minute housekeeping tick retries pending days (``RETRY_BATCH`` per tick). A
-backfill, once per connection, sends the days with entries or a link of the last
-``BACKFILL_DAYS`` days (``BACKFILL_KEY``; a gap without an API key and athlete id
-clears it). Nothing is sent without them. A completed restore marks those days
-pending again with a baseline no total matches (``resend_after_restore``,
-#4876), so the next tick writes the restored diary's totals.
+failing service ends the tick; a day Intervals.icu rejects for good
+(``PERMANENT_REJECTIONS``) does not: it stays pending, and the tick sends the
+same totals again on the next local day at the earliest (#5175, held in memory,
+so a restart allows one more try). A backfill, once per connection, sends the
+days with entries or a link of the last ``BACKFILL_DAYS`` days
+(``BACKFILL_KEY``; a gap without an API key and athlete id clears it). Nothing is
+sent without them. A completed restore marks those days pending again with a
+baseline no total matches (``resend_after_restore``, #4876), so the next tick writes the restored diary's totals.
 
 Freshness for the diagnostics (``last_ok_at``): the last time a tick found no
 pending day, so a day without diary changes stays fresh; a stuck pending day
@@ -49,7 +53,8 @@ from backend.canonical.vocabulary import (
 from backend.db.remote_links import RemoteLink, RemoteLinkRepository
 from backend.db.repositories import KeyValueRepository, NutritionRepository
 from backend.errors import AppError, public_error_contract
-from backend.sync.refresh import sync_job_error_class
+from backend.providers.intervals import NUTRITION_CLEAR, NUTRITION_WELLNESS_FIELDS
+from backend.sync.refresh import PERMANENT_REJECTIONS, sync_job_error_class
 
 INTERVALS: Final = ProviderId.INTERVALS.value
 KIND: Final = RemoteEntityKind.NUTRITION_DAY
@@ -58,7 +63,7 @@ BACKFILL_KEY: Final = "intervals_nutrition_backfill_done"
 OK_KEY: Final = "intervals_nutrition_push_ok_at"
 BACKFILL_DAYS: Final = 7
 # The baseline of a restored day: no totals fingerprint equals it, so the day is
-# written once more, also as zeros when the restored diary holds nothing.
+# written once more, also cleared when the restored diary holds nothing.
 RESTORED_BASELINE: Final = "restored"
 RETRY_BATCH: Final = 5
 # The last-ok time is refreshed at most this often, so an idle diary adds one
@@ -66,6 +71,8 @@ RETRY_BATCH: Final = 5
 OK_REFRESH: Final = timedelta(hours=1)
 # Outcomes: written, nothing to do, retried later, Intervals.icu not set up.
 SENT, UNCHANGED, PENDING, OFF = "sent", "unchanged", "pending", "off"
+# Still pending, but rejected for good: only this day waits, not the service.
+REJECTED: Final = "rejected"
 _LOGGER = logging.getLogger("intervals_coach")
 # One push at a time; each reads the day's totals inside the lock, so the last
 # push of a day always sends its latest values.
@@ -110,7 +117,9 @@ class DayTotals:
         return f"{self.kcal}|{self.carbs_g}|{self.protein_g}|{self.fat_g}"
 
     def fields(self) -> dict[str, Any]:
-        """The wellness fields of the one allowed write."""
+        """The wellness fields of the one allowed write; no totals clear them."""
+        if self.empty:
+            return dict.fromkeys(sorted(NUTRITION_WELLNESS_FIELDS), NUTRITION_CLEAR)
         return {
             "kcalConsumed": self.kcal,
             "carbohydrates": self.carbs_g,
@@ -136,6 +145,8 @@ class IntervalsNutritionPush:
         self._configured = configured
         self._now = now
         self._start = start or (lambda run: _run_in_background(run))
+        # Day -> local date and totals of its last permanent rejection.
+        self._rejected: dict[str, tuple[str, str]] = {}
         self._links = RemoteLinkRepository()
         self._entries = NutritionRepository(lambda: self._now().isoformat())
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
@@ -213,8 +224,11 @@ class IntervalsNutritionPush:
         try:
             self._client().put_nutrition_totals(day, wanted.fields())
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
-            self._count_failure(error, retry)
-            return PENDING
+            if self._count_failure(error, retry) not in PERMANENT_REJECTIONS:
+                return PENDING
+            self._rejected[day] = (self._now().date().isoformat(), fingerprint)
+            return REJECTED
+        self._rejected.pop(day, None)
         self._settle(day, fingerprint, "retried" if retry else "sent")
         return SENT
 
@@ -259,7 +273,8 @@ class IntervalsNutritionPush:
             counts[name] = by_class
         self._key_values.set(db, COUNTS_KEY, json.dumps(counts, sort_keys=True))
 
-    def _count_failure(self, error: BaseException, retry: bool) -> None:
+    def _count_failure(self, error: BaseException, retry: bool) -> str:
+        """Log and count a failed push; returns its error class."""
         # An upstream answer by its public class (auth, rate limit, unavailable,
         # rejected, not found); anything else by the job error classes.
         error_class = (
@@ -278,6 +293,7 @@ class IntervalsNutritionPush:
         )
         with self._database().unit_of_work() as db:
             self._bump(db, "failed", error_class)
+        return error_class
 
     def retry_pending(self) -> int:
         """The housekeeping tick: the backfill, then retry pending days.
@@ -289,7 +305,7 @@ class IntervalsNutritionPush:
                 return 0
             self._backfill()
             tried = 0
-            for day in self._pending_days()[:RETRY_BATCH]:
+            for day in self._due_days()[:RETRY_BATCH]:
                 tried += 1
                 if self.push(day, retry=True) == PENDING:
                     break  # the service is failing: the next tick tries again
@@ -312,6 +328,18 @@ class IntervalsNutritionPush:
                 link.local_id
                 for link in self._links.list_for_provider(db, INTERVALS, KIND)
                 if link.sync_state is RemoteLinkState.PENDING
+            ]
+
+    def _due_days(self) -> list[str]:
+        """The pending days, without those whose same totals were rejected today."""
+        pending = self._pending_days()
+        today = self._now().date().isoformat()
+        with self._database().reader() as db:
+            return [
+                day
+                for day in pending
+                if self._rejected.get(day)
+                != (today, self._totals(db, day).fingerprint())
             ]
 
     def _backfill(self) -> None:

@@ -151,8 +151,16 @@ class IntervalsClientTests(unittest.TestCase):
             args[:3],
         )
         self.assertEqual("intervals", kwargs["service"])
+        # #5175: -1 in all four fields empties the day, a real 0 is kept.
+        for sent in (dict.fromkeys(totals, -1), {**totals, "fatTotal": 0}):
+            client.put_nutrition_totals("2026-12-09", sent)
+            self.assertEqual({"id": "2026-12-09", **sent}, request.call_args.args[2])
         request.reset_mock()
         refused = (
+            ("2026-12-09", {**totals, "fatTotal": -1}),  # no single clear
+            ("2026-12-09", {**dict.fromkeys(totals, -1), "protein": 0}),
+            ("2026-12-09", dict.fromkeys(totals, -2)),
+            ("2026-12-09", {**totals, "kcalConsumed": float("nan")}),
             ("2026-12-09", {**totals, "weight": 80.0}),  # another wellness field
             ("2026-12-09", {"kcalConsumed": 2400}),  # a field missing
             ("2026-12-09", {**totals, "protein": "150"}),  # not a number
@@ -166,6 +174,9 @@ class IntervalsClientTests(unittest.TestCase):
                 client.put_nutrition_totals(day, fields)
             self.assertEqual("training_writes_stopped", error.exception.reason)
         request.assert_not_called()
+        # One push for the process, so it remembers a rejected day (#5175).
+        push = server.APP.nutrition.intervals_push
+        self.assertIs(push(), push())
         # Every other write method stays refused, and nothing else can write.
         for call in (
             lambda: client.post("/athlete/a/wellness/2026-12-09", totals),

@@ -88,7 +88,7 @@ from backend.providers.intervals import (
     source_key_classes,
 )
 from backend.sync.garmin import GARMIN_CAPABILITY_PAUSE_SECONDS
-from backend.sync.refresh import sync_job_error_class
+from backend.sync.refresh import PERMANENT_REJECTIONS, sync_job_error_class
 
 INTERVALS: Final = ProviderId.INTERVALS.value
 KIND: Final = RemoteEntityKind.GARMIN_WELLNESS_DAY
@@ -110,15 +110,6 @@ CAPABILITY_SOURCE: Final = "intervals_mirror"
 # Capability source of the Personal API reads: a read that ends clears it, so
 # rate limits apart from each other never climb Garmin's ladder.
 PERSONAL_CAPABILITY_SOURCE: Final = "intervals_mirror_personal"
-# Error classes Intervals.icu gives a write it will never accept.
-_REJECTED: Final = frozenset(
-    {
-        "upstream_rejected",
-        "upstream_not_found",
-        "client_error",
-        "training_writes_stopped",
-    }
-)
 _CODES: Final = {field.code: field for field in FIELDS}
 SENT, UNCHANGED, PENDING, DROPPED = "sent", "unchanged", "pending", "dropped"
 _LOGGER = logging.getLogger("intervals_coach")
@@ -493,7 +484,7 @@ class GarminIntervalsMirror:
             client.put_garmin_wellness(day, fields, registered)
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             self._fail("write", error)
-            if _error_class(error) in _REJECTED:
+            if _error_class(error) in PERMANENT_REJECTIONS:
                 self._settle(day, None, None)
                 self._count("days_dropped")
                 return DROPPED

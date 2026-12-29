@@ -25,6 +25,9 @@ TRAINING_WRITES_STOPPED = "Fuelcraft sendet kein Training an Intervals.icu."
 NUTRITION_WELLNESS_FIELDS = frozenset(
     {"kcalConsumed", "carbohydrates", "protein", "fatTotal"}
 )
+# Sent in all four fields, it empties them (#5175; reported in the Intervals.icu
+# forum, https://forum.intervals.icu/t/api-and-clear-wellness-field/36819).
+NUTRITION_CLEAR = -1
 # The Garmin mirror (athlete, 2026-12-22, #5132): Pacecraft writes only into the
 # private custom wellness fields it created itself, each coded ``Garmin...``.
 GARMIN_FIELD_CODE = re.compile(r"Garmin[A-Z][A-Za-z0-9]*")
@@ -87,11 +90,16 @@ class IntervalsApiClient:
         self, athlete_id: str, day: str, fields: Mapping[str, Any]
     ) -> Any:
         """The one write (#4867): PUT the day's nutrition totals to its wellness
-        record. Only the four nutrition fields of an ISO day, nothing else."""
+        record. Only the four nutrition fields of an ISO day, nothing else: each
+        zero or more, or all four ``NUTRITION_CLEAR``."""
+        values = list(fields.values())
         if set(fields) != NUTRITION_WELLNESS_FIELDS or not all(
             isinstance(value, int | float) and not isinstance(value, bool)
-            for value in fields.values()
+            for value in values
         ):
+            raise _training_writes_stopped()
+        clears = all(value == NUTRITION_CLEAR for value in values)
+        if not clears and not all(value >= 0 for value in values):
             raise _training_writes_stopped()
         try:
             day = date.fromisoformat(day).isoformat()
