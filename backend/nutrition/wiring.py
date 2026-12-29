@@ -460,6 +460,7 @@ def build_nutrition(
         lambda: ctx.provider_transport.intervals_client(),
         lambda: intervals_configured(ctx),
         lambda: ctx.clock.now(),
+        athlete_id=lambda: str(ctx.config().intervals_athlete_id),
     )
 
     def intervals_push() -> IntervalsNutritionPush:

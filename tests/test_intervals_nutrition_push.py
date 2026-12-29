@@ -76,13 +76,15 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
         self.client = FakeClient()
         self.configured = True
-        self.deferred: list[Any] | None = None
+        self.athlete_id = "a-1"
+        self.deferred:list[Any] | None = None
         self.push = IntervalsNutritionPush(
             lambda: self.manager,
             lambda: self.client,
             lambda: self.configured,
             lambda: self.now,
             start=self.start,
+            athlete_id=lambda: self.athlete_id,
         )
         self.diary, _ = build_nutrition_services(
             self.manager,
@@ -233,6 +235,11 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
         self.push.retry_pending()
         self.assertEqual(rejected[1:], self.client.tried)
+        # A corrected athlete id does not wait: the next tick sends them.
+        self.client.fail_days = {}
+        self.athlete_id = "a-2"
+        self.push.retry_pending()
+        self.assertEqual(0, self.counts()["pending_days"])
 
     def test_a_draft_meal_is_never_sent_until_it_is_eaten(self):
         # #4932: a draft changes no total and marks nothing pending; editing

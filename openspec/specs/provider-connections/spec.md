@@ -484,7 +484,7 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 
 #### Scenario: A diary change
 - **WHEN** a diary entry is saved, changed, deleted or restored by an undo
-- **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day, or one whose entries add up to zero in all four, sends `-1` in all four, which clears them, #5175), a failure keeps the day pending for the next housekeeping pass, a permanent rejection (4xx other than auth and rate limit) keeps it pending too but neither stops the other pending days nor is sent again with the same totals before the next local day (or a restart), and the last 7 days with entries or a link are sent once per connection; nothing is sent without an API key and athlete id.
+- **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day, or one whose entries add up to zero in all four, sends `-1` in all four, which clears them, #5175), a failure keeps the day pending for the next housekeeping pass, a permanent rejection (4xx other than auth and rate limit) keeps it pending too but neither stops the other pending days nor is sent again with the same totals before the next local day (or a restart or a changed athlete id), and the last 7 days with entries or a link are sent once per connection; nothing is sent without an API key and athlete id.
 
 #### Scenario: The Garmin mirror
 - **WHEN** a Garmin refresh job completes with an Intervals.icu API key and athlete id and a Garmin Personal API key

@@ -21,7 +21,7 @@ five-minute housekeeping tick retries pending days (``RETRY_BATCH`` per tick). A
 failing service ends the tick; a day Intervals.icu rejects for good
 (``PERMANENT_REJECTIONS``) does not: it stays pending, and the tick sends the
 same totals again on the next local day at the earliest (#5175, held in memory,
-so a restart allows one more try). A backfill, once per connection, sends the
+so a restart or another athlete id allows one more try). A backfill, once per connection, sends the
 days with entries or a link of the last ``BACKFILL_DAYS`` days
 (``BACKFILL_KEY``; a gap without an API key and athlete id clears it). Nothing is
 sent without them. A completed restore marks those days pending again with a
@@ -138,6 +138,7 @@ class IntervalsNutritionPush:
         configured: Callable[[], bool],
         now: Callable[[], datetime],
         start: Callable[[Callable[[], None]], None] | None = None,
+        athlete_id: Callable[[], str] = str,
     ) -> None:
         # The live database: a restore replaces the manager.
         self._database = database_manager
@@ -145,8 +146,9 @@ class IntervalsNutritionPush:
         self._configured = configured
         self._now = now
         self._start = start or (lambda run: _run_in_background(run))
-        # Day -> local date and totals of its last permanent rejection.
-        self._rejected: dict[str, tuple[str, str]] = {}
+        self._athlete_id = athlete_id
+        # Day -> the attempt (``_attempt``) Intervals.icu last rejected for good.
+        self._rejected: dict[str, tuple[str, str, str]] = {}
         self._links = RemoteLinkRepository()
         self._entries = NutritionRepository(lambda: self._now().isoformat())
         self._key_values = KeyValueRepository(lambda: self._now().isoformat())
@@ -221,12 +223,13 @@ class IntervalsNutritionPush:
             # Intervals.icu already holds it, or never had a value to clear.
             self._settle(day, fingerprint if sent == fingerprint else None, None)
             return UNCHANGED
+        attempt = self._attempt(wanted)
         try:
             self._client().put_nutrition_totals(day, wanted.fields())
         except Exception as error:  # noqa: BLE001 - provider boundary, text never kept
             if self._count_failure(error, retry) not in PERMANENT_REJECTIONS:
                 return PENDING
-            self._rejected[day] = (self._now().date().isoformat(), fingerprint)
+            self._rejected[day] = attempt
             return REJECTED
         self._rejected.pop(day, None)
         self._settle(day, fingerprint, "retried" if retry else "sent")
@@ -330,16 +333,19 @@ class IntervalsNutritionPush:
                 if link.sync_state is RemoteLinkState.PENDING
             ]
 
-    def _due_days(self) -> list[str]:
-        """The pending days, without those whose same totals were rejected today."""
-        pending = self._pending_days()
+    def _attempt(self, totals: DayTotals) -> tuple[str, str, str]:
+        """What a rejection holds for: the local date, the totals, the athlete."""
         today = self._now().date().isoformat()
+        return today, totals.fingerprint(), self._athlete_id()
+
+    def _due_days(self) -> list[str]:
+        """The pending days, without those whose same attempt was rejected."""
+        pending = self._pending_days()
         with self._database().reader() as db:
             return [
                 day
                 for day in pending
-                if self._rejected.get(day)
-                != (today, self._totals(db, day).fingerprint())
+                if self._rejected.get(day) != self._attempt(self._totals(db, day))
             ]
 
     def _backfill(self) -> None:
