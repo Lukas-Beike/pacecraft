@@ -897,10 +897,28 @@ class WorkflowSourceTests(unittest.TestCase):
             publish.index("create-github-app-token"),
         )
         self.assertIn(
-            r"allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md)"
+            r"allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md"
+            r"|openspec-explore/references/(create-change|project-recovery)\.md)"
             r"|tests/fixtures/quality_baseline\.json)$'",
             publish,
         )
+        # #5176: the reviewed reference files by exact path, never a wildcard.
+        allowed = re.compile(publish.split("allowed='", 1)[1].split("'\n", 1)[0])
+        skills = ".agents/skills/"
+        for path, expected in (
+            ("openspec-explore/references/create-change.md", True),
+            ("openspec-explore/references/project-recovery.md", True),
+            ("openspec-explore/references/other.md", False),
+            ("openspec-explore/references/create-change.md.sh", False),
+            ("openspec-explore/references/sub/create-change.md", False),
+            ("openspec-propose/references/project-recovery.md", False),
+            ("openspec-explore/scripts/create-change.md", False),
+            ("openspec/SKILL.md", False),
+            ("openspec/references/answers.md", False),
+            ("pr/SKILL.md", False),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(expected, bool(allowed.search(skills + path)))
         # #4107: the regenerated skills' sizes go into the same PR, and the
         # baseline may change in nothing else.
         self.assertIn(
@@ -911,7 +929,7 @@ class WorkflowSourceTests(unittest.TestCase):
             regenerate.index("--align-openspec-sizes"),
         )
         # #4599: the tool's router skill is dropped before anything is collected,
-        # so the allow-list above needs no new path.
+        # so the allow-list above never names it.
         self.assertLess(
             regenerate.index("npm run openspec -- update"),
             regenerate.index("rm -rf .agents/skills/openspec\n"),
