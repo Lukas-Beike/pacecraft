@@ -25,6 +25,16 @@ _PASSTHROUGH_JOB_REASONS = frozenset(
 _NO_RETRY_CODES = frozenset(
     {"auth_required", "invalid_configuration", "approval_stale"}
 )
+# Error classes of a write Intervals.icu will never accept as it is: a client
+# error other than auth and rate limit, or our own write guard.
+PERMANENT_REJECTIONS = frozenset(
+    {
+        "upstream_rejected",
+        "upstream_not_found",
+        "client_error",
+        "training_writes_stopped",
+    }
+)
 # The status a full resync gate rejection records: the provider is deliberately
 # held, which is not a provider error.
 SKIPPED_OPERATION_REASONS = frozenset({"provider_resync_running"})

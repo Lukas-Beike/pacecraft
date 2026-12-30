@@ -36,6 +36,8 @@ from backend.sync.intervals_nutrition_push import (
 DAY = "2026-12-09"
 OTHER = "2026-12-08"
 SECRET = "fake-intervals-error-text-123"
+# What Intervals.icu takes to empty the four fields (#5175).
+CLEARED = {"kcalConsumed": -1, "carbohydrates": -1, "protein": -1, "fatTotal": -1}
 
 
 def meal(day: str = DAY, kcal: int = 600, **values: Any) -> dict[str, Any]:
@@ -55,13 +57,16 @@ class FakeClient:
     def __init__(self) -> None:
         self.puts: list[tuple[str, dict[str, Any]]] = []
         self.fail: Exception | None = None
+        self.fail_days: dict[str, Exception] = {}
+        self.tried: list[str] = []
         self.during: Any = None
 
     def put_nutrition_totals(self, day: str, fields: dict[str, Any]) -> None:
         if self.during is not None:
             self.during()
-        if self.fail:
-            raise self.fail
+        self.tried.append(day)
+        if error := self.fail or self.fail_days.get(day):
+            raise error
         self.puts.append((day, dict(fields)))
 
 
@@ -71,6 +76,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
         self.client = FakeClient()
         self.configured = True
+        self.athlete_id = "a-1"
         self.deferred: list[Any] | None = None
         self.push = IntervalsNutritionPush(
             lambda: self.manager,
@@ -78,6 +84,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
             lambda: self.configured,
             lambda: self.now,
             start=self.start,
+            athlete_id=lambda: self.athlete_id,
         )
         self.diary, _ = build_nutrition_services(
             self.manager,
@@ -134,17 +141,105 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.assertEqual(UNCHANGED, self.push.push(DAY))
         self.assertEqual(before, len(self.client.puts))
 
-    def test_an_emptied_day_is_written_as_zeros_once(self):
+    def test_an_emptied_day_is_cleared_once(self):
         saved = self.diary.log_meal(meal())
         deleted = self.diary.delete_meal(saved["id"])
         self.assertEqual("pending", deleted["remote_intervals"])
-        self.assertEqual(
-            {"kcalConsumed": 0, "carbohydrates": 0.0, "protein": 0.0, "fatTotal": 0.0},
-            self.client.puts[-1][1],
-        )
+        self.assertEqual((DAY, CLEARED), self.client.puts[-1])
         before = len(self.client.puts)
         self.assertEqual(UNCHANGED, self.push.push(DAY))
+        self.push.retry_pending()
         self.assertEqual(before, len(self.client.puts))
+        # A day with entries keeps a real 0 in a single field (#5175).
+        self.diary.log_meal(meal(fat_g=0))
+        self.assertEqual(
+            {
+                "kcalConsumed": 600,
+                "carbohydrates": 80.0,
+                "protein": 20.3,
+                "fatTotal": 0.0,
+            },
+            self.client.puts[-1][1],
+        )
+
+    def test_a_day_whose_entries_add_up_to_nothing_is_cleared_too(self):
+        # #5175: only a black coffee is left after totals were sent.
+        saved = self.diary.log_meal(meal())
+        nothing = {"kcal": 0, "carbs_g": 0, "protein_g": 0, "fat_g": 0}
+        self.diary.correct_meal(saved["id"], nothing)
+        self.assertEqual((DAY, CLEARED), self.client.puts[-1])
+        self.assertIs(RemoteLinkState.SYNCED, self.link().sync_state)
+
+    def test_an_emptied_day_pending_since_before_the_update_is_cleared_by_a_tick(self):
+        # #5175: production's state, an empty diary day whose link still holds
+        # the totals sent earlier; the first tick needs no manual step.
+        self.push.retry_pending()
+        with self.manager.unit_of_work() as db:
+            RemoteLinkRepository().upsert(
+                db,
+                RemoteLink(
+                    KIND,
+                    OTHER,
+                    INTERVALS,
+                    RemoteLinkState.PENDING,
+                    remote_id=OTHER,
+                    baseline_hash="700|1.0|2.0|3.0",
+                ),
+            )
+        self.push.retry_pending()
+        self.assertEqual([(OTHER, CLEARED)], self.client.puts)
+        self.assertIs(RemoteLinkState.SYNCED, self.link(OTHER).sync_state)
+        self.assertEqual(0, self.counts()["pending_days"])
+
+    def test_a_rejected_day_waits_a_day_and_never_blocks_the_others(self):
+        # #5175: five rejected days, as many as a tick retries, before a sixth.
+        self.push.retry_pending()
+        rejected = [f"2026-12-0{number}" for number in range(3, 8)]
+        self.client.fail = AppError(503, SECRET, upstream_status=503)
+        for day in (*rejected, OTHER):
+            self.diary.log_meal(meal(day))
+        self.client.fail = None
+        self.client.fail_days = {
+            day: AppError(502, SECRET, upstream_status=status)
+            for day, status in zip(rejected, (422, 400, 404, 409, 422), strict=True)
+        }
+        self.client.tried.clear()
+        self.push.retry_pending()
+        self.assertEqual(rejected, self.client.tried)
+        # The rejected days take no place in the next ticks of the day.
+        self.push.retry_pending()
+        self.push.retry_pending()
+        self.assertEqual([*rejected, OTHER], self.client.tried)
+        self.assertIs(RemoteLinkState.SYNCED, self.link(OTHER).sync_state)
+        # They stay pending, so the diagnostics and the freshness show them.
+        self.assertEqual(5, self.counts()["pending_days"])
+        fresh = self.read(summarize_provider_sync)[INTERVALS]["last_sync_at"]
+        self.now += timedelta(hours=11)
+        self.push.retry_pending()
+        self.assertEqual(
+            fresh, self.read(summarize_provider_sync)[INTERVALS]["last_sync_at"]
+        )
+        self.assertEqual(6, len(self.client.tried))
+        # A diary change goes out at once; if the service fails then, the new
+        # totals are retried the same day.
+        self.client.fail_days[rejected[0]] = AppError(503, SECRET, upstream_status=503)
+        self.diary.log_meal(meal(rejected[0], kcal=100))
+        self.assertEqual(7, len(self.client.tried))
+        del self.client.fail_days[rejected[0]]
+        self.push.retry_pending()
+        day, fields = self.client.puts[-1]
+        self.assertEqual((rejected[0], 700), (day, fields["kcalConsumed"]))
+        # The next local day tries the still rejected days once more.
+        self.client.tried.clear()
+        self.now += timedelta(hours=2)
+        self.push.retry_pending()
+        self.push.retry_pending()
+        self.assertEqual(rejected[1:], self.client.tried)
+        # A corrected athlete id does not wait: the next tick sends them.
+        self.client.fail_days = {}
+        self.athlete_id = "a-2"
+        self.push.retry_pending()
+        self.assertEqual(0, self.counts()["pending_days"])
 
     def test_a_draft_meal_is_never_sent_until_it_is_eaten(self):
         # #4932: a draft changes no total and marks nothing pending; editing
@@ -175,13 +270,13 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         saved = self.diary.log_meal(meal())
         self.diary.correct_meal(saved["id"], {"meal_date": OTHER})
         sent = {day: fields["kcalConsumed"] for day, fields in self.client.puts}
-        self.assertEqual({DAY: 0, OTHER: 600}, sent)
+        self.assertEqual({DAY: -1, OTHER: 600}, sent)
 
     def test_an_undone_change_sends_the_restored_totals(self):
         saved = self.diary.log_meal(meal())
         with self.manager.unit_of_work() as db:
             self.diary.restore_in_transaction(db, saved["id"], saved, None)
-        self.assertEqual(0, self.client.puts[-1][1]["kcalConsumed"])
+        self.assertEqual(CLEARED, self.client.puts[-1][1])
         with self.manager.unit_of_work() as db:
             self.diary.restore_in_transaction(db, saved["id"], None, saved)
         self.assertEqual(600, self.client.puts[-1][1]["kcalConsumed"])
@@ -283,7 +378,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         with self.manager.unit_of_work() as db:
             before = capture(db, "delete_nutrition_entry", {"id": saved["id"]})
         self.diary.delete_meal(saved["id"])
-        self.assertEqual(0, self.client.puts[-1][1]["kcalConsumed"])
+        self.assertEqual(CLEARED, self.client.puts[-1][1])
         with self.manager.unit_of_work() as db:
             after = capture(db, "delete_nutrition_entry", {"id": saved["id"]})
             reference = store.store(
@@ -307,7 +402,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.configured = True
         self.push.retry_pending()
         sent = {day: fields["kcalConsumed"] for day, fields in self.client.puts[1:]}
-        self.assertEqual({DAY: 0, OTHER: 300}, sent)
+        self.assertEqual({DAY: -1, OTHER: 300}, sent)
 
     def test_a_restore_resends_the_last_seven_days_of_the_restored_diary(self):
         old = "2026-12-01"
@@ -337,7 +432,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         sent = {day: fields for day, fields in self.client.puts}
         self.assertEqual(3, len(self.client.puts))
         self.assertEqual(
-            {DAY: 600, OTHER: 300, "2026-12-05": 0},
+            {DAY: 600, OTHER: 300, "2026-12-05": -1},
             {day: fields["kcalConsumed"] for day, fields in sent.items()},
         )
         for fields in sent.values():
@@ -367,7 +462,7 @@ class IntervalsNutritionPushTests(unittest.TestCase):
         self.push.retry_pending()
 
         self.assertEqual(
-            {DAY: 0, OTHER: 300},
+            {DAY: -1, OTHER: 300},
             {day: fields["kcalConsumed"] for day, fields in self.client.puts},
         )
 
