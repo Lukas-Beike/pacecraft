@@ -475,7 +475,7 @@ Evidence: `public/provider-connections.js::credentialSourceView`; `public/provid
 The system SHALL refuse every non-GET request to Intervals.icu before it leaves the process with 409 `training_writes_stopped` ("Fuelcraft sendet kein Training an Intervals.icu."), except `put_nutrition_totals`, which sends the four nutrition fields of one ISO day to its wellness record (athlete decisions, 2026-12-09, #4866 and #4867), and the Garmin mirror's `create_garmin_field` and `put_garmin_wellness` (athlete decision 2026-12-22, #5132).
 
 #### Scenario: Write attempt
-- **WHEN** code calls `post`, `put` or `delete` on the Intervals.icu client, or `put_nutrition_totals` with another field, a missing field, a non-number or a day that is not an ISO date
+- **WHEN** code calls `post`, `put` or `delete` on the Intervals.icu client, or `put_nutrition_totals` with another field, a missing field, a non-number, a negative value other than `-1` in all four fields or a day that is not an ISO date
 - **THEN** the call raises the refusal and the underlying request is never made.
 
 #### Scenario: The one write
@@ -484,7 +484,7 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 
 #### Scenario: A diary change
 - **WHEN** a diary entry is saved, changed, deleted or restored by an undo
-- **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day becomes zeros), a failure keeps the day pending for the next housekeeping pass, and the last 7 days with entries or a link are sent once per connection; nothing is sent without an API key and athlete id.
+- **THEN** its day (an entry's old and new day) is marked pending in the same transaction, and once committed the day's totals replace the four wellness values (an emptied day, or one whose entries add up to zero in all four, sends `-1` in all four, which clears them, #5175), a failure keeps the day pending for the next housekeeping pass, a permanent rejection (4xx other than auth and rate limit) keeps it pending too but neither stops the other pending days nor is sent again with the same totals before the next local day (or a restart or a changed athlete id), and the last 7 days with entries or a link are sent once per connection; nothing is sent without an API key and athlete id.
 
 #### Scenario: The Garmin mirror
 - **WHEN** a Garmin refresh job completes with an Intervals.icu API key and athlete id and a Garmin Personal API key
@@ -492,6 +492,6 @@ The system SHALL refuse every non-GET request to Intervals.icu before it leaves 
 
 #### Scenario: A completed restore
 - **WHEN** a database restore has completed
-- **THEN** the last 7 days with entries or a link, in the replaced and in the restored diary, are marked pending against a baseline no totals match (nothing is marked without an API key and athlete id), so the next housekeeping pass writes the restored diary's totals (zeros for a day it no longer holds), and no other endpoint or field is written (#4876).
+- **THEN** the last 7 days with entries or a link, in the replaced and in the restored diary, are marked pending against a baseline no totals match (nothing is marked without an API key and athlete id), so the next housekeeping pass writes the restored diary's totals (clearing a day it no longer holds), and no other endpoint or field is written (#4876).
 
 Evidence: `backend/providers/intervals.py:IntervalsApiClient.put_nutrition_totals`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush`; `backend/sync/intervals_nutrition_push.py:IntervalsNutritionPush.resend_after_restore`; `tests/test_intervals_client.py:test_no_write_path_reaches_intervals`; `tests/test_intervals_client.py:test_the_only_intervals_writes_are_nutrition_totals_and_garmin_fields`; `tests/test_intervals_client.py:test_garmin_wellness_writes_only_registered_garmin_codes`; `tests/test_intervals_client.py:test_a_garmin_field_is_created_private_and_its_answer_checked`; `tests/test_intervals_nutrition_push.py`; `backend/sync/garmin_intervals_mirror.py:GarminIntervalsMirror`; `tests/test_garmin_intervals_mirror.py`.
