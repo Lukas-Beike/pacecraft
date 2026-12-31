@@ -969,8 +969,13 @@ class WorkflowSourceTests(unittest.TestCase):
         words = {"AGENTS.md": 9, skill: 221}
         sizes = {"schema": 1, "versions": {"ruff": "1"}, "instruction_words": words}
         text = "# Rule\n" + "One line of a long enough file.\n" * 20
+        # A repository setting that would hide a submodule entry from the check.
+        hidden = (
+            f'[submodule "s"]\n\tpath = {skills}openspec-new/SKILL.md\n\tignore = all\n'
+        )
         base = {
             "AGENTS.md": text,
+            ".gitmodules": hidden,
             skill: "old\n",
             reference: "old\n",
             baseline: json.dumps(sizes),
@@ -1047,7 +1052,8 @@ class WorkflowSourceTests(unittest.TestCase):
                     if name == "a base":
                         git("commit", "-q", "--allow-empty", "-m", "side")
                     stage(files)
-                    patch.write_bytes(git("diff", "--cached", "--binary", "-M"))
+                    every = "--ignore-submodules=none"
+                    patch.write_bytes(git("diff", "--cached", "--binary", "-M", every))
                     wanted = git("write-tree")
                     git("read-tree", "HEAD")
                     done = subprocess.run(
