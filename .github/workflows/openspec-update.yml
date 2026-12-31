@@ -39,7 +39,7 @@ jobs:
       # OpenSpec 2.2 also writes a router skill, its own entry point. This
       # repository routes through .agents/skills/README.md and the openspec-*
       # workflows, so the router stays out of the update and the allow-list below
-      # stays as it was (#4599).
+      # never names it (#4599).
       - name: Drop the generated router skill
         run: rm -rf .agents/skills/openspec
       - name: Set up Python
@@ -97,7 +97,8 @@ jobs:
           PATCH: ${{ runner.temp }}/openspec-update/openspec-update.patch
         run: |
           set -euo pipefail
-          allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md)|tests/fixtures/quality_baseline\.json)$'
+          # A new reference file is read before its exact path is added (#5176).
+          allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md|openspec-explore/references/(create-change|project-recovery)\.md)|tests/fixtures/quality_baseline\.json)$'
           outside="$(git apply --numstat -z "$PATCH" | tr '\0' '\n' | cut -f3 | grep -Ev "$allowed" | grep -v '^$' || true)"
           if [[ -n "$outside" ]]; then
             echo "openspec update changed files outside the generated skills:" >&2
