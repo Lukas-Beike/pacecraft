@@ -893,32 +893,35 @@ class WorkflowSourceTests(unittest.TestCase):
             workflow.count("persist-credentials: false"),
         )
         self.assertLess(
-            publish.index("git apply --numstat"),
+            publish.index("git apply --cached"),
             publish.index("create-github-app-token"),
         )
-        self.assertIn(
-            r"allowed='^(\.agents/skills/(\.openspec-target|openspec-[a-z0-9-]+/SKILL\.md"
-            r"|openspec-explore/references/(create-change|project-recovery)\.md)"
-            r"|tests/fixtures/quality_baseline\.json)$'",
-            publish,
+        # #5176, #5179: the reviewed reference files by exact path, no wildcard.
+        named = publish.split('in """\n', 1)[1].split('""".split()', 1)[0].split()
+        self.assertEqual(
+            [
+                "openspec-apply-change/references/context-and-guidance.md",
+                "openspec-apply-change/references/project-recovery.md",
+                "openspec-archive-change/references/context-and-guidance.md",
+                "openspec-archive-change/references/missing-main-spec.md",
+                "openspec-archive-change/references/project-recovery.md",
+                "openspec-explore/references/create-change.md",
+                "openspec-explore/references/project-recovery.md",
+                "openspec-propose/references/lifecycle-actions.md",
+                "openspec-propose/references/list-workflows.md",
+                "openspec-propose/references/older-cli.md",
+                "openspec-propose/references/project-recovery.md",
+                "openspec-sync-specs/references/named-delta-paths.md",
+                "openspec-sync-specs/references/project-recovery.md",
+                "openspec-sync-specs/references/retire-capability.md",
+                "openspec-update-change/references/new-glob-file.md",
+                "openspec-update-change/references/project-recovery.md",
+            ],
+            named,
         )
-        # #5176: the reviewed reference files by exact path, never a wildcard.
-        allowed = re.compile(publish.split("allowed='", 1)[1].split("'\n", 1)[0])
-        skills = ".agents/skills/"
-        for path, expected in (
-            ("openspec-explore/references/create-change.md", True),
-            ("openspec-explore/references/project-recovery.md", True),
-            ("openspec-explore/references/other.md", False),
-            ("openspec-explore/references/create-change.md.sh", False),
-            ("openspec-explore/references/sub/create-change.md", False),
-            ("openspec-propose/references/project-recovery.md", False),
-            ("openspec-explore/scripts/create-change.md", False),
-            ("openspec/SKILL.md", False),
-            ("openspec/references/answers.md", False),
-            ("pr/SKILL.md", False),
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(expected, bool(allowed.search(skills + path)))
+        self.assertIn(
+            'allowed = {path, ".agents/skills/.openspec-target"} | {', publish
+        )
         # #4107: the regenerated skills' sizes go into the same PR, and the
         # baseline may change in nothing else.
         self.assertIn(
@@ -943,45 +946,128 @@ class WorkflowSourceTests(unittest.TestCase):
             publish.index("beyond the generated skills' sizes"),
             publish.index("create-github-app-token"),
         )
-        check = textwrap.dedent(
-            publish.split("<<'PY'\n", 1)[1].split("\n          PY\n")[0]
-        )
-        skill = ".agents/skills/openspec-archive-change/SKILL.md"
-        before = {
-            "schema": 1,
-            "versions": {"ruff": "1"},
-            "instruction_words": {"AGENTS.md": 9, skill: 221},
-        }
-        for changed, code in (
-            ({skill: 227}, 0),
-            ({"AGENTS.md": 10}, 1),
-            ({".agents/skills/pr/SKILL.md": 5}, 1),
-        ):
-            with self.subTest(changed=changed), tempfile.TemporaryDirectory() as folder:
-                path = Path(folder, "tests/fixtures/quality_baseline.json")
-                path.parent.mkdir(parents=True)
-                path.write_text(json.dumps(before), encoding="utf-8")
-                git = ["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@t"]
-                subprocess.run([*git, "init", "-q"], check=True)
-                subprocess.run([*git, "add", "."], check=True)
-                subprocess.run([*git, "commit", "-qm", "base"], check=True)
-                after = {
-                    **before,
-                    "instruction_words": {**before["instruction_words"], **changed},
-                }
-                path.write_text(json.dumps(after), encoding="utf-8")
-                subprocess.run([*git, "add", "."], check=True)
-                done = subprocess.run(
-                    [sys.executable, "-c", check],
-                    cwd=folder,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                self.assertEqual(done.returncode, code, done.stderr)
         self.assertIn("core.hooksPath=/dev/null push", publish)
         self.assertIn("--base develop", workflow)
         self.assertIn("--auto --squash", workflow)
+
+    @unittest.skipUnless(BASH, "bash is not available")
+    def test_openspec_update_publishes_only_the_generated_files(self):
+        # #5178: the publish job's real shell step on real patches; it judges
+        # the staged result, so the patch text cannot hide what it does.
+        workflow = Path(".github/workflows/openspec-update.yml")
+        step = textwrap.dedent(
+            (Path(__file__).resolve().parents[1] / workflow)
+            .read_text(encoding="utf-8")
+            .split("- name: Apply generated skill changes only\n", 1)[1]
+            .split("        run: |\n", 1)[1]
+            .split("\n      - name:", 1)[0]
+        )
+        skills = ".agents/skills/"
+        skill = skills + "openspec-archive-change/SKILL.md"
+        reference = skills + "openspec-explore/references/create-change.md"
+        baseline = "tests/fixtures/quality_baseline.json"
+        words = {"AGENTS.md": 9, skill: 221}
+        sizes = {"schema": 1, "versions": {"ruff": "1"}, "instruction_words": words}
+        text = "# Rule\n" + "One line of a long enough file.\n" * 20
+        # A repository setting that would hide a submodule entry from the check.
+        hidden = (
+            f'[submodule "s"]\n\tpath = {skills}openspec-new/SKILL.md\n\tignore = all\n'
+        )
+        base = {
+            "AGENTS.md": text,
+            ".gitmodules": hidden,
+            skill: "old\n",
+            reference: "old\n",
+            baseline: json.dumps(sizes),
+        }
+
+        def sized(**changed):
+            words_after = {**words, **changed}
+            return json.dumps({**sizes, "instruction_words": words_after})
+
+        plain, removed = "100644", "0"
+        good = {
+            skill: (plain, "new\n"),
+            skills + "openspec-new/SKILL.md": (plain, "new\n"),
+            skills + "openspec-propose/references/older-cli.md": (plain, "new\n"),
+            baseline: (plain, sized(**{skill: 227})),
+        }
+        outside = "outside the generated skills"
+        modes = "changed file modes or added a link"
+        cases = (
+            ("good", good, None),
+            ("a generated file is dropped", {**good, reference: (removed, "")}, None),
+            ("an unnamed reference", {skills + "openspec-propose/references/x.md": (plain, "x")}, outside),
+            ("the router skill", {skills + "openspec/SKILL.md": (plain, "x")}, outside),
+            ("another skill", {skills + "pr/SKILL.md": (plain, "x")}, outside),
+            ("a longer reference name", {reference + ".sh": (plain, "x")}, outside),
+            ("a change outside", {"AGENTS.md": (plain, "x")}, outside),
+            ("a deletion outside", {"AGENTS.md": (removed, "")}, outside),
+            ("a rename from outside", {"AGENTS.md": (removed, ""), skills + "openspec-new/SKILL.md": (plain, text)}, outside),
+            ("a rename to outside", {skill: (removed, ""), "SKILL.md": (plain, "old\n")}, outside),
+            ("a tab in the path", {f"{skill}\tx/evil.md": (plain, "x")}, outside),
+            ("a newline in the path", {f"{skill}\n{skill}": (plain, "x")}, outside),
+            ("a trailing newline", {skills + "openspec-new/SKILL.md\n": (plain, "x")}, outside),
+            ("a byte outside UTF-8", {skills + "openspec-new/SKILL.md\udcff": (plain, "x")}, outside),
+            ("a module the check imports", {"json.py": (plain, "raise SystemExit(0)\n")}, outside),
+            ("an executable file", {skills + "openspec-new/SKILL.md": ("100755", "x")}, modes),
+            ("a changed mode", {skill: ("100755", "old\n")}, modes),
+            ("a symlink", {skills + "openspec-new/SKILL.md": ("120000", "/etc/passwd")}, modes),
+            ("a file turned symlink", {skill: ("120000", "/etc/passwd")}, modes),
+            ("a submodule", {skills + "openspec-new/SKILL.md": ("160000", "")}, modes),
+            ("another size", {baseline: (plain, sized(**{"AGENTS.md": 10}))}, "beyond the generated skills' sizes"),
+            ("another skill's size", {baseline: (plain, sized(**{skills + "pr/SKILL.md": 5}))}, "beyond the generated skills' sizes"),
+        )  # fmt: skip
+        with tempfile.TemporaryDirectory() as folder:
+
+            def git(*args, **options):
+                identity = ("-c", "user.name=t", "-c", "user.email=t@t")
+                done = subprocess.run(
+                    ["git", "-C", folder, *identity, *args],
+                    capture_output=True, check=True, **options,
+                )  # fmt: skip
+                return done.stdout
+
+            def stage(files):
+                for name, (mode, content) in files.items():
+                    if mode == removed:
+                        git("update-index", "--force-remove", "--", name)
+                        continue
+                    blob = git("hash-object", "-w", "--stdin", input=content.encode())
+                    sha = commit if mode == "160000" else blob.decode().strip()
+                    entry = f"{mode} {sha}\t{name}\0".encode("utf-8", "surrogateescape")
+                    git("update-index", "-z", "--index-info", input=entry)
+
+            git("init", "-q")
+            commit = ""
+            stage({name: (plain, content) for name, content in base.items()})
+            git("commit", "-qm", "base")
+            commit = git("rev-parse", "HEAD").decode().strip()
+            git("update-ref", "refs/remotes/origin/develop", commit)
+            patch = Path(folder, ".git", "update.patch")
+            # The last case runs on a commit develop does not hold.
+            for name, files, refusal in (*cases, ("a base", good, "outside develop")):
+                with self.subTest(name):
+                    git("reset", "-q", "--hard")
+                    if name == "a base":
+                        git("commit", "-q", "--allow-empty", "-m", "side")
+                    stage(files)
+                    every = "--ignore-submodules=none"
+                    patch.write_bytes(git("diff", "--cached", "--binary", "-M", every))
+                    wanted = git("write-tree")
+                    git("read-tree", "HEAD")
+                    done = subprocess.run(
+                        [str(BASH), "-c", step],
+                        cwd=folder,
+                        env={**os.environ, "PATCH": patch.as_posix()},
+                        capture_output=True, text=True, check=False,
+                    )  # fmt: skip
+                    if refusal is None:
+                        self.assertEqual(0, done.returncode, done.stderr)
+                        self.assertEqual(wanted, git("write-tree"))
+                    else:
+                        self.assertNotEqual(0, done.returncode)
+                        self.assertIn(refusal, done.stderr)
 
     def test_release_pr_dispatch_selects_its_own_branch_without_source_override(self):
         workflow = (

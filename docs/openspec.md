@@ -44,7 +44,7 @@ with the locked CLI on `develop` in a job without write credentials and, when
 the generated skills change, opens a `chore/openspec-update` PR. It merges
 automatically once `test` passes and only if every changed file is a generated
 `openspec-*` skill's `SKILL.md` or a reference file the workflow names by exact
-path. A CLI version that generates another reference file fails the publish job:
+path, all plain files. A CLI version that generates another reference file fails the publish job:
 read the file, then add its path to the workflow and its contract test. Do not run the bare `openspec config profile`: that changes user-global
 configuration. Existing
 AGENTS boundaries and authorization take precedence over generated workflows;
